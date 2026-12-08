@@ -1,0 +1,668 @@
+{
+  "version": "1.0.0",
+  "game": "Path of Exile 2",
+  "socketables": [
+    {
+      "id": "greater-iron-rune",
+      "name": "Greater Iron Rune",
+      "kind": "Rune",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvUnVuZXMvRW5oYW5jZVJ1bmVUaWVyMiIsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/5fdc6a72ed/EnhanceRuneTier2.png",
+      "martialWeapon": "25% increased Physical Damage",
+      "armour": "25% increased Armour, Evasion and Energy Shield",
+      "casterOrOther": "Lesser: 15% · Standard: 20% · Greater: 25%",
+      "notes": "Core local Phys weapon & high-ES/EV/Armour chest augment."
+    },
+    {
+      "id": "greater-desert-rune",
+      "name": "Greater Desert Rune",
+      "kind": "Rune",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvUnVuZXMvRmlyZVJ1bmVUaWVyMiIsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/2c6986b94c/FireRuneTier2.png",
+      "martialWeapon": "Adds 13 to 16 Fire Damage",
+      "armour": "+14% to Fire Resistance",
+      "casterOrOther": "Lesser: +10% Res · Standard: +12% · Greater: +14%",
+      "notes": "Fast Fire Resistance capping or flat Fire attack scaling."
+    },
+    {
+      "id": "greater-glacial-rune",
+      "name": "Greater Glacial Rune",
+      "kind": "Rune",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvUnVuZXMvQ29sZFJ1bmVUaWVyMiIsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/9770dc929d/ColdRuneTier2.png",
+      "martialWeapon": "Adds 12 to 18 Cold Damage",
+      "armour": "+14% to Cold Resistance",
+      "casterOrOther": "Lesser: +10% Res · Standard: +12% · Greater: +14%",
+      "notes": "Fast Cold Resistance capping or flat Cold weapon damage."
+    },
+    {
+      "id": "greater-storm-rune",
+      "name": "Greater Storm Rune",
+      "kind": "Rune",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvUnVuZXMvTGlnaHRuaW5nUnVuZVRpZXIyIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/47c9eb3f9e/LightningRuneTier2.png",
+      "martialWeapon": "Adds 1 to 30 Lightning Damage",
+      "armour": "+14% to Lightning Resistance",
+      "casterOrOther": "Lesser: +10% Res · Standard: +12% · Greater: +14%",
+      "notes": "Lightning Resistance fixing or high-top-end Lightning attacks."
+    },
+    {
+      "id": "greater-body-rune",
+      "name": "Greater Body Rune",
+      "kind": "Rune",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvUnVuZXMvTGlmZVJ1bmVUaWVyMiIsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/c553b97136/LifeRuneTier2.png",
+      "martialWeapon": "Leeches 3% of Physical Damage as Life",
+      "armour": "+40 to maximum Life",
+      "casterOrOther": "Lesser: +25 · Standard: +30 · Greater: +40 Life",
+      "notes": "Reliable flat Life on Armour or physical Life Leech on weapon."
+    },
+    {
+      "id": "greater-mind-rune",
+      "name": "Greater Mind Rune",
+      "kind": "Rune",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvUnVuZXMvTWFuYVJ1bmVUaWVyMiIsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/49619b701f/ManaRuneTier2.png",
+      "martialWeapon": "Leeches 2.5% of Physical Damage as Mana",
+      "armour": "+35 to maximum Mana",
+      "casterOrOther": "Archmage / Mind Over Matter mana pool scaling",
+      "notes": "Useful Mana sustain on physical weapons or flat Mana on gear."
+    },
+    {
+      "id": "greater-rebirth-rune",
+      "name": "Greater Rebirth Rune",
+      "kind": "Rune",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvUnVuZXMvTGlmZVJlY292ZXJ5UnVuZVRpZXIyIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/41b22fb4e5/LifeRecoveryRuneTier2.png",
+      "martialWeapon": "Gain 30 Life per Enemy Killed",
+      "armour": "Regenerate 0.4% of Maximum Life per second",
+      "casterOrOther": "Strong sustain during rapid map clearing",
+      "notes": "Life-on-kill for mapping or % Life Regen in Armour sockets."
+    },
+    {
+      "id": "greater-inspiration-rune",
+      "name": "Greater Inspiration Rune",
+      "kind": "Rune",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvUnVuZXMvTWFuYVJlY292ZXJ5UnVuZVRpZXIyIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/9c6cc572d8/ManaRecoveryRuneTier2.png",
+      "martialWeapon": "Gain 24 Mana per Enemy Killed",
+      "armour": "18% increased Mana Regeneration Rate",
+      "casterOrOther": "Fixes high-level skill mana costs",
+      "notes": "Excellent budget mana fix for casters & attack builds."
+    },
+    {
+      "id": "greater-stone-rune",
+      "name": "Greater Stone Rune",
+      "kind": "Rune",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvUnVuZXMvU3R1blJ1bmVUaWVyMiIsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/836627f793/StunRuneTier2.png",
+      "martialWeapon": "Causes 30% increased Stun Buildup",
+      "armour": "+60 to Stun Threshold",
+      "casterOrOther": "Helps low-Life ES builds avoid heavy stuns",
+      "notes": "Pairs with Heavy Stun Mace/Quarterstaff setups or ES stun safety."
+    },
+    {
+      "id": "greater-vision-rune",
+      "name": "Greater Vision Rune",
+      "kind": "Rune",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvUnVuZXMvQWNjdXJhY3lSdW5lVGllcjIiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/88ab9b96b4/AccuracyRuneTier2.png",
+      "martialWeapon": "+110 to Accuracy Rating",
+      "armour": "12% increased Life and Mana Recovery from Flasks",
+      "casterOrOther": "Amazon / Accuracy-stacking Crit scaling",
+      "notes": "Boosts weapon Accuracy or Flask recovery in Armour."
+    },
+    {
+      "id": "greater-robust-rune",
+      "name": "Greater Robust Rune",
+      "kind": "Rune",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvUnVuZXMvU3RyZW5ndGhSdW5lVGllcjMiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/bb0d433340/StrengthRuneTier3.png",
+      "martialWeapon": "+12 to Strength",
+      "armour": "+12 to Strength",
+      "casterOrOther": "Meets Gem & Giant's Blood attribute requirements",
+      "notes": "Attribute fixing for Strength-hungry skills and gear."
+    },
+    {
+      "id": "greater-adept-rune",
+      "name": "Greater Adept Rune",
+      "kind": "Rune",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvUnVuZXMvRGV4UnVuZVRpZXIzIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/cf55763192/DexRuneTier3.png",
+      "martialWeapon": "+12 to Dexterity",
+      "armour": "+12 to Dexterity",
+      "casterOrOther": "Meets Bow / Spear / Evasion requirements",
+      "notes": "Attribute fixing for Dexterity skills and Accuracy."
+    },
+    {
+      "id": "greater-resolve-rune",
+      "name": "Greater Resolve Rune",
+      "kind": "Rune",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvUnVuZXMvSW50UnVuZVRpZXIzIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/badef31810/IntRuneTier3.png",
+      "martialWeapon": "+12 to Intelligence",
+      "armour": "+12 to Intelligence",
+      "casterOrOther": "Meets Wand / Focus / Spell Gem requirements",
+      "notes": "Attribute fixing for Int-scaling and ES gear."
+    },
+    {
+      "id": "greater-ward-rune",
+      "name": "Greater Ward Rune",
+      "kind": "Rune",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvRXhwZWRpdGlvbjIvQWRkZWRXYXJkR3JlYXRlciIsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/84597a7e30/AddedWardGreater.png",
+      "martialWeapon": "Runic Ward scaling",
+      "armour": "Grants flat Runic Ward on Armour",
+      "casterOrOther": "Kalguuran / Expedition Ward archetype",
+      "notes": "Pairs with Olroth's Resolve and Runeforged Ward bases."
+    },
+    {
+      "id": "soul-core-of-tacati",
+      "name": "Soul Core of Tacati",
+      "kind": "Soul Core",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvU291bENvcmVzL0dyZWF0ZXJTb3VsQ29yZUNoYW9zIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/cd9c4fb0a7/GreaterSoulCoreChaos.png",
+      "martialWeapon": "15% chance to Poison on Hit with this Weapon",
+      "armour": "+7% to Chaos Resistance",
+      "casterOrOther": "Source: Trial of Chaos (Ultimatum)",
+      "notes": "Premium Armour socket for capping Chaos Resistance."
+    },
+    {
+      "id": "soul-core-of-azcapa",
+      "name": "Soul Core of Azcapa",
+      "kind": "Soul Core",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvU291bENvcmVzL0dyZWF0ZXJTb3VsQ29yZVdlYWx0aFJhcml0eSIsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/6a69033a04/GreaterSoulCoreWealthRarity.png",
+      "martialWeapon": "+15 to Spirit",
+      "armour": "10% increased Rarity of Items found",
+      "casterOrOther": "Source: Trial of Chaos (Chase Soul Core)",
+      "notes": "Best-in-slot Spirit weapon socket or endgame MF Armour socket."
+    },
+    {
+      "id": "soul-core-of-citaqualotl",
+      "name": "Soul Core of Citaqualotl",
+      "kind": "Soul Core",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvU291bENvcmVzL0dyZWF0ZXJTb3VsQ29yZUVsZW1lbnRhbFJlc2lzdCIsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/b8926e8826/GreaterSoulCoreElementalResist.png",
+      "martialWeapon": "30% increased Elemental Damage with Attacks",
+      "armour": "+5% to all Elemental Resistances",
+      "casterOrOther": "Source: Trial of Chaos (Ultimatum)",
+      "notes": "High total resistance efficiency (+15% total ele res per socket)."
+    },
+    {
+      "id": "soul-core-of-jiquani",
+      "name": "Soul Core of Jiquani",
+      "kind": "Soul Core",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvU291bENvcmVzL0dyZWF0ZXJTb3VsQ29yZUxpZmUiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/bb83a9f337/GreaterSoulCoreLife.png",
+      "martialWeapon": "Recover 2% of Life on Kill",
+      "armour": "2% increased maximum Life",
+      "casterOrOther": "Source: Trial of Chaos (Ultimatum)",
+      "notes": "Rare % increased Maximum Life source in PoE 2."
+    },
+    {
+      "id": "soul-core-of-zalatl",
+      "name": "Soul Core of Zalatl",
+      "kind": "Soul Core",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvU291bENvcmVzL0dyZWF0ZXJTb3VsQ29yZU1hbmEiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/1437190de2/GreaterSoulCoreMana.png",
+      "martialWeapon": "Recover 2% of Mana on Kill",
+      "armour": "2% increased maximum Mana",
+      "casterOrOther": "Source: Trial of Chaos (Ultimatum)",
+      "notes": "Key Archmage / Mana-stacking Armour socket."
+    },
+    {
+      "id": "soul-core-of-ticaba",
+      "name": "Soul Core of Ticaba",
+      "kind": "Soul Core",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvU291bENvcmVzL0dyZWF0ZXJTb3VsQ29yZUNyaXQiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/b453416064/GreaterSoulCoreCrit.png",
+      "martialWeapon": "+12% to Critical Damage Bonus",
+      "armour": "Hits against you have 10% reduced Critical Damage Bonus",
+      "casterOrOther": "Source: Trial of Chaos (Ultimatum)",
+      "notes": "Strong Crit weapon scaling or anti-crit defence in Armour."
+    },
+    {
+      "id": "soul-core-of-quipolatl",
+      "name": "Soul Core of Quipolatl",
+      "kind": "Soul Core",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvU291bENvcmVzL0dyZWF0ZXJTb3VsQ29yZVNwZWVkIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/d4967ad0f1/GreaterSoulCoreSpeed.png",
+      "martialWeapon": "5% increased Attack Speed",
+      "armour": "10% reduced Slowing Potency of Debuffs on You",
+      "casterOrOther": "Source: Trial of Chaos (Ultimatum)",
+      "notes": "Local Attack Speed on weapons or Temporal Chains / Chill mitigation."
+    },
+    {
+      "id": "soul-core-of-puhuarte",
+      "name": "Soul Core of Puhuarte",
+      "kind": "Soul Core",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvU291bENvcmVzL0dyZWF0ZXJTb3VsQ29yZUZpcmUiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/6390ebeaa6/GreaterSoulCoreFire.png",
+      "martialWeapon": "30% increased chance to Ignite",
+      "armour": "+1% to Maximum Fire Resistance",
+      "casterOrOther": "Source: Trial of Chaos (Ultimatum)",
+      "notes": "Pushes Maximum Fire Res cap on Smith/Armour/Cloak of Flame builds."
+    },
+    {
+      "id": "soul-core-of-tzamoto",
+      "name": "Soul Core of Tzamoto",
+      "kind": "Soul Core",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvU291bENvcmVzL0dyZWF0ZXJTb3VsQ29yZUNvbGQiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/d437c04d5e/GreaterSoulCoreCold.png",
+      "martialWeapon": "20% increased Freeze Buildup",
+      "armour": "+1% to Maximum Cold Resistance",
+      "casterOrOther": "Source: Trial of Chaos (Ultimatum)",
+      "notes": "Raises Maximum Cold Resistance cap or Freeze buildup."
+    },
+    {
+      "id": "soul-core-of-xopec",
+      "name": "Soul Core of Xopec",
+      "kind": "Soul Core",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvU291bENvcmVzL0dyZWF0ZXJTb3VsQ29yZUxpZ2h0bmluZyIsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/3dffadfa9a/GreaterSoulCoreLightning.png",
+      "martialWeapon": "30% increased chance to Shock",
+      "armour": "+1% to Maximum Lightning Resistance",
+      "casterOrOther": "Source: Trial of Chaos (Ultimatum)",
+      "notes": "Raises Maximum Lightning Resistance cap or Shock uptime."
+    },
+    {
+      "id": "soul-core-of-topotante",
+      "name": "Soul Core of Topotante",
+      "kind": "Soul Core",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvU291bENvcmVzL0dyZWF0ZXJTb3VsQ29yZVRyaUVsZW1lbnQiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/ae7a949b3a/GreaterSoulCoreTriElement.png",
+      "martialWeapon": "Attacks with this Weapon Penetrate 15% Elemental Resistances",
+      "armour": "15% increased Elemental Ailment Threshold",
+      "casterOrOther": "Source: Trial of Chaos (Ultimatum)",
+      "notes": "Strong elemental weapon penetration socket."
+    },
+    {
+      "id": "fox-idol",
+      "name": "Fox Idol",
+      "kind": "Idol",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvVG9ybWVudGVkU3Bpcml0U29ja2V0YWJsZXMvQXptZXJpU29ja2V0YWJsZUZveCIsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/9d48a79d56/AzmeriSocketableFox.png",
+      "martialWeapon": "Azmeri Spirit socketable augment",
+      "armour": "Grants Cunning / Evasion / Speed Azmeri effects",
+      "casterOrOther": "Bonded bonus unlocks on Shaman / Morior Invictus",
+      "notes": "Azmeri Spirit drop — check Bonded line for build-specific bonuses."
+    },
+    {
+      "id": "owl-idol",
+      "name": "Owl Idol",
+      "kind": "Idol",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvVG9ybWVudGVkU3Bpcml0U29ja2V0YWJsZXMvQXptZXJpU29ja2V0YWJsZU93bCIsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/dfe1212549/AzmeriSocketableOwl.png",
+      "martialWeapon": "Caster / Focus Azmeri Spirit augment",
+      "armour": "Grants Energy Shield / Cooldown / Spell Azmeri effects",
+      "casterOrOther": "Bonded bonus unlocks on Shaman / Morior Invictus",
+      "notes": "Popular on caster & ES builds seeking Bonded Skill Quality or CDR."
+    },
+    {
+      "id": "bear-idol",
+      "name": "Bear Idol",
+      "kind": "Idol",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvVG9ybWVudGVkU3Bpcml0U29ja2V0YWJsZXMvQXptZXJpU29ja2V0YWJsZUJlYXIiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/2d494d1054/AzmeriSocketableBear.png",
+      "martialWeapon": "Physical / Slam Azmeri Spirit augment",
+      "armour": "Grants Life / Armour / Stun Azmeri effects",
+      "casterOrOther": "Bonded bonus unlocks on Shaman / Morior Invictus",
+      "notes": "Strong melee & Armour/Life Bonded idol."
+    },
+    {
+      "id": "cat-idol",
+      "name": "Cat Idol",
+      "kind": "Idol",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvVG9ybWVudGVkU3Bpcml0U29ja2V0YWJsZXMvQXptZXJpU29ja2V0YWJsZUNhdCIsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/3d5bc70405/AzmeriSocketableCat.png",
+      "martialWeapon": "Critical / Accuracy Azmeri Spirit augment",
+      "armour": "Grants Movement / Crit / Agility Azmeri effects",
+      "casterOrOther": "Bonded bonus unlocks on Shaman / Morior Invictus",
+      "notes": "High-demand endgame Idol for Crit and speed scaling."
+    },
+    {
+      "id": "rabbit-idol",
+      "name": "Rabbit Idol",
+      "kind": "Idol",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvVG9ybWVudGVkU3Bpcml0U29ja2V0YWJsZXMvQXptZXJpU29ja2V0YWJsZVJhYmJpdCIsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/d578d6d700/AzmeriSocketableRabbit.png",
+      "martialWeapon": "Lucky / Rarity Azmeri Spirit augment",
+      "armour": "Grants Rarity / Gold / Charm Azmeri effects",
+      "casterOrOther": "Bonded bonus unlocks on Shaman / Morior Invictus",
+      "notes": "Chase magic-find Idol for high-investment mapping setups."
+    }
+  ],
+  "pinnacleBosses": [
+    {
+      "id": "arbiter-of-ash",
+      "name": "The Arbiter of Ash",
+      "realm": "The Burning Monolith (Atlas Pinnacle)",
+      "entryKey": "Ancient + Faded + Weathered Crisis Fragments",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvUXVlc3RJdGVtcy9QaW5uYWNsZUtleTEiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/ef329c74d1/PinnacleKey1.png",
+      "howToObtain": "Defeat the 3 Citadel Bosses on the Atlas (Iron, Copper, and Stone Citadels) to collect all 3 Crisis Fragments.",
+      "keyMechanics": [
+        "Flame Corridor & Falling Meteor safe-circle sprints — stack 30%+ Movement Speed and blink/leap skills.",
+        "Expanding Fire Rings + Sword Beam sweeps in Phase 2 — stay close to pivot behind the telegraph.",
+        "Higher Atlas Boss Tree difficulty tiers reduce revives and raise boss HP/damage significantly."
+      ],
+      "notableDrops": [
+        "Morior Invictus (Grand Regalia)",
+        "Sacred Flame (Shrine Sceptre)",
+        "Prism of Belief (Diamond)",
+        "Ab Aeterno / Sine Aequo"
+      ]
+    },
+    {
+      "id": "xesht",
+      "name": "Xesht, We That Are One",
+      "realm": "Twisted Domain (Breach Pinnacle)",
+      "entryKey": "Breachstone (300 Breach Splinters)",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQnJlYWNoL0JyZWFjaHN0b25lIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/d60587d724/Breachstone.png",
+      "howToObtain": "Collect 300 Breach Splinters from Breach maps & Tablets to assemble a Breachstone, then insert into the Realmgate.",
+      "keyMechanics": [
+        "Timed Breach corridor before the boss — fast clear speed extends the timer to reach Xesht.",
+        "Slamming Chaos/Elemental Hands — dodge perpendicular when hands spawn on the arena perimeter.",
+        "Unlocks 2 Breach Atlas Skill Points per difficulty tier defeated (up to 8 points)."
+      ],
+      "notableDrops": [
+        "Hand of Wisdom and Action (Furtive Wraps)",
+        "Controlled Metamorphosis (Diamond)",
+        "Xoph's Blood / Choir of the Storm",
+        "Breach Rings (up to 50% Catalyst Quality)"
+      ]
+    },
+    {
+      "id": "king-in-the-mists",
+      "name": "The King in the Mists",
+      "realm": "Crux of Nothingness (Ritual Pinnacle)",
+      "entryKey": "An Audience with the King",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvUml0dWFsL1Zvb2Rvb0tpbmdFZmZpZ3kiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/0b02c113cc/VoodooKingEffigy.png",
+      "howToObtain": "Purchase or defer 'An Audience with the King' from endgame Ritual Altars (or collect Petition Splinters), then open via the Realmgate.",
+      "keyMechanics": [
+        "Purple vs Red Ritual Curse phase: STOP moving on purple (Freeze) or KEEP moving on red (Stop-damage).",
+        "Maze intermission: follow the wisps to exit the dark forest before the degen stacks kill you.",
+        "Unlocks 2 Ritual Atlas Skill Points per difficulty tier defeated."
+      ],
+      "notableDrops": [
+        "Ingenuity (Utility Belt)",
+        "From Nothing (Diamond)",
+        "Beetlebite / Pragmatism",
+        "High-tier Crafting Omens"
+      ]
+    },
+    {
+      "id": "simulacrum",
+      "name": "Kosis & Omniphobia",
+      "realm": "The Simulacrum (Delirium Pinnacle)",
+      "entryKey": "Simulacrum (300 Simulacrum Splinters)",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvTWFwcy9EZWxpcml1bUZyYWdtZW50Iiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/9298d81279/DeliriumFragment.png",
+      "howToObtain": "Combine 300 Simulacrum Splinters from Delirium Mirrors & Distilled Waystones, then run inside the Realmgate.",
+      "keyMechanics": [
+        "15 escalating arena waves with stacking random Delirium damage/penetration modifiers.",
+        "Requires strong stun/ailment mitigation and recovery — cramped arena punishes glass cannons.",
+        "Unlocks 2 Delirium Atlas Skill Points per completed difficulty tier."
+      ],
+      "notableDrops": [
+        "Megalomaniac (Diamond)",
+        "Melting Maelstrom (Ultimate Mana Flask)",
+        "Collapsing Horizon / Assailum",
+        "High-tier Distilled Emotions"
+      ]
+    },
+    {
+      "id": "olroth",
+      "name": "Olroth, Origin of the Fall",
+      "realm": "Expedition Logbook (Area Level 79+)",
+      "entryKey": "Expedition Logbook (Knights of the Sun / Boss Skull)",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvRXhwZWRpdGlvbjIvRXhwZWRpdGlvbkxvZ2Jvb2s1Iiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/841a5e9622/ExpeditionLogbook5.png",
+      "howToObtain": "Run Area Level 79+ Expedition Logbooks with a Boss Skull icon (or use Runic Splinters) and excavate the underground boss entrance.",
+      "keyMechanics": [
+        "Avoid detonating Immunity or Overwhelming Damage Expedition remnants before fighting Olroth.",
+        "Sword crescent waves & Runic Ward shield phase — burst his Ward down and sidestep frost lasers.",
+        "Unlocks Expedition Atlas Skill Points on defeat."
+      ],
+      "notableDrops": [
+        "Olroth's Resolve (Ultimate Life Flask)",
+        "Heroic Tragedy (Timeless Jewel)",
+        "Svalinn / Keeper of the Arc",
+        "Expedition Artifacts & Runes"
+      ]
+    },
+    {
+      "id": "trialmaster",
+      "name": "The Trialmaster",
+      "realm": "Trial of Chaos (10-Room Ultimatum Pinnacle)",
+      "entryKey": "Cowardly Fate + Deadly Fate + Victorious Fate",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvU291bENvcmVzL1RyaWFsbWFzdGVyS2V5MSIsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/661ab60074/TrialmasterKey1.png",
+      "howToObtain": "Complete Room 10 of Level 75+ Inscribed Ultimatums to earn the 3 Fate fragments, then insert them into the door behind Room 10.",
+      "keyMechanics": [
+        "Time-Freeze phase: track the safe edge before his tethered slam triggers.",
+        "Carry-over Ultimatum tribulations do NOT apply to the Trialmaster arena, only his own moveset.",
+        "Also awards 4th Ascendancy (8th point) on defeat if not yet completed."
+      ],
+      "notableDrops": [
+        "Adorned (Diamond)",
+        "Mahuxotl's Machination (Omen Crest Shield)",
+        "Zerphi's Genesis / Hateforge",
+        "Chase Soul Cores"
+      ]
+    },
+    {
+      "id": "zarokh",
+      "name": "Zarokh, the Temporal",
+      "realm": "Trial of the Sekhemas (Floor 4 Pinnacle)",
+      "entryKey": "4-Floor Djinn Barya (Area Level 75+)",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQ3VycmVuY3lNb2RWYWx1ZXMiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/2986e220b3/CurrencyModValues.png",
+      "howToObtain": "Reach and clear Floor 4 of a 4-Trial Djinn Barya in the Trial of the Sekhemas.",
+      "keyMechanics": [
+        "Hourglass mini-game: collect all floating hourglasses quickly (30%+ MS recommended) or fail instant-kill check.",
+        "Stack Honour Resistance (cap 75%) and Maximum Honour on Relics before starting Floor 1.",
+        "Awards 4th Ascendancy (8th point) and unlocks Desperate Alliance / Against the Darkness relic runs."
+      ],
+      "notableDrops": [
+        "Against the Darkness (Time-Lost Diamond)",
+        "Temporalis (Silk Robe — No-Hit Relic Run)",
+        "Sandstorm Visage / Sekhema's Resolve",
+        "Time-Lost Jewels"
+      ]
+    }
+  ],
+  "itemStates": [
+    {
+      "id": "corrupted",
+      "title": "Corrupted (Vaal Orb)",
+      "badge": "Vaal Orb",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQ3VycmVuY3lWYWFsIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/72bc84396c/CurrencyVaal.png",
+      "summary": "Unpredictably modifies an item and permanently locks further normal currency crafting.",
+      "bullets": [
+        "Possible outcomes: Add a Corrupted Enchantment, add +1 Augment Socket beyond normal cap, reroll explicit modifiers / values (up to 1.22x on Uniques), or no change (removed when paired with Omen of Corruption).",
+        "Socketed Runes/Soul Cores can still be overwritten on Corrupted items, and Catalyst/Quality cannot be changed afterward — always quality & socket BEFORE Vaaling."
+      ]
+    },
+    {
+      "id": "twice-corrupted",
+      "title": "Twice Corrupted",
+      "badge": "Double Corrupt",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvT21lbnMvVm9vZG9vT21lbnMzUmVkIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/9cfdcc9e1a/VoodooOmens3Red.png",
+      "summary": "Item has undergone a second corruption outcome (e.g., dual enchants or extra sockets + enchant).",
+      "bullets": [
+        "Track separately in Price Check & Complex Query via `misc_filters.twice_corrupted`.",
+        "High-value chase state on endgame Uniques (Morior Invictus, Headhunter) and mirror-tier Rares."
+      ]
+    },
+    {
+      "id": "desecrated",
+      "title": "Desecrated (Abyssal Crafting)",
+      "badge": "Desecrated",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQ3VycmVuY3lSZXJvbGxSYXJlIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/c0ca392a78/CurrencyRerollRare.png",
+      "summary": "Modifiers unveiled/applied through Abyssal Bones & the Well of Souls.",
+      "bullets": [
+        "Appears with green `(desecrated)` tag and `D` badge in tooltips & Price Check.",
+        "When price checking, toggle `Any` vs `Tag` on desecrated rows to compare against equivalent explicit rolls."
+      ]
+    },
+    {
+      "id": "fractured",
+      "title": "Fractured & Sanctified",
+      "badge": "Crafting Base",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvRnJhY3R1cmluZ09yYiIsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/8b85ed1dc2/FracturingOrb.png",
+      "summary": "Fracturing Orb locks 1 random modifier permanently (requires 4+ mods); Sanctified items carry special cleansed state.",
+      "bullets": [
+        "A T1 Fractured mod (e.g., +50 Spirit, +5% Crit, 35% Movement Speed) turns a Rare into a high-value Crafting Base.",
+        "Use the `◇ Crafting Base` preset in Ctrl+D Price Check to price raw high-iLvl or fractured bases cleanly."
+      ]
+    }
+  ],
+  "tablets": [
+    {
+      "id": "breach-tablet",
+      "name": "Breach Precursor Tablet",
+      "mechanic": "Breach",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQnJlYWNoL0JyZWFjaHN0b25lIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/d60587d724/Breachstone.png",
+      "effect": "Adds Breach encounters to maps in Tower range. Roll for Quantity of Items, Monster Density, and Additional Breaches."
+    },
+    {
+      "id": "delirium-tablet",
+      "name": "Delirium Precursor Tablet",
+      "mechanic": "Delirium",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvTWFwcy9EZWxpcml1bVNwbGludGVyIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/81906b3522/DeliriumSplinter.png",
+      "effect": "Adds Delirium Mirrors in range. Roll for Simulacrum Splinter quantity, slower fog dissipation, and extra reward types."
+    },
+    {
+      "id": "ritual-tablet",
+      "name": "Ritual Precursor Tablet",
+      "mechanic": "Ritual",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvUml0dWFsL1Zvb2Rvb0tpbmdFZmZpZ3kiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/0b02c113cc/VoodooKingEffigy.png",
+      "effect": "Adds Ritual Altars in range. Target reduced Deferral/Reroll cost, extra Ritual Tribute, and higher Omen chance."
+    },
+    {
+      "id": "expedition-tablet",
+      "name": "Expedition Precursor Tablet",
+      "mechanic": "Expedition",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvRXhwZWRpdGlvbi9FeHBlZGl0aW9uU3BsaW50ZXIiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/4768efb2c6/ExpeditionSplinter.png",
+      "effect": "Adds Expedition sites in range. Prioritize Logbook drop quantity, Runic Monster markers, and Explosive Radius."
+    },
+    {
+      "id": "irradiated-overseer",
+      "name": "Precursor & Overseer Tablets",
+      "mechanic": "Area Level +1 / Bosses",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvUXVlc3RJdGVtcy9QaW5uYWNsZUtleTIiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/5709c39ee7/PinnacleKey2.png",
+      "effect": "Irradiated raises map Area Level by +1 (T15 -> Lvl 80, T16 + Corrupted + Irradiated -> Lvl 82 for top iLvl 82 bases). Overseer adds Map Bosses for Waystone sustain."
+    }
+  ],
+  "omens": [
+    {
+      "id": "omen-of-whittling",
+      "name": "Omen of Whittling",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvT21lbnMvVm9vZG9vT21lbnMxRGFyayIsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/2dea0999d5/VoodooOmens1Dark.png",
+      "trigger": "Chaos Orb",
+      "effect": "Your next Chaos Orb removes the lowest-level modifier on the item (highlighted orange in preview) instead of a random modifier."
+    },
+    {
+      "id": "omen-of-sinistral-erasure",
+      "name": "Omen of Sinistral Erasure",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvT21lbnMvVm9vZG9vT21lbnMyRGFyayIsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/0cfa6959be/VoodooOmens2Dark.png",
+      "trigger": "Chaos Orb",
+      "effect": "Your next Chaos Orb removes ONLY a Prefix modifier (protects finished Suffixes)."
+    },
+    {
+      "id": "omen-of-dextral-erasure",
+      "name": "Omen of Dextral Erasure",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvT21lbnMvVm9vZG9vT21lbnMzRGFyayIsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/6e2bb52963/VoodooOmens3Dark.png",
+      "trigger": "Chaos Orb",
+      "effect": "Your next Chaos Orb removes ONLY a Suffix modifier (protects finished Prefixes)."
+    },
+    {
+      "id": "omen-of-sinistral-annulment",
+      "name": "Omen of Sinistral Annulment",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvT21lbnMvVm9vZG9vT21lbnMyUHVycGxlIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/b9eaf38592/VoodooOmens2Purple.png",
+      "trigger": "Orb of Annulment",
+      "effect": "Your next Orb of Annulment removes ONLY a Prefix modifier."
+    },
+    {
+      "id": "omen-of-dextral-annulment",
+      "name": "Omen of Dextral Annulment",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvT21lbnMvVm9vZG9vT21lbnMzUHVycGxlIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/d901658529/VoodooOmens3Purple.png",
+      "trigger": "Orb of Annulment",
+      "effect": "Your next Orb of Annulment removes ONLY a Suffix modifier."
+    },
+    {
+      "id": "omen-of-greater-exaltation",
+      "name": "Omen of Greater Exaltation",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvT21lbnMvVm9vZG9vT21lbnMxWWVsbG93Iiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/22d9b6478d/VoodooOmens1Yellow.png",
+      "trigger": "Exalted Orb",
+      "effect": "Your next Exalted Orb adds TWO random modifiers instead of one."
+    },
+    {
+      "id": "omen-of-sinistral-exaltation",
+      "name": "Omen of Sinistral Exaltation",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvT21lbnMvVm9vZG9vT21lbnMyWWVsbG93Iiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/6d316b47ee/VoodooOmens2Yellow.png",
+      "trigger": "Exalted Orb",
+      "effect": "Your next Exalted Orb is guaranteed to add a Prefix modifier."
+    },
+    {
+      "id": "omen-of-dextral-exaltation",
+      "name": "Omen of Dextral Exaltation",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvT21lbnMvVm9vZG9vT21lbnMzWWVsbG93Iiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/ed7cf06fa4/VoodooOmens3Yellow.png",
+      "trigger": "Exalted Orb",
+      "effect": "Your next Exalted Orb is guaranteed to add a Suffix modifier."
+    },
+    {
+      "id": "omen-of-corruption",
+      "name": "Omen of Corruption",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvT21lbnMvVm9vZG9vT21lbnMzUmVkIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/9cfdcc9e1a/VoodooOmens3Red.png",
+      "trigger": "Vaal Orb",
+      "effect": "Removes the 'no change' outcome from your next Vaal Orb (higher chance of Enchant or Extra Socket)."
+    },
+    {
+      "id": "omen-of-amelioration",
+      "name": "Omen of Amelioration",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvT21lbnMvVm9vZG9vT21lbnMzQmx1ZSIsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/b5ee965352/VoodooOmens3Blue.png",
+      "trigger": "Inventory (On Death)",
+      "effect": "Consumed automatically on death to reduce Experience loss by 75% (essential for level 95+ push)."
+    }
+  ],
+  "essences": [
+    {
+      "id": "essence-body",
+      "name": "Essence of the Body",
+      "domain": "Life",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvRXNzZW5jZS9HcmVhdGVyTGlmZUVzc2VuY2UiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/8906b401fe/GreaterLifeEssence.png",
+      "effect": "Guarantees a Life modifier when upgrading Magic -> Rare (Greater/Perfect guarantee higher tiers)."
+    },
+    {
+      "id": "essence-mind",
+      "name": "Essence of the Mind",
+      "domain": "Mana",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvRXNzZW5jZS9HcmVhdGVyTWFuYUVzc2VuY2UiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/f9e17e6d47/GreaterManaEssence.png",
+      "effect": "Guarantees a Mana modifier on gear/jewellery."
+    },
+    {
+      "id": "essence-enhancement",
+      "name": "Essence of Enhancement",
+      "domain": "Defences",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvRXNzZW5jZS9HcmVhdGVyRGVmZW5jZXNFc3NlbmNlIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/a0ed2df82c/GreaterDefencesEssence.png",
+      "effect": "Guarantees an Armour, Evasion, or Energy Shield defence modifier."
+    },
+    {
+      "id": "essence-abrasion",
+      "name": "Essence of Abrasion",
+      "domain": "Physical",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvRXNzZW5jZS9HcmVhdGVyUGh5c2ljYWxFc3NlbmNlIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/a28c932def/GreaterPhysicalEssence.png",
+      "effect": "Guarantees a Physical damage modifier on weapons & attack jewellery."
+    },
+    {
+      "id": "essence-haste",
+      "name": "Essence of Haste",
+      "domain": "Speed",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvRXNzZW5jZS9HcmVhdGVyU3BlZWRFc3NlbmNlIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/5a72f95c24/GreaterSpeedEssence.png",
+      "effect": "Guarantees a Speed modifier (Movement Speed on Boots, Attack/Cast Speed on Weapons/Gloves/Rings)."
+    },
+    {
+      "id": "essence-battle",
+      "name": "Essence of Battle",
+      "domain": "Attack",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvRXNzZW5jZS9HcmVhdGVyQXR0YWNrRXNzZW5jZSIsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/e2bb5332b8/GreaterAttackEssence.png",
+      "effect": "Guarantees an Attack modifier (including +Level of Attack Skills on eligible slots)."
+    },
+    {
+      "id": "essence-sorcery",
+      "name": "Essence of Sorcery",
+      "domain": "Caster",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvRXNzZW5jZS9HcmVhdGVyQ2FzdGVyRXNzZW5jZSIsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/14b7e4c8ef/GreaterCasterEssence.png",
+      "effect": "Guarantees a Caster/Spell modifier on Wands, Staves, Foci, and Amulets."
+    },
+    {
+      "id": "essence-seeking",
+      "name": "Essence of Seeking",
+      "domain": "Critical",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvRXNzZW5jZS9HcmVhdGVyQ3JpdGljYWxFc3NlbmNlIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/db4eadee00/GreaterCriticalEssence.png",
+      "effect": "Guarantees Critical Hit Chance or Critical Damage Bonus."
+    },
+    {
+      "id": "essence-ruin",
+      "name": "Essence of Ruin",
+      "domain": "Chaos",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvRXNzZW5jZS9HcmVhdGVyQ2hhb3NFc3NlbmNlIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/5c71ec7418/GreaterChaosEssence.png",
+      "effect": "Guarantees a Chaos modifier (Chaos Resistance on Armour/Jewellery or Chaos Spell scaling)."
+    },
+    {
+      "id": "essence-infinite",
+      "name": "Essence of the Infinite",
+      "domain": "Attributes",
+      "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvRXNzZW5jZS9HcmVhdGVyQXR0cmlidXRlRXNzZW5jZSIsInNjYWxlIjoxLCJyZWFsbSI6InBvZTIifV0/8a8cb823af/GreaterAttributeEssence.png",
+      "effect": "Guarantees a Strength, Dexterity, Intelligence, or All Attributes roll."
+    }
+  ]
+}

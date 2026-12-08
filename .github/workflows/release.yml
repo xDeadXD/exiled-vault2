@@ -1,0 +1,80 @@
+name: Build & Release Windows
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check if release assets already exist
+        id: check_rel
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          if ($tag -like "v*") {
+            $assets = (gh release view $tag --repo "${{ github.repository }}" --json assets --jq '.assets | length' 2>$null)
+            if ($LASTEXITCODE -eq 0 -and [int]$assets -gt 0) {
+              "skip=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+              Write-Host "Release $tag already has assets uploaded. Skipping duplicate CI build."
+              exit 0
+            }
+          }
+          "skip=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Setup Node.js
+        if: steps.check_rel.outputs.skip != 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Setup Rust stable
+        if: steps.check_rel.outputs.skip != 'true'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        if: steps.check_rel.outputs.skip != 'true'
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install frontend dependencies
+        if: steps.check_rel.outputs.skip != 'true'
+        run: |
+          if (Test-Path package-lock.json) { npm ci } else { npm install }
+
+      - name: Typecheck & build frontend
+        if: steps.check_rel.outputs.skip != 'true'
+        run: |
+          npx tsc --noEmit
+          npm run build
+
+      - name: Run Rust clippy
+        if: steps.check_rel.outputs.skip != 'true'
+        working-directory: src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Build Tauri installers & publish GitHub Release
+        if: steps.check_rel.outputs.skip != 'true'
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: v__VERSION__
+          releaseName: "ExileVault II v__VERSION__"
+          releaseBody: "Native Windows overlay and companion for Path of Exile 2. Download the .msi or -setup.exe installer below."
+          releaseDraft: false
+          prerelease: false
+          args: "--bundles msi,nsis"

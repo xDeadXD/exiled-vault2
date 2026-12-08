@@ -1,0 +1,642 @@
+use std::thread;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize};
+use tracing::{info, warn};
+
+use crate::db::{Database, StashOverlayCalibration};
+use crate::state::OverlayRuntimeState;
+
+/// Physical screen coordinates (pixels, never logical/DPI-scaled points)
+/// returned by Win32 `GetClientRect` + `ClientToScreen`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GameRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GameWindowState {
+    pub detected: bool,
+    pub focused: bool,
+    pub minimized: bool,
+    pub bounds: Option<GameRect>,
+    pub window_title: Option<String>,
+    /// Per-monitor Windows DPI scale percentage for the PoE 2 window (`100`, `125`, `150`, etc.).
+    #[serde(default)]
+    pub dpi_scale_pct: u32,
+}
+
+impl GameWindowState {
+    pub fn dpi_scale(&self) -> f64 {
+        if self.dpi_scale_pct == 0 {
+            1.0
+        } else {
+            (f64::from(self.dpi_scale_pct) / 100.0).clamp(0.5, 4.0)
+        }
+    }
+}
+
+/// Known browser / Explorer / terminal / UWP window classes that can carry `"Path of Exile 2 ..."`
+/// in their title bar (e.g., PoE 2 Trade or Wiki tabs) and must NEVER hijack PoE 2 detection.
+fn is_non_game_shell_class(class_lower: &str) -> bool {
+    class_lower.starts_with("chrome_widgetwin")
+        || class_lower == "mozillawindowclass"
+        || class_lower == "cabinetwclass"
+        || class_lower == "explorewclass"
+        || class_lower == "applicationframewindow"
+        || class_lower == "cascadia_hosting_window_class"
+        || class_lower == "consolewindowclass"
+        || class_lower == "mintty"
+}
+
+/// Returns match priority for a Win32 window:
+/// - `2`: Genuine PoE engine class (`POEWindowClass`)
+/// - `1`: Clean non-browser window titled `"Path of Exile 2"`
+/// - `0`: Not Path of Exile 2
+pub fn poe2_window_match_priority(title: &str, class_name: &str) -> u8 {
+    let title_lower = title.trim().to_ascii_lowercase();
+    let class_lower = class_name.trim().to_ascii_lowercase();
+
+    if title_lower.contains("exilevault") {
+        return 0;
+    }
+
+    if class_lower == "poewindowclass" {
+        if title_lower.is_empty() || title_lower.contains("path of exile") {
+            return 2;
+        }
+        return 0;
+    }
+
+    if is_non_game_shell_class(&class_lower) {
+        return 0;
+    }
+
+    if title_lower == "path of exile 2" {
+        1
+    } else {
+        0
+    }
+}
+
+/// Checks whether a Win32 window belongs to Path of Exile 2.
+#[cfg(test)]
+pub fn is_poe2_window(title: &str, class_name: &str) -> bool {
+    poe2_window_match_priority(title, class_name) > 0
+}
+
+/// Computes the exact physical screen rectangle to pass to `BitBlt(GetDC(NULL), ...)`
+/// from PoE 2's physical client `bounds` and the DPI-invariant normalized `[0.0..=1.0]`
+/// calibration ratios. Clamps strictly within `bounds` across 100%/125%/150%/200% DPI
+/// and multi-monitor (including negative-coordinate) desktop layouts.
+pub fn compute_capture_physical_rect(
+    bounds: GameRect,
+    cal: &StashOverlayCalibration,
+) -> GameRect {
+    let bw = f64::from(bounds.width.max(1));
+    let bh = f64::from(bounds.height.max(1));
+
+    let rel_x = (cal.norm_x.clamp(0.0, 0.98) * bw).round() as i32;
+    let rel_y = (cal.norm_y.clamp(0.0, 0.98) * bh).round() as i32;
+    let rel_x = rel_x.clamp(0, (bounds.width as i32).saturating_sub(1).max(0));
+    let rel_y = rel_y.clamp(0, (bounds.height as i32).saturating_sub(1).max(0));
+
+    let max_w = (bounds.width as i32 - rel_x).max(1) as u32;
+    let max_h = (bounds.height as i32 - rel_y).max(1) as u32;
+
+    let width = ((cal.norm_width.clamp(0.02, 1.0) * bw).round() as u32).clamp(1, max_w);
+    let height = ((cal.norm_height.clamp(0.02, 1.0) * bh).round() as u32).clamp(1, max_h);
+
+    GameRect {
+        x: bounds.x.saturating_add(rel_x),
+        y: bounds.y.saturating_add(rel_y),
+        width,
+        height,
+    }
+}
+
+/// Computes a HUD-local physical origin `(x, y)` for the Ctrl+D Price Check drawer,
+/// clamping it cleanly inside `bounds` so it never overflows off-screen or outside PoE 2.
+pub fn clamp_drawer_origin(
+    cursor_x: i32,
+    cursor_y: i32,
+    bounds: GameRect,
+    drawer_w: i32,
+    drawer_h: i32,
+    margin: i32,
+) -> (i32, i32) {
+    let local_x = cursor_x.saturating_sub(bounds.x) + 18;
+    let local_y = cursor_y.saturating_sub(bounds.y) + 18;
+
+    let max_x = (bounds.width as i32 - drawer_w - margin).max(margin);
+    let max_y = (bounds.height as i32 - drawer_h - margin).max(margin);
+
+    let clamped_x = local_x.clamp(margin, max_x);
+    let clamped_y = local_y.clamp(margin, max_y);
+    (clamped_x, clamped_y)
+}
+
+#[cfg(windows)]
+mod platform {
+    use std::ffi::c_void;
+
+    use super::{poe2_window_match_priority, GameRect, GameWindowState};
+    use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
+    use windows::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetAncestor, GetClassNameW, GetClientRect, GetCursorPos, GetForegroundWindow,
+        GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow,
+        SetWindowDisplayAffinity, GA_ROOT, GA_ROOTOWNER, WDA_EXCLUDEFROMCAPTURE,
+    };
+
+    struct SearchContext {
+        best_priority: u8,
+        found_hwnd: Option<HWND>,
+        found_title: Option<String>,
+    }
+
+    unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        if !IsWindowVisible(hwnd).as_bool() {
+            return BOOL(1);
+        }
+
+        let mut title_buf = [0u16; 256];
+        let title_len = GetWindowTextW(hwnd, &mut title_buf);
+        let title = if title_len > 0 {
+            String::from_utf16_lossy(&title_buf[..title_len as usize])
+        } else {
+            String::new()
+        };
+
+        let mut class_buf = [0u16; 256];
+        let class_len = GetClassNameW(hwnd, &mut class_buf);
+        let class_name = if class_len > 0 {
+            String::from_utf16_lossy(&class_buf[..class_len as usize])
+        } else {
+            String::new()
+        };
+
+        let priority = poe2_window_match_priority(&title, &class_name);
+        if priority > 0 {
+            let ctx = &mut *(lparam.0 as *mut SearchContext);
+            if priority > ctx.best_priority {
+                ctx.best_priority = priority;
+                ctx.found_hwnd = Some(hwnd);
+                ctx.found_title = Some(title);
+                if priority >= 2 {
+                    return BOOL(0); // Genuine POEWindowClass found — stop immediately
+                }
+            }
+        }
+
+        BOOL(1)
+    }
+
+    fn find_poe2_window() -> Option<(HWND, String)> {
+        let mut ctx = SearchContext {
+            best_priority: 0,
+            found_hwnd: None,
+            found_title: None,
+        };
+        unsafe {
+            let _ = EnumWindows(
+                Some(enum_windows_proc),
+                LPARAM((&mut ctx as *mut SearchContext) as isize),
+            );
+        }
+        ctx.found_hwnd
+            .map(|hwnd| (hwnd, ctx.found_title.unwrap_or_default()))
+    }
+
+    unsafe fn is_foreground_same_game(fg: HWND, poe_hwnd: HWND) -> bool {
+        if fg.0.is_null() {
+            return false;
+        }
+        if fg == poe_hwnd {
+            return true;
+        }
+        if GetAncestor(fg, GA_ROOT) == poe_hwnd || GetAncestor(fg, GA_ROOTOWNER) == poe_hwnd {
+            return true;
+        }
+        let mut fg_pid = 0u32;
+        let mut poe_pid = 0u32;
+        let _ = GetWindowThreadProcessId(fg, Some(&mut fg_pid));
+        let _ = GetWindowThreadProcessId(poe_hwnd, Some(&mut poe_pid));
+        fg_pid != 0 && fg_pid == poe_pid
+    }
+
+    pub fn query_game_window_state() -> GameWindowState {
+        let Some((hwnd, title)) = find_poe2_window() else {
+            return GameWindowState::default();
+        };
+
+        unsafe {
+            let minimized = IsIconic(hwnd).as_bool();
+            let fg = GetForegroundWindow();
+            let focused = !minimized && is_foreground_same_game(fg, hwnd);
+
+            let dpi = GetDpiForWindow(hwnd);
+            let dpi_scale_pct = if dpi > 0 {
+                ((f64::from(dpi) / 96.0) * 100.0).round().clamp(50.0, 400.0) as u32
+            } else {
+                100
+            };
+
+            let bounds = if minimized {
+                None
+            } else {
+                let mut rect = RECT::default();
+                if GetClientRect(hwnd, &mut rect).is_ok() {
+                    let width = (rect.right - rect.left).max(0) as u32;
+                    let height = (rect.bottom - rect.top).max(0) as u32;
+                    if width > 0 && height > 0 {
+                        let mut top_left = POINT {
+                            x: rect.left,
+                            y: rect.top,
+                        };
+                        if ClientToScreen(hwnd, &mut top_left).as_bool() {
+                            Some(GameRect {
+                                x: top_left.x,
+                                y: top_left.y,
+                                width,
+                                height,
+                            })
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            };
+
+            GameWindowState {
+                detected: true,
+                focused,
+                minimized,
+                bounds,
+                window_title: Some(title),
+                dpi_scale_pct,
+            }
+        }
+    }
+
+    pub fn focus_game_window() -> bool {
+        let Some((hwnd, _)) = find_poe2_window() else {
+            return false;
+        };
+        unsafe {
+            if IsIconic(hwnd).as_bool() {
+                return false;
+            }
+            SetForegroundWindow(hwnd).as_bool()
+        }
+    }
+
+    pub fn get_cursor_physical_pos() -> Option<(i32, i32)> {
+        let mut pt = POINT::default();
+        unsafe {
+            if GetCursorPos(&mut pt).is_ok() {
+                Some((pt.x, pt.y))
+            } else {
+                None
+            }
+        }
+    }
+
+    /// Applies `WDA_EXCLUDEFROMCAPTURE` (`0x00000011`, NOT `WDA_MONITOR`) so desktop `BitBlt`
+    /// captures raw PoE 2 frames underneath the transparent HUD overlay with zero self-occlusion.
+    pub fn set_hwnd_exclude_from_capture(raw_hwnd: *mut c_void) -> bool {
+        if raw_hwnd.is_null() {
+            return false;
+        }
+        unsafe { SetWindowDisplayAffinity(HWND(raw_hwnd), WDA_EXCLUDEFROMCAPTURE).is_ok() }
+    }
+}
+
+#[cfg(not(windows))]
+mod platform {
+    use std::ffi::c_void;
+
+    use super::GameWindowState;
+
+    pub fn query_game_window_state() -> GameWindowState {
+        GameWindowState::default()
+    }
+
+    pub fn focus_game_window() -> bool {
+        false
+    }
+
+    pub fn get_cursor_physical_pos() -> Option<(i32, i32)> {
+        None
+    }
+
+    pub fn set_hwnd_exclude_from_capture(_raw_hwnd: *mut c_void) -> bool {
+        false
+    }
+}
+
+pub use platform::{focus_game_window, get_cursor_physical_pos, query_game_window_state};
+
+/// Applies `SetWindowDisplayAffinity(..., WDA_EXCLUDEFROMCAPTURE)` on the named Tauri window
+/// (used on `"hud"` so passive `BitBlt` never captures our own overlay badges or scrims).
+pub fn exclude_window_from_capture(app: &AppHandle, label: &str) -> bool {
+    #[cfg(windows)]
+    let applied = if let Some(win) = app.get_webview_window(label) {
+        match win.hwnd() {
+            Ok(hwnd) => {
+                let ok = platform::set_hwnd_exclude_from_capture(hwnd.0);
+                if ok {
+                    info!("Applied WDA_EXCLUDEFROMCAPTURE to '{label}' window");
+                } else {
+                    warn!(
+                        "SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE) returned false for '{label}' window"
+                    );
+                }
+                ok
+            }
+            Err(err) => {
+                warn!("Could not resolve native HWND for '{label}' window: {err}");
+                false
+            }
+        }
+    } else {
+        false
+    };
+
+    #[cfg(not(windows))]
+    let applied = {
+        let _ = (app, label);
+        false
+    };
+
+    if label == "hud" {
+        if let Some(st) = app.try_state::<OverlayRuntimeState>() {
+            if let Ok(mut guard) = st.hud_excluded_from_capture.lock() {
+                *guard = applied;
+            }
+        }
+    }
+
+    applied
+}
+
+/// Aligns the transparent `hud` window to physical Win32 bounds using
+/// `tauri::PhysicalPosition` and `tauri::PhysicalSize` so 125%/150% DPI scaling
+/// never offsets or clips the HUD.
+pub fn align_hud_to_physical_rect(app: &AppHandle, bounds: GameRect) {
+    if let Some(hud) = app.get_webview_window("hud") {
+        let _ = hud.set_position(PhysicalPosition::new(bounds.x, bounds.y));
+        let _ = hud.set_size(PhysicalSize::new(bounds.width, bounds.height));
+    }
+}
+
+/// Aligns the `hud` window to the primary monitor's physical bounds when
+/// PoE 2 is not running (e.g., during Dev Preview or `Ctrl+D` preview).
+pub fn align_hud_to_primary_monitor(app: &AppHandle) -> Option<GameRect> {
+    let hud = app.get_webview_window("hud")?;
+    let monitor = hud
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| hud.primary_monitor().ok().flatten())?;
+    let pos = monitor.position();
+    let size = monitor.size();
+    let rect = GameRect {
+        x: pos.x,
+        y: pos.y,
+        width: size.width,
+        height: size.height,
+    };
+    let _ = hud.set_position(PhysicalPosition::new(rect.x, rect.y));
+    let _ = hud.set_size(PhysicalSize::new(rect.width, rect.height));
+    Some(rect)
+}
+
+pub fn spawn_game_window_tracker(app: AppHandle) {
+    thread::Builder::new()
+        .name("poe2-win32-tracker".to_string())
+        .spawn(move || {
+            let mut last_state = GameWindowState::default();
+            loop {
+                let current = query_game_window_state();
+
+                let settings = app
+                    .try_state::<Database>()
+                    .and_then(|db| db.get_settings().ok())
+                    .unwrap_or_default();
+
+                let (
+                    edit_mode,
+                    price_check_open,
+                    stash_overlay_visible,
+                    stash_calibration,
+                    purchase_capture_open,
+                    hud_excluded,
+                ) = app
+                    .try_state::<OverlayRuntimeState>()
+                    .map(|st| {
+                        let e = st.hud_edit_mode.lock().map(|g| *g).unwrap_or(false);
+                        let p = st.price_check_open.lock().map(|g| *g).unwrap_or(false);
+                        let s = st.stash_overlay_visible.lock().map(|g| *g).unwrap_or(false);
+                        let c = st.stash_calibration_mode.lock().map(|g| *g).unwrap_or(false);
+                        let b = st.purchase_capture_open.lock().map(|g| *g).unwrap_or(false);
+                        let ex = st
+                            .hud_excluded_from_capture
+                            .lock()
+                            .map(|g| *g)
+                            .unwrap_or(false);
+                        (e, p, s, c, b, ex)
+                    })
+                    .unwrap_or((false, false, false, false, false, false));
+
+                let poe2_actively_focused =
+                    current.detected && current.focused && !current.minimized;
+                crate::hotkeys::sync_foreground_chat_hotkeys(&app, poe2_actively_focused);
+
+                let state_changed = current != last_state;
+                if state_changed {
+                    if let Some(st) = app.try_state::<OverlayRuntimeState>() {
+                        if let Ok(mut guard) = st.game_window.lock() {
+                            *guard = current.clone();
+                        }
+                    }
+
+                    if let Some(bounds) = current.bounds {
+                        align_hud_to_physical_rect(&app, bounds);
+                    }
+
+                    let _ = app.emit("game-window-state", &current);
+                    last_state = current.clone();
+                }
+
+                if let Some(hud) = app.get_webview_window("hud") {
+                    let any_interactive =
+                        edit_mode || price_check_open || stash_calibration || purchase_capture_open;
+                    let should_show = (settings.hud_enabled
+                        && current.detected
+                        && !current.minimized
+                        && (current.focused || any_interactive))
+                        || (stash_overlay_visible
+                            && current.detected
+                            && !current.minimized
+                            && current.focused)
+                        || (settings.hud_dev_preview && settings.hud_enabled)
+                        || any_interactive;
+
+                    let is_visible = hud.is_visible().unwrap_or(false);
+                    if should_show && !is_visible {
+                        if current.bounds.is_none() {
+                            let _ = align_hud_to_primary_monitor(&app);
+                        }
+                        if !hud_excluded {
+                            let _ = exclude_window_from_capture(&app, "hud");
+                        }
+                        let _ = hud.show();
+                    } else if !should_show && is_visible {
+                        let _ = hud.hide();
+                    }
+                }
+
+                thread::sleep(Duration::from_millis(250));
+            }
+        })
+        .ok();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn poe2_window_matcher_identifies_game_and_rejects_self_and_browsers() {
+        assert_eq!(poe2_window_match_priority("Path of Exile 2", "POEWindowClass"), 2);
+        assert_eq!(poe2_window_match_priority("Path of Exile 2", "SomeOtherClass"), 1);
+        assert_eq!(poe2_window_match_priority("Path of Exile", "POEWindowClass"), 2);
+        assert!(is_poe2_window("Path of Exile 2", "POEWindowClass"));
+        assert!(!is_poe2_window("ExileVault II", "Chrome_WidgetWin_1"));
+        assert!(!is_poe2_window("ExileVault II — Path of Exile 2", "POEWindowClass"));
+        assert!(!is_poe2_window("Path of Exile 2 Trade - Google Chrome", "Chrome_WidgetWin_1"));
+        assert!(!is_poe2_window("Path of Exile 2", "Chrome_WidgetWin_1"));
+        assert!(!is_poe2_window("Path of Exile 2", "MozillaWindowClass"));
+        assert!(!is_poe2_window("Path of Exile 2", "CabinetWClass"));
+        assert!(!is_poe2_window("Visual Studio Code", "Chrome_WidgetWin_1"));
+    }
+
+    #[test]
+    fn compute_capture_physical_rect_handles_dpi_scales_and_multi_monitor() {
+        // 100% DPI on 1920x1080 primary monitor
+        let cal = StashOverlayCalibration {
+            resolution_key: "1920x1080@100".to_string(),
+            norm_x: 0.0125,
+            norm_y: 0.15,
+            norm_width: 0.33,
+            norm_height: 0.585,
+            default_grid_size: 12,
+            updated_at: 1,
+        };
+        let r_100 = compute_capture_physical_rect(
+            GameRect {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            },
+            &cal,
+        );
+        assert_eq!(r_100.x, 24);
+        assert_eq!(r_100.y, 162);
+        assert_eq!(r_100.width, 634);
+        assert_eq!(r_100.height, 632);
+
+        // 125% DPI on 2560x1440 (physical client bounds stay 2560x1440 under Per-Monitor V2)
+        let r_125 = compute_capture_physical_rect(
+            GameRect {
+                x: 0,
+                y: 0,
+                width: 2560,
+                height: 1440,
+            },
+            &cal,
+        );
+        assert_eq!(r_125.x, 32);
+        assert_eq!(r_125.y, 216);
+        assert_eq!(r_125.width, 845);
+        assert_eq!(r_125.height, 842);
+
+        // 150% DPI on 3840x2160 secondary monitor positioned left of primary (negative physical X)
+        let r_150_left = compute_capture_physical_rect(
+            GameRect {
+                x: -3840,
+                y: 120,
+                width: 3840,
+                height: 2160,
+            },
+            &cal,
+        );
+        assert_eq!(r_150_left.x, -3840 + 48);
+        assert_eq!(r_150_left.y, 120 + 324);
+        assert_eq!(r_150_left.width, 1267);
+        assert_eq!(r_150_left.height, 1264);
+
+        // Overflow calibration clamps strictly inside physical client bounds
+        let overflow_cal = StashOverlayCalibration {
+            resolution_key: "1920x1080@100".to_string(),
+            norm_x: 0.80,
+            norm_y: 0.80,
+            norm_width: 0.50,
+            norm_height: 0.50,
+            default_grid_size: 12,
+            updated_at: 1,
+        };
+        let clamped = compute_capture_physical_rect(
+            GameRect {
+                x: 100,
+                y: 50,
+                width: 1000,
+                height: 1000,
+            },
+            &overflow_cal,
+        );
+        assert_eq!(clamped.x, 900);
+        assert_eq!(clamped.y, 850);
+        assert_eq!(clamped.width, 200);
+        assert_eq!(clamped.height, 200);
+    }
+
+    #[test]
+    fn clamp_drawer_origin_respects_edges_and_negative_monitors() {
+        // Primary 2560x1440 monitor at 150% DPI (physical pixels)
+        let bounds = GameRect {
+            x: 0,
+            y: 0,
+            width: 2560,
+            height: 1440,
+        };
+        // Cursor near bottom-right corner
+        let (x, y) = clamp_drawer_origin(2520, 1410, bounds, 420, 520, 16);
+        assert_eq!(x, 2560 - 420 - 16);
+        assert_eq!(y, 1440 - 520 - 16);
+
+        // Secondary left monitor with negative physical X
+        let left_monitor = GameRect {
+            x: -1920,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        };
+        let (lx, ly) = clamp_drawer_origin(-1915, 10, left_monitor, 400, 480, 16);
+        assert_eq!(lx, 23);
+        assert_eq!(ly, 28);
+    }
+}

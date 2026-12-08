@@ -1,0 +1,156 @@
+@import "@fontsource/cinzel/400.css";
+@import "@fontsource/cinzel/500.css";
+@import "@fontsource/cinzel/600.css";
+@import "@fontsource/cinzel/700.css";
+@import "@fontsource/crimson-pro/400.css";
+@import "@fontsource/crimson-pro/500.css";
+@import "@fontsource/crimson-pro/600.css";
+@import "@fontsource/crimson-pro/700.css";
+@import "@fontsource/inter/400.css";
+@import "@fontsource/inter/500.css";
+@import "@fontsource/inter/600.css";
+@import "@fontsource/inter/700.css";
+@import "tailwindcss";
+
+@theme {
+  --color-bg-canvas: #0D0C0A;
+  --color-bg-rail: #141210;
+  --color-bg-topbar: #12100E;
+  --color-bg-surface: #161412;
+  --color-bg-surface-elevated: #1F1C18;
+  --color-bg-input: #110F0D;
+  --color-border-subtle: #2A251F;
+  --color-border-hover: #4A4033;
+  --color-border-ornate: #6E5D42;
+  --color-rail-active-bg: #3E362A;
+  --color-text-primary: #EDE5D5;
+  --color-text-secondary: #C5BCB0;
+  --color-text-muted: #857C6E;
+  --color-gain-bg: #1A3020;
+  --color-gain-text: #74DF84;
+  --color-loss-text: #E05A5A;
+  --color-warn-bg: #241A10;
+  --color-warn-accent: #D99B38;
+
+  --font-serif: "Crimson Pro", Georgia, "Times New Roman", serif;
+  --font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+:root {
+  --bg-canvas: #0D0C0A;
+  --bg-rail: #141210;
+  --bg-topbar: #12100E;
+  --bg-surface: #161412;
+  --bg-surface-elevated: #1F1C18;
+  --bg-input: #110F0D;
+  --border-subtle: #2A251F;
+  --border-hover: #4A4033;
+  --border-ornate: #6E5D42;
+  --rail-active-bg: #3E362A;
+  --text-primary: #EDE5D5;
+  --text-secondary: #C5BCB0;
+  --text-muted: #857C6E;
+  --gain-bg: #1A3020;
+  --gain-text: #74DF84;
+  --loss-text: #E05A5A;
+  --warn-bg: #241A10;
+  --warn-accent: #D99B38;
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-sans);
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+}
+
+html.hud-window,
+html.hud-window body,
+#hud-root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background: transparent !important;
+  overflow: hidden;
+}
+
+.font-display {
+  font-family: var(--font-serif);
+  letter-spacing: 0.015em;
+}
+
+/* Native PoE 2 Evaluate small-caps serif typography (Cinzel) */
+.font-poe {
+  font-family: "Cinzel", "Crimson Pro", Georgia, "Times New Roman", serif;
+  font-variant-caps: small-caps;
+  letter-spacing: 0.03em;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle warm umber parchment vignette on main canvas */
+.ev-canvas-bg {
+  background-color: var(--bg-canvas);
+  background-image:
+    radial-gradient(ellipse 90% 60% at 50% 0%, rgba(74, 60, 40, 0.09) 0%, transparent 65%),
+    radial-gradient(ellipse 60% 50% at 100% 100%, rgba(42, 34, 24, 0.14) 0%, transparent 70%);
+}
+
+/* Warm RPG dark scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #362F26 #110F0D;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: #110F0D;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: #362F26;
+  border-radius: 3px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: #544736;
+}
+
+/* Warm range slider styling */
+input[type="range"].ev-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 5px;
+  border-radius: 999px;
+  background: #2A251F;
+  outline: none;
+}
+
+input[type="range"].ev-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: #C4A775;
+  border: 1px solid #EDE5D5;
+  cursor: pointer;
+  box-shadow: 0 0 6px rgba(110, 93, 66, 0.55);
+}
+
+input[type="range"].ev-slider::-webkit-slider-thumb:hover {
+  background: #DFC694;
+}

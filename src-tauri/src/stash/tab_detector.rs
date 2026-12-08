@@ -1,0 +1,4263 @@
+use std::collections::HashMap;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use base64::Engine;
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager};
+use tracing::{debug, info};
+
+use crate::client_log::parser::ZoneKind;
+use crate::db::{
+    unix_timestamp, Database, StashOverlayCalibration, StoredStashTabFingerprint,
+    CANONICAL_NORM_H_BY_H, CANONICAL_NORM_W_BY_H, CANONICAL_NORM_X_BY_H, CANONICAL_NORM_Y_BY_H,
+};
+use crate::error::{AppError, AppResult};
+use crate::mapping::MappingService;
+use crate::stash::layouts::{get_layout_registry, BackgroundPatchSig, SpecialtyTabLayout};
+use crate::stash::overlay::{format_resolution_key, AutoDetectStatus};
+use crate::stash::StashService;
+use crate::state::{emit_overlay_status, sync_hud_interactivity, OverlayRuntimeState};
+use crate::win32::{
+    align_hud_to_physical_rect, compute_capture_physical_rect, exclude_window_from_capture,
+    query_game_window_state, GameRect,
+};
+
+/// Active normalized similarity threshold (`0.0..=1.0`) displayed in Live Diagnostics.
+pub const ACTIVE_SIMILARITY_THRESHOLD: f64 = 0.58;
+
+/// Minimum confidence required for Auto-Calibration to lock & save a canonical rect.
+pub const AUTO_CALIBRATE_MIN_CONFIDENCE: f64 = 0.72;
+
+/// Minimum margin a specialty tab match must beat the Regular/Empty class score by.
+pub const REGULAR_MARGIN_THRESHOLD: f64 = 0.08;
+
+/// Regular grid periodicity threshold above which any frame is hard-rejected as a regular/dynamic grid.
+const REGULAR_GRID_HARD_REJECT: f64 = 0.78;
+
+/// Regular/Empty score threshold for classifying a non-matching frame as `regular_empty` vs `non_stash`.
+const REGULAR_EMPTY_CLASSIFY_THRESHOLD: f64 = 0.52;
+
+/// Pause duration (seconds) after any manual tab/sub-tab cycle hotkey so auto-sync
+/// never fights manual selection.
+pub const MANUAL_OVERRIDE_PAUSE_SECS: i64 = 8;
+
+/// Maximum exposure-normalized trimmed patch error (`0..255` scale) to accept a match.
+const MAX_TRIMMED_MATCH_ERROR: f64 = 14.0;
+
+/// Minimum affine-invariant cross-patch spatial Pearson correlation (`luma` + `std`)
+/// so flat dark modals, loading screens, and unrelated scenes never false-positive.
+const MIN_SPATIAL_CORRELATION: f64 = 0.48;
+
+/// Fraction of best-matching non-slot patches kept for the trimmed score.
+/// Trimming the worst 40% makes matching immune to large PoE 2 item tooltips
+/// covering up to ~35–40% of the stash pane.
+const TRIMMED_KEEP_RATIO: f64 = 0.60;
+
+/// Number of consecutive matching frames required before switching tabs or auto-hiding.
+const HYSTERESIS_FRAMES: u8 = 2;
+
+/// Mean luma below this threshold flags an all-black frame (e.g., Exclusive Fullscreen / DX12 block).
+const BLACK_FRAME_LUMA_THRESHOLD: f64 = 2.0;
+
+/// Whole-pane luma std below this threshold rejects flat solid-color / untextured frames.
+const FLAT_FRAME_STD_THRESHOLD: f64 = 2.5;
+
+/// Compact 13-point coarse normalized offset grid evaluated only on the top 3 candidates when
+/// the fast path does not clear confident match thresholds.
+const COARSE_OFFSETS: &[(f64, f64)] = &[
+    (0.0, 0.0),
+    (-0.006, 0.0),
+    (0.006, 0.0),
+    (0.0, -0.006),
+    (0.0, 0.006),
+    (-0.006, -0.006),
+    (0.006, -0.006),
+    (-0.006, 0.006),
+    (0.006, 0.006),
+    (-0.012, 0.0),
+    (0.012, 0.0),
+    (0.0, -0.012),
+    (0.0, 0.012),
+];
+
+/// Fine refinement step (`±0.003` ≈ `±2px`–`3px`) around a non-zero winning coarse offset.
+const FINE_OFFSET_DELTAS: &[(f64, f64)] = &[
+    (-0.003, 0.0),
+    (0.003, 0.0),
+    (0.0, -0.003),
+    (0.0, 0.003),
+];
+
+/// Read-only BGRA frame captured from the desktop (top-down).
+#[derive(Debug, Clone)]
+pub struct BgraFrame {
+    pub width: u32,
+    pub height: u32,
+    /// 4 bytes per pixel in `[B, G, R, A]` order, length = `width * height * 4`.
+    pub data: Vec<u8>,
+}
+
+impl BgraFrame {
+    #[cfg(test)]
+    pub fn from_rgb(width: u32, height: u32, rgb: &[u8]) -> Self {
+        let mut data = Vec::with_capacity((width * height * 4) as usize);
+        for [r, g, b] in rgb.as_chunks::<3>().0 {
+            data.push(*b);
+            data.push(*g);
+            data.push(*r);
+            data.push(255);
+        }
+        Self {
+            width,
+            height,
+            data,
+        }
+    }
+
+    #[inline]
+    fn pixel_rgb(&self, x: u32, y: u32) -> (f64, f64, f64) {
+        let idx = ((y * self.width + x) * 4) as usize;
+        if idx + 2 >= self.data.len() {
+            return (0.0, 0.0, 0.0);
+        }
+        let b = f64::from(self.data[idx]);
+        let g = f64::from(self.data[idx + 1]);
+        let r = f64::from(self.data[idx + 2]);
+        (r, g, b)
+    }
+
+    #[inline]
+    fn pixel_luma(&self, x: u32, y: u32) -> f64 {
+        let (r, g, b) = self.pixel_rgb(x, y);
+        0.299 * r + 0.587 * g + 0.114 * b
+    }
+
+    /// Crops a sub-rectangle `[rx..rx+rw, ry..ry+rh]` out of `self` into a standalone `BgraFrame`.
+    pub fn crop(&self, rx: u32, ry: u32, rw: u32, rh: u32) -> Option<BgraFrame> {
+        if rw < 16 || rh < 16 || rx >= self.width || ry >= self.height {
+            return None;
+        }
+        let cw = rw.min(self.width - rx);
+        let ch = rh.min(self.height - ry);
+        if cw < 16 || ch < 16 {
+            return None;
+        }
+        let mut out = vec![0u8; (cw * ch * 4) as usize];
+        let row_bytes = (cw * 4) as usize;
+        for y in 0..ch {
+            let src_off = (((ry + y) * self.width + rx) * 4) as usize;
+            let dst_off = (y * cw * 4) as usize;
+            if src_off + row_bytes <= self.data.len() {
+                out[dst_off..dst_off + row_bytes]
+                    .copy_from_slice(&self.data[src_off..src_off + row_bytes]);
+            }
+        }
+        Some(BgraFrame {
+            width: cw,
+            height: ch,
+            data: out,
+        })
+    }
+
+    /// Resolution-normalized gradient neighbor step (`1px` at ~960px, `2px` at ~1920px).
+    #[inline]
+    fn grad_step_for(dim: u32) -> u32 {
+        ((f64::from(dim) / 960.0).round().max(1.0)) as u32
+    }
+
+    /// Zero-allocation patch sampler inside an arbitrary sub-rectangle `[rx, ry, rw, rh]` of `self`.
+    #[allow(clippy::too_many_arguments)]
+    fn sample_patch_in_subrect(
+        &self,
+        rx: f64,
+        ry: f64,
+        rw: f64,
+        rh: f64,
+        nx: f64,
+        ny: f64,
+        nw: f64,
+        nh: f64,
+        stride: u32,
+    ) -> SampledPatch {
+        if self.width < 4 || self.height < 4 || rw < 16.0 || rh < 16.0 {
+            return SampledPatch::default();
+        }
+        let w_max = (self.width - 1) as i64;
+        let h_max = (self.height - 1) as i64;
+        let x1 = ((rx + nx * rw).round() as i64).clamp(0, w_max.saturating_sub(1)) as u32;
+        let y1 = ((ry + ny * rh).round() as i64).clamp(0, h_max.saturating_sub(1)) as u32;
+        let x2 = (((rx + (nx + nw) * rw).round() as i64).clamp(i64::from(x1) + 1, w_max)) as u32;
+        let y2 = (((ry + (ny + nh) * rh).round() as i64).clamp(i64::from(y1) + 1, h_max)) as u32;
+
+        let dim = (rw.min(rh).round() as u32).max(16);
+        let grad_step = Self::grad_step_for(dim);
+        let st = stride.max(1);
+
+        let mut sum_r = 0.0;
+        let mut sum_g = 0.0;
+        let mut sum_b = 0.0;
+        let mut sum_l = 0.0;
+        let mut sum_l2 = 0.0;
+        let mut sum_grad = 0.0;
+        let mut count = 0u64;
+
+        let mut y = y1;
+        while y < y2 {
+            let y_next = (y + grad_step).min(self.height - 1);
+            let mut x = x1;
+            while x < x2 {
+                let x_next = (x + grad_step).min(self.width - 1);
+                let (r, g, b) = self.pixel_rgb(x, y);
+                let l = 0.299 * r + 0.587 * g + 0.114 * b;
+                sum_r += r;
+                sum_g += g;
+                sum_b += b;
+                sum_l += l;
+                sum_l2 += l * l;
+
+                let lr = self.pixel_luma(x_next, y);
+                let ld = self.pixel_luma(x, y_next);
+                sum_grad += (l - lr).abs() + (l - ld).abs();
+                count += 1;
+                x += st;
+            }
+            y += st;
+        }
+
+        let n = count.max(1) as f64;
+        let mean_l = sum_l / n;
+        let var = ((sum_l2 / n) - mean_l * mean_l).max(0.0);
+        SampledPatch {
+            r: sum_r / n,
+            g: sum_g / n,
+            b: sum_b / n,
+            luma: mean_l,
+            std: var.sqrt(),
+            grad: sum_grad / n,
+        }
+    }
+
+    fn sample_patch_offset(
+        &self,
+        nx: f64,
+        ny: f64,
+        nw: f64,
+        nh: f64,
+        dx_norm: f64,
+        dy_norm: f64,
+    ) -> SampledPatch {
+        let eff_nx = (nx + dx_norm).clamp(0.0, (1.0 - nw).max(0.0));
+        let eff_ny = (ny + dy_norm).clamp(0.0, (1.0 - nh).max(0.0));
+        let stride = if self.width.min(self.height) >= 900 { 2 } else { 1 };
+        self.sample_patch_in_subrect(
+            0.0,
+            0.0,
+            f64::from(self.width),
+            f64::from(self.height),
+            eff_nx,
+            eff_ny,
+            nw,
+            nh,
+            stride,
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct SampledPatch {
+    r: f64,
+    g: f64,
+    b: f64,
+    luma: f64,
+    std: f64,
+    grad: f64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct FrameQualityStats {
+    pub mean_luma: f64,
+    pub luma_std: f64,
+    pub is_black_frame: bool,
+    pub is_flat_frame: bool,
+    pub frame_warning: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct VisualTabMatch {
+    pub tab_key: String,
+    pub sub_tab_key: Option<String>,
+    pub trimmed_error: f64,
+    pub correlation: f64,
+    pub confidence: f64,
+    pub offset_dx_px: i32,
+    pub offset_dy_px: i32,
+    pub used_custom_fingerprint: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TabMatchCandidate {
+    pub tab_key: String,
+    pub tab_name: String,
+    pub similarity: f64,
+    pub trimmed_error: f64,
+    pub correlation: f64,
+    pub used_custom_fingerprint: bool,
+    pub offset_dx_px: i32,
+    pub offset_dy_px: i32,
+}
+
+#[derive(Debug, Clone)]
+pub struct NegativeClassSample {
+    pub label: String,
+    pub patches: Vec<BackgroundPatchSig>,
+}
+
+#[derive(Debug, Clone)]
+pub struct MatchEvaluation {
+    pub matched: Option<VisualTabMatch>,
+    /// `"specialty" | "regular_empty" | "non_stash"`
+    pub frame_classification: String,
+    pub regular_empty_score: f64,
+    pub regular_grid_score: f64,
+    pub negative_fp_score: f64,
+    pub suppression_reason: Option<String>,
+    pub best_offset_norm: (f64, f64),
+    pub candidates: Vec<TabMatchCandidate>,
+    pub frame_stats: FrameQualityStats,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TabDetectorDiagnostics {
+    pub poe_detected: bool,
+    pub poe_foreground: bool,
+    pub poe_window_title: Option<String>,
+    pub auto_detect_enabled: bool,
+    pub auto_detect_running: bool,
+    pub hud_excluded_from_capture: bool,
+    pub capture_exclusion_warning: Option<String>,
+    pub resolution_key: String,
+    pub is_calibrated: bool,
+    pub captured_rect: Option<GameRect>,
+    pub mean_luma: f64,
+    pub luma_std: f64,
+    pub is_black_frame: bool,
+    pub frame_warning: Option<String>,
+    pub thumbnail_data_url: Option<String>,
+    pub active_threshold: f64,
+    /// `"specialty" | "regular_empty" | "non_stash"`
+    pub frame_classification: String,
+    pub regular_empty_score: f64,
+    pub regular_grid_score: f64,
+    pub negative_fp_score: f64,
+    pub suppression_reason: Option<String>,
+    pub negative_sample_count: usize,
+    pub top_candidates: Vec<TabMatchCandidate>,
+    pub matched_tab_key: Option<String>,
+    pub matched_sub_tab_key: Option<String>,
+    pub hysteresis_state: String,
+    pub manual_override_remaining_secs: u32,
+    pub custom_fingerprint_tabs: Vec<String>,
+    pub updated_at: i64,
+}
+
+impl Default for TabDetectorDiagnostics {
+    fn default() -> Self {
+        Self {
+            poe_detected: false,
+            poe_foreground: false,
+            poe_window_title: None,
+            auto_detect_enabled: true,
+            auto_detect_running: false,
+            hud_excluded_from_capture: false,
+            capture_exclusion_warning: None,
+            resolution_key: "default".to_string(),
+            is_calibrated: false,
+            captured_rect: None,
+            mean_luma: 0.0,
+            luma_std: 0.0,
+            is_black_frame: false,
+            frame_warning: None,
+            thumbnail_data_url: None,
+            active_threshold: ACTIVE_SIMILARITY_THRESHOLD,
+            frame_classification: "non_stash".to_string(),
+            regular_empty_score: 0.0,
+            regular_grid_score: 0.0,
+            negative_fp_score: 0.0,
+            suppression_reason: None,
+            negative_sample_count: 0,
+            top_candidates: Vec::new(),
+            matched_tab_key: None,
+            matched_sub_tab_key: None,
+            hysteresis_state: "Idle".to_string(),
+            manual_override_remaining_secs: 0,
+            custom_fingerprint_tabs: Vec::new(),
+            updated_at: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CapturedFingerprintResult {
+    pub tab_key: String,
+    pub resolution_key: String,
+    pub patch_count: usize,
+    pub mean_luma: f64,
+    pub captured_at: i64,
+    pub custom_fingerprint_tabs: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CapturedNegativeFingerprintResult {
+    pub id: i64,
+    pub label: String,
+    pub resolution_key: String,
+    pub patch_count: usize,
+    pub mean_luma: f64,
+    pub negative_sample_count: usize,
+    pub captured_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutoCalibrationResult {
+    pub matched_tab_key: String,
+    pub matched_tab_name: String,
+    pub matched_sub_tab_key: Option<String>,
+    pub similarity: f64,
+    pub resolution_key: String,
+    pub before_rect: StashOverlayCalibration,
+    pub after_rect: StashOverlayCalibration,
+    pub pixel_delta_x: i32,
+    pub pixel_delta_y: i32,
+    pub pixel_delta_w: i32,
+    pub pixel_delta_h: i32,
+    pub thumbnail_data_url: Option<String>,
+    pub elapsed_ms: u64,
+}
+
+// ---------------------------------------------------------------------------
+// Frame Quality & Layer 1: Regular 12x12 / 24x24 / Lower 12x8 Grid Detector
+// ---------------------------------------------------------------------------
+
+/// Fast `32×32` uniform frame analysis checking black frames (Exclusive Fullscreen / DX12 block),
+/// flat untextured modals, and extreme HDR/overexposed scenes in `<0.02ms`.
+pub fn analyze_frame_stats(frame: &BgraFrame) -> FrameQualityStats {
+    if frame.width < 16 || frame.height < 16 || frame.data.is_empty() {
+        return FrameQualityStats {
+            mean_luma: 0.0,
+            luma_std: 0.0,
+            is_black_frame: true,
+            is_flat_frame: true,
+            frame_warning: Some("Black frame — switch PoE 2 to Windowed Fullscreen".to_string()),
+        };
+    }
+
+    let grid = 32u32;
+    let mut sum_l = 0.0;
+    let mut sum_l2 = 0.0;
+    let mut count = 0u64;
+
+    for gy in 0..grid {
+        let y = (((f64::from(gy) + 0.5) / f64::from(grid) * f64::from(frame.height)) as u32)
+            .min(frame.height - 1);
+        for gx in 0..grid {
+            let x = (((f64::from(gx) + 0.5) / f64::from(grid) * f64::from(frame.width)) as u32)
+                .min(frame.width - 1);
+            let l = frame.pixel_luma(x, y);
+            sum_l += l;
+            sum_l2 += l * l;
+            count += 1;
+        }
+    }
+
+    let n = count.max(1) as f64;
+    let mean_luma = sum_l / n;
+    let luma_std = ((sum_l2 / n) - mean_luma * mean_luma).max(0.0).sqrt();
+    let is_black_frame = mean_luma < BLACK_FRAME_LUMA_THRESHOLD;
+    let is_flat_frame = !is_black_frame && luma_std < FLAT_FRAME_STD_THRESHOLD;
+
+    let frame_warning = if is_black_frame {
+        Some("Black frame — switch PoE 2 to Windowed Fullscreen".to_string())
+    } else if is_flat_frame {
+        Some("Flat / untextured region — verify calibration box sits over open PoE 2 stash".to_string())
+    } else if mean_luma > 135.0 {
+        Some("Very bright / HDR-shifted frame — use Capture Live Tab Fingerprint if match is weak".to_string())
+    } else {
+        None
+    };
+
+    FrameQualityStats {
+        mean_luma,
+        luma_std,
+        is_black_frame,
+        is_flat_frame,
+        frame_warning,
+    }
+}
+
+/// Evaluates periodic 1D edge comb peaks along `n_cells` grid intervals (`cell = len / n_cells`),
+/// returning `(comb_contrast_ratio, fraction_of_internal_lines_peaking)` for the best phase offset.
+fn periodic_line_comb_score(profile: &[f64], start: usize, end: usize, period: f64) -> (f64, f64) {
+    let span = end.saturating_sub(start);
+    let n_lines = ((span as f64) / period).floor() as i32;
+    if n_lines < 4 || period < 6.0 {
+        return (0.0, 0.0);
+    }
+
+    let mut best_ratio = 0.0_f64;
+    let mut best_hit_frac = 0.0_f64;
+
+    let max_phase = (period * 0.25).round().min(3.0) as i32;
+    for phase in -max_phase..=max_phase {
+        let mut line_sum = 0.0;
+        let mut mid_sum = 0.0;
+        let mut hits = 0usize;
+        let mut total = 0usize;
+
+        for k in 1..n_lines {
+            let pos = start as i32 + ((f64::from(k) * period).round() as i32) + phase;
+            if pos < (start as i32 + 2) || pos >= (end as i32 - 2) {
+                continue;
+            }
+            let p = pos as usize;
+            // Peak on the gridline (±1px window catches crisp 1px-2px thin lines)
+            let on_line = profile[p - 1].max(profile[p]).max(profile[p + 1]);
+            // Local cell interior midpoints on both sides of the gridline
+            let half = (period * 0.5).round() as i32;
+            let left_mid = (pos - half).clamp(start as i32, end as i32 - 1) as usize;
+            let right_mid = (pos + half).clamp(start as i32, end as i32 - 1) as usize;
+            let mid_val = 0.5 * (profile[left_mid] + profile[right_mid]);
+
+            line_sum += on_line;
+            mid_sum += mid_val;
+            total += 1;
+            if on_line > mid_val * 1.18 + 0.55 {
+                hits += 1;
+            }
+        }
+
+        if total == 0 {
+            continue;
+        }
+        let mean_line = line_sum / (total as f64);
+        let mean_mid = mid_sum / (total as f64);
+        let ratio = (mean_line - mean_mid) / (mean_mid + 1.5);
+        let hit_frac = (hits as f64) / (total as f64);
+        if ratio * hit_frac > best_ratio * best_hit_frac {
+            best_ratio = ratio;
+            best_hit_frac = hit_frac;
+        }
+    }
+
+    (best_ratio.max(0.0), best_hit_frac)
+}
+
+/// Fast `<0.5ms` Regular Grid Periodicity Detector operating on a `240×240` luminance grid
+/// (`240 = 12 * 20 = 24 * 10 = 8 * 30`), detecting:
+/// 1. Regular `12×12` stash tabs (empty or partially filled with mixed items),
+/// 2. Quad `24×24` stash tabs (empty or partially filled),
+/// 3. Lower-pane `12×8` dynamic grids (`Fragments / Tablets`, `Fragments / Trials`, `Map / Waystone Tab`).
+///
+/// Returns `(score: 0.0..=1.0, optional_reason)`.
+pub fn compute_regular_grid_score(frame: &BgraFrame) -> (f64, Option<String>) {
+    if frame.width < 96 || frame.height < 96 {
+        return (0.0, None);
+    }
+
+    const G: usize = 240;
+    let mut lum = vec![0.0_f64; G * G];
+    let scale_x = f64::from(frame.width) / (G as f64);
+    let scale_y = f64::from(frame.height) / (G as f64);
+    for gy in 0..G {
+        let sy0 = ((gy as f64) * scale_y).floor() as u32;
+        let sy1 = ((((gy + 1) as f64) * scale_y).ceil() as u32)
+            .max(sy0 + 1)
+            .min(frame.height);
+        let y_mid = ((sy0 + sy1) / 2).min(frame.height - 1);
+        for gx in 0..G {
+            let sx0 = ((gx as f64) * scale_x).floor() as u32;
+            let sx1 = ((((gx + 1) as f64) * scale_x).ceil() as u32)
+                .max(sx0 + 1)
+                .min(frame.width);
+            let x_mid = ((sx0 + sx1) / 2).min(frame.width - 1);
+            // Max-preserving 2x2 blend so 1px-thin gridlines never alias away when downsampling
+            let l0 = frame.pixel_luma(sx0.min(frame.width - 1), sy0.min(frame.height - 1));
+            let l1 = frame.pixel_luma(x_mid, sy0.min(frame.height - 1));
+            let l2 = frame.pixel_luma(sx0.min(frame.width - 1), y_mid);
+            let l3 = frame.pixel_luma(x_mid, y_mid);
+            lum[gy * G + gx] = 0.25 * (l0 + l1 + l2 + l3);
+        }
+    }
+
+    // Build vertical-line edge profile vx[x] & horizontal-line edge profile hy[y]
+    // for BOTH full pane (y in 6..234) and lower 2/3 dynamic grid (y in 80..236).
+    let mut vx_full = [0.0_f64; G];
+    let mut hy_full = [0.0_f64; G];
+    let mut vx_low = [0.0_f64; G];
+    let mut hy_low = [0.0_f64; G];
+
+    for y in 6..(G - 6) {
+        let row = y * G;
+        for x in 6..(G - 6) {
+            let dx = (lum[row + x + 1] - lum[row + x - 1]).abs();
+            let dy = (lum[(y + 1) * G + x] - lum[(y - 1) * G + x]).abs();
+            vx_full[x] += dx;
+            hy_full[y] += dy;
+            if y >= 80 {
+                vx_low[x] += dx;
+                hy_low[y] += dy;
+            }
+        }
+    }
+
+    let full_len = (G - 12) as f64;
+    let low_rows = (G - 6 - 80) as f64;
+    for i in 6..(G - 6) {
+        vx_full[i] /= full_len;
+        hy_full[i] /= full_len;
+        vx_low[i] /= low_rows;
+        hy_low[i] /= full_len;
+    }
+
+    // Helper: fraction of grid cells whose interior center is a uniform dark regular stash cell.
+    let dark_uniform_cell_ratio = |cols: usize, rows: usize, y_start: usize| -> f64 {
+        let cell_w = (G as f64) / (cols as f64);
+        let cell_h = ((G - y_start) as f64) / (rows as f64);
+        let mut uniform_dark = 0usize;
+        let mut total = 0usize;
+        for cy in 0..rows {
+            let y0 = y_start + ((cy as f64 + 0.25) * cell_h).round() as usize;
+            let y1 = y_start + ((cy as f64 + 0.75) * cell_h).round() as usize;
+            for cx in 0..cols {
+                let x0 = ((cx as f64 + 0.25) * cell_w).round() as usize;
+                let x1 = ((cx as f64 + 0.75) * cell_w).round() as usize;
+                let mut sum = 0.0;
+                let mut sum2 = 0.0;
+                let mut cnt = 0usize;
+                for y in y0.min(G - 1)..y1.min(G) {
+                    for x in x0.min(G - 1)..x1.min(G) {
+                        let v = lum[y * G + x];
+                        sum += v;
+                        sum2 += v * v;
+                        cnt += 1;
+                    }
+                }
+                if cnt > 0 {
+                    let m = sum / cnt as f64;
+                    let s = ((sum2 / cnt as f64) - m * m).max(0.0).sqrt();
+                    total += 1;
+                    if (2.5..=26.0).contains(&m) && s <= 5.0 {
+                        uniform_dark += 1;
+                    }
+                }
+            }
+        }
+        if total == 0 {
+            0.0
+        } else {
+            uniform_dark as f64 / total as f64
+        }
+    };
+
+    // 1. Regular 12x12 full-pane grid (period = 20px)
+    let (v12_r, v12_h) = periodic_line_comb_score(&vx_full, 0, G, 20.0);
+    let (h12_r, h12_h) = periodic_line_comb_score(&hy_full, 0, G, 20.0);
+    let dark12 = dark_uniform_cell_ratio(12, 12, 0);
+    let min_hit_12 = v12_h.min(h12_h);
+    let min_ratio_12 = v12_r.min(h12_r);
+    let score_12x12 = if min_hit_12 >= 0.78 && min_ratio_12 >= 0.30 {
+        let comb = ((v12_r + h12_r) * 0.5 / 1.05).clamp(0.0, 1.0);
+        let dark_bonus = (dark12 / 0.45).clamp(0.0, 1.0);
+        (0.45 * min_hit_12 + 0.35 * comb + 0.20 * dark_bonus).clamp(0.0, 1.0)
+    } else if min_hit_12 >= 0.85 && dark12 >= 0.50 {
+        (0.45 * min_hit_12 + 0.35 * dark12 + 0.20 * min_ratio_12.clamp(0.0, 1.0)).clamp(0.0, 1.0)
+    } else {
+        (0.32 * min_hit_12 * (min_ratio_12 / 0.5).clamp(0.0, 1.0)).clamp(0.0, 0.45)
+    };
+
+    // 2. Quad 24x24 full-pane grid (period = 10px)
+    let (v24_r, v24_h) = periodic_line_comb_score(&vx_full, 0, G, 10.0);
+    let (h24_r, h24_h) = periodic_line_comb_score(&hy_full, 0, G, 10.0);
+    let dark24 = dark_uniform_cell_ratio(24, 24, 0);
+    let min_hit_24 = v24_h.min(h24_h);
+    let min_ratio_24 = v24_r.min(h24_r);
+    let score_24x24 = if min_hit_24 >= 0.75 && min_ratio_24 >= 0.26 {
+        let comb = ((v24_r + h24_r) * 0.5 / 0.95).clamp(0.0, 1.0);
+        let dark_bonus = (dark24 / 0.45).clamp(0.0, 1.0);
+        (0.45 * min_hit_24 + 0.35 * comb + 0.20 * dark_bonus).clamp(0.0, 1.0)
+    } else {
+        (0.32 * min_hit_24 * (min_ratio_24 / 0.5).clamp(0.0, 1.0)).clamp(0.0, 0.45)
+    };
+
+    // 3. Lower 12x8 dynamic grid (Tablets, Trials, Map/Waystone tabs — 12 cols across y in 80..240)
+    let (vl_r, vl_h) = periodic_line_comb_score(&vx_low, 0, G, 20.0);
+    let (hl_r, hl_h) = periodic_line_comb_score(&hy_low, 80, G, 20.0);
+    let dark_low = dark_uniform_cell_ratio(12, 8, 80);
+    let min_hit_low = vl_h.min(hl_h);
+    let min_ratio_low = vl_r.min(hl_r);
+    let score_12x8 = if min_hit_low >= 0.72 && min_ratio_low >= 0.26 && dark_low >= 0.35 {
+        let comb = ((vl_r + hl_r) * 0.5 / 1.05).clamp(0.0, 1.0);
+        let dark_bonus = (dark_low / 0.55).clamp(0.0, 1.0);
+        (0.45 * min_hit_low + 0.30 * comb + 0.25 * dark_bonus).clamp(0.0, 1.0)
+    } else {
+        (0.30 * min_hit_low * (min_ratio_low / 0.5).clamp(0.0, 1.0)).clamp(0.0, 0.45)
+    };
+
+    let mut best_score = score_12x12;
+    let mut best_label = if score_12x12 >= REGULAR_EMPTY_CLASSIFY_THRESHOLD {
+        Some(format!(
+            "Regular 12×12 stash grid detected ({:.0}%)",
+            score_12x12 * 100.0
+        ))
+    } else {
+        None
+    };
+
+    if score_24x24 > best_score {
+        best_score = score_24x24;
+        if score_24x24 >= REGULAR_EMPTY_CLASSIFY_THRESHOLD {
+            best_label = Some(format!(
+                "Quad 24×24 stash grid detected ({:.0}%)",
+                score_24x24 * 100.0
+            ));
+        }
+    }
+    if score_12x8 > best_score {
+        best_score = score_12x8;
+        if score_12x8 >= REGULAR_EMPTY_CLASSIFY_THRESHOLD {
+            best_label = Some(format!(
+                "Dynamic 12×8 grid tab (Tablets / Trials / Maps) detected ({:.0}%)",
+                score_12x8 * 100.0
+            ));
+        }
+    }
+
+    (best_score, best_label)
+}
+
+// ---------------------------------------------------------------------------
+// Patch Scoring (Specialty Positive + Negative Class)
+// ---------------------------------------------------------------------------
+
+fn median_f64(vals: &mut [f64]) -> f64 {
+    if vals.is_empty() {
+        return 0.0;
+    }
+    vals.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let mid = vals.len() / 2;
+    if vals.len() % 2 == 1 {
+        vals[mid]
+    } else {
+        0.5 * (vals[mid - 1] + vals[mid])
+    }
+}
+
+fn patch_error_adjusted(
+    live: SampledPatch,
+    target: &BackgroundPatchSig,
+    gain: f64,
+    bias: f64,
+) -> f64 {
+    let adj_r = (live.r * gain + bias).clamp(0.0, 255.0);
+    let adj_g = (live.g * gain + bias).clamp(0.0, 255.0);
+    let adj_b = (live.b * gain + bias).clamp(0.0, 255.0);
+    let adj_l = (live.luma * gain + bias).clamp(0.0, 255.0);
+    let adj_std = live.std * gain;
+    let adj_grad = live.grad * gain;
+
+    let dr = (adj_r - target.r).abs();
+    let dg = (adj_g - target.g).abs();
+    let db = (adj_b - target.b).abs();
+    let dl = (adj_l - target.luma).abs();
+    let ds = (adj_std - target.std).abs();
+    let dgrad = (adj_grad - target.grad).abs();
+    let chroma_rg = ((adj_r - adj_g) - (target.r - target.g)).abs();
+    let chroma_gb = ((adj_g - adj_b) - (target.g - target.b)).abs();
+
+    0.24 * (dr + dg + db)
+        + 0.22 * dl
+        + 0.20 * ds
+        + 0.12 * dgrad
+        + 0.22 * (chroma_rg + chroma_gb)
+}
+
+#[derive(Debug, Clone, Copy)]
+struct OffsetScore {
+    trimmed_error: f64,
+    correlation: f64,
+    similarity: f64,
+    dx_norm: f64,
+    dy_norm: f64,
+}
+
+fn compute_similarity(trimmed_err: f64, corr: f64) -> f64 {
+    let err_score = (1.0 - trimmed_err / 24.0).clamp(0.0, 1.0);
+    let corr_score = corr.clamp(0.0, 1.0);
+    (0.55 * err_score + 0.45 * corr_score).clamp(0.0, 1.0)
+}
+
+/// Evaluates specialty `patches` against `frame` at normalized offset `(dx_norm, dy_norm)` using
+/// tightened exposure alignment (`bias ∈ [-24, +24]`, `gain ∈ [0.68, 1.55]`), 60%-trimmed mean
+/// error (immune to 35% item tooltip occlusion), and affine-invariant cross-patch spatial correlation.
+fn score_patches_at_offset(
+    frame: &BgraFrame,
+    patches: &[BackgroundPatchSig],
+    dx_norm: f64,
+    dy_norm: f64,
+) -> Option<OffsetScore> {
+    if patches.is_empty() || frame.width < 64 || frame.height < 64 {
+        return None;
+    }
+
+    let mut sampled: Vec<(SampledPatch, &BackgroundPatchSig)> = Vec::with_capacity(patches.len());
+    let mut all_std_sum = 0.0;
+    let mut all_lumas = Vec::with_capacity(patches.len());
+    let mut diffs = Vec::with_capacity(patches.len());
+    let mut ratios = Vec::with_capacity(patches.len());
+
+    for sig in patches {
+        let s = frame.sample_patch_offset(sig.nx, sig.ny, sig.nw, sig.nh, dx_norm, dy_norm);
+        all_std_sum += s.std;
+        all_lumas.push(s.luma);
+        diffs.push(sig.luma - s.luma);
+        if s.luma >= 4.0 && sig.luma >= 4.0 {
+            ratios.push(sig.luma / s.luma);
+        }
+        sampled.push((s, sig));
+    }
+
+    let all_mean_std = all_std_sum / (patches.len() as f64);
+    let mean_all_luma = all_lumas.iter().sum::<f64>() / (patches.len() as f64);
+    let cross_patch_var = all_lumas
+        .iter()
+        .map(|l| {
+            let d = l - mean_all_luma;
+            d * d
+        })
+        .sum::<f64>()
+        / (patches.len() as f64);
+    if all_mean_std < 2.0 && cross_patch_var.sqrt() < 2.0 {
+        return Some(OffsetScore {
+            trimmed_error: 60.0,
+            correlation: 0.0,
+            similarity: 0.0,
+            dx_norm,
+            dy_norm,
+        });
+    }
+
+    // Tightened exposure hypotheses (still tolerates +20 brightness & 1.32x gamma, rejects dark grids)
+    let bias_add = median_f64(&mut diffs).clamp(-24.0, 24.0);
+    let gain_mul = if ratios.is_empty() {
+        1.0
+    } else {
+        median_f64(&mut ratios).clamp(0.68, 1.55)
+    };
+
+    let hypotheses: [(f64, f64, f64); 3] = [
+        (1.0, 0.0, 0.0),
+        (1.0, bias_add, 0.14 * bias_add.abs()),
+        (gain_mul, 0.0, 4.0 * (gain_mul - 1.0).abs()),
+    ];
+
+    let keep = (((sampled.len() as f64) * TRIMMED_KEEP_RATIO).ceil() as usize)
+        .clamp(1, sampled.len());
+
+    let mut best_eval: Option<(f64, Vec<usize>)> = None;
+    let mut err_buf: Vec<(f64, usize)> = Vec::with_capacity(sampled.len());
+
+    for (gain, bias, penalty) in hypotheses {
+        err_buf.clear();
+        for (idx, (s, sig)) in sampled.iter().enumerate() {
+            let e = patch_error_adjusted(*s, sig, gain, bias);
+            err_buf.push((e, idx));
+        }
+        err_buf.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        let mean_trimmed =
+            err_buf[..keep].iter().map(|(e, _)| *e).sum::<f64>() / (keep as f64) + penalty;
+
+        let is_better = best_eval
+            .as_ref()
+            .map(|(cur, _)| mean_trimmed < *cur)
+            .unwrap_or(true);
+        if is_better {
+            let kept_indices = err_buf[..keep].iter().map(|(_, i)| *i).collect();
+            best_eval = Some((mean_trimmed, kept_indices));
+        }
+    }
+
+    let (trimmed_error, kept_indices) = best_eval?;
+
+    let mut live_lumas = Vec::with_capacity(keep);
+    let mut ref_lumas = Vec::with_capacity(keep);
+    let mut live_stds = Vec::with_capacity(keep);
+    let mut ref_stds = Vec::with_capacity(keep);
+    let mut textured_kept = 0usize;
+    let mut kept_std_sum = 0.0;
+
+    for idx in kept_indices {
+        let (s, sig) = sampled[idx];
+        live_lumas.push(s.luma);
+        ref_lumas.push(sig.luma);
+        live_stds.push(s.std);
+        ref_stds.push(sig.std);
+        kept_std_sum += s.std;
+        if s.std >= 0.75 || s.grad >= 0.35 {
+            textured_kept += 1;
+        }
+    }
+
+    let kept_mean_luma = live_lumas.iter().sum::<f64>() / (keep as f64);
+    let kept_luma_std = (live_lumas
+        .iter()
+        .map(|l| {
+            let d = l - kept_mean_luma;
+            d * d
+        })
+        .sum::<f64>()
+        / (keep as f64))
+        .sqrt();
+    let kept_mean_std = kept_std_sum / (keep as f64);
+
+    if textured_kept * 2 < keep || kept_luma_std < 1.8 || kept_mean_std < 0.85 {
+        return Some(OffsetScore {
+            trimmed_error: trimmed_error + 30.0,
+            correlation: 0.0,
+            similarity: 0.0,
+            dx_norm,
+            dy_norm,
+        });
+    }
+
+    let corr_luma = pearson_correlation(&live_lumas, &ref_lumas);
+    let corr_std = pearson_correlation(&live_stds, &ref_stds);
+    if corr_luma < 0.35 {
+        return Some(OffsetScore {
+            trimmed_error: trimmed_error + 12.0,
+            correlation: corr_luma.max(0.0),
+            similarity: compute_similarity(trimmed_error + 12.0, corr_luma.max(0.0)),
+            dx_norm,
+            dy_norm,
+        });
+    }
+
+    let correlation = 0.65 * corr_luma + 0.35 * corr_std;
+    let similarity = compute_similarity(trimmed_error, correlation);
+
+    Some(OffsetScore {
+        trimmed_error,
+        correlation,
+        similarity,
+        dx_norm,
+        dy_norm,
+    })
+}
+
+/// Scores a negative-class fingerprint (empty 12×12, mixed 12×12, Map Tab, Gem Tab, Tablets, Trials,
+/// or user-captured regular tab) without rejecting uniformly dark empty grids.
+fn score_negative_patches(
+    frame: &BgraFrame,
+    patches: &[BackgroundPatchSig],
+    dx_norm: f64,
+    dy_norm: f64,
+) -> f64 {
+    if patches.is_empty() || frame.width < 64 || frame.height < 64 {
+        return 0.0;
+    }
+
+    let mut errors = Vec::with_capacity(patches.len());
+    let mut live_lumas = Vec::with_capacity(patches.len());
+    let mut ref_lumas = Vec::with_capacity(patches.len());
+
+    for sig in patches {
+        let s = frame.sample_patch_offset(sig.nx, sig.ny, sig.nw, sig.nh, dx_norm, dy_norm);
+        let e = patch_error_adjusted(s, sig, 1.0, 0.0);
+        errors.push((e, s.luma, sig.luma));
+        live_lumas.push(s.luma);
+        ref_lumas.push(sig.luma);
+    }
+
+    errors.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+
+    // Check whether reference itself has spatial structure (e.g. Map/Gem/Tablets/Trials header)
+    let ref_mean = ref_lumas.iter().sum::<f64>() / (ref_lumas.len() as f64);
+    let ref_std = (ref_lumas
+        .iter()
+        .map(|v| {
+            let d = v - ref_mean;
+            d * d
+        })
+        .sum::<f64>()
+        / (ref_lumas.len() as f64))
+        .sqrt();
+
+    if ref_std >= 4.0 {
+        let keep = (((errors.len() as f64) * 0.65).ceil() as usize).clamp(1, errors.len());
+        let trimmed_err = errors[..keep].iter().map(|(e, _, _)| *e).sum::<f64>() / (keep as f64);
+        let err_sim = (1.0 - trimmed_err / 20.0).clamp(0.0, 1.0);
+        let mut kept_live = Vec::with_capacity(keep);
+        let mut kept_ref = Vec::with_capacity(keep);
+        for &(_, lv, rv) in &errors[..keep] {
+            kept_live.push(lv);
+            kept_ref.push(rv);
+        }
+        let corr = pearson_correlation(&kept_live, &kept_ref).clamp(0.0, 1.0);
+        (0.60 * err_sim + 0.40 * corr).clamp(0.0, 1.0)
+    } else {
+        // Uniform dark empty regular grid: require 85% of patches to match tightly so a dark
+        // item tooltip over a specialty tab (only ~35% dark) NEVER triggers empty-grid suppression!
+        let keep = (((errors.len() as f64) * 0.85).ceil() as usize).clamp(1, errors.len());
+        let trimmed_err = errors[..keep].iter().map(|(e, _, _)| *e).sum::<f64>() / (keep as f64);
+        (1.0 - trimmed_err / 16.0).clamp(0.0, 1.0)
+    }
+}
+
+fn evaluate_negative_fingerprints(
+    frame: &BgraFrame,
+    user_negatives: &[NegativeClassSample],
+    dx_norm: f64,
+    dy_norm: f64,
+) -> (f64, Option<String>) {
+    let reg = get_layout_registry();
+    let mut best_score = 0.0_f64;
+    let mut best_label: Option<String> = None;
+
+    let base_offsets: &[(f64, f64)] = if dx_norm.abs() > 1e-6 || dy_norm.abs() > 1e-6 {
+        &[(0.0, 0.0), (dx_norm, dy_norm)]
+    } else {
+        &[(0.0, 0.0)]
+    };
+
+    let mut ranked_neg: Vec<(f64, String, &[BackgroundPatchSig])> =
+        Vec::with_capacity(reg.negative_fingerprints.len() + user_negatives.len());
+
+    for neg in &reg.negative_fingerprints {
+        if neg.patches.is_empty() {
+            continue;
+        }
+        let mut neg_best = 0.0_f64;
+        for &(ox, oy) in base_offsets {
+            let sc = score_negative_patches(frame, &neg.patches, ox, oy);
+            if sc > neg_best {
+                neg_best = sc;
+            }
+        }
+        if neg_best > best_score {
+            best_score = neg_best;
+            best_label = Some(neg.label.clone());
+        }
+        ranked_neg.push((neg_best, neg.label.clone(), &neg.patches));
+    }
+
+    for neg in user_negatives {
+        if neg.patches.is_empty() {
+            continue;
+        }
+        let mut neg_best = 0.0_f64;
+        for &(ox, oy) in base_offsets {
+            let sc = score_negative_patches(frame, &neg.patches, ox, oy);
+            if sc > neg_best {
+                neg_best = sc;
+            }
+        }
+        let label = format!("Suppressed sample: {}", neg.label);
+        if neg_best > best_score {
+            best_score = neg_best;
+            best_label = Some(label.clone());
+        }
+        ranked_neg.push((neg_best, label, &neg.patches));
+    }
+
+    // If not already a strong match at (0,0), probe tiny ±0.004 (~5px @ 4K) alignment jitter on the
+    // top 2 negative templates so slightly misaligned empty/gem/map/regular tabs stay suppressed.
+    if best_score < 0.72 && !ranked_neg.is_empty() {
+        ranked_neg.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        const MICRO_NEG_OFFSETS: &[(f64, f64)] = &[
+            (0.004, -0.004),
+            (-0.004, 0.004),
+            (0.004, 0.004),
+            (-0.004, -0.004),
+            (0.004, 0.0),
+            (-0.004, 0.0),
+            (0.0, 0.004),
+            (0.0, -0.004),
+        ];
+        for (_, label, patches) in ranked_neg.iter().take(2) {
+            for &(ox, oy) in MICRO_NEG_OFFSETS {
+                let sc = score_negative_patches(frame, patches, ox, oy);
+                if sc > best_score {
+                    best_score = sc;
+                    best_label = Some(label.clone());
+                }
+            }
+        }
+    }
+
+    (best_score, best_label)
+}
+
+fn pearson_correlation(xs: &[f64], ys: &[f64]) -> f64 {
+    if xs.len() != ys.len() || xs.len() < 2 {
+        return 0.0;
+    }
+    let n = xs.len() as f64;
+    let mx = xs.iter().sum::<f64>() / n;
+    let my = ys.iter().sum::<f64>() / n;
+    let mut num = 0.0;
+    let mut dx2 = 0.0;
+    let mut dy2 = 0.0;
+    for (&x, &y) in xs.iter().zip(ys.iter()) {
+        let dx = x - mx;
+        let dy = y - my;
+        num += dx * dy;
+        dx2 += dx * dx;
+        dy2 += dy * dy;
+    }
+    let denom = (dx2 * dy2).sqrt();
+    if denom < 1e-6 {
+        0.0
+    } else {
+        (num / denom).clamp(-1.0, 1.0)
+    }
+}
+
+/// Detects the active highlighted sub-tab button inside tabs with sub-tab bars
+/// (`Socketables` 5 square icon buttons, `Fragments` FRAGMENTS/TABLETS/TRIALS, `Breach` CATALYSTS/WOMBGIFTS)
+/// and returns `(sub_tab_key, suppress_overlay)`.
+pub fn detect_sub_tab_button_at_offset(
+    frame: &BgraFrame,
+    tab: &SpecialtyTabLayout,
+    dx_norm: f64,
+    dy_norm: f64,
+) -> Option<(String, bool)> {
+    if tab.sub_tab_buttons.is_empty() {
+        return None;
+    }
+
+    let mut scored: Vec<(&str, bool, f64, f64)> = Vec::with_capacity(tab.sub_tab_buttons.len());
+    for btn in &tab.sub_tab_buttons {
+        let p = frame.sample_patch_offset(btn.nx, btn.ny, btn.nw, btn.nh, dx_norm, dy_norm);
+        // Active PoE 2 sub-tab button exhibits brighter warm bronze/gold/orange border & interior glow
+        let warmth = (p.r * 0.65 + p.g * 0.35) - p.b;
+        let highlight_score = p.luma * 0.65 + warmth * 1.60;
+        scored.push((btn.sub_tab_key.as_str(), btn.suppress_overlay, highlight_score, p.luma));
+    }
+
+    // If a huge bright tooltip covers the entire button bar, skip sub-tab detection
+    if scored.iter().all(|(_, _, _, l)| *l > 125.0) {
+        return None;
+    }
+
+    let mut sorted_scores: Vec<f64> = scored.iter().map(|(_, _, s, _)| *s).collect();
+    sorted_scores.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let baseline = if sorted_scores.len() == 2 {
+        sorted_scores[0]
+    } else {
+        sorted_scores[sorted_scores.len() / 2]
+    };
+
+    let best = scored
+        .iter()
+        .max_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal))?;
+
+    if best.2 - baseline >= 2.0 {
+        Some((best.0.to_string(), best.1))
+    } else {
+        None
+    }
+}
+
+struct TabCandidateEval<'a> {
+    tab: &'a SpecialtyTabLayout,
+    sub_tab_hint: Option<String>,
+    patches: &'a [BackgroundPatchSig],
+    used_custom: bool,
+    best_score: OffsetScore,
+}
+
+fn evaluate_tab_at_offsets<'a>(
+    frame: &BgraFrame,
+    tab: &'a SpecialtyTabLayout,
+    sub_tab_hint: Option<String>,
+    patches: &'a [BackgroundPatchSig],
+    used_custom: bool,
+    offsets: &[(f64, f64)],
+) -> Option<TabCandidateEval<'a>> {
+    let mut best: Option<OffsetScore> = None;
+    for &(dx, dy) in offsets {
+        if let Some(sc) = score_patches_at_offset(frame, patches, dx, dy) {
+            let replace = best
+                .as_ref()
+                .map(|cur| {
+                    sc.similarity > cur.similarity + 1e-6
+                        || ((sc.similarity - cur.similarity).abs() <= 1e-6
+                            && sc.trimmed_error < cur.trimmed_error)
+                })
+                .unwrap_or(true);
+            if replace {
+                best = Some(sc);
+            }
+        }
+    }
+    best.map(|best_score| TabCandidateEval {
+        tab,
+        sub_tab_hint,
+        patches,
+        used_custom,
+        best_score,
+    })
+}
+
+/// Full visual match evaluator with 4-layer Regular/Empty suppression:
+/// 1. Whole-frame black/flat screening,
+/// 2. Regular 12×12 / 24×24 / Lower 12×8 Grid Periodicity Detector,
+/// 3. Built-in (6 `empty-examples/`) + SQLite user Negative Fingerprints,
+/// 4. Per-sub-tab specialty matching (unlocking all 5 Socketables sub-tabs + Ritual + Fragments)
+///    with margin-over-negative gating and `suppress_overlay` sub-tab gating (`Tablets`/`Trials`/`Wombgifts`).
+pub fn match_stash_frame_detailed(
+    frame: &BgraFrame,
+    custom_fingerprints: &HashMap<String, Vec<BackgroundPatchSig>>,
+    user_negatives: &[NegativeClassSample],
+    seed_offset: (f64, f64),
+) -> MatchEvaluation {
+    let frame_stats = analyze_frame_stats(frame);
+    if frame_stats.is_black_frame || frame.width < 64 || frame.height < 64 {
+        return MatchEvaluation {
+            matched: None,
+            frame_classification: "non_stash".to_string(),
+            regular_empty_score: 0.0,
+            regular_grid_score: 0.0,
+            negative_fp_score: 0.0,
+            suppression_reason: None,
+            best_offset_norm: (0.0, 0.0),
+            candidates: Vec::new(),
+            frame_stats,
+        };
+    }
+
+    // Layer 1 + Layer 2: Regular grid periodicity & negative-class fingerprints
+    let (regular_grid_score, grid_reason) = compute_regular_grid_score(frame);
+    let (negative_fp_score, neg_fp_label) =
+        evaluate_negative_fingerprints(frame, user_negatives, seed_offset.0, seed_offset.1);
+    let mut regular_empty_score = regular_grid_score.max(negative_fp_score);
+
+    if frame_stats.is_flat_frame {
+        let is_reg = regular_empty_score >= REGULAR_EMPTY_CLASSIFY_THRESHOLD;
+        return MatchEvaluation {
+            matched: None,
+            frame_classification: if is_reg {
+                "regular_empty".to_string()
+            } else {
+                "non_stash".to_string()
+            },
+            regular_empty_score,
+            regular_grid_score,
+            negative_fp_score,
+            suppression_reason: if is_reg {
+                grid_reason.or(neg_fp_label)
+            } else {
+                None
+            },
+            best_offset_norm: (0.0, 0.0),
+            candidates: Vec::new(),
+            frame_stats,
+        };
+    }
+
+    let reg = get_layout_registry();
+    let fast_offsets: Vec<(f64, f64)> =
+        if seed_offset.0.abs() > 1e-6 || seed_offset.1.abs() > 1e-6 {
+            vec![seed_offset, (0.0, 0.0)]
+        } else {
+            vec![(0.0, 0.0)]
+        };
+
+    let mut evals: Vec<TabCandidateEval<'_>> = Vec::new();
+    for tab in &reg.tabs {
+        if tab.layout_kind != "specialty" {
+            continue;
+        }
+        let custom_opt = custom_fingerprints
+            .get(&tab.tab_key)
+            .filter(|p| !p.is_empty());
+
+        let mut tab_best: Option<TabCandidateEval<'_>> = None;
+        if let Some(custom_patches) = custom_opt {
+            tab_best =
+                evaluate_tab_at_offsets(frame, tab, None, custom_patches, true, &fast_offsets);
+        }
+
+        // Check per-sub-tab fingerprints first (e.g. all 5 Socketables sub-tabs), then tab-level fallback
+        let has_sub_fps = tab
+            .sub_tabs
+            .iter()
+            .any(|st| !st.fingerprint_patches.is_empty());
+
+        if has_sub_fps {
+            let mut best_sub_eval: Option<TabCandidateEval<'_>> = None;
+            for st in &tab.sub_tabs {
+                if st.fingerprint_patches.is_empty() {
+                    continue;
+                }
+                if let Some(ev) = evaluate_tab_at_offsets(
+                    frame,
+                    tab,
+                    Some(st.sub_tab_key.clone()),
+                    &st.fingerprint_patches,
+                    false,
+                    &fast_offsets,
+                ) {
+                    let better = best_sub_eval
+                        .as_ref()
+                        .map(|cur| ev.best_score.similarity > cur.best_score.similarity)
+                        .unwrap_or(true);
+                    if better {
+                        best_sub_eval = Some(ev);
+                    }
+                }
+            }
+            if let Some(b_eval) = best_sub_eval {
+                let prefer_builtin = tab_best
+                    .as_ref()
+                    .map(|c| {
+                        c.best_score.similarity < 0.55
+                            && b_eval.best_score.similarity > c.best_score.similarity + 0.08
+                    })
+                    .unwrap_or(true);
+                if prefer_builtin {
+                    tab_best = Some(b_eval);
+                }
+            }
+        } else if tab.measured_from_screenshot && !tab.fingerprint_patches.is_empty() {
+            if let Some(b_eval) = evaluate_tab_at_offsets(
+                frame,
+                tab,
+                None,
+                &tab.fingerprint_patches,
+                false,
+                &fast_offsets,
+            ) {
+                let prefer_builtin = tab_best
+                    .as_ref()
+                    .map(|c| {
+                        c.best_score.similarity < 0.55
+                            && b_eval.best_score.similarity > c.best_score.similarity + 0.08
+                    })
+                    .unwrap_or(true);
+                if prefer_builtin {
+                    tab_best = Some(b_eval);
+                }
+            }
+        }
+
+        if let Some(ev) = tab_best {
+            evals.push(ev);
+        }
+    }
+
+    evals.sort_by(|a, b| {
+        b.best_score
+            .similarity
+            .partial_cmp(&a.best_score.similarity)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+
+    // Fast-path early exit when seed/(0,0) already clears confident match & beats negative class
+    let fast_path_confident = evals.first().is_some_and(|top| {
+        let margin_ok = evals
+            .get(1)
+            .map(|sec| top.best_score.similarity - sec.best_score.similarity >= 0.05)
+            .unwrap_or(true);
+        top.best_score.similarity >= 0.72
+            && top.best_score.trimmed_error <= 8.0
+            && top.best_score.correlation >= 0.65
+            && top.best_score.similarity >= regular_empty_score + REGULAR_MARGIN_THRESHOLD
+            && margin_ok
+    });
+
+    if !fast_path_confident && !evals.is_empty() && regular_grid_score < REGULAR_GRID_HARD_REJECT {
+        let refine_limit = evals.len().min(3);
+        for (idx, ev) in evals.iter_mut().enumerate() {
+            if idx >= refine_limit && !ev.used_custom {
+                continue;
+            }
+            if let Some(coarse) = evaluate_tab_at_offsets(
+                frame,
+                ev.tab,
+                ev.sub_tab_hint.clone(),
+                ev.patches,
+                ev.used_custom,
+                COARSE_OFFSETS,
+            ) {
+                if coarse.best_score.similarity > ev.best_score.similarity {
+                    ev.best_score = coarse.best_score;
+                }
+            }
+            let (cx, cy) = (ev.best_score.dx_norm, ev.best_score.dy_norm);
+            if cx.abs() > 1e-6 || cy.abs() > 1e-6 {
+                let fine_offsets: Vec<(f64, f64)> = FINE_OFFSET_DELTAS
+                    .iter()
+                    .map(|&(fx, fy)| (cx + fx, cy + fy))
+                    .collect();
+                if let Some(fine) = evaluate_tab_at_offsets(
+                    frame,
+                    ev.tab,
+                    ev.sub_tab_hint.clone(),
+                    ev.patches,
+                    ev.used_custom,
+                    &fine_offsets,
+                ) {
+                    if fine.best_score.similarity > ev.best_score.similarity {
+                        ev.best_score = fine.best_score;
+                    }
+                }
+            }
+        }
+
+        evals.sort_by(|a, b| {
+            b.best_score
+                .similarity
+                .partial_cmp(&a.best_score.similarity)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+    }
+
+    let candidates: Vec<TabMatchCandidate> = evals
+        .iter()
+        .map(|ev| TabMatchCandidate {
+            tab_key: ev.tab.tab_key.clone(),
+            tab_name: ev.tab.display_name.clone(),
+            similarity: ev.best_score.similarity,
+            trimmed_error: ev.best_score.trimmed_error,
+            correlation: ev.best_score.correlation,
+            used_custom_fingerprint: ev.used_custom,
+            offset_dx_px: (ev.best_score.dx_norm * f64::from(frame.width)).round() as i32,
+            offset_dy_px: (ev.best_score.dy_norm * f64::from(frame.height)).round() as i32,
+        })
+        .collect();
+
+    let build_suppressed_reason = |reg_score: f64| -> Option<String> {
+        if let Some(r) = grid_reason.clone() {
+            if regular_grid_score >= negative_fp_score {
+                return Some(r);
+            }
+        }
+        if let Some(lbl) = neg_fp_label.clone() {
+            if negative_fp_score >= REGULAR_EMPTY_CLASSIFY_THRESHOLD {
+                return Some(format!(
+                    "Matched suppressed class: {lbl} ({:.0}%)",
+                    negative_fp_score * 100.0
+                ));
+            }
+        }
+        if reg_score >= REGULAR_EMPTY_CLASSIFY_THRESHOLD {
+            Some(format!(
+                "Regular / Empty stash detected ({:.0}%)",
+                reg_score * 100.0
+            ))
+        } else {
+            None
+        }
+    };
+
+    let Some(winner) = evals.first() else {
+        let is_reg = regular_empty_score >= REGULAR_EMPTY_CLASSIFY_THRESHOLD;
+        return MatchEvaluation {
+            matched: None,
+            frame_classification: if is_reg {
+                "regular_empty".to_string()
+            } else {
+                "non_stash".to_string()
+            },
+            regular_empty_score,
+            regular_grid_score,
+            negative_fp_score,
+            suppression_reason: if is_reg {
+                build_suppressed_reason(regular_empty_score)
+            } else {
+                None
+            },
+            best_offset_norm: (0.0, 0.0),
+            candidates,
+            frame_stats,
+        };
+    };
+
+    let best = winner.best_score;
+    let second_sim = evals.get(1).map(|e| e.best_score.similarity).unwrap_or(0.0);
+
+    // Re-evaluate negative fingerprints at winning offset too so shifted regular tabs can't sneak through
+    let (neg_at_best, neg_best_lbl) =
+        evaluate_negative_fingerprints(frame, user_negatives, best.dx_norm, best.dy_norm);
+    let final_neg_fp = negative_fp_score.max(neg_at_best);
+    regular_empty_score = regular_grid_score.max(final_neg_fp);
+
+    let beats_regular = regular_grid_score < REGULAR_GRID_HARD_REJECT
+        && best.similarity >= regular_empty_score + REGULAR_MARGIN_THRESHOLD;
+
+    let passes_gate = best.trimmed_error <= MAX_TRIMMED_MATCH_ERROR
+        && best.correlation >= MIN_SPATIAL_CORRELATION
+        && best.similarity >= ACTIVE_SIMILARITY_THRESHOLD
+        && (best.similarity >= 0.78 || (best.similarity - second_sim) >= 0.035)
+        && beats_regular;
+
+    if !passes_gate {
+        let is_reg = regular_empty_score >= REGULAR_EMPTY_CLASSIFY_THRESHOLD
+            || regular_grid_score >= REGULAR_GRID_HARD_REJECT;
+        let reason = if is_reg {
+            if regular_grid_score >= final_neg_fp {
+                grid_reason.or_else(|| {
+                    Some(format!(
+                        "Regular stash grid detected ({:.0}%)",
+                        regular_grid_score * 100.0
+                    ))
+                })
+            } else {
+                let lbl = neg_best_lbl
+                    .or(neg_fp_label)
+                    .unwrap_or_else(|| "Regular / Empty Stash".to_string());
+                Some(format!(
+                    "Suppressed ({lbl}, {:.0}% vs specialty {:.0}%)",
+                    final_neg_fp * 100.0,
+                    best.similarity * 100.0
+                ))
+            }
+        } else {
+            None
+        };
+        return MatchEvaluation {
+            matched: None,
+            frame_classification: if is_reg {
+                "regular_empty".to_string()
+            } else {
+                "non_stash".to_string()
+            },
+            regular_empty_score,
+            regular_grid_score,
+            negative_fp_score: final_neg_fp,
+            suppression_reason: reason,
+            best_offset_norm: (0.0, 0.0),
+            candidates,
+            frame_stats,
+        };
+    }
+
+    // Layer 3B: Sub-tab detection + `suppress_overlay` gating (e.g. Tablets / Trials / Wombgifts)
+    let btn_detect = if !winner.tab.sub_tab_buttons.is_empty() {
+        detect_sub_tab_button_at_offset(frame, winner.tab, best.dx_norm, best.dy_norm)
+    } else {
+        None
+    };
+
+    if let Some((sub_key, true)) = &btn_detect {
+        let suppressed_score = regular_empty_score.max(0.88);
+        return MatchEvaluation {
+            matched: None,
+            frame_classification: "regular_empty".to_string(),
+            regular_empty_score: suppressed_score,
+            regular_grid_score,
+            negative_fp_score: final_neg_fp,
+            suppression_reason: Some(format!(
+                "Dynamic sub-tab '{}/{}' (no fixed slots — overlay hidden)",
+                winner.tab.display_name,
+                sub_key.to_ascii_uppercase()
+            )),
+            best_offset_norm: (best.dx_norm, best.dy_norm),
+            candidates,
+            frame_stats,
+        };
+    }
+
+    // For Socketables, sub-tab background fingerprint matching is authoritative across all 5 sub-tabs,
+    // with button highlight as secondary confirmation/fallback.
+    let sub_tab_key = winner
+        .sub_tab_hint
+        .clone()
+        .or_else(|| btn_detect.map(|(k, _)| k));
+
+    let matched = VisualTabMatch {
+        tab_key: winner.tab.tab_key.clone(),
+        sub_tab_key,
+        trimmed_error: best.trimmed_error,
+        correlation: best.correlation,
+        confidence: best.similarity,
+        offset_dx_px: (best.dx_norm * f64::from(frame.width)).round() as i32,
+        offset_dy_px: (best.dy_norm * f64::from(frame.height)).round() as i32,
+        used_custom_fingerprint: winner.used_custom,
+    };
+
+    MatchEvaluation {
+        matched: Some(matched),
+        frame_classification: "specialty".to_string(),
+        regular_empty_score,
+        regular_grid_score,
+        negative_fp_score: final_neg_fp,
+        suppression_reason: None,
+        best_offset_norm: (best.dx_norm, best.dy_norm),
+        candidates,
+        frame_stats,
+    }
+}
+
+/// Convenience wrapper matching against built-in `data/stash_tab_layouts.json` fingerprints.
+#[cfg(test)]
+pub fn match_stash_frame(frame: &BgraFrame) -> Option<VisualTabMatch> {
+    let empty = HashMap::new();
+    match_stash_frame_detailed(frame, &empty, &[], (0.0, 0.0)).matched
+}
+
+// ---------------------------------------------------------------------------
+// Fast Coarse-to-Fine Auto-Calibration Engine (Pure Testable Core + Async Tauri Entry)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+pub struct AutoCalibrationLocked {
+    pub matched_tab_key: String,
+    pub matched_tab_name: String,
+    pub matched_sub_tab_key: Option<String>,
+    pub similarity: f64,
+    pub pane_x_px: f64,
+    pub pane_y_px: f64,
+    pub pane_w_px: f64,
+    pub pane_h_px: f64,
+    pub thumbnail_data_url: Option<String>,
+}
+
+/// Evaluates a patch list directly inside a sub-rectangle `(rx, ry, rw, rh)` of `region`
+/// without allocating a cropped frame buffer (used in the coarse-to-fine Auto-Calibration search).
+#[allow(clippy::too_many_arguments)]
+fn score_patches_in_subrect(
+    region: &BgraFrame,
+    rx: f64,
+    ry: f64,
+    rw: f64,
+    rh: f64,
+    patches: &[BackgroundPatchSig],
+    patch_step: usize,
+    pixel_stride: u32,
+    keep_ratio: f64,
+) -> f64 {
+    if patches.is_empty()
+        || rx < 0.0
+        || ry < 0.0
+        || rx + rw > f64::from(region.width)
+        || ry + rh > f64::from(region.height)
+    {
+        return 0.0;
+    }
+
+    let step = patch_step.max(1);
+    let mut sampled: Vec<(SampledPatch, &BackgroundPatchSig)> =
+        Vec::with_capacity(patches.len().div_ceil(step));
+    let mut diffs = Vec::with_capacity(patches.len().div_ceil(step));
+    let mut std_sum = 0.0;
+
+    for sig in patches.iter().step_by(step) {
+        let s = region.sample_patch_in_subrect(
+            rx,
+            ry,
+            rw,
+            rh,
+            sig.nx,
+            sig.ny,
+            sig.nw,
+            sig.nh,
+            pixel_stride,
+        );
+        std_sum += s.std;
+        diffs.push(sig.luma - s.luma);
+        sampled.push((s, sig));
+    }
+
+    if sampled.len() < 4 || (std_sum / sampled.len() as f64) < 1.5 {
+        return 0.0;
+    }
+
+    let bias = median_f64(&mut diffs).clamp(-20.0, 20.0);
+    let keep = (((sampled.len() as f64) * keep_ratio).ceil() as usize)
+        .clamp(1, sampled.len());
+
+    let mut best_err = 999.0_f64;
+    let mut best_kept: Vec<usize> = Vec::new();
+    let mut buf: Vec<(f64, usize)> = Vec::with_capacity(sampled.len());
+
+    for (b, pen) in [(0.0, 0.0), (bias, 0.14 * bias.abs())] {
+        buf.clear();
+        for (i, (s, sig)) in sampled.iter().enumerate() {
+            buf.push((patch_error_adjusted(*s, sig, 1.0, b), i));
+        }
+        buf.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        let mean_e = buf[..keep].iter().map(|(e, _)| *e).sum::<f64>() / (keep as f64) + pen;
+        if mean_e < best_err {
+            best_err = mean_e;
+            best_kept = buf[..keep].iter().map(|(_, i)| *i).collect();
+        }
+    }
+
+    let mut ll = Vec::with_capacity(keep);
+    let mut rl = Vec::with_capacity(keep);
+    let mut ls = Vec::with_capacity(keep);
+    let mut rs = Vec::with_capacity(keep);
+    for idx in best_kept {
+        ll.push(sampled[idx].0.luma);
+        rl.push(sampled[idx].1.luma);
+        ls.push(sampled[idx].0.std);
+        rs.push(sampled[idx].1.std);
+    }
+    let corr_l = pearson_correlation(&ll, &rl);
+    if corr_l < 0.30 {
+        return 0.0;
+    }
+    let corr_s = pearson_correlation(&ls, &rs).clamp(0.0, 1.0);
+    compute_similarity(best_err, 0.72 * corr_l + 0.28 * corr_s)
+}
+
+/// Pure coarse-to-fine live Auto-Calibration core operating on a read-only capture of the
+/// left portion of PoE 2's client area. Searches scale `0.90..=1.10` and `(x, y)` shift `±6%`
+/// of `client_h` down to `±1px` around the canonical height-proportional anchor, then verifies
+/// strictly with the full 4-layer detector (rejecting black frames, empty/regular grids, and
+/// `< 0.72` confidence).
+#[allow(clippy::too_many_arguments)]
+pub fn auto_calibrate_from_region(
+    region: &BgraFrame,
+    client_w: u32,
+    client_h: u32,
+    region_origin_x: u32,
+    region_origin_y: u32,
+    custom_fingerprints: &HashMap<String, Vec<BackgroundPatchSig>>,
+    user_negatives: &[NegativeClassSample],
+) -> Result<AutoCalibrationLocked, String> {
+    let region_stats = analyze_frame_stats(region);
+    if region_stats.is_black_frame {
+        return Err("Black frame — switch PoE 2 to Windowed Fullscreen before Auto-Calibrating.".to_string());
+    }
+
+    let reg = get_layout_registry();
+    let ch = f64::from(client_h.max(480));
+    let cw = f64::from(client_w.max(640));
+
+    // Collect every specialty patch template (including all 5 Socketables sub-tabs + custom overrides)
+    struct PatchTemplate<'a> {
+        tab_key: &'a str,
+        patches: &'a [BackgroundPatchSig],
+    }
+    let mut templates: Vec<PatchTemplate<'_>> = Vec::new();
+    for tab in &reg.tabs {
+        if tab.layout_kind != "specialty" {
+            continue;
+        }
+        if let Some(custom) = custom_fingerprints.get(&tab.tab_key).filter(|p| !p.is_empty()) {
+            templates.push(PatchTemplate {
+                tab_key: &tab.tab_key,
+                patches: custom,
+            });
+        }
+        let has_sub = tab
+            .sub_tabs
+            .iter()
+            .any(|st| !st.fingerprint_patches.is_empty());
+        if has_sub {
+            for st in &tab.sub_tabs {
+                if !st.fingerprint_patches.is_empty() {
+                    templates.push(PatchTemplate {
+                        tab_key: &tab.tab_key,
+                        patches: &st.fingerprint_patches,
+                    });
+                }
+            }
+        } else if !tab.fingerprint_patches.is_empty() {
+            templates.push(PatchTemplate {
+                tab_key: &tab.tab_key,
+                patches: &tab.fingerprint_patches,
+            });
+        }
+    }
+
+    if templates.is_empty() {
+        return Err("No specialty stash templates available for Auto-Calibration.".to_string());
+    }
+
+    // Height-proportional canonical starting anchor inside `region` coordinates
+    let base_side = CANONICAL_NORM_H_BY_H * ch;
+    let base_x = CANONICAL_NORM_X_BY_H * ch - f64::from(region_origin_x);
+    let base_y = CANONICAL_NORM_Y_BY_H * ch - f64::from(region_origin_y);
+    let max_shift = 0.06 * ch;
+    let coarse_step = (0.015 * ch).max(6.0);
+    let coarse_pixel_stride = ((base_side / 180.0).round() as u32).clamp(2, 6);
+
+    // Stage 1: Coarse scale (0.90..=1.10) x shift (±6% H) grid
+    let scales = [0.90_f64, 0.94, 0.98, 1.00, 1.02, 1.06, 1.10];
+    let mut seeds: Vec<(f64, usize, f64, f64, f64)> = Vec::new();
+
+    for &scale in &scales {
+        let side = base_side * scale;
+        if side < 96.0 || side > f64::from(region.width) || side > f64::from(region.height) {
+            continue;
+        }
+        let mut dy = -max_shift;
+        while dy <= max_shift + 0.5 {
+            let ry = base_y + dy;
+            if ry >= 0.0 && ry + side <= f64::from(region.height) {
+                let mut dx = -max_shift;
+                while dx <= max_shift + 0.5 {
+                    let rx = base_x + dx;
+                    if rx >= 0.0 && rx + side <= f64::from(region.width) {
+                        for (t_idx, tpl) in templates.iter().enumerate() {
+                            let s = score_patches_in_subrect(
+                                region,
+                                rx,
+                                ry,
+                                side,
+                                side,
+                                tpl.patches,
+                                2,
+                                coarse_pixel_stride,
+                                TRIMMED_KEEP_RATIO,
+                            );
+                            if s >= 0.42 {
+                                seeds.push((s, t_idx, rx, ry, side));
+                            }
+                        }
+                    }
+                    dx += coarse_step;
+                }
+            }
+            dy += coarse_step;
+        }
+    }
+
+    // Always include the exact canonical default rect as a fallback seed
+    for (t_idx, tpl) in templates.iter().enumerate() {
+        if base_x >= 0.0
+            && base_y >= 0.0
+            && base_x + base_side <= f64::from(region.width)
+            && base_y + base_side <= f64::from(region.height)
+        {
+            let s = score_patches_in_subrect(
+                region,
+                base_x,
+                base_y,
+                base_side,
+                base_side,
+                tpl.patches,
+                1,
+                coarse_pixel_stride,
+                TRIMMED_KEEP_RATIO,
+            );
+            seeds.push((s, t_idx, base_x, base_y, base_side));
+        }
+    }
+
+    seeds.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+
+    // Deduplicate top seeds spatially so we explore diverse candidates in Stage 2
+    let mut top_seeds: Vec<(f64, usize, f64, f64, f64)> = Vec::new();
+    for cand in seeds {
+        let too_close = top_seeds.iter().any(|s| {
+            s.1 == cand.1
+                && (s.2 - cand.2).abs() < coarse_step * 0.8
+                && (s.3 - cand.3).abs() < coarse_step * 0.8
+                && (s.4 - cand.4).abs() < base_side * 0.025
+        });
+        if !too_close {
+            top_seeds.push(cand);
+            if top_seeds.len() >= 10 {
+                break;
+            }
+        }
+    }
+
+    if top_seeds.is_empty() {
+        return Err(
+            "No PoE 2 specialty stash tab found in the left screen region. Open any specialty stash tab (Currency, Abyss, Fragments, Essence, Breach, Delirium, Ritual, Expedition, or Socketables) and try again."
+                .to_string(),
+        );
+    }
+
+    // Stage 2: Medium-to-fine coordinate descent (8px -> 4px -> 2px -> 1px) on full 24 patches
+    let fine_pixel_stride = ((base_side / 360.0).round() as u32).clamp(1, 3);
+    let mut best_overall: Option<(f64, usize, f64, f64, f64, f64)> = None;
+
+    for &(_, t_idx, init_x, init_y, init_side) in &top_seeds {
+        let patches = templates[t_idx].patches;
+        let mut rx = init_x;
+        let mut ry = init_y;
+        let mut rw = init_side;
+        let mut rh = init_side;
+
+        let eval_rect = |x: f64, y: f64, w: f64, h: f64| -> f64 {
+            score_patches_in_subrect(region, x, y, w, h, patches, 1, fine_pixel_stride, 0.88)
+        };
+
+        let mut cur = eval_rect(rx, ry, rw, rh);
+        let steps = [
+            (coarse_step * 0.5).max(8.0),
+            4.0,
+            2.0,
+            1.0,
+        ];
+        for step in steps {
+            let mut improved = true;
+            let mut iters = 0;
+            while improved && iters < 8 {
+                improved = false;
+                iters += 1;
+
+                // Try translation moves (8-neighborhood) + uniform scale moves
+                let moves: [(f64, f64, f64, f64); 10] = [
+                    (-step, 0.0, 0.0, 0.0),
+                    (step, 0.0, 0.0, 0.0),
+                    (0.0, -step, 0.0, 0.0),
+                    (0.0, step, 0.0, 0.0),
+                    (-step, -step, 0.0, 0.0),
+                    (step, -step, 0.0, 0.0),
+                    (-step, step, 0.0, 0.0),
+                    (step, step, 0.0, 0.0),
+                    (-step * 0.5, -step * 0.5, step, step),
+                    (step * 0.5, step * 0.5, -step, -step),
+                ];
+
+                let mut best_local = (cur, rx, ry, rw, rh);
+                for (dx, dy, dw, dh) in moves {
+                    let nx = rx + dx;
+                    let ny = ry + dy;
+                    let nw = rw + dw;
+                    let nh = rh + dh;
+                    if nw < base_side * 0.88 || nw > base_side * 1.12 {
+                        continue;
+                    }
+                    let sc = eval_rect(nx, ny, nw, nh);
+                    if sc > best_local.0 + 1e-5 {
+                        best_local = (sc, nx, ny, nw, nh);
+                    }
+                }
+                if best_local.0 > cur + 1e-5 {
+                    cur = best_local.0;
+                    rx = best_local.1;
+                    ry = best_local.2;
+                    rw = best_local.3;
+                    rh = best_local.4;
+                    improved = true;
+                }
+            }
+        }
+
+        // Final 1px aspect micro-polish (±3px independent W/H within 1.5% square ratio)
+        for &(dw, dh) in &[(-2.0, 0.0), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0), (-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+            let nw = rw + dw;
+            let nh = rh + dh;
+            let aspect = nw / nh.max(1.0);
+            if !(0.985..=1.015).contains(&aspect) {
+                continue;
+            }
+            let sc = eval_rect(rx, ry, nw, nh);
+            if sc > cur + 1e-5 {
+                cur = sc;
+                rw = nw;
+                rh = nh;
+            }
+        }
+
+        let replace = best_overall
+            .as_ref()
+            .map(|b| cur > b.0)
+            .unwrap_or(true);
+        if replace {
+            best_overall = Some((cur, t_idx, rx, ry, rw, rh));
+        }
+    }
+
+    let (_, best_t_idx, rx, ry, rw, rh) = best_overall.ok_or_else(|| {
+        "Auto-Calibration could not converge on a PoE 2 specialty stash pane.".to_string()
+    })?;
+
+    // Stage 3: Strict Verification on the exact cropped candidate pane (FULL 4-layer detector!)
+    let crop_x = rx.round().max(0.0) as u32;
+    let crop_y = ry.round().max(0.0) as u32;
+    let crop_w = rw.round().max(64.0) as u32;
+    let crop_h = rh.round().max(64.0) as u32;
+    let cropped = region
+        .crop(crop_x, crop_y, crop_w, crop_h)
+        .ok_or_else(|| "Locked Auto-Calibration rectangle fell outside capture bounds.".to_string())?;
+
+    let verify = match_stash_frame_detailed(&cropped, custom_fingerprints, user_negatives, (0.0, 0.0));
+    if verify.frame_classification == "regular_empty" {
+        return Err(format!(
+            "Auto-Calibrate refused to lock onto a Regular / Empty / Dynamic stash tab ({}). Open a specialty tab (Currency, Abyss, Essence, Fragments, Breach, Delirium, Ritual, Expedition, or Socketables) and try again.",
+            verify
+                .suppression_reason
+                .unwrap_or_else(|| "regular stash grid".to_string())
+        ));
+    }
+
+    let matched = verify.matched.ok_or_else(|| {
+        let best_sim = verify
+            .candidates
+            .first()
+            .map(|c| c.similarity * 100.0)
+            .unwrap_or(0.0);
+        format!(
+            "No PoE 2 specialty stash tab verified (best similarity {:.0}% < {:.0}%). Open any specialty stash tab in PoE 2 (Windowed Fullscreen) and retry.",
+            best_sim,
+            AUTO_CALIBRATE_MIN_CONFIDENCE * 100.0
+        )
+    })?;
+
+    if matched.confidence < AUTO_CALIBRATE_MIN_CONFIDENCE {
+        return Err(format!(
+            "Auto-Calibration confidence too low ({:.0}% < {:.0}% for '{}'). Make sure a specialty stash tab is fully unobstructed without tooltips and try again.",
+            matched.confidence * 100.0,
+            AUTO_CALIBRATE_MIN_CONFIDENCE * 100.0,
+            matched.tab_key
+        ));
+    }
+
+    // Use the exact 1px-refined coordinate descent rectangle (never double-offset with coarse verify grid)
+    let final_x = (rx + f64::from(region_origin_x)).clamp(0.0, cw - 64.0);
+    let final_y = (ry + f64::from(region_origin_y)).clamp(0.0, ch - 64.0);
+    let tab_name = reg
+        .tabs
+        .iter()
+        .find(|t| t.tab_key.eq_ignore_ascii_case(&matched.tab_key))
+        .map(|t| t.display_name.clone())
+        .unwrap_or_else(|| templates[best_t_idx].tab_key.to_string());
+
+    let thumb = encode_thumbnail_bmp_data_url(&cropped, 112);
+
+    Ok(AutoCalibrationLocked {
+        matched_tab_key: matched.tab_key,
+        matched_tab_name: tab_name,
+        matched_sub_tab_key: matched.sub_tab_key,
+        similarity: matched.confidence,
+        pane_x_px: final_x,
+        pane_y_px: final_y,
+        pane_w_px: rw,
+        pane_h_px: rh,
+        thumbnail_data_url: thumb,
+    })
+}
+
+/// Runs fast coarse-to-fine live Auto-Calibration off the main thread (`spawn_blocking`),
+/// strictly rejecting black frames and empty/regular tabs, saving the locked canonical
+/// rectangle to SQLite for `{W}x{H}@{dpi}`, and broadcasting updates to `main` & `hud`.
+///
+/// Obeys User Safeguard #2: validates `poe_detected && !poe_minimized && bounds.is_some()`
+/// (using `WDA_EXCLUDEFROMCAPTURE` to exclude `hud`) so clicking Auto-Calibrate from
+/// Diagnostics or Calibration Mode works seamlessly even while ExileVault II has focus.
+pub async fn auto_calibrate_stash_pane(
+    app: AppHandle,
+    league: String,
+) -> AppResult<AutoCalibrationResult> {
+    let started = Instant::now();
+    let _ = exclude_window_from_capture(&app, "hud");
+
+    let gw = query_game_window_state();
+    if !gw.detected || gw.minimized {
+        return Err(AppError::InvalidInput(
+            "Path of Exile 2 must be open and visible (not minimized) to run Auto-Calibrate."
+                .to_string(),
+        ));
+    }
+    let bounds = gw.bounds.ok_or_else(|| {
+        AppError::InvalidInput("Could not read Path of Exile 2 client bounds.".to_string())
+    })?;
+
+    let res_key = resolve_game_resolution_key(&app, bounds, gw.dpi_scale_pct);
+    let db = app.state::<Database>();
+    let before_rect = db
+        .get_stash_overlay_calibration(&res_key)
+        .unwrap_or_else(|_| StashOverlayCalibration::default_for_key(&res_key));
+    let (custom_map, _) = load_custom_fingerprints_map(&db, &res_key);
+    let user_negatives = load_negative_fingerprints(&db, &res_key);
+
+    // Capture the left 56% x middle 84% of PoE 2's client rect ONCE via read-only BitBlt
+    let region_origin_x = 0u32;
+    let region_origin_y = ((f64::from(bounds.height) * 0.03).round() as u32).min(bounds.height / 4);
+    let cap_w = ((f64::from(bounds.width) * 0.56).round() as u32)
+        .max(((CANONICAL_NORM_W_BY_H + 0.14) * f64::from(bounds.height)).round() as u32)
+        .min(bounds.width);
+    let cap_h = (bounds.height.saturating_sub(region_origin_y))
+        .min(((f64::from(bounds.height) * 0.84).round() as u32).max(128));
+
+    let locked = tokio::task::spawn_blocking(move || -> Result<AutoCalibrationLocked, String> {
+        let region = capture_screen_rect_bgra(
+            bounds.x + region_origin_x as i32,
+            bounds.y + region_origin_y as i32,
+            cap_w,
+            cap_h,
+        )
+        .ok_or_else(|| {
+            "Win32 BitBlt capture failed — switch Path of Exile 2 to Windowed Fullscreen."
+                .to_string()
+        })?;
+
+        auto_calibrate_from_region(
+            &region,
+            bounds.width,
+            bounds.height,
+            region_origin_x,
+            region_origin_y,
+            &custom_map,
+            &user_negatives,
+        )
+    })
+    .await
+    .map_err(|e| AppError::InvalidInput(format!("Auto-Calibration task failed: {e}")))?
+    .map_err(AppError::InvalidInput)?;
+
+    let new_cal = StashOverlayCalibration {
+        resolution_key: res_key.clone(),
+        norm_x: (locked.pane_x_px / f64::from(bounds.width)).clamp(0.0, 0.90),
+        norm_y: (locked.pane_y_px / f64::from(bounds.height)).clamp(0.0, 0.90),
+        norm_width: (locked.pane_w_px / f64::from(bounds.width)).clamp(0.08, 0.96),
+        norm_height: (locked.pane_h_px / f64::from(bounds.height)).clamp(0.08, 0.96),
+        default_grid_size: before_rect.default_grid_size,
+        updated_at: unix_timestamp(),
+    };
+
+    let saved = db.save_stash_overlay_calibration(&new_cal)?;
+
+    // Update live runtime state so HUD + Calibration draft + Diagnostics reflect the lock immediately
+    let overlay_state = app.state::<OverlayRuntimeState>();
+    if let Ok(mut draft) = overlay_state.calibration_draft.lock() {
+        if draft.is_some() {
+            *draft = Some(saved.clone());
+        }
+    }
+    if let Ok(mut tab) = overlay_state.active_stash_overlay_tab.lock() {
+        *tab = Some(locked.matched_tab_key.clone());
+    }
+    if let Ok(mut sub) = overlay_state.active_stash_overlay_sub_tab.lock() {
+        *sub = locked.matched_sub_tab_key.clone();
+    }
+
+    let stash = app.state::<StashService>();
+    let _ = stash.emit_overlay_payload(&app, &db, &league);
+
+    let px_before_x = (before_rect.norm_x * f64::from(bounds.width)).round() as i32;
+    let px_before_y = (before_rect.norm_y * f64::from(bounds.height)).round() as i32;
+    let px_before_w = (before_rect.norm_width * f64::from(bounds.width)).round() as i32;
+    let px_before_h = (before_rect.norm_height * f64::from(bounds.height)).round() as i32;
+
+    let px_after_x = (saved.norm_x * f64::from(bounds.width)).round() as i32;
+    let px_after_y = (saved.norm_y * f64::from(bounds.height)).round() as i32;
+    let px_after_w = (saved.norm_width * f64::from(bounds.width)).round() as i32;
+    let px_after_h = (saved.norm_height * f64::from(bounds.height)).round() as i32;
+
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    info!(
+        "Auto-Calibrated '{}' (sub={:?}, sim={:.2}) @ {} -> ({},{},{}x{}) in {}ms",
+        locked.matched_tab_key,
+        locked.matched_sub_tab_key,
+        locked.similarity,
+        res_key,
+        px_after_x,
+        px_after_y,
+        px_after_w,
+        px_after_h,
+        elapsed_ms
+    );
+
+    Ok(AutoCalibrationResult {
+        matched_tab_key: locked.matched_tab_key,
+        matched_tab_name: locked.matched_tab_name,
+        matched_sub_tab_key: locked.matched_sub_tab_key,
+        similarity: (locked.similarity * 1000.0).round() / 1000.0,
+        resolution_key: res_key,
+        before_rect,
+        after_rect: saved,
+        pixel_delta_x: px_after_x - px_before_x,
+        pixel_delta_y: px_after_y - px_before_y,
+        pixel_delta_w: px_after_w - px_before_w,
+        pixel_delta_h: px_after_h - px_before_h,
+        thumbnail_data_url: locked.thumbnail_data_url,
+        elapsed_ms,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Live Specialty & Negative Fingerprint Extraction
+// ---------------------------------------------------------------------------
+
+/// Deterministically generates non-slot background patch rects strictly outside every
+/// slot box in `tab`'s primary sub-tab.
+pub fn generate_non_slot_patch_rects(tab: &SpecialtyTabLayout) -> Vec<(f64, f64, f64, f64)> {
+    if !tab.fingerprint_patches.is_empty() {
+        return tab
+            .fingerprint_patches
+            .iter()
+            .map(|p| (p.nx, p.ny, p.nw, p.nh))
+            .collect();
+    }
+
+    let slots = tab
+        .sub_tabs
+        .first()
+        .map(|st| st.slots.as_slice())
+        .unwrap_or(&[]);
+
+    let candidates: &[(f64, f64, f64, f64)] = &[
+        (0.060, 0.060, 0.032, 0.032),
+        (0.240, 0.060, 0.032, 0.032),
+        (0.480, 0.060, 0.032, 0.032),
+        (0.720, 0.060, 0.032, 0.032),
+        (0.900, 0.060, 0.032, 0.032),
+        (0.060, 0.250, 0.032, 0.032),
+        (0.900, 0.250, 0.032, 0.032),
+        (0.060, 0.480, 0.032, 0.032),
+        (0.480, 0.480, 0.032, 0.032),
+        (0.900, 0.480, 0.032, 0.032),
+        (0.060, 0.720, 0.032, 0.032),
+        (0.900, 0.720, 0.032, 0.032),
+        (0.060, 0.900, 0.032, 0.032),
+        (0.240, 0.900, 0.032, 0.032),
+        (0.480, 0.900, 0.032, 0.032),
+        (0.720, 0.900, 0.032, 0.032),
+        (0.900, 0.900, 0.032, 0.032),
+        (0.160, 0.160, 0.032, 0.032),
+        (0.800, 0.160, 0.032, 0.032),
+        (0.160, 0.800, 0.032, 0.032),
+        (0.800, 0.800, 0.032, 0.032),
+        (0.320, 0.820, 0.032, 0.032),
+        (0.640, 0.820, 0.032, 0.032),
+        (0.480, 0.200, 0.032, 0.032),
+    ];
+
+    let mut out = Vec::new();
+    for &(nx, ny, nw, nh) in candidates {
+        let overlaps_slot = slots.iter().any(|s| {
+            nx < (s.nx + s.nw)
+                && (nx + nw) > s.nx
+                && ny < (s.ny + s.nh)
+                && (ny + nh) > s.ny
+        });
+        if !overlaps_slot {
+            out.push((nx, ny, nw, nh));
+            if out.len() >= 24 {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Samples a live `Vec<BackgroundPatchSig>` from `frame` strictly outside every slot of `tab`.
+pub fn extract_live_fingerprint_patches(
+    frame: &BgraFrame,
+    tab: &SpecialtyTabLayout,
+) -> Vec<BackgroundPatchSig> {
+    generate_non_slot_patch_rects(tab)
+        .into_iter()
+        .map(|(nx, ny, nw, nh)| {
+            let p = frame.sample_patch_offset(nx, ny, nw, nh, 0.0, 0.0);
+            BackgroundPatchSig {
+                nx,
+                ny,
+                nw,
+                nh,
+                r: (p.r * 100.0).round() / 100.0,
+                g: (p.g * 100.0).round() / 100.0,
+                b: (p.b * 100.0).round() / 100.0,
+                luma: (p.luma * 100.0).round() / 100.0,
+                std: (p.std * 100.0).round() / 100.0,
+                grad: (p.grad * 100.0).round() / 100.0,
+            }
+        })
+        .collect()
+}
+
+/// Samples 24 evenly-spaced interior + upper-header patches for a user-captured Negative
+/// (Regular / Empty / Mixed / Dynamic) stash tab fingerprint.
+pub fn extract_negative_fingerprint_patches(frame: &BgraFrame) -> Vec<BackgroundPatchSig> {
+    let mut out = Vec::with_capacity(24);
+    let rows = [0.055_f64, 0.16, 0.32, 0.52, 0.72, 0.89];
+    let cols = [0.09_f64, 0.34, 0.62, 0.86];
+    let pw = 0.032;
+    let ph = 0.032;
+    for &ny in &rows {
+        for &nx in &cols {
+            let p = frame.sample_patch_offset(nx, ny, pw, ph, 0.0, 0.0);
+            out.push(BackgroundPatchSig {
+                nx,
+                ny,
+                nw: pw,
+                nh: ph,
+                r: (p.r * 100.0).round() / 100.0,
+                g: (p.g * 100.0).round() / 100.0,
+                b: (p.b * 100.0).round() / 100.0,
+                luma: (p.luma * 100.0).round() / 100.0,
+                std: (p.std * 100.0).round() / 100.0,
+                grad: (p.grad * 100.0).round() / 100.0,
+            });
+        }
+    }
+    out
+}
+
+/// Encodes a downsampled `thumb_size × thumb_size` top-down 24-bit BMP `data:image/bmp;base64,...`
+/// in pure Rust (`<0.1ms`, zero external image-encoding crate overhead) for the 2Hz Live Diagnostics panel.
+pub fn encode_thumbnail_bmp_data_url(frame: &BgraFrame, max_dim: u32) -> Option<String> {
+    if frame.width < 4
+        || frame.height < 4
+        || frame.data.len() < (frame.width * frame.height * 4) as usize
+    {
+        return None;
+    }
+    let scale = (f64::from(max_dim) / f64::from(frame.width.max(frame.height))).min(1.0);
+    let tw = ((f64::from(frame.width) * scale).round() as u32).clamp(16, max_dim);
+    let th = ((f64::from(frame.height) * scale).round() as u32).clamp(16, max_dim);
+
+    let row_bytes = (tw * 3) as usize;
+    let padded_row_bytes = (row_bytes + 3) & !3;
+    let pixel_data_size = padded_row_bytes * (th as usize);
+    let file_size = 54 + pixel_data_size;
+
+    let mut bmp = Vec::with_capacity(file_size);
+    bmp.extend_from_slice(b"BM");
+    bmp.extend_from_slice(&(file_size as u32).to_le_bytes());
+    bmp.extend_from_slice(&0u32.to_le_bytes());
+    bmp.extend_from_slice(&54u32.to_le_bytes());
+
+    bmp.extend_from_slice(&40u32.to_le_bytes());
+    bmp.extend_from_slice(&(tw as i32).to_le_bytes());
+    bmp.extend_from_slice(&(-(th as i32)).to_le_bytes());
+    bmp.extend_from_slice(&1u16.to_le_bytes());
+    bmp.extend_from_slice(&24u16.to_le_bytes());
+    bmp.extend_from_slice(&0u32.to_le_bytes());
+    bmp.extend_from_slice(&(pixel_data_size as u32).to_le_bytes());
+    bmp.extend_from_slice(&2835u32.to_le_bytes());
+    bmp.extend_from_slice(&2835u32.to_le_bytes());
+    bmp.extend_from_slice(&0u32.to_le_bytes());
+    bmp.extend_from_slice(&0u32.to_le_bytes());
+
+    let pad = padded_row_bytes - row_bytes;
+    for ty in 0..th {
+        let sy = ((f64::from(ty) + 0.5) / f64::from(th) * f64::from(frame.height)) as u32;
+        let sy = sy.min(frame.height - 1);
+        for tx in 0..tw {
+            let sx = ((f64::from(tx) + 0.5) / f64::from(tw) * f64::from(frame.width)) as u32;
+            let sx = sx.min(frame.width - 1);
+            let idx = ((sy * frame.width + sx) * 4) as usize;
+            bmp.push(frame.data[idx]);
+            bmp.push(frame.data[idx + 1]);
+            bmp.push(frame.data[idx + 2]);
+        }
+        if pad > 0 {
+            bmp.extend(std::iter::repeat_n(0u8, pad));
+        }
+    }
+
+    let b64 = base64::engine::general_purpose::STANDARD.encode(bmp);
+    Some(format!("data:image/bmp;base64,{b64}"))
+}
+
+fn load_custom_fingerprints_map(
+    db: &Database,
+    resolution_key: &str,
+) -> (HashMap<String, Vec<BackgroundPatchSig>>, Vec<String>) {
+    let mut map = HashMap::new();
+    let mut keys = Vec::new();
+    if let Ok(records) = db.list_stash_tab_fingerprints(resolution_key) {
+        for rec in records {
+            if let Ok(patches) = serde_json::from_str::<Vec<BackgroundPatchSig>>(&rec.patches_json) {
+                if !patches.is_empty() {
+                    keys.push(rec.tab_key.clone());
+                    map.insert(rec.tab_key, patches);
+                }
+            }
+        }
+    }
+    keys.sort();
+    (map, keys)
+}
+
+fn load_negative_fingerprints(db: &Database, resolution_key: &str) -> Vec<NegativeClassSample> {
+    let mut out = Vec::new();
+    let records = db
+        .list_stash_negative_fingerprints(Some(resolution_key))
+        .ok()
+        .filter(|v| !v.is_empty())
+        .or_else(|| db.list_stash_negative_fingerprints(None).ok())
+        .unwrap_or_default();
+
+    for rec in records {
+        if let Ok(patches) = serde_json::from_str::<Vec<BackgroundPatchSig>>(&rec.patches_json) {
+            if !patches.is_empty() {
+                out.push(NegativeClassSample {
+                    label: rec.label,
+                    patches,
+                });
+            }
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// 2-Frame Hysteresis & Manual-vs-Auto Policy
+// ---------------------------------------------------------------------------
+
+/// 2-frame hysteresis state machine preventing single-frame tooltip/drag flicker
+/// before switching active tabs or auto-hiding when the stash closes or switches to a regular tab.
+#[derive(Debug, Default)]
+pub struct TabDetectorHysteresis {
+    confirmed_tab: Option<String>,
+    confirmed_sub_tab: Option<String>,
+    pending_tab: Option<String>,
+    pending_count: u8,
+    pending_sub_tab: Option<String>,
+    pending_sub_count: u8,
+    regular_empty_streak: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HysteresisTransition {
+    NoChange,
+    ShowOrSwitchTab {
+        tab_key: String,
+        sub_tab_key: Option<String>,
+    },
+    SwitchSubTabOnly {
+        tab_key: String,
+        sub_tab_key: String,
+    },
+    HideStashClosed,
+}
+
+impl TabDetectorHysteresis {
+    pub fn reset(&mut self) {
+        self.confirmed_tab = None;
+        self.confirmed_sub_tab = None;
+        self.pending_tab = None;
+        self.pending_count = 0;
+        self.pending_sub_tab = None;
+        self.pending_sub_count = 0;
+        self.regular_empty_streak = 0;
+    }
+
+    pub fn sync_baseline(&mut self, matched: Option<&VisualTabMatch>) {
+        self.confirmed_tab = matched.map(|m| m.tab_key.clone());
+        self.confirmed_sub_tab = matched.and_then(|m| m.sub_tab_key.clone());
+        self.pending_tab = None;
+        self.pending_count = 0;
+        self.pending_sub_tab = None;
+        self.pending_sub_count = 0;
+        self.regular_empty_streak = 0;
+    }
+
+    pub fn describe_state(&self, manual_remaining_secs: u32) -> String {
+        if manual_remaining_secs > 0 {
+            return format!("Manual override pause ({manual_remaining_secs}s)");
+        }
+        if self.regular_empty_streak >= HYSTERESIS_FRAMES {
+            return "Suppressed: Regular / Empty Stash".to_string();
+        }
+        if self.pending_count > 0 {
+            return match &self.pending_tab {
+                Some(t) => format!("Pending: {t} ({}/{HYSTERESIS_FRAMES})", self.pending_count),
+                None => format!("Pending hide ({}/{HYSTERESIS_FRAMES})", self.pending_count),
+            };
+        }
+        if let Some(tab) = &self.confirmed_tab {
+            if let Some(sub) = &self.confirmed_sub_tab {
+                format!("Confirmed: {tab}/{sub}")
+            } else {
+                format!("Confirmed: {tab}")
+            }
+        } else {
+            "Idle (no stash match)".to_string()
+        }
+    }
+
+    pub fn observe(&mut self, matched: Option<&VisualTabMatch>) -> HysteresisTransition {
+        let observed_tab = matched.map(|m| m.tab_key.clone());
+        let observed_sub = matched.and_then(|m| m.sub_tab_key.clone());
+
+        if observed_tab == self.confirmed_tab {
+            self.pending_tab = None;
+            self.pending_count = 0;
+
+            if let (Some(tab_key), Some(sub)) = (&self.confirmed_tab, observed_sub) {
+                if self.confirmed_sub_tab.as_deref() != Some(sub.as_str()) {
+                    if self.pending_sub_tab.as_deref() == Some(sub.as_str()) {
+                        self.pending_sub_count = self.pending_sub_count.saturating_add(1);
+                    } else {
+                        self.pending_sub_tab = Some(sub.clone());
+                        self.pending_sub_count = 1;
+                    }
+                    if self.pending_sub_count >= HYSTERESIS_FRAMES {
+                        self.confirmed_sub_tab = Some(sub.clone());
+                        self.pending_sub_tab = None;
+                        self.pending_sub_count = 0;
+                        return HysteresisTransition::SwitchSubTabOnly {
+                            tab_key: tab_key.clone(),
+                            sub_tab_key: sub,
+                        };
+                    }
+                } else {
+                    self.pending_sub_tab = None;
+                    self.pending_sub_count = 0;
+                }
+            }
+            return HysteresisTransition::NoChange;
+        }
+
+        if observed_tab == self.pending_tab {
+            self.pending_count = self.pending_count.saturating_add(1);
+        } else {
+            self.pending_tab = observed_tab.clone();
+            self.pending_count = 1;
+        }
+
+        if self.pending_count >= HYSTERESIS_FRAMES {
+            self.confirmed_tab = observed_tab.clone();
+            self.confirmed_sub_tab = observed_sub.clone();
+            self.pending_tab = None;
+            self.pending_count = 0;
+            self.pending_sub_tab = None;
+            self.pending_sub_count = 0;
+
+            match observed_tab {
+                Some(tab_key) => HysteresisTransition::ShowOrSwitchTab {
+                    tab_key,
+                    sub_tab_key: observed_sub,
+                },
+                None => HysteresisTransition::HideStashClosed,
+            }
+        } else {
+            HysteresisTransition::NoChange
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DetectorAction {
+    None,
+    SwitchTab {
+        tab_key: String,
+        sub_tab_key: Option<String>,
+        take_visibility_ownership: bool,
+    },
+    SwitchSubTabOnly {
+        tab_key: String,
+        sub_tab_key: String,
+    },
+    AutoHide,
+}
+
+/// Evaluates whether a hysteresis transition should execute given manual override state,
+/// visibility ownership, and explicit Regular/Empty stash detection.
+///
+/// When `is_regular_empty` persists for 2 consecutive frames (outside the 8s manual pause),
+/// `DetectorAction::AutoHide` fires unconditionally so opening an empty/mixed regular stash tab
+/// ALWAYS clears any lingering specialty overlay cleanly.
+pub fn step_detector_policy(
+    hysteresis: &mut TabDetectorHysteresis,
+    matched: Option<&VisualTabMatch>,
+    is_regular_empty: bool,
+    manual_override_active: bool,
+    auto_detect_owns_visibility: bool,
+) -> DetectorAction {
+    if manual_override_active {
+        hysteresis.sync_baseline(matched);
+        return DetectorAction::None;
+    }
+
+    if matched.is_none() && is_regular_empty {
+        hysteresis.regular_empty_streak = hysteresis.regular_empty_streak.saturating_add(1);
+    } else {
+        hysteresis.regular_empty_streak = 0;
+    }
+
+    let transition = hysteresis.observe(matched);
+
+    // Explicit Regular/Empty tab auto-hides after 2 consecutive frames even if user toggled manually
+    if matched.is_none() && hysteresis.regular_empty_streak == HYSTERESIS_FRAMES {
+        return DetectorAction::AutoHide;
+    }
+
+    match transition {
+        HysteresisTransition::NoChange => DetectorAction::None,
+        HysteresisTransition::ShowOrSwitchTab {
+            tab_key,
+            sub_tab_key,
+        } => DetectorAction::SwitchTab {
+            tab_key,
+            sub_tab_key,
+            take_visibility_ownership: true,
+        },
+        HysteresisTransition::SwitchSubTabOnly {
+            tab_key,
+            sub_tab_key,
+        } => DetectorAction::SwitchSubTabOnly {
+            tab_key,
+            sub_tab_key,
+        },
+        HysteresisTransition::HideStashClosed => {
+            if auto_detect_owns_visibility {
+                DetectorAction::AutoHide
+            } else {
+                DetectorAction::None
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Read-Only Win32 GDI BitBlt Capture (ZERO memory reading, ZERO mouse hooks)
+// ---------------------------------------------------------------------------
+
+#[cfg(windows)]
+fn capture_screen_rect_bgra(x: i32, y: i32, width: u32, height: u32) -> Option<BgraFrame> {
+    use std::ffi::c_void;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Gdi::{
+        BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
+        GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+        SRCCOPY,
+    };
+
+    if width < 32 || height < 32 || width > 4096 || height > 4096 {
+        return None;
+    }
+
+    unsafe {
+        let screen_dc = GetDC(HWND(std::ptr::null_mut()));
+        if screen_dc.is_invalid() {
+            return None;
+        }
+        let mem_dc = CreateCompatibleDC(screen_dc);
+        if mem_dc.is_invalid() {
+            ReleaseDC(HWND(std::ptr::null_mut()), screen_dc);
+            return None;
+        }
+        let bitmap = CreateCompatibleBitmap(screen_dc, width as i32, height as i32);
+        if bitmap.is_invalid() {
+            let _ = DeleteDC(mem_dc);
+            ReleaseDC(HWND(std::ptr::null_mut()), screen_dc);
+            return None;
+        }
+
+        let old_obj = SelectObject(mem_dc, bitmap);
+        let blt_ok = BitBlt(
+            mem_dc,
+            0,
+            0,
+            width as i32,
+            height as i32,
+            screen_dc,
+            x,
+            y,
+            SRCCOPY,
+        )
+        .is_ok();
+
+        let mut frame = None;
+        if blt_ok {
+            let mut bmi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: width as i32,
+                    biHeight: -(height as i32),
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut pixels = vec![0u8; (width * height * 4) as usize];
+            let lines = GetDIBits(
+                mem_dc,
+                bitmap,
+                0,
+                height,
+                Some(pixels.as_mut_ptr() as *mut c_void),
+                &mut bmi,
+                DIB_RGB_COLORS,
+            );
+            if lines > 0 {
+                frame = Some(BgraFrame {
+                    width,
+                    height,
+                    data: pixels,
+                });
+            }
+        }
+
+        let _ = SelectObject(mem_dc, old_obj);
+        let _ = DeleteObject(bitmap);
+        let _ = DeleteDC(mem_dc);
+        ReleaseDC(HWND(std::ptr::null_mut()), screen_dc);
+        frame
+    }
+}
+
+#[cfg(not(windows))]
+fn capture_screen_rect_bgra(_x: i32, _y: i32, _width: u32, _height: u32) -> Option<BgraFrame> {
+    None
+}
+
+fn resolve_game_resolution_key(app: &AppHandle, bounds: GameRect, dpi_scale_pct: u32) -> String {
+    let scale = if dpi_scale_pct > 0 {
+        (f64::from(dpi_scale_pct) / 100.0).clamp(0.5, 4.0)
+    } else {
+        app.get_webview_window("hud")
+            .and_then(|w| w.scale_factor().ok())
+            .unwrap_or(1.0)
+    };
+    format_resolution_key(bounds.width, bounds.height, scale)
+}
+
+fn build_capture_exclusion_warning(hud_excluded: bool) -> Option<String> {
+    if hud_excluded {
+        None
+    } else {
+        Some(
+            "HUD capture exclusion (WDA_EXCLUDEFROMCAPTURE) is not active — BitBlt may see overlay pixels on older Windows builds."
+                .to_string(),
+        )
+    }
+}
+
+/// On-demand 2Hz Diagnostics snapshot callable from Calibration Mode, Stash Tracker, or Settings.
+/// Works even when `main` window has focus (as long as PoE 2 is open and not minimized).
+pub fn evaluate_diagnostics_snapshot(
+    app: &AppHandle,
+    db: &Database,
+    calibration_override: Option<StashOverlayCalibration>,
+) -> AppResult<TabDetectorDiagnostics> {
+    let overlay_state = app.state::<OverlayRuntimeState>();
+    let now = unix_timestamp();
+
+    if let Ok(mut until) = overlay_state.diagnostics_active_until.lock() {
+        *until = now + 5;
+    }
+
+    let settings = db.get_settings()?;
+    let setup = db.get_stash_setup_config(&settings.league)?;
+
+    let mut hud_excluded = overlay_state
+        .hud_excluded_from_capture
+        .lock()
+        .map(|g| *g)
+        .unwrap_or(false);
+    if !hud_excluded {
+        hud_excluded = exclude_window_from_capture(app, "hud");
+    }
+
+    let gw = query_game_window_state();
+    if let Ok(mut guard) = overlay_state.game_window.lock() {
+        *guard = gw.clone();
+    }
+
+    let (calibration_mode, draft_cal, manual_until, cached_hyst) = {
+        let cal_m = overlay_state
+            .stash_calibration_mode
+            .lock()
+            .map(|g| *g)
+            .unwrap_or(false);
+        let d_cal = overlay_state
+            .calibration_draft
+            .lock()
+            .ok()
+            .and_then(|g| g.clone());
+        let m_until = overlay_state
+            .manual_override_until
+            .lock()
+            .map(|g| *g)
+            .unwrap_or(0);
+        let h_str = overlay_state
+            .auto_detect_status
+            .lock()
+            .map(|g| g.hysteresis_state.clone())
+            .unwrap_or_default();
+        (cal_m, d_cal, m_until, h_str)
+    };
+
+    let manual_remaining = (manual_until - now).max(0) as u32;
+    let auto_detect_running = setup.stash_auto_detect
+        && gw.detected
+        && !gw.minimized
+        && (gw.focused || calibration_mode)
+        && gw.bounds.is_some();
+
+    let Some(bounds) = gw.bounds else {
+        let res_key = "default".to_string();
+        let (_, custom_tabs) = load_custom_fingerprints_map(db, &res_key);
+        let neg_count = db
+            .list_stash_negative_fingerprints(None)
+            .map(|v| v.len())
+            .unwrap_or(0);
+        let diag = TabDetectorDiagnostics {
+            poe_detected: gw.detected,
+            poe_foreground: gw.focused,
+            poe_window_title: gw.window_title,
+            auto_detect_enabled: setup.stash_auto_detect,
+            auto_detect_running: false,
+            hud_excluded_from_capture: hud_excluded,
+            capture_exclusion_warning: build_capture_exclusion_warning(hud_excluded),
+            resolution_key: res_key,
+            is_calibrated: false,
+            captured_rect: None,
+            mean_luma: 0.0,
+            luma_std: 0.0,
+            is_black_frame: false,
+            frame_warning: Some(if gw.minimized {
+                "Path of Exile 2 is minimized — restore the game window to capture."
+            } else {
+                "Path of Exile 2 window not detected."
+            }
+            .to_string()),
+            thumbnail_data_url: None,
+            active_threshold: ACTIVE_SIMILARITY_THRESHOLD,
+            frame_classification: "non_stash".to_string(),
+            regular_empty_score: 0.0,
+            regular_grid_score: 0.0,
+            negative_fp_score: 0.0,
+            suppression_reason: None,
+            negative_sample_count: neg_count,
+            top_candidates: Vec::new(),
+            matched_tab_key: None,
+            matched_sub_tab_key: None,
+            hysteresis_state: if cached_hyst.is_empty() {
+                "Idle (waiting for PoE 2)".to_string()
+            } else {
+                cached_hyst
+            },
+            manual_override_remaining_secs: manual_remaining,
+            custom_fingerprint_tabs: custom_tabs,
+            updated_at: now,
+        };
+        if let Ok(mut guard) = overlay_state.latest_diagnostics.lock() {
+            *guard = diag.clone();
+        }
+        return Ok(diag);
+    };
+
+    let res_key = resolve_game_resolution_key(app, bounds, gw.dpi_scale_pct);
+    let stored_cal = db
+        .get_stash_overlay_calibration(&res_key)
+        .unwrap_or_else(|_| StashOverlayCalibration::default_for_key(&res_key));
+    let is_calibrated = stored_cal.updated_at > 0;
+    let cal = calibration_override
+        .or(if calibration_mode { draft_cal } else { None })
+        .unwrap_or(stored_cal);
+
+    let rect = compute_capture_physical_rect(bounds, &cal);
+    let (custom_map, custom_tabs) = load_custom_fingerprints_map(db, &res_key);
+    let user_negatives = load_negative_fingerprints(db, &res_key);
+    let neg_count = db
+        .list_stash_negative_fingerprints(Some(&res_key))
+        .map(|v| v.len())
+        .unwrap_or(0);
+
+    let Some(frame) = capture_screen_rect_bgra(rect.x, rect.y, rect.width, rect.height) else {
+        let diag = TabDetectorDiagnostics {
+            poe_detected: gw.detected,
+            poe_foreground: gw.focused,
+            poe_window_title: gw.window_title,
+            auto_detect_enabled: setup.stash_auto_detect,
+            auto_detect_running,
+            hud_excluded_from_capture: hud_excluded,
+            capture_exclusion_warning: build_capture_exclusion_warning(hud_excluded),
+            resolution_key: res_key,
+            is_calibrated,
+            captured_rect: Some(rect),
+            mean_luma: 0.0,
+            luma_std: 0.0,
+            is_black_frame: true,
+            frame_warning: Some(
+                "Win32 BitBlt capture returned empty — check display mode (Windowed Fullscreen)."
+                    .to_string(),
+            ),
+            thumbnail_data_url: None,
+            active_threshold: ACTIVE_SIMILARITY_THRESHOLD,
+            frame_classification: "non_stash".to_string(),
+            regular_empty_score: 0.0,
+            regular_grid_score: 0.0,
+            negative_fp_score: 0.0,
+            suppression_reason: None,
+            negative_sample_count: neg_count,
+            top_candidates: Vec::new(),
+            matched_tab_key: None,
+            matched_sub_tab_key: None,
+            hysteresis_state: if cached_hyst.is_empty() {
+                "Capture failed".to_string()
+            } else {
+                cached_hyst
+            },
+            manual_override_remaining_secs: manual_remaining,
+            custom_fingerprint_tabs: custom_tabs,
+            updated_at: now,
+        };
+        if let Ok(mut guard) = overlay_state.latest_diagnostics.lock() {
+            *guard = diag.clone();
+        }
+        return Ok(diag);
+    };
+
+    let eval = match_stash_frame_detailed(&frame, &custom_map, &user_negatives, (0.0, 0.0));
+    let thumb = encode_thumbnail_bmp_data_url(&frame, 112);
+
+    let hyst_text = if manual_remaining > 0 {
+        format!("Manual override pause ({manual_remaining}s)")
+    } else if eval.frame_classification == "regular_empty" {
+        "Suppressed: Regular / Empty Stash".to_string()
+    } else if !cached_hyst.is_empty() {
+        cached_hyst
+    } else if let Some(m) = &eval.matched {
+        format!("Matched: {}", m.tab_key)
+    } else {
+        "Idle (no stash match)".to_string()
+    };
+
+    let diag = TabDetectorDiagnostics {
+        poe_detected: gw.detected,
+        poe_foreground: gw.focused,
+        poe_window_title: gw.window_title,
+        auto_detect_enabled: setup.stash_auto_detect,
+        auto_detect_running,
+        hud_excluded_from_capture: hud_excluded,
+        capture_exclusion_warning: build_capture_exclusion_warning(hud_excluded),
+        resolution_key: res_key,
+        is_calibrated,
+        captured_rect: Some(rect),
+        mean_luma: (eval.frame_stats.mean_luma * 10.0).round() / 10.0,
+        luma_std: (eval.frame_stats.luma_std * 10.0).round() / 10.0,
+        is_black_frame: eval.frame_stats.is_black_frame,
+        frame_warning: eval.frame_stats.frame_warning,
+        thumbnail_data_url: thumb,
+        active_threshold: ACTIVE_SIMILARITY_THRESHOLD,
+        frame_classification: eval.frame_classification,
+        regular_empty_score: (eval.regular_empty_score * 1000.0).round() / 1000.0,
+        regular_grid_score: (eval.regular_grid_score * 1000.0).round() / 1000.0,
+        negative_fp_score: (eval.negative_fp_score * 1000.0).round() / 1000.0,
+        suppression_reason: eval.suppression_reason,
+        negative_sample_count: neg_count,
+        top_candidates: eval.candidates.into_iter().take(3).collect(),
+        matched_tab_key: eval.matched.as_ref().map(|m| m.tab_key.clone()),
+        matched_sub_tab_key: eval.matched.as_ref().and_then(|m| m.sub_tab_key.clone()),
+        hysteresis_state: hyst_text,
+        manual_override_remaining_secs: manual_remaining,
+        custom_fingerprint_tabs: custom_tabs,
+        updated_at: now,
+    };
+
+    if let Ok(mut guard) = overlay_state.latest_diagnostics.lock() {
+        *guard = diag.clone();
+    }
+    Ok(diag)
+}
+
+/// Captures a live GPU-rendered non-slot background fingerprint of the currently open PoE 2
+/// stash tab underneath the transparent `hud` window (protected by `WDA_EXCLUDEFROMCAPTURE`).
+/// Obeys User Safeguard #2: works whenever `poe_detected && !poe_minimized && bounds.is_some()`.
+pub fn capture_live_tab_fingerprint(
+    app: &AppHandle,
+    db: &Database,
+    stash: &StashService,
+    league: &str,
+    tab_key: &str,
+    calibration_override: Option<StashOverlayCalibration>,
+) -> AppResult<CapturedFingerprintResult> {
+    let key_norm = tab_key.trim().to_ascii_lowercase();
+    let reg = get_layout_registry();
+    let tab_layout = reg
+        .tabs
+        .iter()
+        .find(|t| t.tab_key.eq_ignore_ascii_case(&key_norm))
+        .ok_or_else(|| AppError::InvalidInput(format!("Unknown specialty stash tab '{tab_key}'")))?;
+
+    if tab_layout.layout_kind != "specialty" {
+        return Err(AppError::InvalidInput(
+            "Live tab fingerprints apply to specialty stash tabs (Abyss, Currency, Socketables, Essence, Breach, Delirium, Ritual, Fragments, Expedition).".to_string(),
+        ));
+    }
+
+    let _ = exclude_window_from_capture(app, "hud");
+
+    let gw = query_game_window_state();
+    if !gw.detected || gw.minimized {
+        return Err(AppError::InvalidInput(
+            "Path of Exile 2 must be open and visible (not minimized) to capture a live tab fingerprint.".to_string(),
+        ));
+    }
+    let bounds = gw.bounds.ok_or_else(|| {
+        AppError::InvalidInput("Could not read Path of Exile 2 client bounds.".to_string())
+    })?;
+
+    let res_key = resolve_game_resolution_key(app, bounds, gw.dpi_scale_pct);
+    let overlay_state = app.state::<OverlayRuntimeState>();
+    let draft_cal = overlay_state
+        .calibration_draft
+        .lock()
+        .ok()
+        .and_then(|g| g.clone());
+
+    let cal = calibration_override.or(draft_cal).unwrap_or_else(|| {
+        db.get_stash_overlay_calibration(&res_key)
+            .unwrap_or_else(|_| StashOverlayCalibration::default_for_key(&res_key))
+    });
+
+    let rect = compute_capture_physical_rect(bounds, &cal);
+    let frame = capture_screen_rect_bgra(rect.x, rect.y, rect.width, rect.height).ok_or_else(|| {
+        AppError::InvalidInput(
+            "Win32 BitBlt capture failed — switch Path of Exile 2 to Windowed Fullscreen (Borderless).".to_string(),
+        )
+    })?;
+
+    let stats = analyze_frame_stats(&frame);
+    if stats.is_black_frame {
+        return Err(AppError::InvalidInput(format!(
+            "Captured a black frame (Mean Luma {:.1} < 2.0). Switch Path of Exile 2 to Windowed Fullscreen and make sure '{}' is open.",
+            stats.mean_luma, tab_layout.display_name
+        )));
+    }
+    if stats.is_flat_frame {
+        return Err(AppError::InvalidInput(format!(
+            "Captured a flat untextured region (Luma Std {:.1}). Align the calibration box over the open '{}' tab first.",
+            stats.luma_std, tab_layout.display_name
+        )));
+    }
+
+    let patches = extract_live_fingerprint_patches(&frame, tab_layout);
+    if patches.len() < 8 {
+        return Err(AppError::InvalidInput(
+            "Could not extract enough non-slot background patches for this tab.".to_string(),
+        ));
+    }
+
+    let now = unix_timestamp();
+    let patches_json = serde_json::to_string(&patches)?;
+    let record = StoredStashTabFingerprint {
+        resolution_key: res_key.clone(),
+        tab_key: tab_layout.tab_key.clone(),
+        patches_json,
+        mean_luma: stats.mean_luma,
+        captured_at: now,
+    };
+    db.upsert_stash_tab_fingerprint(&record)?;
+
+    let (_, custom_tabs) = load_custom_fingerprints_map(db, &res_key);
+    if let Ok(mut st) = overlay_state.auto_detect_status.lock() {
+        st.custom_fingerprint_tabs = custom_tabs.clone();
+    }
+    let _ = stash.emit_overlay_payload(app, db, league);
+
+    info!(
+        "Captured live stash tab fingerprint for '{}' @ {} ({} patches, mean_luma={:.1})",
+        tab_layout.tab_key,
+        res_key,
+        patches.len(),
+        stats.mean_luma
+    );
+
+    Ok(CapturedFingerprintResult {
+        tab_key: tab_layout.tab_key.clone(),
+        resolution_key: res_key,
+        patch_count: patches.len(),
+        mean_luma: (stats.mean_luma * 10.0).round() / 10.0,
+        captured_at: now,
+        custom_fingerprint_tabs: custom_tabs,
+    })
+}
+
+/// Captures the currently displayed regular/empty/mixed PoE 2 stash tab as a negative (suppressed)
+/// sample in SQLite `stash_negative_fingerprints` so it will never trigger a false overlay.
+/// Obeys User Safeguard #2: works whenever `poe_detected && !poe_minimized && bounds.is_some()`.
+pub fn capture_negative_stash_fingerprint(
+    app: &AppHandle,
+    db: &Database,
+    stash: &StashService,
+    league: &str,
+    label: Option<&str>,
+    calibration_override: Option<StashOverlayCalibration>,
+) -> AppResult<CapturedNegativeFingerprintResult> {
+    let _ = exclude_window_from_capture(app, "hud");
+
+    let gw = query_game_window_state();
+    if !gw.detected || gw.minimized {
+        return Err(AppError::InvalidInput(
+            "Path of Exile 2 must be open and visible (not minimized) to mark a Regular / Empty tab."
+                .to_string(),
+        ));
+    }
+    let bounds = gw.bounds.ok_or_else(|| {
+        AppError::InvalidInput("Could not read Path of Exile 2 client bounds.".to_string())
+    })?;
+
+    let res_key = resolve_game_resolution_key(app, bounds, gw.dpi_scale_pct);
+    let overlay_state = app.state::<OverlayRuntimeState>();
+    let draft_cal = overlay_state
+        .calibration_draft
+        .lock()
+        .ok()
+        .and_then(|g| g.clone());
+    let cal = calibration_override.or(draft_cal).unwrap_or_else(|| {
+        db.get_stash_overlay_calibration(&res_key)
+            .unwrap_or_else(|_| StashOverlayCalibration::default_for_key(&res_key))
+    });
+
+    let rect = compute_capture_physical_rect(bounds, &cal);
+    let frame = capture_screen_rect_bgra(rect.x, rect.y, rect.width, rect.height).ok_or_else(|| {
+        AppError::InvalidInput(
+            "Win32 BitBlt capture failed — switch Path of Exile 2 to Windowed Fullscreen."
+                .to_string(),
+        )
+    })?;
+
+    let stats = analyze_frame_stats(&frame);
+    if stats.is_black_frame {
+        return Err(AppError::InvalidInput(format!(
+            "Captured a black frame (Mean Luma {:.1} < 2.0). Switch PoE 2 to Windowed Fullscreen first.",
+            stats.mean_luma
+        )));
+    }
+
+    let patches = extract_negative_fingerprint_patches(&frame);
+    let patches_json = serde_json::to_string(&patches)?;
+    let sample_label = label
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("Regular / Empty Stash");
+
+    let stored = db.insert_stash_negative_fingerprint(
+        &res_key,
+        sample_label,
+        &patches_json,
+        stats.mean_luma,
+    )?;
+
+    let neg_count = db
+        .list_stash_negative_fingerprints(Some(&res_key))
+        .map(|v| v.len())
+        .unwrap_or(1);
+
+    // Immediately hide any lingering overlay and broadcast updated status
+    if let Ok(mut vis) = overlay_state.stash_overlay_visible.lock() {
+        *vis = false;
+    }
+    if let Ok(mut st) = overlay_state.auto_detect_status.lock() {
+        st.negative_sample_count = neg_count;
+        st.frame_classification = "regular_empty".to_string();
+        st.suppression_reason = Some(format!("Marked as Regular / Empty ({sample_label})"));
+    }
+    let _ = sync_hud_interactivity(app);
+    let _ = emit_overlay_status(app);
+    let _ = stash.emit_overlay_payload(app, db, league);
+
+    info!(
+        "Captured negative (regular/empty) stash fingerprint #{} '{}' @ {} (total={})",
+        stored.id, sample_label, res_key, neg_count
+    );
+
+    Ok(CapturedNegativeFingerprintResult {
+        id: stored.id,
+        label: stored.label,
+        resolution_key: res_key,
+        patch_count: patches.len(),
+        mean_luma: (stats.mean_luma * 10.0).round() / 10.0,
+        negative_sample_count: neg_count,
+        captured_at: stored.captured_at,
+    })
+}
+
+pub fn clear_negative_stash_fingerprints(
+    app: &AppHandle,
+    db: &Database,
+    stash: &StashService,
+    league: &str,
+    resolution_key: Option<&str>,
+) -> AppResult<usize> {
+    let deleted = db.clear_stash_negative_fingerprints(resolution_key)?;
+    let overlay_state = app.state::<OverlayRuntimeState>();
+    if let Ok(mut st) = overlay_state.auto_detect_status.lock() {
+        st.negative_sample_count = db
+            .list_stash_negative_fingerprints(resolution_key)
+            .map(|v| v.len())
+            .unwrap_or(0);
+    }
+    let _ = stash.emit_overlay_payload(app, db, league);
+    Ok(deleted)
+}
+
+// ---------------------------------------------------------------------------
+// Passive 250ms Background Tab Detector Loop
+// ---------------------------------------------------------------------------
+
+/// Returns true when passive visual stash tab auto-detection (`BitBlt`) is permitted
+/// in the player's current zone. Strictly Hideout-only by default (`0% CPU` in maps/campaign),
+/// with an optional off-by-default setting to also allow Towns.
+pub fn is_stash_auto_detect_allowed(zone_kind: Option<ZoneKind>, allow_towns: bool) -> bool {
+    match zone_kind {
+        Some(ZoneKind::Hideout) => true,
+        Some(ZoneKind::Town) => allow_towns,
+        Some(ZoneKind::Map | ZoneKind::Pinnacle | ZoneKind::Campaign) | None => false,
+    }
+}
+
+/// Immediately hides any auto-shown Stash Slot Overlay when the player leaves Hideout
+/// (e.g., entering a Map, Pinnacle, Campaign zone, or disallowed Town) so it can never
+/// linger or pop up randomly during combat. Never disrupts active Calibration Mode.
+pub fn force_hide_stash_overlay_outside_hideout(app: &AppHandle, db: &Database, league: &str) {
+    let Some(overlay_state) = app.try_state::<OverlayRuntimeState>() else {
+        return;
+    };
+    let in_calibration = overlay_state
+        .stash_calibration_mode
+        .lock()
+        .map(|g| *g)
+        .unwrap_or(false);
+    if in_calibration {
+        return;
+    }
+
+    let was_visible = overlay_state
+        .stash_overlay_visible
+        .lock()
+        .map(|g| *g)
+        .unwrap_or(false);
+
+    if let Ok(mut st) = overlay_state.auto_detect_status.lock() {
+        st.stash_visible_on_screen = false;
+        st.detected_tab_key = None;
+        st.detected_sub_tab = None;
+        st.paused_reason = Some("outside_hideout".to_string());
+        st.hysteresis_state = "Paused outside Hideout".to_string();
+    }
+
+    if !was_visible {
+        return;
+    }
+
+    info!("Left Hideout — pausing stash capture and auto-hiding Stash Overlay");
+    if let Ok(mut vis) = overlay_state.stash_overlay_visible.lock() {
+        *vis = false;
+    }
+    if let Ok(mut own) = overlay_state.auto_detect_owns_visibility.lock() {
+        *own = false;
+    }
+    let _ = sync_hud_interactivity(app);
+    let _ = emit_overlay_status(app);
+    if let Some(stash) = app.try_state::<StashService>() {
+        let _ = stash.emit_overlay_payload(app, db, league);
+    }
+}
+
+/// Spawns the passive, ToS-safe 250ms visual tab auto-sync loop.
+/// Polls ONLY when PoE 2 is the foreground window (or Calibration Mode is active),
+/// `stash_auto_detect` is enabled, AND the player is inside their Hideout (or Town if opted in).
+/// Zero process memory access, zero DLL injection, zero mouse hooks, `0% CPU` in maps.
+pub fn spawn_stash_tab_detector(app: AppHandle) {
+    thread::Builder::new()
+        .name("poe2-stash-tab-detector".to_string())
+        .spawn(move || {
+            let mut hysteresis = TabDetectorHysteresis::default();
+            let mut last_status_emit = 0i64;
+            let mut last_winning_offset: (f64, f64) = (0.0, 0.0);
+
+            loop {
+                thread::sleep(Duration::from_millis(250));
+
+                let (Some(db), Some(stash), Some(overlay_state)) = (
+                    app.try_state::<Database>(),
+                    app.try_state::<StashService>(),
+                    app.try_state::<OverlayRuntimeState>(),
+                ) else {
+                    continue;
+                };
+
+                let Ok(settings) = db.get_settings() else {
+                    continue;
+                };
+                let Ok(setup) = db.get_stash_setup_config(&settings.league) else {
+                    continue;
+                };
+
+                let (gw, calibration_mode, draft_cal, manual_until, diag_until, hud_excluded) = {
+                    let g = overlay_state
+                        .game_window
+                        .lock()
+                        .map(|guard| guard.clone())
+                        .unwrap_or_default();
+                    let cal = overlay_state
+                        .stash_calibration_mode
+                        .lock()
+                        .map(|guard| *guard)
+                        .unwrap_or(false);
+                    let d_cal = overlay_state
+                        .calibration_draft
+                        .lock()
+                        .ok()
+                        .and_then(|guard| guard.clone());
+                    let m_until = overlay_state
+                        .manual_override_until
+                        .lock()
+                        .map(|guard| *guard)
+                        .unwrap_or(0);
+                    let diag_u = overlay_state
+                        .diagnostics_active_until
+                        .lock()
+                        .map(|guard| *guard)
+                        .unwrap_or(0);
+                    let h_ex = overlay_state
+                        .hud_excluded_from_capture
+                        .lock()
+                        .map(|guard| *guard)
+                        .unwrap_or(false);
+                    (g, cal, d_cal, m_until, diag_u, h_ex)
+                };
+
+                let now = unix_timestamp();
+                let manual_remaining = (manual_until - now).max(0) as u32;
+                let poe2_ready = gw.detected
+                    && !gw.minimized
+                    && (gw.focused || calibration_mode)
+                    && gw.bounds.is_some();
+
+                // Strictly gate BitBlt capture on Hideout (unless calibrating or user enabled towns)
+                let current_zone_kind = app
+                    .try_state::<MappingService>()
+                    .map(|m| m.current_zone_snapshot().0)
+                    .unwrap_or(None);
+                let zone_allowed = calibration_mode
+                    || is_stash_auto_detect_allowed(
+                        current_zone_kind,
+                        settings.stash_auto_detect_in_towns,
+                    );
+
+                if !setup.stash_auto_detect || !poe2_ready || !zone_allowed {
+                    if !gw.detected || gw.minimized || !zone_allowed {
+                        hysteresis.reset();
+                        last_winning_offset = (0.0, 0.0);
+                    }
+                    if !zone_allowed && !calibration_mode {
+                        force_hide_stash_overlay_outside_hideout(&app, &db, &settings.league);
+                    } else if let Ok(mut st) = overlay_state.auto_detect_status.lock() {
+                        st.enabled = setup.stash_auto_detect;
+                        st.paused_reason = None;
+                        st.manual_override_remaining_secs = manual_remaining;
+                        st.hysteresis_state = hysteresis.describe_state(manual_remaining);
+                    }
+                    continue;
+                }
+
+                let Some(bounds) = gw.bounds else {
+                    continue;
+                };
+
+                let res_key = resolve_game_resolution_key(&app, bounds, gw.dpi_scale_pct);
+                let stored_cal = match db.get_stash_overlay_calibration(&res_key) {
+                    Ok(c) => c,
+                    Err(_) => continue,
+                };
+                let is_calibrated = stored_cal.updated_at > 0;
+                let cal = if calibration_mode {
+                    draft_cal.unwrap_or(stored_cal)
+                } else {
+                    stored_cal
+                };
+
+                let rect = compute_capture_physical_rect(bounds, &cal);
+                let Some(frame) = capture_screen_rect_bgra(rect.x, rect.y, rect.width, rect.height)
+                else {
+                    continue;
+                };
+
+                let (custom_map, custom_tabs) = load_custom_fingerprints_map(&db, &res_key);
+                let user_negatives = load_negative_fingerprints(&db, &res_key);
+                let neg_count = db
+                    .list_stash_negative_fingerprints(Some(&res_key))
+                    .map(|v| v.len())
+                    .unwrap_or(0);
+
+                let eval = match_stash_frame_detailed(
+                    &frame,
+                    &custom_map,
+                    &user_negatives,
+                    last_winning_offset,
+                );
+                if eval.matched.is_some() {
+                    last_winning_offset = eval.best_offset_norm;
+                }
+
+                let prev_manual_rem = overlay_state
+                    .auto_detect_status
+                    .lock()
+                    .map(|g| g.manual_override_remaining_secs)
+                    .unwrap_or(0);
+
+                let is_regular_empty = eval.frame_classification == "regular_empty";
+
+                let mut action = DetectorAction::None;
+                if !calibration_mode {
+                    let owns = overlay_state
+                        .auto_detect_owns_visibility
+                        .lock()
+                        .map(|g| *g)
+                        .unwrap_or(false);
+                    action = step_detector_policy(
+                        &mut hysteresis,
+                        eval.matched.as_ref(),
+                        is_regular_empty,
+                        manual_remaining > 0,
+                        owns,
+                    );
+                }
+
+                let hyst_desc = hysteresis.describe_state(manual_remaining);
+                let new_status = AutoDetectStatus {
+                    enabled: setup.stash_auto_detect,
+                    detected_tab_key: eval.matched.as_ref().map(|m| m.tab_key.clone()),
+                    detected_sub_tab: eval.matched.as_ref().and_then(|m| m.sub_tab_key.clone()),
+                    confidence: eval.matched.as_ref().map(|m| m.confidence).unwrap_or(0.0),
+                    stash_visible_on_screen: eval.matched.is_some(),
+                    frame_classification: eval.frame_classification.clone(),
+                    regular_empty_score: (eval.regular_empty_score * 1000.0).round() / 1000.0,
+                    regular_grid_score: (eval.regular_grid_score * 1000.0).round() / 1000.0,
+                    negative_fp_score: (eval.negative_fp_score * 1000.0).round() / 1000.0,
+                    suppression_reason: eval.suppression_reason.clone(),
+                    paused_reason: None,
+                    negative_sample_count: neg_count,
+                    is_calibrated,
+                    is_black_frame: eval.frame_stats.is_black_frame,
+                    mean_luma: (eval.frame_stats.mean_luma * 10.0).round() / 10.0,
+                    manual_override_remaining_secs: manual_remaining,
+                    frame_warning: eval.frame_stats.frame_warning.clone(),
+                    hysteresis_state: hyst_desc.clone(),
+                    custom_fingerprint_tabs: custom_tabs.clone(),
+                    updated_at: now,
+                };
+
+                if let Ok(mut st) = overlay_state.auto_detect_status.lock() {
+                    *st = new_status;
+                }
+
+                let diag_open = diag_until >= now;
+                if diag_open {
+                    let thumb = encode_thumbnail_bmp_data_url(&frame, 112);
+                    let diag = TabDetectorDiagnostics {
+                        poe_detected: gw.detected,
+                        poe_foreground: gw.focused,
+                        poe_window_title: gw.window_title.clone(),
+                        auto_detect_enabled: setup.stash_auto_detect,
+                        auto_detect_running: true,
+                        hud_excluded_from_capture: hud_excluded,
+                        capture_exclusion_warning: build_capture_exclusion_warning(hud_excluded),
+                        resolution_key: res_key,
+                        is_calibrated,
+                        captured_rect: Some(rect),
+                        mean_luma: (eval.frame_stats.mean_luma * 10.0).round() / 10.0,
+                        luma_std: (eval.frame_stats.luma_std * 10.0).round() / 10.0,
+                        is_black_frame: eval.frame_stats.is_black_frame,
+                        frame_warning: eval.frame_stats.frame_warning,
+                        thumbnail_data_url: thumb,
+                        active_threshold: ACTIVE_SIMILARITY_THRESHOLD,
+                        frame_classification: eval.frame_classification,
+                        regular_empty_score: (eval.regular_empty_score * 1000.0).round() / 1000.0,
+                        regular_grid_score: (eval.regular_grid_score * 1000.0).round() / 1000.0,
+                        negative_fp_score: (eval.negative_fp_score * 1000.0).round() / 1000.0,
+                        suppression_reason: eval.suppression_reason,
+                        negative_sample_count: neg_count,
+                        top_candidates: eval.candidates.into_iter().take(3).collect(),
+                        matched_tab_key: eval.matched.as_ref().map(|m| m.tab_key.clone()),
+                        matched_sub_tab_key: eval
+                            .matched
+                            .as_ref()
+                            .and_then(|m| m.sub_tab_key.clone()),
+                        hysteresis_state: hyst_desc,
+                        manual_override_remaining_secs: manual_remaining,
+                        custom_fingerprint_tabs: custom_tabs,
+                        updated_at: now,
+                    };
+                    if let Ok(mut d_guard) = overlay_state.latest_diagnostics.lock() {
+                        *d_guard = diag;
+                    }
+                }
+
+                if calibration_mode {
+                    if now != last_status_emit {
+                        last_status_emit = now;
+                        let _ = stash.emit_overlay_payload(&app, &db, &settings.league);
+                    }
+                    continue;
+                }
+
+                match action {
+                    DetectorAction::None => {
+                        if manual_remaining != prev_manual_rem {
+                            let _ = stash.emit_overlay_payload(&app, &db, &settings.league);
+                        }
+                    }
+                    DetectorAction::SwitchTab {
+                        tab_key,
+                        sub_tab_key,
+                        take_visibility_ownership,
+                    } => {
+                        info!(
+                            "Visual tab auto-sync matched '{}' (sub={:?}, conf={:.2}, custom={}, offset=({},{}))",
+                            tab_key,
+                            sub_tab_key,
+                            eval.matched.as_ref().map(|m| m.confidence).unwrap_or(0.0),
+                            eval.matched
+                                .as_ref()
+                                .map(|m| m.used_custom_fingerprint)
+                                .unwrap_or(false),
+                            eval.matched.as_ref().map(|m| m.offset_dx_px).unwrap_or(0),
+                            eval.matched.as_ref().map(|m| m.offset_dy_px).unwrap_or(0),
+                        );
+                        apply_auto_detected_tab(
+                            &app,
+                            &db,
+                            &stash,
+                            &overlay_state,
+                            &settings.league,
+                            bounds,
+                            &tab_key,
+                            sub_tab_key.as_deref(),
+                            take_visibility_ownership,
+                        );
+                    }
+                    DetectorAction::SwitchSubTabOnly {
+                        tab_key,
+                        sub_tab_key,
+                    } => {
+                        debug!("Visual sub-tab auto-sync matched '{tab_key}/{sub_tab_key}'");
+                        let owns = overlay_state
+                            .auto_detect_owns_visibility
+                            .lock()
+                            .map(|g| *g)
+                            .unwrap_or(true);
+                        apply_auto_detected_tab(
+                            &app,
+                            &db,
+                            &stash,
+                            &overlay_state,
+                            &settings.league,
+                            bounds,
+                            &tab_key,
+                            Some(&sub_tab_key),
+                            owns,
+                        );
+                    }
+                    DetectorAction::AutoHide => {
+                        info!(
+                            "Stash closed or regular/empty tab opened — auto-hiding click-through overlay"
+                        );
+                        if let Ok(mut vis) = overlay_state.stash_overlay_visible.lock() {
+                            *vis = false;
+                        }
+                        if let Ok(mut own) = overlay_state.auto_detect_owns_visibility.lock() {
+                            *own = false;
+                        }
+                        let _ = sync_hud_interactivity(&app);
+                        let _ = emit_overlay_status(&app);
+                        let _ = stash.emit_overlay_payload(&app, &db, &settings.league);
+                    }
+                }
+            }
+        })
+        .ok();
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_auto_detected_tab(
+    app: &AppHandle,
+    db: &Database,
+    stash: &StashService,
+    overlay_state: &OverlayRuntimeState,
+    league: &str,
+    bounds: GameRect,
+    tab_key: &str,
+    sub_tab_key: Option<&str>,
+    take_visibility_ownership: bool,
+) {
+    if let Ok(mut tab) = overlay_state.active_stash_overlay_tab.lock() {
+        *tab = Some(tab_key.to_string());
+    }
+    if let Some(sub) = sub_tab_key {
+        if let Ok(mut sub_g) = overlay_state.active_stash_overlay_sub_tab.lock() {
+            *sub_g = Some(sub.to_string());
+        }
+    } else if let Ok(mut sub_g) = overlay_state.active_stash_overlay_sub_tab.lock() {
+        *sub_g = None;
+    }
+    if let Ok(mut vis) = overlay_state.stash_overlay_visible.lock() {
+        *vis = true;
+    }
+    if let Ok(mut own) = overlay_state.auto_detect_owns_visibility.lock() {
+        *own = take_visibility_ownership;
+    }
+
+    align_hud_to_physical_rect(app, bounds);
+    if let Some(hud) = app.get_webview_window("hud") {
+        let _ = hud.show();
+    }
+    let _ = sync_hud_interactivity(app);
+    let _ = emit_overlay_status(app);
+    let _ = stash.emit_overlay_payload(app, db, league);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::stash::layouts::find_specialty_layout;
+
+    /// Loads a full-screen 3840x2160 PoE 2 reference screenshot and crops the canonical inner pane
+    /// `(35, 254, 1260, 1260)`, downsampling by `2x` (`630x630`, exact 1080p scale) to prove
+    /// cross-resolution invariance while keeping tests super fast.
+    fn load_canonical_pane_from_4k(rel_path: &str) -> BgraFrame {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("references")
+            .join("stash-tabs")
+            .join(rel_path);
+        let img = image::ImageReader::open(&path)
+            .unwrap_or_else(|e| panic!("open {:?}: {e}", path))
+            .with_guessed_format()
+            .expect("guess format")
+            .decode()
+            .expect("decode image")
+            .to_rgb8();
+
+        let (px, py, pw, ph) = (35u32, 254u32, 1260u32, 1260u32);
+        let out_w = 630u32;
+        let out_h = 630u32;
+        let mut rgb = Vec::with_capacity((out_w * out_h * 3) as usize);
+        for oy in 0..out_h {
+            let sy = py + oy * 2;
+            for ox in 0..out_w {
+                let sx = px + ox * 2;
+                let p = img.get_pixel(sx.min(img.width() - 1), sy.min(img.height() - 1));
+                rgb.extend_from_slice(&p.0);
+            }
+        }
+        assert_eq!(pw / 2, out_w);
+        assert_eq!(ph / 2, out_h);
+        BgraFrame::from_rgb(out_w, out_h, &rgb)
+    }
+
+    /// Loads a 4K screenshot's left half (`0..2150, 0..2160`) scaled to a target client resolution
+    /// `(client_w, client_h)` with optional `(shift_x_px, shift_y_px)` and `scale_factor` perturbation
+    /// for testing live Auto-Calibration recovery!
+    fn build_synthetic_client_left_region(
+        rel_path: &str,
+        client_w: u32,
+        client_h: u32,
+        scale_factor: f64,
+        shift_x_px: f64,
+        shift_y_px: f64,
+    ) -> (BgraFrame, f64, f64, f64) {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("references")
+            .join("stash-tabs")
+            .join(rel_path);
+        let img = image::ImageReader::open(&path)
+            .unwrap_or_else(|e| panic!("open {:?}: {e}", path))
+            .with_guessed_format()
+            .expect("guess format")
+            .decode()
+            .expect("decode image")
+            .to_rgb8();
+
+        let reg_w = ((f64::from(client_w) * 0.56).round() as u32).min(client_w);
+        let reg_h = ((f64::from(client_h) * 0.88).round() as u32).min(client_h);
+
+        let expected_side = CANONICAL_NORM_H_BY_H * f64::from(client_h) * scale_factor;
+        let expected_x = (CANONICAL_NORM_X_BY_H * f64::from(client_h) + shift_x_px).max(8.0);
+        let expected_y = (CANONICAL_NORM_Y_BY_H * f64::from(client_h) + shift_y_px).max(8.0);
+
+        // Map each output pixel back into 4K source coordinates so the stash pane lands at
+        // exact `(expected_x, expected_y, expected_side, expected_side)` with real surrounding PoE 2 chrome.
+        let src_per_dst = 1260.0 / expected_side;
+        let mut rgb = vec![0u8; (reg_w * reg_h * 3) as usize];
+        for y in 0..reg_h {
+            let sy_f = 254.0 + (f64::from(y) - expected_y) * src_per_dst;
+            let sy = (sy_f.round() as i64).clamp(0, img.height() as i64 - 1) as u32;
+            for x in 0..reg_w {
+                let sx_f = 35.0 + (f64::from(x) - expected_x) * src_per_dst;
+                let sx = (sx_f.round() as i64).clamp(0, img.width() as i64 - 1) as u32;
+                let p = img.get_pixel(sx, sy);
+                let idx = ((y * reg_w + x) * 3) as usize;
+                rgb[idx] = p.0[0];
+                rgb[idx + 1] = p.0[1];
+                rgb[idx + 2] = p.0[2];
+            }
+        }
+
+        (
+            BgraFrame::from_rgb(reg_w, reg_h, &rgb),
+            expected_x,
+            expected_y,
+            expected_side,
+        )
+    }
+
+    fn shift_frame(frame: &BgraFrame, dx: i32, dy: i32) -> BgraFrame {
+        let mut out = BgraFrame {
+            width: frame.width,
+            height: frame.height,
+            data: vec![0u8; frame.data.len()],
+        };
+        for y in 0..frame.height {
+            let sy = y as i32 - dy;
+            for x in 0..frame.width {
+                let sx = x as i32 - dx;
+                let dst = ((y * frame.width + x) * 4) as usize;
+                if sx >= 0 && sx < frame.width as i32 && sy >= 0 && sy < frame.height as i32 {
+                    let src = ((sy as u32 * frame.width + sx as u32) * 4) as usize;
+                    out.data[dst..dst + 4].copy_from_slice(&frame.data[src..src + 4]);
+                } else {
+                    out.data[dst] = 9;
+                    out.data[dst + 1] = 11;
+                    out.data[dst + 2] = 12;
+                    out.data[dst + 3] = 255;
+                }
+            }
+        }
+        out
+    }
+
+    fn adjust_exposure(frame: &BgraFrame, gain: f64, bias: f64) -> BgraFrame {
+        let mut out = frame.clone();
+        for px in out.data.as_chunks_mut::<4>().0 {
+            px[0] = (f64::from(px[0]) * gain + bias).clamp(0.0, 255.0).round() as u8;
+            px[1] = (f64::from(px[1]) * gain + bias).clamp(0.0, 255.0).round() as u8;
+            px[2] = (f64::from(px[2]) * gain + bias).clamp(0.0, 255.0).round() as u8;
+        }
+        out
+    }
+
+    fn paint_simulated_tooltip(frame: &BgraFrame) -> BgraFrame {
+        let mut out = frame.clone();
+        let x1 = (f64::from(out.width) * 0.35) as u32;
+        let x2 = (f64::from(out.width) * 0.90) as u32;
+        let y1 = (f64::from(out.height) * 0.14) as u32;
+        let y2 = (f64::from(out.height) * 0.78) as u32;
+
+        for y in y1..y2.min(out.height) {
+            for x in x1..x2.min(out.width) {
+                let idx = ((y * out.width + x) * 4) as usize;
+                let is_header = y < y1 + 36;
+                let is_text_line = (y % 18) < 4 && x > x1 + 20 && x < x2 - 20;
+                let (r, g, b) = if is_header {
+                    (195u8, 165u8, 92u8)
+                } else if is_text_line {
+                    (136u8, 136u8, 255u8)
+                } else {
+                    (8u8, 8u8, 10u8)
+                };
+                out.data[idx] = b;
+                out.data[idx + 1] = g;
+                out.data[idx + 2] = r;
+                out.data[idx + 3] = 255;
+            }
+        }
+        out
+    }
+
+    /// Synthesizes a realistic dark 12x12 or 24x24 regular/quad stash grid with optional mixed items.
+    fn build_synthetic_regular_grid(grid_n: u32, fill_fraction: f64) -> BgraFrame {
+        let size = 600u32;
+        let cell = size / grid_n;
+        let mut rgb = vec![0u8; (size * size * 3) as usize];
+        for y in 0..size {
+            for x in 0..size {
+                let cx = x / cell;
+                let cy = y / cell;
+                let lx = x % cell;
+                let ly = y % cell;
+                let is_gridline = lx <= 1 || ly <= 1 || lx == cell - 1 || ly == cell - 1;
+                let hash = ((cx * 37 + cy * 73) % 100) as f64 / 100.0;
+                let has_item = hash < fill_fraction;
+                let (r, g, b) = if is_gridline {
+                    (46u8, 41u8, 35u8)
+                } else if has_item && lx > 4 && lx < cell - 4 && ly > 4 && ly < cell - 4 {
+                    (
+                        ((80 + (cx * 17 + lx * 3) % 120) as u8),
+                        ((65 + (cy * 23 + ly * 3) % 110) as u8),
+                        ((50 + ((cx + cy) * 19) % 130) as u8),
+                    )
+                } else {
+                    (11u8, 10u8, 12u8)
+                };
+                let idx = ((y * size + x) * 3) as usize;
+                rgb[idx] = r;
+                rgb[idx + 1] = g;
+                rgb[idx + 2] = b;
+            }
+        }
+        BgraFrame::from_rgb(size, size, &rgb)
+    }
+
+    /// All 13 real 4K specialty tab screenshots (including Ritual, Fragments, and all 5 Socketables sub-tabs).
+    const ALL_13_SPECIALTY_REFS: &[(&str, Option<&str>, &str)] = &[
+        ("currency", None, "20261207195705_1.jpg"),
+        ("fragments", Some("fragments"), "20261207195707_1.jpg"),
+        ("essence", None, "20261207195710_1.jpg"),
+        ("socketables", Some("runes"), "20261207195712_1.jpg"),
+        ("socketables", Some("kalguuran_runes"), "20261207195713_1.jpg"),
+        ("socketables", Some("soul_cores"), "20261207195715_1.jpg"),
+        ("socketables", Some("idols"), "20261207195716_1.jpg"),
+        ("socketables", Some("ancient_augments"), "20261207195718_1.jpg"),
+        ("ritual", None, "20261207195722_1.jpg"),
+        ("abyss", None, "20261207195726_1.jpg"),
+        ("delirium", None, "20261207195728_1.jpg"),
+        ("breach", Some("catalysts"), "20261207195731_1.jpg"),
+        ("expedition", None, "20261207195734_1.jpg"),
+    ];
+
+    /// All 6 real 4K non-overlay screenshots in `references/stash-tabs/empty-examples/`.
+    const ALL_6_EMPTY_EXAMPLES: &[(&str, &str)] = &[
+        ("fragments_tablets", "empty-examples/20261207195952_1.jpg"),
+        ("fragments_trials", "empty-examples/20261207195954_1.jpg"),
+        ("map_tab", "empty-examples/20261207195957_1.jpg"),
+        ("gem_tab", "empty-examples/20261207200012_1.jpg"),
+        ("regular_12x12_empty", "empty-examples/20261207200014_1.jpg"),
+        ("regular_12x12_mixed", "empty-examples/20261207200015_1.jpg"),
+    ];
+
+    #[test]
+    fn matches_all_13_specialty_screenshots_including_ritual_fragments_and_all_5_socketables() {
+        for &(expected_key, expected_sub, file) in ALL_13_SPECIALTY_REFS {
+            let frame = load_canonical_pane_from_4k(file);
+            let eval = match_stash_frame_detailed(&frame, &HashMap::new(), &[], (0.0, 0.0));
+            assert_eq!(
+                eval.frame_classification, "specialty",
+                "{file} ({expected_key}/{expected_sub:?}) was NOT classified specialty: class={}, reg={:.3}, grid={:.3}, neg={:.3}, reason={:?}, top={:?}",
+                eval.frame_classification,
+                eval.regular_empty_score,
+                eval.regular_grid_score,
+                eval.negative_fp_score,
+                eval.suppression_reason,
+                eval.candidates.first()
+            );
+            let m = eval.matched.expect("matched specialty tab");
+            assert_eq!(
+                m.tab_key, expected_key,
+                "wrong tab for {file}: got {} (err={:.2})",
+                m.tab_key, m.trimmed_error
+            );
+            assert!(
+                m.confidence >= 0.82,
+                "low confidence for {expected_key} ({file}): {:.2} (err={:.2})",
+                m.confidence,
+                m.trimmed_error
+            );
+            if let Some(sub) = expected_sub {
+                assert_eq!(
+                    m.sub_tab_key.as_deref(),
+                    Some(sub),
+                    "wrong sub-tab for {file}: expected {sub}, got {:?}",
+                    m.sub_tab_key
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_all_6_empty_regular_dynamic_examples_with_zero_false_positives() {
+        for &(name, file) in ALL_6_EMPTY_EXAMPLES {
+            let frame = load_canonical_pane_from_4k(file);
+            for (dx, dy) in [(0, 0), (5, -5), (-5, 5)] {
+                let sample = if dx == 0 && dy == 0 {
+                    frame.clone()
+                } else {
+                    shift_frame(&frame, dx, dy)
+                };
+                let eval = match_stash_frame_detailed(&sample, &HashMap::new(), &[], (0.0, 0.0));
+                assert!(
+                    eval.matched.is_none(),
+                    "FALSE POSITIVE on empty-example '{name}' ({file}) at offset ({dx},{dy}): matched {:?} (reg={:.3}, grid={:.3}, neg={:.3})",
+                    eval.matched,
+                    eval.regular_empty_score,
+                    eval.regular_grid_score,
+                    eval.negative_fp_score
+                );
+                assert_eq!(
+                    eval.frame_classification, "regular_empty",
+                    "empty-example '{name}' at ({dx},{dy}) should classify as regular_empty (got {}, reg={:.3}, grid={:.3}, neg={:.3})",
+                    eval.frame_classification,
+                    eval.regular_empty_score,
+                    eval.regular_grid_score,
+                    eval.negative_fp_score
+                );
+            }
+        }
+
+        // Also test synthetic empty & 40%-filled 12x12 and 24x24 grids
+        for (grid_n, fill) in [(12, 0.0), (12, 0.40), (24, 0.0), (24, 0.35)] {
+            let synth = build_synthetic_regular_grid(grid_n, fill);
+            let eval = match_stash_frame_detailed(&synth, &HashMap::new(), &[], (0.0, 0.0));
+            assert!(
+                eval.matched.is_none(),
+                "synthetic {grid_n}x{grid_n} (fill={fill}) false-positived as {:?}",
+                eval.matched
+            );
+            assert_eq!(
+                eval.frame_classification, "regular_empty",
+                "synthetic {grid_n}x{grid_n} (fill={fill}) should classify regular_empty (grid={:.3})",
+                eval.regular_grid_score
+            );
+        }
+    }
+
+    #[test]
+    fn tolerates_35_percent_occluded_item_tooltip_on_every_specialty_tab() {
+        for &(expected_key, _, file) in ALL_13_SPECIALTY_REFS {
+            let frame = load_canonical_pane_from_4k(file);
+            let occluded = paint_simulated_tooltip(&frame);
+            let m = match_stash_frame(&occluded).unwrap_or_else(|| {
+                panic!("expected tooltip-occluded match for {expected_key} ({file})")
+            });
+            assert_eq!(
+                m.tab_key, expected_key,
+                "tooltip caused wrong tab on {expected_key}: got {} (err={:.2})",
+                m.tab_key, m.trimmed_error
+            );
+            assert!(
+                m.confidence >= 0.65,
+                "tooltip-occluded confidence too low for {expected_key}: {:.2}",
+                m.confidence
+            );
+        }
+    }
+
+    #[test]
+    fn tolerates_small_translation_offset_plus_minus_6px_and_exposure_shifts() {
+        for &(expected_key, expected_sub, file) in ALL_13_SPECIALTY_REFS {
+            let frame = load_canonical_pane_from_4k(file);
+            for (dx, dy) in [(5, -5), (-5, 5)] {
+                let shifted = shift_frame(&frame, dx, dy);
+                let eval = match_stash_frame_detailed(&shifted, &HashMap::new(), &[], (0.0, 0.0));
+                let m = eval.matched.unwrap_or_else(|| {
+                    panic!(
+                        "expected offset match for {expected_key} ({file}) at ({dx},{dy}), top={:?}, reg={:.3}",
+                        eval.candidates.first(),
+                        eval.regular_empty_score
+                    )
+                });
+                assert_eq!(m.tab_key, expected_key);
+                if let Some(sub) = expected_sub {
+                    assert_eq!(m.sub_tab_key.as_deref(), Some(sub));
+                }
+            }
+
+            let lifted = adjust_exposure(&frame, 1.0, 18.0);
+            let m_lift = match_stash_frame(&lifted)
+                .unwrap_or_else(|| panic!("+18 lift failed on {expected_key} ({file})"));
+            assert_eq!(m_lift.tab_key, expected_key);
+
+            let gamma = adjust_exposure(&frame, 1.28, 0.0);
+            let m_gamma = match_stash_frame(&gamma)
+                .unwrap_or_else(|| panic!("1.28x gamma failed on {expected_key} ({file})"));
+            assert_eq!(m_gamma.tab_key, expected_key);
+        }
+    }
+
+    #[test]
+    fn auto_calibrates_shifted_and_scaled_specialty_tabs_across_aspect_ratios_and_rejects_empty() {
+        // Test 1080p (16:9), 1440p (16:9), and 3440x1440 (21:9 ultrawide) with scale & XY drift
+        let scenarios = [
+            ("currency", "20261207195705_1.jpg", 1920u32, 1080u32, 0.96, 14.0, -10.0),
+            ("fragments", "20261207195707_1.jpg", 2560u32, 1440u32, 1.04, -12.0, 18.0),
+            ("ritual", "20261207195722_1.jpg", 3440u32, 1440u32, 0.94, 20.0, 12.0),
+        ];
+
+        for (expected_tab, file, cw, ch, scale, sx, sy) in scenarios {
+            let (region, exp_x, exp_y, exp_side) =
+                build_synthetic_client_left_region(file, cw, ch, scale, sx, sy);
+            let locked = auto_calibrate_from_region(
+                &region,
+                cw,
+                ch,
+                0,
+                0,
+                &HashMap::new(),
+                &[],
+            )
+            .unwrap_or_else(|e| panic!("auto-calibrate failed on {expected_tab} @ {cw}x{ch}: {e}"));
+
+            assert_eq!(locked.matched_tab_key, expected_tab);
+            assert!(
+                locked.similarity >= AUTO_CALIBRATE_MIN_CONFIDENCE,
+                "low similarity {:.3}",
+                locked.similarity
+            );
+            assert!(
+                (locked.pane_x_px - exp_x).abs() <= 4.0,
+                "{expected_tab} @ {cw}x{ch}: x err {:.1}px (got {:.1}, exp {:.1})",
+                locked.pane_x_px - exp_x,
+                locked.pane_x_px,
+                exp_x
+            );
+            assert!(
+                (locked.pane_y_px - exp_y).abs() <= 4.0,
+                "{expected_tab} @ {cw}x{ch}: y err {:.1}px (got {:.1}, exp {:.1})",
+                locked.pane_y_px - exp_y,
+                locked.pane_y_px,
+                exp_y
+            );
+            assert!(
+                (locked.pane_w_px - exp_side).abs() <= 6.0,
+                "{expected_tab} @ {cw}x{ch}: w err {:.1}px (got {:.1}, exp {:.1})",
+                locked.pane_w_px - exp_side,
+                locked.pane_w_px,
+                exp_side
+            );
+        }
+
+        // Verify Auto-Calibrate strictly REJECTS empty/regular/dynamic tabs!
+        for &(name, file) in &[
+            ("regular_12x12_empty", "empty-examples/20261207200014_1.jpg"),
+            ("regular_12x12_mixed", "empty-examples/20261207200015_1.jpg"),
+            ("fragments_tablets", "empty-examples/20261207195952_1.jpg"),
+        ] {
+            let (region, _, _, _) =
+                build_synthetic_client_left_region(file, 1920, 1080, 1.0, 0.0, 0.0);
+            let res = auto_calibrate_from_region(
+                &region,
+                1920,
+                1080,
+                0,
+                0,
+                &HashMap::new(),
+                &[],
+            );
+            assert!(
+                res.is_err(),
+                "Auto-Calibrate MUST reject empty/regular/dynamic tab '{name}', but locked onto {:?}",
+                res
+            );
+        }
+    }
+
+    #[test]
+    fn detects_black_frame_and_surfaces_windowed_fullscreen_warning() {
+        let black = BgraFrame::from_rgb(640, 640, &vec![0u8; 640 * 640 * 3]);
+        let eval = match_stash_frame_detailed(&black, &HashMap::new(), &[], (0.0, 0.0));
+        assert!(eval.matched.is_none());
+        assert!(eval.frame_stats.is_black_frame);
+        assert!(eval.frame_stats.mean_luma < 2.0);
+        assert_eq!(eval.frame_classification, "non_stash");
+        let warn = eval
+            .frame_stats
+            .frame_warning
+            .expect("expected black-frame warning");
+        assert!(warn.contains("Windowed Fullscreen"), "unexpected warning: {warn}");
+    }
+
+    #[test]
+    fn user_captured_negative_fingerprint_suppresses_and_clears_via_sqlite_v9() {
+        let db = Database::open_in_memory().expect("open db");
+        let frame = load_canonical_pane_from_4k("20261207195726_1.jpg"); // Abyss
+        let patches = extract_negative_fingerprint_patches(&frame);
+        db.insert_stash_negative_fingerprint(
+            "3840x2160@150",
+            "User Marked Regular",
+            &serde_json::to_string(&patches).unwrap(),
+            20.0,
+        )
+        .expect("insert neg");
+
+        let negs = load_negative_fingerprints(&db, "3840x2160@150");
+        assert_eq!(negs.len(), 1);
+
+        // Now even a previously matching frame is suppressed by the user's explicit negative sample!
+        let eval = match_stash_frame_detailed(&frame, &HashMap::new(), &negs, (0.0, 0.0));
+        assert!(eval.matched.is_none());
+        assert_eq!(eval.frame_classification, "regular_empty");
+        assert!(eval.negative_fp_score >= 0.90);
+
+        // Clearing negative samples restores normal matching
+        db.clear_stash_negative_fingerprints(Some("3840x2160@150"))
+            .expect("clear");
+        let empty_negs = load_negative_fingerprints(&db, "3840x2160@150");
+        assert!(empty_negs.is_empty());
+        let restored = match_stash_frame_detailed(&frame, &HashMap::new(), &empty_negs, (0.0, 0.0));
+        assert_eq!(restored.matched.unwrap().tab_key, "abyss");
+    }
+
+    #[test]
+    fn custom_live_fingerprint_overrides_and_matches_via_sqlite() {
+        let db = Database::open_in_memory().expect("open db");
+        let ritual_frame = load_canonical_pane_from_4k("20261207195722_1.jpg");
+        let ritual_layout = find_specialty_layout("ritual").expect("ritual layout");
+        let patches = extract_live_fingerprint_patches(&ritual_frame, ritual_layout);
+        assert!(patches.len() >= 20);
+
+        db.upsert_stash_tab_fingerprint(&StoredStashTabFingerprint {
+            resolution_key: "2560x1440@125".to_string(),
+            tab_key: "ritual".to_string(),
+            patches_json: serde_json::to_string(&patches).expect("serialize patches"),
+            mean_luma: 28.5,
+            captured_at: 1_700_000_000,
+        })
+        .expect("upsert fingerprint");
+
+        let (custom_map, custom_keys) = load_custom_fingerprints_map(&db, "2560x1440@125");
+        assert_eq!(custom_keys, vec!["ritual".to_string()]);
+
+        let live_variant = adjust_exposure(&shift_frame(&ritual_frame, 4, -4), 1.0, 12.0);
+        let eval = match_stash_frame_detailed(&live_variant, &custom_map, &[], (0.0, 0.0));
+        let m = eval.matched.expect("expected custom ritual fingerprint to match");
+        assert_eq!(m.tab_key, "ritual");
+        assert!(m.used_custom_fingerprint);
+        assert!(m.confidence >= 0.70);
+
+        db.delete_stash_tab_fingerprint(Some("2560x1440@125"), "ritual")
+            .expect("delete fingerprint");
+        let (_, after_del) = load_custom_fingerprints_map(&db, "2560x1440@125");
+        assert!(after_del.is_empty());
+    }
+
+    #[test]
+    fn manual_override_and_regular_empty_two_frame_auto_hide_policy() {
+        let mut h = TabDetectorHysteresis::default();
+        let abyss = VisualTabMatch {
+            tab_key: "abyss".to_string(),
+            sub_tab_key: None,
+            trimmed_error: 0.8,
+            correlation: 0.96,
+            confidence: 0.96,
+            offset_dx_px: 0,
+            offset_dy_px: 0,
+            used_custom_fingerprint: false,
+        };
+        let currency = VisualTabMatch {
+            tab_key: "currency".to_string(),
+            sub_tab_key: None,
+            trimmed_error: 1.1,
+            correlation: 0.95,
+            confidence: 0.94,
+            offset_dx_px: 0,
+            offset_dy_px: 0,
+            used_custom_fingerprint: false,
+        };
+
+        // 1. Auto-detect confirms Abyss
+        assert_eq!(
+            step_detector_policy(&mut h, Some(&abyss), false, false, false),
+            DetectorAction::None
+        );
+        assert_eq!(
+            step_detector_policy(&mut h, Some(&abyss), false, false, false),
+            DetectorAction::SwitchTab {
+                tab_key: "abyss".to_string(),
+                sub_tab_key: None,
+                take_visibility_ownership: true,
+            }
+        );
+
+        // 2. Manual override pauses auto-sync cleanly
+        assert_eq!(
+            step_detector_policy(&mut h, Some(&abyss), false, true, false),
+            DetectorAction::None
+        );
+        assert!(h.describe_state(6).contains("Manual override pause"));
+
+        // 3. Pause expires on Abyss -> no snap-back
+        assert_eq!(
+            step_detector_policy(&mut h, Some(&abyss), false, false, false),
+            DetectorAction::None
+        );
+        assert_eq!(
+            step_detector_policy(&mut h, Some(&abyss), false, false, false),
+            DetectorAction::None
+        );
+
+        // 4. Switching to an explicit Regular / Empty stash tab auto-hides after 2 frames EVEN with owns=false!
+        assert_eq!(
+            step_detector_policy(&mut h, None, true, false, false),
+            DetectorAction::None
+        );
+        assert_eq!(
+            step_detector_policy(&mut h, None, true, false, false),
+            DetectorAction::AutoHide
+        );
+        assert!(h.describe_state(0).contains("Suppressed: Regular / Empty"));
+
+        // 5. Switching to Currency cleanly shows overlay again
+        assert_eq!(
+            step_detector_policy(&mut h, Some(&currency), false, false, false),
+            DetectorAction::None
+        );
+        assert_eq!(
+            step_detector_policy(&mut h, Some(&currency), false, false, false),
+            DetectorAction::SwitchTab {
+                tab_key: "currency".to_string(),
+                sub_tab_key: None,
+                take_visibility_ownership: true,
+            }
+        );
+
+        // 6. Closing stash (`None`, not regular_empty) with owns=true auto-hides after 2 frames
+        assert_eq!(
+            step_detector_policy(&mut h, None, false, false, true),
+            DetectorAction::None
+        );
+        assert_eq!(
+            step_detector_policy(&mut h, None, false, false, true),
+            DetectorAction::AutoHide
+        );
+    }
+
+    #[test]
+    fn encodes_valid_bmp_thumbnail_data_url() {
+        let frame = BgraFrame::from_rgb(240, 240, &vec![88u8; 240 * 240 * 3]);
+        let url = encode_thumbnail_bmp_data_url(&frame, 96).expect("bmp data url");
+        assert!(url.starts_with("data:image/bmp;base64,"));
+        let b64 = url.strip_prefix("data:image/bmp;base64,").unwrap();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .expect("decode base64");
+        assert_eq!(&bytes[0..2], b"BM");
+        assert_eq!(bytes.len(), 54 + 96 * 96 * 3);
+    }
+
+    #[test]
+    fn rejects_non_stash_frames_and_noisy_patterns() {
+        let bright = BgraFrame::from_rgb(640, 640, &vec![180u8; 640 * 640 * 3]);
+        assert!(match_stash_frame(&bright).is_none());
+
+        let black = BgraFrame::from_rgb(640, 640, &vec![0u8; 640 * 640 * 3]);
+        assert!(match_stash_frame(&black).is_none());
+
+        let mut noisy_rgb = vec![0u8; 400 * 400 * 3];
+        for y in 0..400u32 {
+            for x in 0..400u32 {
+                let idx = ((y * 400 + x) * 3) as usize;
+                noisy_rgb[idx] = ((x * 7 + y * 3) % 200 + 40) as u8;
+                noisy_rgb[idx + 1] = ((x * 5 + y * 11) % 160 + 30) as u8;
+                noisy_rgb[idx + 2] = ((x * 13 + y * 2) % 120 + 20) as u8;
+            }
+        }
+        let noisy = BgraFrame::from_rgb(400, 400, &noisy_rgb);
+        assert!(match_stash_frame(&noisy).is_none());
+    }
+
+    #[test]
+    fn hideout_only_stash_auto_detect_gate_blocks_maps_and_respects_town_setting() {
+        assert!(is_stash_auto_detect_allowed(Some(ZoneKind::Hideout), false));
+        assert!(is_stash_auto_detect_allowed(Some(ZoneKind::Hideout), true));
+
+        assert!(!is_stash_auto_detect_allowed(Some(ZoneKind::Map), false));
+        assert!(!is_stash_auto_detect_allowed(Some(ZoneKind::Map), true));
+        assert!(!is_stash_auto_detect_allowed(Some(ZoneKind::Pinnacle), true));
+        assert!(!is_stash_auto_detect_allowed(Some(ZoneKind::Campaign), true));
+        assert!(!is_stash_auto_detect_allowed(None, true));
+
+        // Towns blocked by default, allowed only when user opts in
+        assert!(!is_stash_auto_detect_allowed(Some(ZoneKind::Town), false));
+        assert!(is_stash_auto_detect_allowed(Some(ZoneKind::Town), true));
+    }
+}

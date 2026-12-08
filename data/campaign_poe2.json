@@ -1,0 +1,2240 @@
+{
+  "version": "2.0.0",
+  "game": "Path of Exile 2",
+  "presetName": "Recommended",
+  "acts": [
+    {
+      "id": "act-1",
+      "actNumber": 1,
+      "name": "Act 1",
+      "subtitle": "Ogham — Clearfell to Count Geonor",
+      "zones": [
+        {
+          "id": "clearfell-encampment",
+          "name": "Clearfell Encampment",
+          "zoneAliases": [
+            "The Clearfell Encampment"
+          ],
+          "areaLevel": 1,
+          "x": 115,
+          "y": 282,
+          "hasWaypoint": true,
+          "isTown": true,
+          "connectedTo": [
+            "clearfell"
+          ],
+          "steps": [
+            {
+              "id": "a1-enc-1",
+              "text": "Speak with Renly and Una in town for starting quests",
+              "rewardLabel": "Quest Start",
+              "rewardCategory": "quest"
+            },
+            {
+              "id": "a1-enc-2",
+              "text": "Check vendor for Movement Speed boots and early weapon upgrades",
+              "optional": true
+            },
+            {
+              "id": "a1-enc-3",
+              "text": "Go to Clearfell",
+              "targetZoneId": "clearfell"
+            }
+          ],
+          "areaCodes": [
+            "G1_town"
+          ]
+        },
+        {
+          "id": "clearfell",
+          "name": "Clearfell",
+          "areaLevel": 2,
+          "x": 182,
+          "y": 196,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "hasUpgradeBoss": true,
+          "hasChest": true,
+          "connectedTo": [
+            "clearfell-encampment",
+            "mud-burrow",
+            "the-grelwood"
+          ],
+          "steps": [
+            {
+              "id": "a1-cf-1",
+              "text": "Kill Beira of the Rotten Pack (north-central camp)",
+              "optional": true,
+              "rewardLabel": "+10% Cold Resistance",
+              "rewardCategory": "resistance"
+            },
+            {
+              "id": "a1-cf-2",
+              "text": "Enter Mud Burrow if you need an early Uncut Skill Gem",
+              "optional": true,
+              "rewardLabel": "Skill Gem (1)",
+              "rewardCategory": "gem",
+              "targetZoneId": "mud-burrow"
+            },
+            {
+              "id": "a1-cf-3",
+              "text": "Tag Waypoint and go to The Grelwood",
+              "targetZoneId": "the-grelwood"
+            }
+          ],
+          "areaCodes": [
+            "G1_2"
+          ]
+        },
+        {
+          "id": "mud-burrow",
+          "name": "Mud Burrow",
+          "zoneAliases": [
+            "The Mud Burrow"
+          ],
+          "areaLevel": 3,
+          "x": 165,
+          "y": 102,
+          "hasWaypoint": false,
+          "hasBoss": true,
+          "isSideArea": true,
+          "connectedTo": [
+            "clearfell"
+          ],
+          "steps": [
+            {
+              "id": "a1-mb-1",
+              "text": "Defeat The Devourer inside the burrow",
+              "optional": true,
+              "rewardLabel": "Uncut Skill Gem",
+              "rewardCategory": "gem"
+            },
+            {
+              "id": "a1-mb-2",
+              "text": "Return to Clearfell",
+              "targetZoneId": "clearfell"
+            }
+          ],
+          "areaCodes": [
+            "G1_3"
+          ]
+        },
+        {
+          "id": "the-grelwood",
+          "name": "The Grelwood",
+          "zoneAliases": [
+            "Grelwood"
+          ],
+          "areaLevel": 4,
+          "x": 335,
+          "y": 182,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "hasChest": true,
+          "landmarkIcon": "treeOfSouls",
+          "connectedTo": [
+            "clearfell",
+            "the-red-vale",
+            "the-grim-tangle",
+            "lost-catacombs"
+          ],
+          "steps": [
+            {
+              "id": "a1-gw-1",
+              "text": "League Mechanic",
+              "optional": true,
+              "rewardLabel": "Lesser Rune",
+              "rewardCategory": "rune"
+            },
+            {
+              "id": "a1-gw-2",
+              "text": "Kill Brambleghast",
+              "optional": true,
+              "rewardLabel": "Skill Gem (1)",
+              "rewardCategory": "gem"
+            },
+            {
+              "id": "a1-gw-3",
+              "text": "Kill Forgotten Witch",
+              "optional": true,
+              "rewardLabel": "Support Gem (1)",
+              "rewardCategory": "gem"
+            },
+            {
+              "id": "a1-gw-4",
+              "text": "Go to The Red Vale",
+              "targetZoneId": "the-red-vale"
+            },
+            {
+              "id": "a1-gw-5",
+              "sectionDivider": "After The Red Vale",
+              "text": "Visit Tree of Souls -> Place Runed Spikes"
+            },
+            {
+              "id": "a1-gw-6",
+              "text": "Go to The Grim Tangle",
+              "targetZoneId": "the-grim-tangle"
+            }
+          ],
+          "areaCodes": [
+            "G1_4"
+          ]
+        },
+        {
+          "id": "lost-catacombs",
+          "name": "Lost Catacombs",
+          "areaLevel": 5,
+          "x": 390,
+          "y": 274,
+          "hasWaypoint": false,
+          "isSideArea": true,
+          "connectedTo": [
+            "the-grelwood"
+          ],
+          "steps": [
+            {
+              "id": "a1-lc-1",
+              "text": "Clear side vault chests for early crafting currency",
+              "optional": true,
+              "rewardLabel": "Lesser Rune",
+              "rewardCategory": "rune"
+            },
+            {
+              "id": "a1-lc-2",
+              "text": "Return to The Grelwood",
+              "targetZoneId": "the-grelwood"
+            }
+          ]
+        },
+        {
+          "id": "the-red-vale",
+          "name": "The Red Vale",
+          "zoneAliases": [
+            "Red Vale"
+          ],
+          "areaLevel": 5,
+          "x": 495,
+          "y": 202,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "the-grelwood"
+          ],
+          "steps": [
+            {
+              "id": "a1-rv-1",
+              "text": "Activate all 3 Obelisks of Rust around the vale"
+            },
+            {
+              "id": "a1-rv-2",
+              "text": "Defeat The Rust King to claim the Runed Spikes",
+              "rewardLabel": "Runed Spikes",
+              "rewardCategory": "quest"
+            },
+            {
+              "id": "a1-rv-3",
+              "text": "Waypoint back to The Grelwood",
+              "targetZoneId": "the-grelwood"
+            }
+          ],
+          "areaCodes": [
+            "G1_5"
+          ]
+        },
+        {
+          "id": "the-grim-tangle",
+          "name": "The Grim Tangle",
+          "zoneAliases": [
+            "Grim Tangle"
+          ],
+          "areaLevel": 6,
+          "x": 388,
+          "y": 92,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "the-grelwood",
+            "cemetery-of-the-eternals"
+          ],
+          "steps": [
+            {
+              "id": "a1-gt-1",
+              "text": "Defeat The Rotten Druid blocking the northern exit",
+              "optional": true,
+              "rewardLabel": "Support Gem (1)",
+              "rewardCategory": "gem"
+            },
+            {
+              "id": "a1-gt-2",
+              "text": "Go to Cemetery of the Eternals",
+              "targetZoneId": "cemetery-of-the-eternals"
+            }
+          ],
+          "areaCodes": [
+            "G1_6"
+          ]
+        },
+        {
+          "id": "cemetery-of-the-eternals",
+          "name": "Cemetery of the Eternals",
+          "zoneAliases": [
+            "Mausoleum of the Praetor",
+            "Tomb of the Consort"
+          ],
+          "areaLevel": 7,
+          "x": 584,
+          "y": 116,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "the-grim-tangle",
+            "hunting-grounds"
+          ],
+          "steps": [
+            {
+              "id": "a1-ce-1",
+              "text": "Clear Mausoleum of the Praetor (Draven) & Tomb of the Consort (Asinia)",
+              "rewardLabel": "Memorial Keys",
+              "rewardCategory": "quest"
+            },
+            {
+              "id": "a1-ce-2",
+              "text": "Defeat Lachlann of Endless Lament at the central gate"
+            },
+            {
+              "id": "a1-ce-3",
+              "text": "Go to Hunting Grounds",
+              "targetZoneId": "hunting-grounds"
+            }
+          ],
+          "areaCodes": [
+            "G1_7",
+            "G1_8",
+            "G1_9"
+          ]
+        },
+        {
+          "id": "hunting-grounds",
+          "name": "Hunting Grounds",
+          "zoneAliases": [
+            "The Hunting Grounds"
+          ],
+          "areaLevel": 10,
+          "x": 656,
+          "y": 188,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "hasUpgradeBoss": true,
+          "connectedTo": [
+            "cemetery-of-the-eternals",
+            "freythorn",
+            "ogham-farmlands"
+          ],
+          "steps": [
+            {
+              "id": "a1-hg-1",
+              "text": "Kill The Crowbell in the central arena",
+              "optional": true,
+              "rewardLabel": "+2 Passive Points",
+              "rewardCategory": "passive"
+            },
+            {
+              "id": "a1-hg-2",
+              "text": "Enter Freythorn for permanent Spirit upgrade",
+              "optional": true,
+              "rewardLabel": "+30 Spirit",
+              "rewardCategory": "spirit",
+              "targetZoneId": "freythorn"
+            },
+            {
+              "id": "a1-hg-3",
+              "text": "Go to Ogham Farmlands",
+              "targetZoneId": "ogham-farmlands"
+            }
+          ],
+          "areaCodes": [
+            "G1_11"
+          ]
+        },
+        {
+          "id": "freythorn",
+          "name": "Freythorn",
+          "areaLevel": 11,
+          "x": 620,
+          "y": 280,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "hasUpgradeBoss": true,
+          "landmarkIcon": "ritual",
+          "isSideArea": true,
+          "connectedTo": [
+            "hunting-grounds"
+          ],
+          "steps": [
+            {
+              "id": "a1-ft-1",
+              "text": "Complete 3 Ritual Altars across Freythorn"
+            },
+            {
+              "id": "a1-ft-2",
+              "text": "Defeat The King in the Mists & consume Gembloom Skull",
+              "rewardLabel": "+30 Spirit",
+              "rewardCategory": "spirit"
+            },
+            {
+              "id": "a1-ft-3",
+              "text": "Return to Hunting Grounds",
+              "targetZoneId": "hunting-grounds"
+            }
+          ],
+          "areaCodes": [
+            "G1_12"
+          ]
+        },
+        {
+          "id": "ogham-farmlands",
+          "name": "Ogham Farmlands",
+          "areaLevel": 12,
+          "x": 760,
+          "y": 144,
+          "hasWaypoint": true,
+          "hasChest": true,
+          "landmarkIcon": "unaLute",
+          "connectedTo": [
+            "hunting-grounds",
+            "ogham-village"
+          ],
+          "steps": [
+            {
+              "id": "a1-of-1",
+              "text": "Recover Una's Lute from the ruined hut and return to Una",
+              "optional": true,
+              "rewardLabel": "+2 Passive Points",
+              "rewardCategory": "passive"
+            },
+            {
+              "id": "a1-of-2",
+              "text": "Go to Ogham Village",
+              "targetZoneId": "ogham-village"
+            }
+          ],
+          "areaCodes": [
+            "G1_13_1"
+          ]
+        },
+        {
+          "id": "ogham-village",
+          "name": "Ogham Village",
+          "zoneAliases": [
+            "The Manor Ramparts"
+          ],
+          "areaLevel": 13,
+          "x": 844,
+          "y": 228,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "landmarkIcon": "renlyForge",
+          "connectedTo": [
+            "ogham-farmlands",
+            "ogham-manor"
+          ],
+          "steps": [
+            {
+              "id": "a1-ov-1",
+              "text": "Recover Renly's Smithing Tools in the smithy workshop",
+              "optional": true,
+              "rewardLabel": "Salvage Bench",
+              "rewardCategory": "quest"
+            },
+            {
+              "id": "a1-ov-2",
+              "text": "Defeat The Executioner at the gallows square"
+            },
+            {
+              "id": "a1-ov-3",
+              "text": "Cross The Manor Ramparts into Ogham Manor",
+              "targetZoneId": "ogham-manor"
+            }
+          ],
+          "areaCodes": [
+            "G1_13_2",
+            "G1_14"
+          ]
+        },
+        {
+          "id": "ogham-manor",
+          "name": "Ogham Manor",
+          "areaLevel": 15,
+          "x": 838,
+          "y": 104,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "hasUpgradeBoss": true,
+          "isActBoss": true,
+          "connectedTo": [
+            "ogham-village"
+          ],
+          "steps": [
+            {
+              "id": "a1-om-1",
+              "text": "Kill Candlemass, the Living Rite in the manor chapel",
+              "optional": true,
+              "rewardLabel": "+20 Maximum Life",
+              "rewardCategory": "stat"
+            },
+            {
+              "id": "a1-om-2",
+              "text": "Descend to the Iron Count's chamber & defeat Count Geonor",
+              "rewardLabel": "Act 1 Complete",
+              "rewardCategory": "quest"
+            }
+          ],
+          "areaCodes": [
+            "G1_15"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "act-2",
+      "actNumber": 2,
+      "name": "Act 2",
+      "subtitle": "Vastiri Desert — Ardura Caravan to Jamanra",
+      "zones": [
+        {
+          "id": "vastiri-outskirts",
+          "name": "Vastiri Outskirts",
+          "areaLevel": 16,
+          "x": 104,
+          "y": 270,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "ardura-caravan"
+          ],
+          "steps": [
+            {
+              "id": "a2-vo-1",
+              "text": "Defeat Rathbreaker along the desert cliffs"
+            },
+            {
+              "id": "a2-vo-2",
+              "text": "Board The Ardura Caravan",
+              "targetZoneId": "ardura-caravan"
+            }
+          ],
+          "areaCodes": [
+            "G2_1"
+          ]
+        },
+        {
+          "id": "ardura-caravan",
+          "name": "The Ardura Caravan",
+          "zoneAliases": [
+            "Ardura Caravan"
+          ],
+          "areaLevel": 16,
+          "x": 208,
+          "y": 182,
+          "hasWaypoint": true,
+          "isTown": true,
+          "connectedTo": [
+            "vastiri-outskirts",
+            "mawdun-quarry",
+            "traitors-passage",
+            "halani-gates"
+          ],
+          "steps": [
+            {
+              "id": "a2-ac-1",
+              "text": "Speak with Sekhema Asala & use the Desert Map to travel"
+            },
+            {
+              "id": "a2-ac-2",
+              "text": "Travel to Mawdun Quarry to rescue Risu",
+              "targetZoneId": "mawdun-quarry"
+            },
+            {
+              "id": "a2-ac-3",
+              "text": "Travel to Traitor's Passage to unlock First Ascendancy",
+              "targetZoneId": "traitors-passage"
+            }
+          ],
+          "areaCodes": [
+            "G2_town"
+          ]
+        },
+        {
+          "id": "mawdun-quarry",
+          "name": "Mawdun Quarry",
+          "zoneAliases": [
+            "Mawdun Mine"
+          ],
+          "areaLevel": 17,
+          "x": 190,
+          "y": 96,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "ardura-caravan"
+          ],
+          "steps": [
+            {
+              "id": "a2-mq-1",
+              "text": "Push through Mawdun Quarry into Mawdun Mine"
+            },
+            {
+              "id": "a2-mq-2",
+              "text": "Defeat Rudja, the Dread Engineer & free Risu",
+              "rewardLabel": "Caravan Unlock",
+              "rewardCategory": "quest"
+            },
+            {
+              "id": "a2-mq-3",
+              "text": "Return to The Ardura Caravan",
+              "targetZoneId": "ardura-caravan"
+            }
+          ],
+          "areaCodes": [
+            "G2_10_1"
+          ]
+        },
+        {
+          "id": "traitors-passage",
+          "name": "Traitor's Passage",
+          "areaLevel": 19,
+          "x": 340,
+          "y": 112,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "hasUpgradeBoss": true,
+          "connectedTo": [
+            "ardura-caravan",
+            "trial-of-the-sekhemas",
+            "halani-gates"
+          ],
+          "steps": [
+            {
+              "id": "a2-tp-1",
+              "text": "Find and defeat Balbala, the Traitor for Balbala's Barya",
+              "optional": true,
+              "rewardLabel": "Ascendancy Unlock",
+              "rewardCategory": "ascendancy"
+            },
+            {
+              "id": "a2-tp-2",
+              "text": "Complete Trial of the Sekhemas for your first Ascendancy",
+              "optional": true,
+              "rewardLabel": "2 Ascendancy Points",
+              "rewardCategory": "ascendancy",
+              "targetZoneId": "trial-of-the-sekhemas"
+            },
+            {
+              "id": "a2-tp-3",
+              "text": "Go to The Halani Gates",
+              "targetZoneId": "halani-gates"
+            }
+          ],
+          "areaCodes": [
+            "G2_2"
+          ]
+        },
+        {
+          "id": "trial-of-the-sekhemas",
+          "name": "Trial of the Sekhemas",
+          "areaLevel": 22,
+          "x": 360,
+          "y": 274,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "hasUpgradeBoss": true,
+          "isSideArea": true,
+          "connectedTo": [
+            "traitors-passage"
+          ],
+          "steps": [
+            {
+              "id": "a2-ts-1",
+              "text": "Clear the 1-Floor Trial & defeat Rattlecage to ascend",
+              "optional": true,
+              "rewardLabel": "First Ascendancy (2 Pts)",
+              "rewardCategory": "ascendancy"
+            }
+          ],
+          "areaCodes": [
+            "G2_13"
+          ]
+        },
+        {
+          "id": "halani-gates",
+          "name": "The Halani Gates",
+          "zoneAliases": [
+            "Halani Gates"
+          ],
+          "areaLevel": 20,
+          "x": 456,
+          "y": 182,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "ardura-caravan",
+            "traitors-passage",
+            "keth",
+            "valley-of-the-titans",
+            "mastodon-badlands"
+          ],
+          "steps": [
+            {
+              "id": "a2-hg-1",
+              "text": "Confront Jamanra at the gates to trigger the 3-relic search"
+            },
+            {
+              "id": "a2-hg-2",
+              "text": "Go to Keth for Essence of Water & Kabala's Passive Points",
+              "targetZoneId": "keth"
+            },
+            {
+              "id": "a2-hg-3",
+              "text": "Go to Valley of the Titans for the Medallion & Charm Slot",
+              "targetZoneId": "valley-of-the-titans"
+            }
+          ],
+          "areaCodes": [
+            "G2_3"
+          ]
+        },
+        {
+          "id": "keth",
+          "name": "Keth",
+          "zoneAliases": [
+            "The Lost City",
+            "Buried Shrines"
+          ],
+          "areaLevel": 22,
+          "x": 576,
+          "y": 96,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "hasUpgradeBoss": true,
+          "connectedTo": [
+            "halani-gates"
+          ],
+          "steps": [
+            {
+              "id": "a2-kt-1",
+              "text": "Kill Kabala, Constrictor Queen in Keth",
+              "optional": true,
+              "rewardLabel": "+2 Passive Points",
+              "rewardCategory": "passive"
+            },
+            {
+              "id": "a2-kt-2",
+              "text": "Loot Kabala Clan Relic from snakes (for Valley of the Titans altar)",
+              "optional": true,
+              "rewardLabel": "Charm Slot Relic",
+              "rewardCategory": "charm"
+            },
+            {
+              "id": "a2-kt-3",
+              "text": "Enter The Lost City -> Buried Shrines & defeat Azarian for Essence of Water",
+              "rewardLabel": "Essence of Water",
+              "rewardCategory": "quest"
+            }
+          ],
+          "areaCodes": [
+            "G2_4_1"
+          ]
+        },
+        {
+          "id": "mastodon-badlands",
+          "name": "Mastodon Badlands",
+          "zoneAliases": [
+            "The Bone Pits"
+          ],
+          "areaLevel": 23,
+          "x": 530,
+          "y": 276,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "halani-gates"
+          ],
+          "steps": [
+            {
+              "id": "a2-mb-1",
+              "text": "Loot Sun Clan Relic from Bone Pits enemies",
+              "optional": true,
+              "rewardLabel": "Charm Slot Relic",
+              "rewardCategory": "charm"
+            },
+            {
+              "id": "a2-mb-2",
+              "text": "Defeat Ekbab & Iktab in The Bone Pits for the Mastodon Tusks",
+              "rewardLabel": "Mastodon Tusks",
+              "rewardCategory": "quest"
+            }
+          ],
+          "areaCodes": [
+            "G2_5_1"
+          ]
+        },
+        {
+          "id": "valley-of-the-titans",
+          "name": "Valley of the Titans",
+          "zoneAliases": [
+            "The Titan Grotto"
+          ],
+          "areaLevel": 25,
+          "x": 635,
+          "y": 196,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "hasUpgradeBoss": true,
+          "connectedTo": [
+            "halani-gates",
+            "deshar"
+          ],
+          "steps": [
+            {
+              "id": "a2-vt-1",
+              "text": "Place Kabala & Sun Clan Relics on the Ancient Altar (swappable buff)",
+              "optional": true,
+              "rewardLabel": "+1 Charm Slot",
+              "rewardCategory": "charm"
+            },
+            {
+              "id": "a2-vt-2",
+              "text": "Break 3 Ancient Seals, enter The Titan Grotto & defeat Zalmarath",
+              "rewardLabel": "Flame Ruby",
+              "rewardCategory": "quest"
+            },
+            {
+              "id": "a2-vt-3",
+              "text": "Sound the Horn at Halani Gates & travel to Deshar",
+              "targetZoneId": "deshar"
+            }
+          ],
+          "areaCodes": [
+            "G2_6"
+          ]
+        },
+        {
+          "id": "deshar",
+          "name": "Deshar",
+          "zoneAliases": [
+            "Path of Mourning"
+          ],
+          "areaLevel": 28,
+          "x": 755,
+          "y": 124,
+          "hasWaypoint": true,
+          "hasUpgradeBoss": true,
+          "hasChest": true,
+          "connectedTo": [
+            "valley-of-the-titans",
+            "spires-of-deshar"
+          ],
+          "steps": [
+            {
+              "id": "a2-ds-1",
+              "text": "Find Fallen Dekhara's Final Letter & deliver to Shambrin on the Caravan",
+              "optional": true,
+              "rewardLabel": "+2 Passive Points",
+              "rewardCategory": "passive"
+            },
+            {
+              "id": "a2-ds-2",
+              "text": "Cross Path of Mourning into The Spires of Deshar",
+              "targetZoneId": "spires-of-deshar"
+            }
+          ],
+          "areaCodes": [
+            "G2_8"
+          ]
+        },
+        {
+          "id": "spires-of-deshar",
+          "name": "The Spires of Deshar",
+          "zoneAliases": [
+            "Spires of Deshar"
+          ],
+          "areaLevel": 30,
+          "x": 768,
+          "y": 244,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "hasUpgradeBoss": true,
+          "connectedTo": [
+            "deshar",
+            "the-dreadnought"
+          ],
+          "steps": [
+            {
+              "id": "a2-sd-1",
+              "text": "Interact with the Sisters of Garukhan Shrine",
+              "optional": true,
+              "rewardLabel": "+10% Lightning Resistance",
+              "rewardCategory": "resistance"
+            },
+            {
+              "id": "a2-sd-2",
+              "text": "Defeat Tor Gul, the Defiler at the summit"
+            },
+            {
+              "id": "a2-sd-3",
+              "text": "Board The Dreadnought via Caravan",
+              "targetZoneId": "the-dreadnought"
+            }
+          ],
+          "areaCodes": [
+            "G2_9_2"
+          ]
+        },
+        {
+          "id": "the-dreadnought",
+          "name": "The Dreadnought",
+          "zoneAliases": [
+            "The Dreadnought Vanguard",
+            "Dreadnought Vanguard"
+          ],
+          "areaLevel": 32,
+          "x": 844,
+          "y": 162,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "isActBoss": true,
+          "connectedTo": [
+            "spires-of-deshar"
+          ],
+          "steps": [
+            {
+              "id": "a2-dn-1",
+              "text": "Push across the Dreadnought bridges into The Dreadnought Vanguard"
+            },
+            {
+              "id": "a2-dn-2",
+              "text": "Defeat Jamanra, the Abomination (cap Lightning Resistance!)",
+              "rewardLabel": "Act 2 Complete",
+              "rewardCategory": "quest"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "act-3",
+      "actNumber": 3,
+      "name": "Act 3",
+      "subtitle": "Utzaal — Ziggurat Encampment to Doryani",
+      "zones": [
+        {
+          "id": "sandswept-marsh",
+          "name": "Sandswept Marsh",
+          "areaLevel": 33,
+          "x": 102,
+          "y": 262,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "ziggurat-encampment"
+          ],
+          "steps": [
+            {
+              "id": "a3-sm-1",
+              "text": "Defeat Rootdredge along the marsh perimeter",
+              "optional": true,
+              "rewardLabel": "Skill Gem",
+              "rewardCategory": "gem"
+            },
+            {
+              "id": "a3-sm-2",
+              "text": "Enter Ziggurat Encampment",
+              "targetZoneId": "ziggurat-encampment"
+            }
+          ],
+          "areaCodes": [
+            "G3_1"
+          ]
+        },
+        {
+          "id": "ziggurat-encampment",
+          "name": "Ziggurat Encampment",
+          "zoneAliases": [
+            "The Ziggurat Encampment"
+          ],
+          "areaLevel": 34,
+          "x": 198,
+          "y": 180,
+          "hasWaypoint": true,
+          "isTown": true,
+          "connectedTo": [
+            "sandswept-marsh",
+            "jungle-ruins"
+          ],
+          "steps": [
+            {
+              "id": "a3-ze-1",
+              "text": "Speak with Alva & Oswald to start the Vaal legacy quests"
+            },
+            {
+              "id": "a3-ze-2",
+              "text": "Go to Jungle Ruins",
+              "targetZoneId": "jungle-ruins"
+            }
+          ],
+          "areaCodes": [
+            "G3_town"
+          ]
+        },
+        {
+          "id": "jungle-ruins",
+          "name": "Jungle Ruins",
+          "areaLevel": 35,
+          "x": 318,
+          "y": 168,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "hasUpgradeBoss": true,
+          "connectedTo": [
+            "ziggurat-encampment",
+            "the-venom-crypts",
+            "infested-barrens"
+          ],
+          "steps": [
+            {
+              "id": "a3-jr-1",
+              "text": "Kill Mighty Silverfist (giant gorilla — watch his roll slam!)",
+              "optional": true,
+              "rewardLabel": "+2 Passive Points",
+              "rewardCategory": "passive"
+            },
+            {
+              "id": "a3-jr-2",
+              "text": "Enter The Venom Crypts for permanent Venom Draught choice",
+              "optional": true,
+              "rewardLabel": "Permanent Stat Choice",
+              "rewardCategory": "stat",
+              "targetZoneId": "the-venom-crypts"
+            },
+            {
+              "id": "a3-jr-3",
+              "text": "Go to Infested Barrens",
+              "targetZoneId": "infested-barrens"
+            }
+          ],
+          "areaCodes": [
+            "G3_3"
+          ]
+        },
+        {
+          "id": "the-venom-crypts",
+          "name": "The Venom Crypts",
+          "zoneAliases": [
+            "Venom Crypts"
+          ],
+          "areaLevel": 35,
+          "x": 304,
+          "y": 276,
+          "hasWaypoint": false,
+          "isSideArea": true,
+          "hasUpgradeBoss": true,
+          "connectedTo": [
+            "jungle-ruins"
+          ],
+          "steps": [
+            {
+              "id": "a3-vc-1",
+              "text": "Find Corpse Snake Venom & return to Servi for permanent Venom Draught",
+              "optional": true,
+              "rewardLabel": "Permanent Stat Choice",
+              "rewardCategory": "stat"
+            },
+            {
+              "id": "a3-vc-2",
+              "text": "Return to Jungle Ruins",
+              "targetZoneId": "jungle-ruins"
+            }
+          ],
+          "areaCodes": [
+            "G3_4"
+          ]
+        },
+        {
+          "id": "infested-barrens",
+          "name": "Infested Barrens",
+          "zoneAliases": [
+            "The Matlan Waterways"
+          ],
+          "areaLevel": 36,
+          "x": 442,
+          "y": 182,
+          "hasWaypoint": true,
+          "connectedTo": [
+            "jungle-ruins",
+            "the-azak-bog",
+            "chimeral-wetlands",
+            "the-drowned-city"
+          ],
+          "steps": [
+            {
+              "id": "a3-ib-1",
+              "text": "Enter The Azak Bog for permanent +30 Spirit",
+              "optional": true,
+              "rewardLabel": "+30 Spirit",
+              "rewardCategory": "spirit",
+              "targetZoneId": "the-azak-bog"
+            },
+            {
+              "id": "a3-ib-2",
+              "text": "Go to Chimeral Wetlands",
+              "targetZoneId": "chimeral-wetlands"
+            },
+            {
+              "id": "a3-ib-3",
+              "sectionDivider": "After Jiquani's Sanctum",
+              "text": "Drain The Matlan Waterways -> Go to The Drowned City",
+              "targetZoneId": "the-drowned-city"
+            }
+          ],
+          "areaCodes": [
+            "G3_2_1"
+          ]
+        },
+        {
+          "id": "the-azak-bog",
+          "name": "The Azak Bog",
+          "zoneAliases": [
+            "Azak Bog"
+          ],
+          "areaLevel": 37,
+          "x": 428,
+          "y": 92,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "hasUpgradeBoss": true,
+          "isSideArea": true,
+          "connectedTo": [
+            "infested-barrens"
+          ],
+          "steps": [
+            {
+              "id": "a3-ab-1",
+              "text": "Defeat Ignagduk, The Bog Witch & consume Gembloom Skull",
+              "rewardLabel": "+30 Spirit",
+              "rewardCategory": "spirit"
+            },
+            {
+              "id": "a3-ab-2",
+              "text": "Return to Infested Barrens",
+              "targetZoneId": "infested-barrens"
+            }
+          ],
+          "areaCodes": [
+            "G3_7"
+          ]
+        },
+        {
+          "id": "chimeral-wetlands",
+          "name": "Chimeral Wetlands",
+          "zoneAliases": [
+            "The Temple of Chaos",
+            "Trial of Chaos"
+          ],
+          "areaLevel": 38,
+          "x": 556,
+          "y": 116,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "hasUpgradeBoss": true,
+          "connectedTo": [
+            "infested-barrens",
+            "jiquanis-machinarium"
+          ],
+          "steps": [
+            {
+              "id": "a3-cw-1",
+              "text": "Defeat Xyclucian, the Chimera for Chimeral Inscribed Ultimatum",
+              "rewardLabel": "Trial of Chaos (2 Pts)",
+              "rewardCategory": "ascendancy"
+            },
+            {
+              "id": "a3-cw-2",
+              "text": "Optional: Run Trial of Chaos in The Temple of Chaos for 2nd Ascendancy",
+              "optional": true,
+              "rewardLabel": "2 Ascendancy Points",
+              "rewardCategory": "ascendancy"
+            },
+            {
+              "id": "a3-cw-3",
+              "text": "Enter Jiquani's Machinarium",
+              "targetZoneId": "jiquanis-machinarium"
+            }
+          ],
+          "areaCodes": [
+            "G3_5"
+          ]
+        },
+        {
+          "id": "jiquanis-machinarium",
+          "name": "Jiquani's Machinarium",
+          "zoneAliases": [
+            "Jiquani's Sanctum"
+          ],
+          "areaLevel": 39,
+          "x": 668,
+          "y": 100,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "hasUpgradeBoss": true,
+          "connectedTo": [
+            "chimeral-wetlands"
+          ],
+          "steps": [
+            {
+              "id": "a3-jm-1",
+              "text": "Unlock the extra Soul Core door & kill Blackjaw, the Remnant",
+              "optional": true,
+              "rewardLabel": "+10% Fire Resistance",
+              "rewardCategory": "resistance"
+            },
+            {
+              "id": "a3-jm-2",
+              "text": "Proceed into Jiquani's Sanctum & defeat Zicoatl for Large Soul Core",
+              "rewardLabel": "Large Soul Core",
+              "rewardCategory": "quest"
+            },
+            {
+              "id": "a3-jm-3",
+              "text": "Return to Infested Barrens to drain Matlan Waterways",
+              "targetZoneId": "infested-barrens"
+            }
+          ],
+          "areaCodes": [
+            "G3_6_1"
+          ]
+        },
+        {
+          "id": "the-drowned-city",
+          "name": "The Drowned City",
+          "zoneAliases": [
+            "The Molten Vault",
+            "Apex of Filth",
+            "Temple of Kopec"
+          ],
+          "areaLevel": 41,
+          "x": 625,
+          "y": 244,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "infested-barrens",
+            "utzaal"
+          ],
+          "steps": [
+            {
+              "id": "a3-dc-1",
+              "text": "Optional: Clear The Molten Vault (Mektul) to unlock Reforging Bench",
+              "optional": true,
+              "rewardLabel": "Reforging Bench",
+              "rewardCategory": "quest"
+            },
+            {
+              "id": "a3-dc-2",
+              "text": "Clear Apex of Filth (Queen of Filth) & Temple of Kopec (Ketzuli)"
+            },
+            {
+              "id": "a3-dc-3",
+              "text": "Enter the Time Portal to Utzaal",
+              "targetZoneId": "utzaal"
+            }
+          ],
+          "areaCodes": [
+            "G3_8"
+          ]
+        },
+        {
+          "id": "utzaal",
+          "name": "Utzaal",
+          "zoneAliases": [
+            "Aggorat"
+          ],
+          "areaLevel": 43,
+          "x": 756,
+          "y": 218,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "hasUpgradeBoss": true,
+          "connectedTo": [
+            "the-drowned-city",
+            "the-black-chambers"
+          ],
+          "steps": [
+            {
+              "id": "a3-uz-1",
+              "text": "Defeat Viper Napuatzi (bring Chaos Resistance!)"
+            },
+            {
+              "id": "a3-uz-2",
+              "text": "In Aggorat, sacrifice the Sacrificial Heart on the altar",
+              "optional": true,
+              "rewardLabel": "+2 Passive Points",
+              "rewardCategory": "passive"
+            },
+            {
+              "id": "a3-uz-3",
+              "text": "Enter The Black Chambers",
+              "targetZoneId": "the-black-chambers"
+            }
+          ],
+          "areaCodes": [
+            "G3_14"
+          ]
+        },
+        {
+          "id": "the-black-chambers",
+          "name": "The Black Chambers",
+          "zoneAliases": [
+            "Black Chambers"
+          ],
+          "areaLevel": 45,
+          "x": 838,
+          "y": 134,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "isActBoss": true,
+          "connectedTo": [
+            "utzaal"
+          ],
+          "steps": [
+            {
+              "id": "a3-bc-1",
+              "text": "Defeat Doryani, Royal Thaumaturge & Doryani's Triumph",
+              "rewardLabel": "Act 3 Complete",
+              "rewardCategory": "quest"
+            }
+          ],
+          "areaCodes": [
+            "G3_17"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "act-4",
+      "actNumber": 4,
+      "name": "Act 4",
+      "subtitle": "Ngamakanui Islands — Kingsmarch to Tavakai",
+      "zones": [
+        {
+          "id": "kingsmarch",
+          "name": "Kingsmarch",
+          "areaLevel": 46,
+          "x": 115,
+          "y": 195,
+          "hasWaypoint": true,
+          "isTown": true,
+          "connectedTo": [
+            "isle-of-kin",
+            "whakapanu-island",
+            "shrike-island",
+            "abandoned-prison",
+            "eye-of-hinekora",
+            "journeys-end"
+          ],
+          "steps": [
+            {
+              "id": "a4-km-1",
+              "text": "Speak with Makoru & Alva at the docks to charter island voyages"
+            },
+            {
+              "id": "a4-km-2",
+              "text": "Sail to Isle of Kin for +2 Passive Points",
+              "targetZoneId": "isle-of-kin"
+            },
+            {
+              "id": "a4-km-3",
+              "text": "Sail to Abandoned Prison & Eye of Hinekora for permanent buffs",
+              "targetZoneId": "abandoned-prison"
+            }
+          ],
+          "areaCodes": [
+            "G4_town"
+          ]
+        },
+        {
+          "id": "isle-of-kin",
+          "name": "Isle of Kin",
+          "zoneAliases": [
+            "Volcanic Warrens"
+          ],
+          "areaLevel": 47,
+          "x": 262,
+          "y": 98,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "hasUpgradeBoss": true,
+          "connectedTo": [
+            "kingsmarch"
+          ],
+          "steps": [
+            {
+              "id": "a4-ik-1",
+              "text": "Defeat The Blind Beast on Isle of Kin",
+              "optional": true,
+              "rewardLabel": "+2 Passive Points",
+              "rewardCategory": "passive"
+            },
+            {
+              "id": "a4-ik-2",
+              "text": "Clear Volcanic Warrens & defeat Krutog, Lord of Kin for Weapon Fragment",
+              "rewardLabel": "Weapon Fragment",
+              "rewardCategory": "quest"
+            }
+          ],
+          "areaCodes": [
+            "G4_1_1"
+          ]
+        },
+        {
+          "id": "whakapanu-island",
+          "name": "Whakapanu Island",
+          "zoneAliases": [
+            "Singing Caverns"
+          ],
+          "areaLevel": 48,
+          "x": 258,
+          "y": 284,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "hasUpgradeBoss": true,
+          "connectedTo": [
+            "kingsmarch"
+          ],
+          "steps": [
+            {
+              "id": "a4-wi-1",
+              "text": "Defeat The Great White One & claim your permanent defensive choice",
+              "optional": true,
+              "rewardLabel": "Permanent Defense Buff",
+              "rewardCategory": "stat"
+            },
+            {
+              "id": "a4-wi-2",
+              "text": "Enter Singing Caverns & defeat Diamora, Song of Death",
+              "rewardLabel": "Weapon Fragment",
+              "rewardCategory": "quest"
+            }
+          ],
+          "areaCodes": [
+            "G4_3_1"
+          ]
+        },
+        {
+          "id": "abandoned-prison",
+          "name": "Abandoned Prison",
+          "zoneAliases": [
+            "Solitary Confinement"
+          ],
+          "areaLevel": 49,
+          "x": 418,
+          "y": 146,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "hasUpgradeBoss": true,
+          "connectedTo": [
+            "kingsmarch",
+            "shrike-island"
+          ],
+          "steps": [
+            {
+              "id": "a4-ap-1",
+              "text": "Interact with the Prison Shrine (+30% Life or Mana Flask Recovery)",
+              "optional": true,
+              "rewardLabel": "+30% Flask Recovery",
+              "rewardCategory": "stat"
+            },
+            {
+              "id": "a4-ap-2",
+              "text": "Defeat The Prisoner in Solitary Confinement"
+            }
+          ],
+          "areaCodes": [
+            "G4_5_1"
+          ]
+        },
+        {
+          "id": "shrike-island",
+          "name": "Shrike Island",
+          "areaLevel": 49,
+          "x": 456,
+          "y": 236,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "kingsmarch",
+            "abandoned-prison"
+          ],
+          "steps": [
+            {
+              "id": "a4-si-1",
+              "text": "Defeat Scourge of the Skies to recover the Shrike Weapon Fragment",
+              "rewardLabel": "Weapon Fragment",
+              "rewardCategory": "quest"
+            }
+          ],
+          "areaCodes": [
+            "G4_7"
+          ]
+        },
+        {
+          "id": "eye-of-hinekora",
+          "name": "Eye of Hinekora",
+          "zoneAliases": [
+            "Halls of the Dead",
+            "Trial of the Ancestors",
+            "Hinekora's End"
+          ],
+          "areaLevel": 50,
+          "x": 564,
+          "y": 102,
+          "hasWaypoint": true,
+          "hasUpgradeBoss": true,
+          "connectedTo": [
+            "kingsmarch",
+            "the-excavation"
+          ],
+          "steps": [
+            {
+              "id": "a4-eh-1",
+              "text": "Complete the Silent Hall shrine in Eye of Hinekora",
+              "optional": true,
+              "rewardLabel": "+5% Maximum Mana",
+              "rewardCategory": "stat"
+            },
+            {
+              "id": "a4-eh-2",
+              "text": "Complete Halls of the Dead Tattoo Trials (+5% Res or +5 Attributes)",
+              "optional": true,
+              "rewardLabel": "+5% Res / +5 Attr",
+              "rewardCategory": "resistance"
+            },
+            {
+              "id": "a4-eh-3",
+              "text": "Complete Trial of the Ancestors & speak with Hinekora",
+              "rewardLabel": "+2 Passive Points",
+              "rewardCategory": "passive"
+            }
+          ],
+          "areaCodes": [
+            "G4_4_1"
+          ]
+        },
+        {
+          "id": "journeys-end",
+          "name": "Journey's End",
+          "areaLevel": 51,
+          "x": 578,
+          "y": 194,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "hasUpgradeBoss": true,
+          "connectedTo": [
+            "kingsmarch",
+            "the-excavation"
+          ],
+          "steps": [
+            {
+              "id": "a4-je-1",
+              "text": "Defeat Captain Hartlin & complete the Journey's End encounter",
+              "optional": true,
+              "rewardLabel": "+2 Passive Points",
+              "rewardCategory": "passive"
+            },
+            {
+              "id": "a4-je-2",
+              "text": "Proceed to The Excavation",
+              "targetZoneId": "the-excavation"
+            }
+          ],
+          "areaCodes": [
+            "G4_2_2"
+          ]
+        },
+        {
+          "id": "the-excavation",
+          "name": "The Excavation",
+          "zoneAliases": [
+            "Arastas"
+          ],
+          "areaLevel": 52,
+          "x": 718,
+          "y": 246,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "eye-of-hinekora",
+            "journeys-end",
+            "heart-of-the-tribe"
+          ],
+          "steps": [
+            {
+              "id": "a4-ex-1",
+              "text": "Defeat Benedictus, First Herald of Utopia"
+            },
+            {
+              "id": "a4-ex-2",
+              "text": "Sail to Ngakanu -> Heart of the Tribe",
+              "targetZoneId": "heart-of-the-tribe"
+            }
+          ],
+          "areaCodes": [
+            "G4_10"
+          ]
+        },
+        {
+          "id": "heart-of-the-tribe",
+          "name": "Heart of the Tribe",
+          "zoneAliases": [
+            "Ngakanu"
+          ],
+          "areaLevel": 53,
+          "x": 830,
+          "y": 134,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "isActBoss": true,
+          "connectedTo": [
+            "the-excavation"
+          ],
+          "steps": [
+            {
+              "id": "a4-ht-1",
+              "text": "Fight through Ngakanu to the Heart of the Tribe arena"
+            },
+            {
+              "id": "a4-ht-2",
+              "text": "Defeat Tavakai, the Chieftain to unlock the 3 Interludes",
+              "rewardLabel": "Act 4 Complete",
+              "rewardCategory": "quest"
+            }
+          ],
+          "areaCodes": [
+            "G4_11_2"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "interlude-1",
+      "actNumber": 5,
+      "name": "Interlude 1",
+      "subtitle": "The Curse of Holten — Ogham Return",
+      "zones": [
+        {
+          "id": "the-refuge",
+          "name": "The Refuge",
+          "areaLevel": 54,
+          "x": 115,
+          "y": 195,
+          "hasWaypoint": true,
+          "isTown": true,
+          "connectedTo": [
+            "scorched-farmlands"
+          ],
+          "steps": [
+            {
+              "id": "i1-rf-1",
+              "text": "Speak with Renly & Una in The Refuge to investigate Holten's curse"
+            },
+            {
+              "id": "i1-rf-2",
+              "text": "Go to Scorched Farmlands",
+              "targetZoneId": "scorched-farmlands"
+            }
+          ],
+          "areaCodes": [
+            "P1_Town"
+          ]
+        },
+        {
+          "id": "scorched-farmlands",
+          "name": "Scorched Farmlands",
+          "areaLevel": 55,
+          "x": 270,
+          "y": 156,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "the-refuge",
+            "stones-of-serle",
+            "the-blackwood"
+          ],
+          "steps": [
+            {
+              "id": "i1-sf-1",
+              "text": "Defeat Isolde & Heldra in the burned fields"
+            },
+            {
+              "id": "i1-sf-2",
+              "text": "Go to Stones of Serle",
+              "targetZoneId": "stones-of-serle"
+            }
+          ],
+          "areaCodes": [
+            "P1_1"
+          ]
+        },
+        {
+          "id": "stones-of-serle",
+          "name": "Stones of Serle",
+          "areaLevel": 56,
+          "x": 420,
+          "y": 106,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "scorched-farmlands",
+            "the-blackwood"
+          ],
+          "steps": [
+            {
+              "id": "i1-ss-1",
+              "text": "Defeat Siora, Blade of the Mists to lift the mist barrier"
+            },
+            {
+              "id": "i1-ss-2",
+              "text": "Go to The Blackwood",
+              "targetZoneId": "the-blackwood"
+            }
+          ],
+          "areaCodes": [
+            "P1_2"
+          ]
+        },
+        {
+          "id": "the-blackwood",
+          "name": "The Blackwood",
+          "areaLevel": 57,
+          "x": 456,
+          "y": 244,
+          "hasWaypoint": true,
+          "connectedTo": [
+            "scorched-farmlands",
+            "stones-of-serle",
+            "holten"
+          ],
+          "steps": [
+            {
+              "id": "i1-bw-1",
+              "text": "Navigate through the corrupted woods into Holten",
+              "targetZoneId": "holten"
+            }
+          ],
+          "areaCodes": [
+            "P1_3"
+          ]
+        },
+        {
+          "id": "holten",
+          "name": "Holten",
+          "areaLevel": 58,
+          "x": 625,
+          "y": 195,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "the-blackwood",
+            "wolvenhold",
+            "holten-estate"
+          ],
+          "steps": [
+            {
+              "id": "i1-ht-1",
+              "text": "Check the Ferryman by the docks for discounted Greater Runes",
+              "optional": true,
+              "rewardLabel": "Greater Runes",
+              "rewardCategory": "rune"
+            },
+            {
+              "id": "i1-ht-2",
+              "text": "Defeat Sigbert & Godwin in town square"
+            },
+            {
+              "id": "i1-ht-3",
+              "text": "Enter Wolvenhold for +2 Passive Points",
+              "optional": true,
+              "rewardLabel": "+2 Passive Points",
+              "rewardCategory": "passive",
+              "targetZoneId": "wolvenhold"
+            },
+            {
+              "id": "i1-ht-4",
+              "text": "Go to Holten Estate",
+              "targetZoneId": "holten-estate"
+            }
+          ],
+          "areaCodes": [
+            "P1_4"
+          ]
+        },
+        {
+          "id": "wolvenhold",
+          "name": "Wolvenhold",
+          "areaLevel": 58,
+          "x": 670,
+          "y": 98,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "hasUpgradeBoss": true,
+          "isSideArea": true,
+          "connectedTo": [
+            "holten"
+          ],
+          "steps": [
+            {
+              "id": "i1-wh-1",
+              "text": "Defeat Oswin, the Dread Warden inside Wolvenhold",
+              "rewardLabel": "+2 Passive Points",
+              "rewardCategory": "passive"
+            },
+            {
+              "id": "i1-wh-2",
+              "text": "Return to Holten",
+              "targetZoneId": "holten"
+            }
+          ],
+          "areaCodes": [
+            "P1_5"
+          ]
+        },
+        {
+          "id": "holten-estate",
+          "name": "Holten Estate",
+          "areaLevel": 59,
+          "x": 826,
+          "y": 195,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "isActBoss": true,
+          "connectedTo": [
+            "holten"
+          ],
+          "steps": [
+            {
+              "id": "i1-he-1",
+              "text": "Defeat Lady Elswyth & Thane Wulfric to break Holten's curse",
+              "rewardLabel": "Interlude 1 Complete",
+              "rewardCategory": "quest"
+            }
+          ],
+          "areaCodes": [
+            "P1_6"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "interlude-2",
+      "actNumber": 6,
+      "name": "Interlude 2",
+      "subtitle": "The Stolen Barya — Vastiri Desert Return",
+      "zones": [
+        {
+          "id": "the-khari-bazaar",
+          "name": "The Khari Bazaar",
+          "zoneAliases": [
+            "Khari Bazaar"
+          ],
+          "areaLevel": 59,
+          "x": 118,
+          "y": 195,
+          "hasWaypoint": true,
+          "isTown": true,
+          "connectedTo": [
+            "the-khari-crossing"
+          ],
+          "steps": [
+            {
+              "id": "i2-kb-1",
+              "text": "Speak with Sekhema Asala & Risu at The Khari Bazaar"
+            },
+            {
+              "id": "i2-kb-2",
+              "text": "Go to The Khari Crossing",
+              "targetZoneId": "the-khari-crossing"
+            }
+          ],
+          "areaCodes": [
+            "P2_Town"
+          ]
+        },
+        {
+          "id": "the-khari-crossing",
+          "name": "The Khari Crossing",
+          "zoneAliases": [
+            "Khari Crossing",
+            "Skullmaw Stairway"
+          ],
+          "areaLevel": 60,
+          "x": 290,
+          "y": 182,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "hasUpgradeBoss": true,
+          "connectedTo": [
+            "the-khari-bazaar",
+            "pools-of-khatal",
+            "galai-gates"
+          ],
+          "steps": [
+            {
+              "id": "i2-kc-1",
+              "text": "Find Skullmaw Stairway -> Molten One's Gift shrine",
+              "optional": true,
+              "rewardLabel": "+5% Maximum Life",
+              "rewardCategory": "stat"
+            },
+            {
+              "id": "i2-kc-2",
+              "text": "Defeat Akthi, the Final Sting & Anundr, the Sandworm -> turn in to Risu",
+              "optional": true,
+              "rewardLabel": "+2 Passive Points",
+              "rewardCategory": "passive"
+            },
+            {
+              "id": "i2-kc-3",
+              "text": "Go to Pools of Khatal",
+              "targetZoneId": "pools-of-khatal"
+            }
+          ],
+          "areaCodes": [
+            "P2_1"
+          ]
+        },
+        {
+          "id": "pools-of-khatal",
+          "name": "Pools of Khatal",
+          "zoneAliases": [
+            "Sel Khari Sanctuary"
+          ],
+          "areaLevel": 60,
+          "x": 456,
+          "y": 106,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "the-khari-crossing",
+            "galai-gates"
+          ],
+          "steps": [
+            {
+              "id": "i2-pk-1",
+              "text": "Clear Sel Khari Sanctuary & defeat Elzarah, the Cobra Lord"
+            },
+            {
+              "id": "i2-pk-2",
+              "text": "Go to Galai Gates",
+              "targetZoneId": "galai-gates"
+            }
+          ],
+          "areaCodes": [
+            "P2_2"
+          ]
+        },
+        {
+          "id": "galai-gates",
+          "name": "Galai Gates",
+          "areaLevel": 61,
+          "x": 512,
+          "y": 244,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "the-khari-crossing",
+            "pools-of-khatal",
+            "qimah"
+          ],
+          "steps": [
+            {
+              "id": "i2-gg-1",
+              "text": "Defeat Vornas at the Galai Gates bridge"
+            },
+            {
+              "id": "i2-gg-2",
+              "text": "Go to Qimah",
+              "targetZoneId": "qimah"
+            }
+          ]
+        },
+        {
+          "id": "qimah",
+          "name": "Qimah",
+          "zoneAliases": [
+            "Orbala's Pillar"
+          ],
+          "areaLevel": 61,
+          "x": 684,
+          "y": 182,
+          "hasWaypoint": true,
+          "hasUpgradeBoss": true,
+          "connectedTo": [
+            "galai-gates",
+            "qimah-reservoir"
+          ],
+          "steps": [
+            {
+              "id": "i2-qm-1",
+              "text": "Select your swappable permanent Qimah Boon at Orbala's Pillar",
+              "optional": true,
+              "rewardLabel": "Permanent Qimah Boon",
+              "rewardCategory": "stat"
+            },
+            {
+              "id": "i2-qm-2",
+              "text": "Go to Qimah Reservoir",
+              "targetZoneId": "qimah-reservoir"
+            }
+          ],
+          "areaCodes": [
+            "P2_6"
+          ]
+        },
+        {
+          "id": "qimah-reservoir",
+          "name": "Qimah Reservoir",
+          "areaLevel": 62,
+          "x": 828,
+          "y": 156,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "isActBoss": true,
+          "connectedTo": [
+            "qimah"
+          ],
+          "steps": [
+            {
+              "id": "i2-qr-1",
+              "text": "Defeat Azmadi, the Faridun Prince to recover the Stolen Barya",
+              "rewardLabel": "Interlude 2 Complete",
+              "rewardCategory": "quest"
+            }
+          ],
+          "areaCodes": [
+            "P2_7"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "interlude-3",
+      "actNumber": 7,
+      "name": "Interlude 3",
+      "subtitle": "Doryani's Contingency — Mount Kriar to Atlas Endgame",
+      "zones": [
+        {
+          "id": "the-glade",
+          "name": "The Glade",
+          "areaLevel": 61,
+          "x": 112,
+          "y": 195,
+          "hasWaypoint": true,
+          "isTown": true,
+          "connectedTo": [
+            "ashen-forest"
+          ],
+          "steps": [
+            {
+              "id": "i3-gl-1",
+              "text": "Speak with Doryani in The Glade to ascend Mount Kriar"
+            },
+            {
+              "id": "i3-gl-2",
+              "text": "Go to Ashen Forest",
+              "targetZoneId": "ashen-forest"
+            }
+          ],
+          "areaCodes": [
+            "P3_Town"
+          ]
+        },
+        {
+          "id": "ashen-forest",
+          "name": "Ashen Forest",
+          "areaLevel": 62,
+          "x": 260,
+          "y": 182,
+          "hasWaypoint": true,
+          "connectedTo": [
+            "the-glade",
+            "kriar-village"
+          ],
+          "steps": [
+            {
+              "id": "i3-af-1",
+              "text": "Push east through Ashen Forest to Kriar Village",
+              "targetZoneId": "kriar-village"
+            }
+          ],
+          "areaCodes": [
+            "P3_1"
+          ]
+        },
+        {
+          "id": "kriar-village",
+          "name": "Kriar Village",
+          "areaLevel": 62,
+          "x": 414,
+          "y": 144,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "hasUpgradeBoss": true,
+          "connectedTo": [
+            "ashen-forest",
+            "glacial-tarn"
+          ],
+          "steps": [
+            {
+              "id": "i3-kv-1",
+              "text": "Defeat Lythara, the Wayward Spear & consume Gemcrust Skull",
+              "rewardLabel": "+40 Spirit",
+              "rewardCategory": "spirit"
+            },
+            {
+              "id": "i3-kv-2",
+              "text": "Go to Glacial Tarn",
+              "targetZoneId": "glacial-tarn"
+            }
+          ],
+          "areaCodes": [
+            "P3_2"
+          ]
+        },
+        {
+          "id": "glacial-tarn",
+          "name": "Glacial Tarn",
+          "areaLevel": 63,
+          "x": 564,
+          "y": 212,
+          "hasWaypoint": true,
+          "connectedTo": [
+            "kriar-village",
+            "howling-caves",
+            "kriar-peaks"
+          ],
+          "steps": [
+            {
+              "id": "i3-gt-1",
+              "text": "Enter Howling Caves for +2 Passive Points",
+              "optional": true,
+              "rewardLabel": "+2 Passive Points",
+              "rewardCategory": "passive",
+              "targetZoneId": "howling-caves"
+            },
+            {
+              "id": "i3-gt-2",
+              "text": "Climb to Kriar Peaks",
+              "targetZoneId": "kriar-peaks"
+            }
+          ],
+          "areaCodes": [
+            "P3_3"
+          ]
+        },
+        {
+          "id": "howling-caves",
+          "name": "Howling Caves",
+          "areaLevel": 63,
+          "x": 584,
+          "y": 100,
+          "hasWaypoint": false,
+          "hasBoss": true,
+          "hasUpgradeBoss": true,
+          "isSideArea": true,
+          "connectedTo": [
+            "glacial-tarn"
+          ],
+          "steps": [
+            {
+              "id": "i3-hc-1",
+              "text": "Defeat The Abominable Yeti inside Howling Caves",
+              "rewardLabel": "+2 Passive Points",
+              "rewardCategory": "passive"
+            },
+            {
+              "id": "i3-hc-2",
+              "text": "Return to Glacial Tarn",
+              "targetZoneId": "glacial-tarn"
+            }
+          ],
+          "areaCodes": [
+            "P3_4"
+          ]
+        },
+        {
+          "id": "kriar-peaks",
+          "name": "Kriar Peaks",
+          "zoneAliases": [
+            "Etched Ravine"
+          ],
+          "areaLevel": 64,
+          "x": 698,
+          "y": 234,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "glacial-tarn",
+            "the-cuachic-vault"
+          ],
+          "steps": [
+            {
+              "id": "i3-kp-1",
+              "text": "Speak with Elder Madox & traverse Etched Ravine"
+            },
+            {
+              "id": "i3-kp-2",
+              "text": "Enter The Cuachic Vault",
+              "targetZoneId": "the-cuachic-vault"
+            }
+          ],
+          "areaCodes": [
+            "P3_5"
+          ]
+        },
+        {
+          "id": "the-cuachic-vault",
+          "name": "The Cuachic Vault",
+          "zoneAliases": [
+            "The Ziggurat Refuge"
+          ],
+          "areaLevel": 65,
+          "x": 822,
+          "y": 134,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "hasUpgradeBoss": true,
+          "isActBoss": true,
+          "connectedTo": [
+            "kriar-peaks"
+          ],
+          "steps": [
+            {
+              "id": "i3-cv-1",
+              "text": "Defeat the final Interlude Vault boss & return to The Hooded One",
+              "rewardLabel": "+2 Passive Points",
+              "rewardCategory": "passive"
+            },
+            {
+              "id": "i3-cv-2",
+              "text": "Enter The Ziggurat Refuge & unlock the Endgame Atlas of Worlds",
+              "rewardLabel": "Atlas Endgame",
+              "rewardCategory": "quest"
+            }
+          ],
+          "areaCodes": [
+            "P3_7"
+          ]
+        }
+      ]
+    }
+  ]
+}

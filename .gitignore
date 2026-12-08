@@ -1,0 +1,33 @@
+# Dependencies & Build Outputs
+node_modules/
+dist/
+dist-ssr/
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# Agent Workflows, Planning Docs & Reference Assets (Source-Only Repo)
+.agents/
+.claude/
+docs/
+references/
+implementation_plan.md
+walkthrough.md
+task.md
+
+# Local Runtime Data, Databases & Cached Assets
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+assets_cache/
+.env
+.env.*
+
+# OS & Temp Files
+.DS_Store
+Thumbs.db
+*.log
+*_bundle.txt
+dev_jargon_scan.txt
+finish_v101.mjs
+publish_exilevault2.ps1

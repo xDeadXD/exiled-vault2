@@ -1,0 +1,64 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ExileVault II",
+  "version": "1.0.1",
+  "identifier": "com.exilevault.poe2",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "ExileVault II",
+        "url": "index.html",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 1024,
+        "minHeight": 680,
+        "decorations": false,
+        "resizable": true,
+        "center": true,
+        "visible": true,
+        "transparent": false,
+        "backgroundColor": "#0D0C0A"
+      },
+      {
+        "label": "hud",
+        "title": "ExileVault II HUD",
+        "url": "hud.html",
+        "width": 1280,
+        "height": 720,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "shadow": false,
+        "resizable": false,
+        "visible": false,
+        "focus": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["msi", "nsis"],
+    "publisher": "ExileVault Contributors",
+    "category": "Utility",
+    "shortDescription": "Path of Exile 2 Native Overlay & Companion",
+    "longDescription": "Native Windows desktop overlay and companion for Path of Exile 2 featuring instant Ctrl+D Price Checking, Smart Value modifier scoring, live poe.ninja Economy, Specialty Stash Value Overlay, Complex Query Builder & Live Search, Mapping & Campaign Analytics, Waystone Danger Regex Builder, PoE 2 Cheat Sheets, and OBS WebSocket v5 Death Replay.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ]
+  }
+}

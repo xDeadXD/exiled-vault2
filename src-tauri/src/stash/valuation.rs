@@ -1,0 +1,569 @@
+use std::collections::HashMap;
+
+use crate::db::{Database, StashSnapshotItemRecord};
+use crate::economy::normalize::{normalize_exchange_overview, SubCategoryFilter};
+use crate::economy::types::{CurrencyRates, NinjaExchangeOverview};
+use crate::economy::EconomyService;
+use crate::merchant::convert_price_to_ex_div;
+use crate::stash::poe2scout::UniquePriceEntry;
+use crate::stash::provider::RawStashItem;
+
+/// Exchange categories pulled from `EconomyService` (30-min SQLite cache) for stash valuation & overlay pricing.
+pub const VALUATION_EXCHANGE_CATEGORIES: &[&str] = &[
+    "currency",
+    "atziris-temple",
+    "essences",
+    "delirium",
+    "breach",
+    "abyss",
+    "fragments",
+    "runes",
+    "ritual",
+    "soul-cores",
+    "idols",
+    "uncut-gems",
+    "expedition",
+    "gems",
+];
+
+pub fn normalize_item_lookup_key(raw: &str) -> String {
+    raw.trim()
+        .replace(['’', '‘', '`'], "'")
+        .to_ascii_lowercase()
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PricedUnit {
+    pub unit_exalt: f64,
+    pub unit_divine: f64,
+    pub unit_chaos: Option<f64>,
+    pub unit_annul: Option<f64>,
+    pub sparkline_7d: Vec<f64>,
+    pub change_7d_percent: f64,
+    pub volume_24h: Option<f64>,
+    pub fetched_at: Option<i64>,
+    pub category: String,
+    pub icon_url: String,
+    pub source: &'static str,
+}
+
+/// Combined live valuation table backed by Slice 2A `poe.ninja` Economy cache
+/// plus optional `api.poe2scout.com` Unique item prices.
+#[derive(Debug, Clone)]
+pub struct StashPriceIndex {
+    pub rates: CurrencyRates,
+    pub divine_to_exalt: f64,
+    exchange_by_name: HashMap<String, PricedUnit>,
+    unique_by_name_base: HashMap<(String, String), PricedUnit>,
+    unique_by_name: HashMap<String, PricedUnit>,
+}
+
+impl StashPriceIndex {
+    pub async fn build_from_services(
+        db: &Database,
+        economy: &EconomyService,
+        league: &str,
+        unique_entries: &[UniquePriceEntry],
+    ) -> Self {
+        let mut rates = CurrencyRates::default();
+        let mut exchange_by_name: HashMap<String, PricedUnit> = HashMap::new();
+
+        for cat in VALUATION_EXCHANGE_CATEGORIES {
+            if let Ok(resp) = economy.get_category(db, league, cat, false).await {
+                if resp.rates.divine_to_exalt.is_some() && rates.divine_to_exalt.is_none() {
+                    rates = resp.rates.clone();
+                }
+                let d2e = resp
+                    .rates
+                    .divine_to_exalt
+                    .or(rates.divine_to_exalt)
+                    .filter(|r| *r > 0.0)
+                    .unwrap_or(1.0);
+                let d2c = resp.rates.divine_to_chaos.or(rates.divine_to_chaos).filter(|r| *r > 0.0);
+                let d2a = resp.rates.divine_to_annul.or(rates.divine_to_annul).filter(|r| *r > 0.0);
+                let cat_label = pretty_exchange_category(cat);
+                let fetched_at = Some(resp.fetched_at);
+                for row in resp.items {
+                    let unit_divine = row.price_divine;
+                    let unit_exalt = row.price_exalt.unwrap_or(unit_divine * d2e);
+                    if !unit_exalt.is_finite() || unit_exalt <= 0.0 {
+                        continue;
+                    }
+                    let unit_chaos = row.price_chaos.or_else(|| d2c.map(|r| unit_divine * r));
+                    let unit_annul = row.price_annul.or_else(|| d2a.map(|r| unit_divine * r));
+                    let key = normalize_item_lookup_key(&row.name);
+                    exchange_by_name.entry(key).or_insert(PricedUnit {
+                        unit_exalt,
+                        unit_divine,
+                        unit_chaos,
+                        unit_annul,
+                        sparkline_7d: row.sparkline_points,
+                        change_7d_percent: row.change_7d_percent,
+                        volume_24h: (row.volume_24h > 0.0).then_some(row.volume_24h),
+                        fetched_at,
+                        category: cat_label.to_string(),
+                        icon_url: row.icon_url,
+                        source: "poe.ninja",
+                    });
+                }
+            }
+        }
+
+        Self::from_maps(rates, exchange_by_name, unique_entries)
+    }
+
+    /// Instant (<3ms) synchronous valuation index built strictly from SQLite-cached
+    /// Slice 2A `poe.ninja` exchange snapshots—zero network calls, ideal for click-through
+    /// hotkey cycling (`Alt+Left/Right/Up/Down`) and passive visual tab detection.
+    pub fn build_from_cached_db(db: &Database, league: &str) -> (Self, Option<i64>) {
+        let snaps = db
+            .list_economy_snapshots_for_league(league)
+            .unwrap_or_default();
+        let mut rates = CurrencyRates::default();
+        let mut latest_fetched: Option<i64> = None;
+
+        // Pass 1: find base rates (prefer Currency snapshot)
+        for snap in &snaps {
+            latest_fetched = Some(
+                latest_fetched
+                    .map(|prev| prev.max(snap.fetched_at))
+                    .unwrap_or(snap.fetched_at),
+            );
+            if snap.divine_to_exalt.is_some()
+                && (rates.divine_to_exalt.is_none() || snap.category.eq_ignore_ascii_case("Currency"))
+            {
+                rates = CurrencyRates {
+                    primary: snap.primary_currency.clone(),
+                    secondary: snap.secondary_currency.clone(),
+                    divine_to_exalt: snap.divine_to_exalt,
+                    divine_to_chaos: snap.divine_to_chaos,
+                    divine_to_annul: snap.divine_to_annul,
+                };
+            }
+        }
+
+        let mut exchange_by_name: HashMap<String, PricedUnit> = HashMap::new();
+        for snap in &snaps {
+            let Ok(raw) = serde_json::from_str::<NinjaExchangeOverview>(&snap.payload_json) else {
+                continue;
+            };
+            if raw.lines.is_empty() && raw.items.is_empty() {
+                continue;
+            }
+            let (cat_rates, rows) = normalize_exchange_overview(
+                &raw,
+                &snap.category,
+                SubCategoryFilter::All,
+                Some(&rates),
+            );
+            let d2e = cat_rates
+                .divine_to_exalt
+                .or(rates.divine_to_exalt)
+                .filter(|r| *r > 0.0)
+                .unwrap_or(1.0);
+            let d2c = cat_rates.divine_to_chaos.or(rates.divine_to_chaos).filter(|r| *r > 0.0);
+            let d2a = cat_rates.divine_to_annul.or(rates.divine_to_annul).filter(|r| *r > 0.0);
+            let cat_label = pretty_exchange_category(&snap.category.to_ascii_lowercase());
+            let fetched_at = Some(snap.fetched_at);
+            for row in rows {
+                let unit_divine = row.price_divine;
+                let unit_exalt = row.price_exalt.unwrap_or(unit_divine * d2e);
+                if !unit_exalt.is_finite() || unit_exalt <= 0.0 {
+                    continue;
+                }
+                let unit_chaos = row.price_chaos.or_else(|| d2c.map(|r| unit_divine * r));
+                let unit_annul = row.price_annul.or_else(|| d2a.map(|r| unit_divine * r));
+                let key = normalize_item_lookup_key(&row.name);
+                exchange_by_name.entry(key).or_insert(PricedUnit {
+                    unit_exalt,
+                    unit_divine,
+                    unit_chaos,
+                    unit_annul,
+                    sparkline_7d: row.sparkline_points,
+                    change_7d_percent: row.change_7d_percent,
+                    volume_24h: (row.volume_24h > 0.0).then_some(row.volume_24h),
+                    fetched_at,
+                    category: cat_label.to_string(),
+                    icon_url: row.icon_url,
+                    source: "poe.ninja",
+                });
+            }
+        }
+
+        (Self::from_maps(rates, exchange_by_name, &[]), latest_fetched)
+    }
+
+    pub fn lookup_exchange_unit(&self, item_name: &str, aliases: &[String]) -> Option<&PricedUnit> {
+        let primary = normalize_item_lookup_key(item_name);
+        if let Some(hit) = self.exchange_by_name.get(&primary) {
+            return Some(hit);
+        }
+        for alias in aliases {
+            let key = normalize_item_lookup_key(alias);
+            if let Some(hit) = self.exchange_by_name.get(&key) {
+                return Some(hit);
+            }
+        }
+        None
+    }
+
+    pub fn has_live_rates(&self) -> bool {
+        self.rates.divine_to_exalt.filter(|r| *r > 0.0).is_some()
+    }
+
+    pub fn from_maps(
+        rates: CurrencyRates,
+        mut exchange_by_name: HashMap<String, PricedUnit>,
+        unique_entries: &[UniquePriceEntry],
+    ) -> Self {
+        let d2e = rates.divine_to_exalt.filter(|r| *r > 0.0).unwrap_or(1.0);
+        let d2c = rates.divine_to_chaos.filter(|r| *r > 0.0);
+        let d2a = rates.divine_to_annul.filter(|r| *r > 0.0);
+
+        // Guarantee exact core currency identities even if poe.ninja omits base currency line
+        // Preserve fetched sparkline/volume/icon if poe.ninja already populated it!
+        exchange_by_name
+            .entry("exalted orb".to_string())
+            .and_modify(|u| {
+                u.unit_exalt = 1.0;
+                u.unit_divine = 1.0 / d2e;
+                if u.unit_chaos.is_none() {
+                    u.unit_chaos = d2c.map(|r| r / d2e);
+                }
+                if u.unit_annul.is_none() {
+                    u.unit_annul = d2a.map(|r| r / d2e);
+                }
+            })
+            .or_insert(PricedUnit {
+                unit_exalt: 1.0,
+                unit_divine: 1.0 / d2e,
+                unit_chaos: d2c.map(|r| r / d2e),
+                unit_annul: d2a.map(|r| r / d2e),
+                sparkline_7d: Vec::new(),
+                change_7d_percent: 0.0,
+                volume_24h: None,
+                fetched_at: None,
+                category: "Currency".to_string(),
+                icon_url: String::new(),
+                source: "poe.ninja",
+            });
+        exchange_by_name
+            .entry("divine orb".to_string())
+            .and_modify(|u| {
+                u.unit_exalt = d2e;
+                u.unit_divine = 1.0;
+                if u.unit_chaos.is_none() {
+                    u.unit_chaos = d2c;
+                }
+                if u.unit_annul.is_none() {
+                    u.unit_annul = d2a;
+                }
+            })
+            .or_insert(PricedUnit {
+                unit_exalt: d2e,
+                unit_divine: 1.0,
+                unit_chaos: d2c,
+                unit_annul: d2a,
+                sparkline_7d: Vec::new(),
+                change_7d_percent: 0.0,
+                volume_24h: None,
+                fetched_at: None,
+                category: "Currency".to_string(),
+                icon_url: String::new(),
+                source: "poe.ninja",
+            });
+        if let Some(d2c_val) = d2c {
+            exchange_by_name
+                .entry("chaos orb".to_string())
+                .or_insert(PricedUnit {
+                    unit_exalt: d2e / d2c_val,
+                    unit_divine: 1.0 / d2c_val,
+                    unit_chaos: Some(1.0),
+                    unit_annul: d2a.map(|a| a / d2c_val),
+                    sparkline_7d: Vec::new(),
+                    change_7d_percent: 0.0,
+                    volume_24h: None,
+                    fetched_at: None,
+                    category: "Currency".to_string(),
+                    icon_url: String::new(),
+                    source: "poe.ninja",
+                });
+        }
+        if let Some(d2a_val) = d2a {
+            exchange_by_name
+                .entry("orb of annulment".to_string())
+                .or_insert(PricedUnit {
+                    unit_exalt: d2e / d2a_val,
+                    unit_divine: 1.0 / d2a_val,
+                    unit_chaos: d2c.map(|c| c / d2a_val),
+                    unit_annul: Some(1.0),
+                    sparkline_7d: Vec::new(),
+                    change_7d_percent: 0.0,
+                    volume_24h: None,
+                    fetched_at: None,
+                    category: "Currency".to_string(),
+                    icon_url: String::new(),
+                    source: "poe.ninja",
+                });
+        }
+
+        let mut unique_by_name_base: HashMap<(String, String), PricedUnit> = HashMap::new();
+        let mut unique_by_name: HashMap<String, PricedUnit> = HashMap::new();
+
+        for u in unique_entries {
+            if !u.price_exalt.is_finite() || u.price_exalt <= 0.0 {
+                continue;
+            }
+            let unit = PricedUnit {
+                unit_exalt: u.price_exalt,
+                unit_divine: u.price_exalt / d2e,
+                unit_chaos: d2c.map(|c| (u.price_exalt / d2e) * c),
+                unit_annul: d2a.map(|a| (u.price_exalt / d2e) * a),
+                sparkline_7d: Vec::new(),
+                change_7d_percent: 0.0,
+                volume_24h: None,
+                fetched_at: None,
+                category: "Uniques".to_string(),
+                icon_url: u.icon_url.clone(),
+                source: "poe2scout",
+            };
+            let n_key = u.name.trim().to_ascii_lowercase();
+            let b_key = u.base_type.trim().to_ascii_lowercase();
+            unique_by_name_base.insert((n_key.clone(), b_key), unit.clone());
+            unique_by_name.entry(n_key).or_insert(unit);
+        }
+
+        Self {
+            rates,
+            divine_to_exalt: d2e,
+            exchange_by_name,
+            unique_by_name_base,
+            unique_by_name,
+        }
+    }
+
+    /// Values a single `RawStashItem` honestly using `poe.ninja` exchange cache first,
+    /// `poe2scout` unique fallback second, and optional listed-price fallback ONLY if opted in.
+    pub fn value_item(
+        &self,
+        raw: &RawStashItem,
+        use_listed_price_fallback: bool,
+    ) -> StashSnapshotItemRecord {
+        let name_key = normalize_item_lookup_key(&raw.name);
+        let base_key = normalize_item_lookup_key(&raw.base_type);
+        let stack = raw.stack_size.max(1) as f64;
+
+        let matched = if raw.rarity.eq_ignore_ascii_case("Unique") {
+            self.unique_by_name_base
+                .get(&(name_key.clone(), base_key.clone()))
+                .or_else(|| self.unique_by_name.get(&name_key))
+                .or_else(|| self.exchange_by_name.get(&name_key))
+        } else {
+            self.exchange_by_name
+                .get(&name_key)
+                .or_else(|| self.exchange_by_name.get(&base_key))
+        };
+
+        let (unit_ex, unit_div, category, icon_url, price_source) = if let Some(hit) = matched {
+            let icon = if !raw.icon_url.is_empty() {
+                raw.icon_url.clone()
+            } else {
+                hit.icon_url.clone()
+            };
+            (
+                hit.unit_exalt,
+                hit.unit_divine,
+                hit.category.clone(),
+                icon,
+                hit.source.to_string(),
+            )
+        } else if use_listed_price_fallback && !raw.is_sentinel_price {
+            if let (Some(amt), Some(curr)) = (
+                raw.listed_price_amount,
+                raw.listed_price_currency.as_deref(),
+            ) {
+                let (ex_opt, div_opt) = convert_price_to_ex_div(amt, curr, &self.rates);
+                let u_ex = ex_opt.unwrap_or(0.0);
+                let u_div = div_opt.unwrap_or_else(|| {
+                    if self.divine_to_exalt > 0.0 {
+                        u_ex / self.divine_to_exalt
+                    } else {
+                        0.0
+                    }
+                });
+                (
+                    u_ex,
+                    u_div,
+                    raw.category.clone(),
+                    raw.icon_url.clone(),
+                    if u_ex > 0.0 {
+                        "listed".to_string()
+                    } else {
+                        "unpriced".to_string()
+                    },
+                )
+            } else {
+                (
+                    0.0,
+                    0.0,
+                    raw.category.clone(),
+                    raw.icon_url.clone(),
+                    "unpriced".to_string(),
+                )
+            }
+        } else {
+            (
+                0.0,
+                0.0,
+                raw.category.clone(),
+                raw.icon_url.clone(),
+                "unpriced".to_string(),
+            )
+        };
+
+        StashSnapshotItemRecord {
+            id: 0,
+            snapshot_id: 0,
+            item_fingerprint: raw.item_fingerprint.clone(),
+            tab_name: raw.tab_name.clone(),
+            stash_kind: if raw.stash_kind.eq_ignore_ascii_case("merchant") {
+                "merchant".to_string()
+            } else {
+                "player".to_string()
+            },
+            specialty_tab_key: raw.specialty_tab_key.clone(),
+            x: raw.x,
+            y: raw.y,
+            w: raw.w.max(1),
+            h: raw.h.max(1),
+            name: raw.name.clone(),
+            base_type: raw.base_type.clone(),
+            rarity: raw.rarity.clone(),
+            category,
+            icon_url,
+            stack_size: raw.stack_size.max(1),
+            unit_value_exalt: unit_ex,
+            unit_value_divine: unit_div,
+            total_value_exalt: unit_ex * stack,
+            total_value_divine: unit_div * stack,
+            price_source,
+            listed_price_text: raw.listed_price_text.clone(),
+            item_json: raw.item_json.clone(),
+        }
+    }
+}
+
+fn pretty_exchange_category(slug: &str) -> &'static str {
+    match slug {
+        "currency" => "Currency",
+        "atziris-temple" => "Atziri's Temple",
+        "essences" => "Essences",
+        "delirium" => "Delirium",
+        "breach" => "Breach",
+        "abyss" => "Abyss",
+        "fragments" => "Fragments",
+        "runes" => "Runes",
+        "ritual" => "Ritual",
+        "soul-cores" => "Soul Cores",
+        "idols" => "Idols",
+        "uncut-gems" | "gems" => "Gems",
+        "expedition" => "Expedition",
+        _ => "Other",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_raw(name: &str, base: &str, rarity: &str, stack: i64) -> RawStashItem {
+        RawStashItem {
+            item_fingerprint: format!("fp-{name}"),
+            tab_name: "Currency".to_string(),
+            stash_kind: "player".to_string(),
+            specialty_tab_key: "currency".to_string(),
+            x: 0,
+            y: 0,
+            w: 1,
+            h: 1,
+            name: name.to_string(),
+            base_type: base.to_string(),
+            rarity: rarity.to_string(),
+            category: "Other".to_string(),
+            icon_url: String::new(),
+            stack_size: stack,
+            listed_price_amount: Some(50.0),
+            listed_price_currency: Some("exalt".to_string()),
+            listed_price_text: "50 exalt".to_string(),
+            is_sentinel_price: false,
+            is_merchant_listing: false,
+            note: "~b/o 50 exalt".to_string(),
+            item_json: "{}".to_string(),
+        }
+    }
+
+    #[test]
+    fn prices_currency_via_poe_ninja_and_uniques_via_poe2scout_fallback() {
+        let rates = CurrencyRates {
+            primary: "divine".to_string(),
+            secondary: "chaos".to_string(),
+            divine_to_exalt: Some(400.0),
+            divine_to_chaos: Some(12.5),
+            divine_to_annul: Some(2.0),
+        };
+        let mut exchange = HashMap::new();
+        exchange.insert(
+            "greater essence of life".to_string(),
+            PricedUnit {
+                unit_exalt: 25.0,
+                unit_divine: 25.0 / 400.0,
+                category: "Essences".to_string(),
+                icon_url: "https://web.poecdn.com/gen/image/ess.png".to_string(),
+                source: "poe.ninja",
+                ..Default::default()
+            },
+        );
+
+        let scout_uniques = vec![UniquePriceEntry {
+            name: "Astramentis".to_string(),
+            base_type: "Stellar Amulet".to_string(),
+            category: "accessory".to_string(),
+            icon_url: "https://web.poecdn.com/gen/image/astra.png".to_string(),
+            price_exalt: 48_000.0, // 120 Divines
+            quantity: 14,
+        }];
+
+        let index = StashPriceIndex::from_maps(rates, exchange, &scout_uniques);
+
+        // 1. Stacked Divine Orbs
+        let div_priced = index.value_item(&mk_raw("Divine Orb", "Divine Orb", "Currency", 3), false);
+        assert_eq!(div_priced.price_source, "poe.ninja");
+        assert!((div_priced.total_value_divine - 3.0).abs() < 1e-6);
+        assert!((div_priced.total_value_exalt - 1200.0).abs() < 1e-6);
+
+        // 2. Stacked Essence from poe.ninja
+        let ess_priced = index.value_item(
+            &mk_raw("Greater Essence of Life", "Greater Essence of Life", "Currency", 12),
+            false,
+        );
+        assert_eq!(ess_priced.category, "Essences");
+        assert!((ess_priced.total_value_exalt - 300.0).abs() < 1e-6);
+        assert!((ess_priced.total_value_divine - 0.75).abs() < 1e-6);
+
+        // 3. Unique item priced via poe2scout fallback
+        let uniq_priced = index.value_item(&mk_raw("Astramentis", "Stellar Amulet", "Unique", 1), false);
+        assert_eq!(uniq_priced.price_source, "poe2scout");
+        assert_eq!(uniq_priced.category, "Uniques");
+        assert!((uniq_priced.total_value_exalt - 48_000.0).abs() < 1e-6);
+        assert!((uniq_priced.total_value_divine - 120.0).abs() < 1e-6);
+
+        // 4. Unpriced Rare stays honestly 0 Ex unless listed fallback is explicitly enabled
+        let rare_honest = index.value_item(&mk_raw("Bramble Band", "Breach Ring", "Rare", 1), false);
+        assert_eq!(rare_honest.price_source, "unpriced");
+        assert_eq!(rare_honest.total_value_exalt, 0.0);
+
+        let rare_listed = index.value_item(&mk_raw("Bramble Band", "Breach Ring", "Rare", 1), true);
+        assert_eq!(rare_listed.price_source, "listed");
+        assert!((rare_listed.total_value_exalt - 50.0).abs() < 1e-6);
+    }
+}
