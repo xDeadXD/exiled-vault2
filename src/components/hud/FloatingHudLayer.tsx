@@ -145,18 +145,34 @@ export function FloatingHudLayer({
             : summary?.sessionElapsedSecs ?? 0
           : sessionDelta?.elapsedSecs ?? 0;
 
-        const rateExHr =
-          summary?.currencyExaltPerHour ??
-          (sessionDelta && sessionDelta.elapsedSecs >= 60
-            ? sessionDelta.exaltPerHour
+        const hasSummaryHourly =
+          summary?.currencyExaltPerHour !== null &&
+          summary?.currencyExaltPerHour !== undefined;
+        const hasDeltaHourly = Boolean(
+          !hasSummaryHourly && sessionDelta && sessionDelta.elapsedSecs >= 60,
+        );
+        const isHourly = hasSummaryHourly || hasDeltaHourly;
+
+        const valEx = hasSummaryHourly
+          ? summary!.currencyExaltPerHour
+          : hasDeltaHourly
+            ? sessionDelta!.exaltPerHour
             : sessionDelta?.latestSnapshotId
               ? sessionDelta.deltaExalt
-              : null);
-        const isHourly =
-          summary?.currencyExaltPerHour !== null &&
-          summary?.currencyExaltPerHour !== undefined
-            ? true
-            : Boolean(sessionDelta && sessionDelta.elapsedSecs >= 60);
+              : null;
+
+        const valDiv = hasSummaryHourly
+          ? summary!.currencyDivinePerHour
+          : hasDeltaHourly
+            ? sessionDelta!.divinePerHour
+            : sessionDelta?.latestSnapshotId
+              ? sessionDelta.deltaDivine
+              : null;
+
+        const useDivine =
+          valDiv !== null && Number.isFinite(valDiv) && Math.abs(valDiv) >= 1;
+        const displayVal = useDivine ? valDiv : valEx;
+        const displayKind: "divine" | "exalt" = useDivine ? "divine" : "exalt";
 
         return (
           <div className="flex flex-col gap-1.5 px-3 py-2.5">
@@ -194,27 +210,38 @@ export function FloatingHudLayer({
                   Maps
                 </div>
               </div>
-              <div className="rounded-[3px] border border-[#2A251F]/80 bg-[#12100E]/75 px-1.5 py-1.5">
+              <div
+                title={
+                  valEx !== null && valDiv !== null
+                    ? `${formatCompactNumber(valDiv)} Div (${formatCompactNumber(valEx)} Ex)`
+                    : undefined
+                }
+                className="rounded-[3px] border border-[#2A251F]/80 bg-[#12100E]/75 px-1.5 py-1.5"
+              >
                 <div
                   className={`flex items-center justify-center gap-0.5 text-[12px] font-semibold tabular-nums ${
-                    rateExHr === null
+                    displayVal === null
                       ? "text-[#857C6E]"
-                      : rateExHr >= 0
+                      : displayVal >= 0
                         ? "text-[#74DF84]"
                         : "text-[#E05A5A]"
                   }`}
                 >
-                  {rateExHr !== null ? (
+                  {displayVal !== null ? (
                     <>
-                      <span>{formatCompactNumber(rateExHr)}</span>
-                      <CurrencyGlyph kind="exalt" size={11} />
+                      <span>
+                        {displayVal > 0
+                          ? `+${formatCompactNumber(displayVal)}`
+                          : formatCompactNumber(displayVal)}
+                      </span>
+                      <CurrencyGlyph kind={displayKind} size={12} />
                     </>
                   ) : (
                     <span>—</span>
                   )}
                 </div>
                 <div className="text-[9px] tracking-wider text-[#857C6E] uppercase">
-                  {isHourly ? "Ex/Hr" : "Delta"}
+                  {isHourly ? (useDivine ? "Div/Hr" : "Ex/Hr") : "Delta"}
                 </div>
               </div>
             </div>

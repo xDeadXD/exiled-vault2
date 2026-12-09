@@ -4,6 +4,7 @@ import { StashSlotOverlay } from "@/components/hud/StashSlotOverlay";
 import { LeftRail } from "@/components/layout/LeftRail";
 import { RightDock } from "@/components/layout/RightDock";
 import { TopBar } from "@/components/layout/TopBar";
+import { UpdateModal } from "@/components/layout/UpdateModal";
 import { PurchaseCaptureModal } from "@/components/merchant/PurchaseCaptureModal";
 import { PriceCheckPopup } from "@/components/pricecheck/PriceCheckPopup";
 import { subscribeDevLiveEvents } from "@/lib/complexQuery";
@@ -33,6 +34,8 @@ import { usePriceCheckStore } from "@/store/usePriceCheckStore";
 import { useSlice6Store } from "@/store/useSlice6Store";
 import { useStashStore } from "@/store/useStashStore";
 import { useTradeCompanionStore } from "@/store/useTradeCompanionStore";
+import { useUpdaterStore } from "@/store/useUpdaterStore";
+import type { UpdateDownloadProgress } from "@/lib/updater";
 import type {
   AppSettings,
   CampaignStatePayload,
@@ -128,6 +131,12 @@ export function App() {
       });
     });
 
+    const updateTimer = isTauriRuntime()
+      ? window.setTimeout(() => {
+          void useUpdaterStore.getState().checkForUpdates(true);
+        }, 3500)
+      : null;
+
     const unsubDevLive = !isTauriRuntime()
       ? subscribeDevLiveEvents(
           (st) => useComplexQueryStore.getState().onLiveStatusEvent(st),
@@ -210,6 +219,9 @@ export function App() {
       listenTauriEvent<ObsRuntimeStatus>("obs-status-updated", (status) => {
         useSlice6Store.getState().setObsStatusDirect(status);
       }),
+      listenTauriEvent<UpdateDownloadProgress>("update-download-progress", (prog) => {
+        useUpdaterStore.getState().setProgressDirect(prog);
+      }),
       listenTauriEvent<string>("navigate-route", (route) => {
         if (
           route === "home" ||
@@ -229,6 +241,7 @@ export function App() {
     });
 
     return () => {
+      if (updateTimer !== null) window.clearTimeout(updateTimer);
       unsubDevLive?.();
       for (const unlisten of unlisteners) unlisten();
     };
@@ -463,6 +476,8 @@ export function App() {
           onClose={closePurchaseBar}
         />
       )}
+
+      <UpdateModal />
 
       {previewPriceCheckOpen && (
         <PriceCheckPopup

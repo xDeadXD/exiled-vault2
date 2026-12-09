@@ -17,6 +17,7 @@ mod stash;
 mod state;
 mod trade;
 mod trade_companion;
+mod updater;
 mod waystone;
 mod win32;
 
@@ -476,6 +477,11 @@ pub fn run() {
             commands::obs_save_password,
             commands::obs_clear_password,
             commands::obs_test_connection,
+            commands::updater_check_for_updates,
+            commands::updater_download_and_install,
+            commands::updater_open_release_url,
+            commands::overlay_get_screenshot_mode,
+            commands::overlay_set_screenshot_mode,
         ])
         .build(tauri::generate_context!())
         .expect("error while building ExileVault II")

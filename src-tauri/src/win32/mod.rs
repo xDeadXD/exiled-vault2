@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -153,7 +154,7 @@ mod platform {
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetAncestor, GetClassNameW, GetClientRect, GetCursorPos, GetForegroundWindow,
         GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow,
-        SetWindowDisplayAffinity, GA_ROOT, GA_ROOTOWNER, WDA_EXCLUDEFROMCAPTURE,
+        SetWindowDisplayAffinity, GA_ROOT, GA_ROOTOWNER, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
     };
 
     struct SearchContext {
@@ -315,11 +316,16 @@ mod platform {
 
     /// Applies `WDA_EXCLUDEFROMCAPTURE` (`0x00000011`, NOT `WDA_MONITOR`) so desktop `BitBlt`
     /// captures raw PoE 2 frames underneath the transparent HUD overlay with zero self-occlusion.
-    pub fn set_hwnd_exclude_from_capture(raw_hwnd: *mut c_void) -> bool {
+    pub fn set_hwnd_display_affinity(raw_hwnd: *mut c_void, exclude: bool) -> bool {
         if raw_hwnd.is_null() {
             return false;
         }
-        unsafe { SetWindowDisplayAffinity(HWND(raw_hwnd), WDA_EXCLUDEFROMCAPTURE).is_ok() }
+        let affinity = if exclude {
+            WDA_EXCLUDEFROMCAPTURE
+        } else {
+            WDA_NONE
+        };
+        unsafe { SetWindowDisplayAffinity(HWND(raw_hwnd), affinity).is_ok() }
     }
 }
 
@@ -341,7 +347,7 @@ mod platform {
         None
     }
 
-    pub fn set_hwnd_exclude_from_capture(_raw_hwnd: *mut c_void) -> bool {
+    pub fn set_hwnd_display_affinity(_raw_hwnd: *mut c_void, _exclude: bool) -> bool {
         false
     }
 }
@@ -350,20 +356,37 @@ pub use platform::{focus_game_window, get_cursor_physical_pos, query_game_window
 
 /// Applies `SetWindowDisplayAffinity(..., WDA_EXCLUDEFROMCAPTURE)` on the named Tauri window
 /// (used on `"hud"` so passive `BitBlt` never captures our own overlay badges or scrims).
-pub fn exclude_window_from_capture(app: &AppHandle, label: &str) -> bool {
+static OVERLAY_SCREENSHOT_MODE: AtomicBool = AtomicBool::new(false);
+
+pub fn is_overlay_screenshot_mode() -> bool {
+    OVERLAY_SCREENSHOT_MODE.load(Ordering::SeqCst)
+}
+
+pub fn set_overlay_screenshot_mode(app: &AppHandle, enabled: bool) -> bool {
+    OVERLAY_SCREENSHOT_MODE.store(enabled, Ordering::SeqCst);
+    if enabled {
+        let _ = set_window_capture_exclusion(app, "hud", false);
+    }
+    enabled
+}
+
+/// Switches a window between `WDA_EXCLUDEFROMCAPTURE` (invisible to BitBlt/capture)
+/// and `WDA_NONE` (normal capturable window for Win+Shift+S / PrintScreen / OBS).
+pub fn set_window_capture_exclusion(app: &AppHandle, label: &str, exclude: bool) -> bool {
     #[cfg(windows)]
-    let applied = if let Some(win) = app.get_webview_window(label) {
+    let ok = if let Some(win) = app.get_webview_window(label) {
         match win.hwnd() {
             Ok(hwnd) => {
-                let ok = platform::set_hwnd_exclude_from_capture(hwnd.0);
-                if ok {
-                    info!("Applied WDA_EXCLUDEFROMCAPTURE to '{label}' window");
-                } else {
-                    warn!(
-                        "SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE) returned false for '{label}' window"
+                let res = platform::set_hwnd_display_affinity(hwnd.0, exclude);
+                if res {
+                    info!(
+                        "Set display affinity on '{label}' to {}",
+                        if exclude { "WDA_EXCLUDEFROMCAPTURE" } else { "WDA_NONE" }
                     );
+                } else {
+                    warn!("SetWindowDisplayAffinity(exclude={exclude}) returned false for '{label}'");
                 }
-                ok
+                res
             }
             Err(err) => {
                 warn!("Could not resolve native HWND for '{label}' window: {err}");
@@ -375,20 +398,28 @@ pub fn exclude_window_from_capture(app: &AppHandle, label: &str) -> bool {
     };
 
     #[cfg(not(windows))]
-    let applied = {
-        let _ = (app, label);
+    let ok = {
+        let _ = (app, label, exclude);
         false
     };
 
     if label == "hud" {
         if let Some(st) = app.try_state::<OverlayRuntimeState>() {
             if let Ok(mut guard) = st.hud_excluded_from_capture.lock() {
-                *guard = applied;
+                *guard = if exclude { ok } else { false };
             }
         }
     }
 
-    applied
+    if exclude {
+        ok
+    } else {
+        false
+    }
+}
+
+pub fn exclude_window_from_capture(app: &AppHandle, label: &str) -> bool {
+    set_window_capture_exclusion(app, label, true)
 }
 
 /// Aligns the transparent `hud` window to physical Win32 bounds using
@@ -494,15 +525,26 @@ pub fn spawn_game_window_tracker(app: AppHandle) {
                         || (settings.hud_dev_preview && settings.hud_enabled)
                         || any_interactive;
 
+                    // Keep HUD capturable (WDA_NONE) for Price Check, HUD Edit, Purchase Capture,
+                    // non-stash HUDs, or when Screenshot Mode is toggled on. Exclude ONLY when
+                    // Stash Slot Overlay or Calibration needs raw BitBlt underneath.
+                    let wants_exclude = !is_overlay_screenshot_mode()
+                        && !price_check_open
+                        && !edit_mode
+                        && !purchase_capture_open
+                        && (stash_overlay_visible || stash_calibration);
+
                     let is_visible = hud.is_visible().unwrap_or(false);
                     if should_show && !is_visible {
                         if current.bounds.is_none() {
                             let _ = align_hud_to_primary_monitor(&app);
                         }
-                        if !hud_excluded {
-                            let _ = exclude_window_from_capture(&app, "hud");
+                        if wants_exclude != hud_excluded {
+                            let _ = set_window_capture_exclusion(&app, "hud", wants_exclude);
                         }
                         let _ = hud.show();
+                    } else if should_show && is_visible && wants_exclude != hud_excluded {
+                        let _ = set_window_capture_exclusion(&app, "hud", wants_exclude);
                     } else if !should_show && is_visible {
                         let _ = hud.hide();
                     }

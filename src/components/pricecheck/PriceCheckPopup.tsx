@@ -317,8 +317,8 @@ export function PriceCheckPopup({
   const clampedBox = useMemo(() => {
     const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
     const vh = typeof window !== "undefined" ? window.innerHeight : 800;
-    const width = isExchangeCardMode ? 432 : 492;
-    const maxHeight = Math.max(420, Math.min(Math.round(vh * 0.88), 750));
+    const width = isExchangeCardMode ? 448 : 544;
+    const maxHeight = Math.max(440, Math.min(Math.round(vh * 0.90), 840));
     const left = Math.max(12, Math.min(Math.round(x), vw - width - 12));
     const top = Math.max(12, Math.min(Math.round(y), Math.max(12, vh - maxHeight - 12)));
     return { left, top, width, maxHeight };
@@ -676,7 +676,7 @@ export function PriceCheckPopup({
               : `Broadened to ${parsedItem.itemClass || "Category"}. Click to lock exact base "${parsedItem.baseType}".`
             : undefined
         }
-        className={`font-poe inline-flex max-w-full items-center gap-1 truncate text-[11.5px] leading-tight tracking-[0.04em] text-[#EDE5D5]/95 ${
+        className={`font-poe inline-flex max-w-full items-center gap-1 truncate text-[15px] font-medium leading-[1.15] tracking-[0.035em] text-[#EDE5D5]/95 ${
           canToggleBaseVsCat ? "cursor-pointer hover:text-white hover:underline" : "cursor-default"
         }`}
       >
@@ -1104,8 +1104,8 @@ export function PriceCheckPopup({
                       onScroll={() => setHoverAnchor(null)}
                       className={`flex flex-col gap-[3px] overflow-y-auto py-1.5 pr-0.5 ${
                         isWaystone && dangerousSummaryMatches.length > 0
-                          ? "max-h-[178px]"
-                          : "max-h-[214px]"
+                          ? "max-h-[224px]"
+                          : "max-h-[268px]"
                       }`}
                     >
                       {/* Honest notice when 0 valuable modifiers crossed the threshold */}
@@ -1711,7 +1711,7 @@ export function PriceCheckPopup({
                 </div>
 
                 {/* 8. Market Listings Table */}
-                <div className="flex min-h-[124px] max-h-[228px] flex-1 flex-col overflow-hidden">
+                <div className="flex min-h-[156px] max-h-[264px] flex-1 flex-col overflow-hidden">
                   <div className="grid shrink-0 grid-cols-[26px_96px_38px_40px_1fr_44px] items-center gap-1.5 border-y border-[#2A2622] bg-[#1A1816] px-2.5 py-1 text-[10px] font-medium text-[#B5ADA0]">
                     <span aria-hidden="true" />
                     <span className="inline-flex items-center gap-0.5 text-[#EDE5D5]">

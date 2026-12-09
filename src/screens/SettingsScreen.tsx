@@ -45,6 +45,8 @@ import { useMappingStore } from "@/store/useMappingStore";
 import { useSlice6Store } from "@/store/useSlice6Store";
 import { useStashStore } from "@/store/useStashStore";
 import { useTradeCompanionStore } from "@/store/useTradeCompanionStore";
+import { useUpdaterStore } from "@/store/useUpdaterStore";
+import { getOverlayScreenshotMode, setOverlayScreenshotMode } from "@/lib/updater";
 import type { AssetCacheStats, HudVisibilityMode, PathValidationResult, RegexTestResult } from "@/types/app";
 
 const FALLBACK_LEAGUE_OPTIONS = [
@@ -117,6 +119,12 @@ export function SettingsScreen() {
   const [regexTestRes, setRegexTestRes] = useState<RegexTestResult | null>(null);
   const [detectorDiagnosticsOpen, setDetectorDiagnosticsOpen] = useState(false);
   const [dndDraft, setDndDraft] = useState(settings.dndMessage);
+  const [screenshotMode, setScreenshotModeState] = useState(false);
+  const updateInfo = useUpdaterStore((s) => s.info);
+  const updateChecking = useUpdaterStore((s) => s.checking);
+  const updateError = useUpdaterStore((s) => s.error);
+  const checkForUpdates = useUpdaterStore((s) => s.checkForUpdates);
+  const openUpdateModal = useUpdaterStore((s) => s.openModal);
 
   const obsStatus = useSlice6Store((s) => s.obsStatus);
   const obsTesting = useSlice6Store((s) => s.obsTesting);
@@ -143,6 +151,7 @@ export function SettingsScreen() {
   };
 
   useEffect(() => {
+    void getOverlayScreenshotMode().then(setScreenshotModeState).catch(() => {});
     refreshCacheStats();
     void refreshLogStatus();
     void hydrateObs({
@@ -696,6 +705,31 @@ export function SettingsScreen() {
                 />
               </label>
             </div>
+
+            <label className="flex cursor-pointer items-center justify-between gap-2 border-t border-[#2A251F]/80 pt-2 text-[11.5px] text-[#C5BCB0]">
+              <div>
+                <div>Allow Screenshots of Stash Overlay</div>
+                <div className="text-[10.5px] text-[#857C6E]">
+                  Price Check &amp; other HUDs are always capturable; enable this to screenshot the Stash Slot Overlay in Hideout
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={screenshotMode}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  void setOverlayScreenshotMode(next).then((applied) => {
+                    setScreenshotModeState(applied);
+                    showToast(
+                      applied
+                        ? "Overlay Screenshot Mode ON — Win+Shift+S / OBS can capture Stash Overlay."
+                        : "Overlay Screenshot Mode OFF — Stash Auto-Sync protection restored.",
+                    );
+                  });
+                }}
+                className="h-3.5 w-3.5 shrink-0 accent-[#8C7653]"
+              />
+            </label>
 
             <label className="flex cursor-pointer items-center justify-between gap-2 border-t border-[#2A251F]/80 pt-2 text-[11.5px] text-[#C5BCB0]">
               <span>Also allow Stash Auto-Sync in Towns (Hideout only by default)</span>
@@ -1807,6 +1841,58 @@ export function SettingsScreen() {
               valuations from community market indexes. ExileVault II
               is an independent community tool and is not affiliated with Grinding Gear Games.
             </p>
+          </div>
+
+          {/* Built-In GitHub Releases Auto-Updater */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3.5 py-3">
+            <div>
+              <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[#EDE5D5]">
+                <span>ExileVault II Updates</span>
+                {updateInfo?.updateAvailable ? (
+                  <GainBadge variant="warn">v{updateInfo.latestVersion} Available</GainBadge>
+                ) : updateInfo ? (
+                  <GainBadge variant="gain">Up to Date (v{updateInfo.currentVersion})</GainBadge>
+                ) : (
+                  <GainBadge variant="neutral">v1.0.2</GainBadge>
+                )}
+              </div>
+              <div className="mt-0.5 text-[11px] text-[#857C6E]">
+                Checks GitHub Releases automatically on launch (github.com/xDeadXD/exiled-vault2)
+              </div>
+              {updateError && (
+                <div className="mt-1 text-[11px] text-[#F0A4A4]">{updateError}</div>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              {updateInfo?.updateAvailable && (
+                <button
+                  type="button"
+                  onClick={openUpdateModal}
+                  className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#8C7653] bg-[#3E362A] px-3 py-1.5 text-[11.5px] font-semibold text-[#EDE5D5] hover:bg-[#4F4332]"
+                >
+                  <Download className="h-3.5 w-3.5 text-[#DFC38E]" />
+                  <span>Install v{updateInfo.latestVersion}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={updateChecking}
+                onClick={() =>
+                  void checkForUpdates(false).then((res) => {
+                    if (res?.updateAvailable) {
+                      openUpdateModal();
+                    } else if (res) {
+                      showToast(`You are on the latest version (v${res.currentVersion}).`);
+                    }
+                  })
+                }
+                className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#3B3328] bg-[#161412] px-3 py-1.5 text-[11.5px] text-[#C5BCB0] hover:border-[#6E5D42] hover:text-[#EDE5D5] disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${updateChecking ? "animate-spin" : ""}`} />
+                <span>{updateChecking ? "Checking..." : "Check for Updates"}</span>
+              </button>
+            </div>
           </div>
 
           {/* Discreet Opt-In Developer & Diagnostics Mode (Off by default for clean player UI) */}

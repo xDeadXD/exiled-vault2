@@ -342,3 +342,36 @@ pub fn assets_get_cache_stats(assets: State<'_, AssetCacheService>) -> AppResult
 pub fn assets_clear_cache(assets: State<'_, AssetCacheService>) -> AppResult<()> {
     assets.clear()
 }
+
+// ---------------------------------------------------------------------------
+// Built-In GitHub Auto-Updater & Overlay Screenshot Mode Commands
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn updater_check_for_updates() -> AppResult<crate::updater::UpdateCheckResult> {
+    crate::updater::check_for_updates().await
+}
+
+#[tauri::command]
+pub async fn updater_download_and_install(
+    app: AppHandle,
+    installer_url: String,
+    installer_name: String,
+) -> AppResult<()> {
+    crate::updater::download_and_launch_installer(&app, &installer_url, &installer_name).await
+}
+
+#[tauri::command]
+pub fn updater_open_release_url(url: String) -> AppResult<()> {
+    crate::updater::open_github_release_url(&url)
+}
+
+#[tauri::command]
+pub fn overlay_get_screenshot_mode() -> bool {
+    crate::win32::is_overlay_screenshot_mode()
+}
+
+#[tauri::command]
+pub fn overlay_set_screenshot_mode(app: AppHandle, enabled: bool) -> bool {
+    crate::win32::set_overlay_screenshot_mode(&app, enabled)
+}

@@ -244,8 +244,8 @@ export function PoEItemNameplate({
           : p.titleColor
       : p.titleColor;
 
-  const endcapW = compact ? 28 : 34;
-  const minH = compact ? (isTwoLine ? 46 : 34) : isTwoLine ? 54 : 38;
+  const endcapW = compact ? 30 : 38;
+  const minH = compact ? (isTwoLine ? 52 : 38) : isTwoLine ? 72 : 48;
 
   if (useOfficialTextures) {
     return (
@@ -265,7 +265,7 @@ export function PoEItemNameplate({
             backgroundPosition: "center",
             backgroundSize: "auto 100%",
           }}
-          className="pointer-events-none absolute inset-y-0 right-6 left-6"
+          className="pointer-events-none absolute inset-y-0 right-4 left-4"
         />
 
         {/* Official Left Cap */}
@@ -274,8 +274,8 @@ export function PoEItemNameplate({
           alt=""
           aria-hidden="true"
           onError={() => setTexFailed(true)}
-          className="pointer-events-none relative z-[1] h-auto shrink-0 self-stretch object-contain object-left"
-          style={{ maxHeight: `${minH}px` }}
+          className="pointer-events-none relative z-[1] shrink-0 object-contain object-left"
+          style={{ height: `${minH}px`, width: "auto" }}
         />
 
         {/* Subtle radial readability vignette behind title */}
@@ -299,8 +299,8 @@ export function PoEItemNameplate({
               color: resolvedTitleColor,
               textShadow: "0 1px 3px rgba(0,0,0,0.96), 0 0 10px rgba(0,0,0,0.75)",
             }}
-            className={`font-poe w-full truncate font-semibold leading-tight tracking-[0.055em] ${
-              compact ? "text-[13.5px]" : "text-[15.5px]"
+            className={`font-poe w-full truncate font-semibold leading-[1.15] tracking-[0.04em] ${
+              compact ? "text-[15.5px]" : "text-[21px]"
             }`}
           >
             {name}
@@ -316,8 +316,8 @@ export function PoEItemNameplate({
                   color: p.subtitleColor,
                   textShadow: "0 1px 2px rgba(0,0,0,0.95)",
                 }}
-                className={`font-poe mt-0.5 w-full truncate leading-tight tracking-[0.045em] opacity-95 ${
-                  compact ? "text-[11px]" : "text-[12px]"
+                className={`font-poe mt-0.5 w-full truncate font-medium leading-[1.15] tracking-[0.035em] opacity-95 ${
+                  compact ? "text-[12.5px]" : "text-[15px]"
                 }`}
               >
                 {baseType}
@@ -348,8 +348,8 @@ export function PoEItemNameplate({
           alt=""
           aria-hidden="true"
           onError={() => setTexFailed(true)}
-          className="pointer-events-none relative z-[1] h-auto shrink-0 self-stretch object-contain object-right"
-          style={{ maxHeight: `${minH}px` }}
+          className="pointer-events-none relative z-[1] shrink-0 object-contain object-right"
+          style={{ height: `${minH}px`, width: "auto" }}
         />
       </div>
     );
@@ -439,7 +439,7 @@ export function PoEItemNameplate({
             textShadow: "0 1px 3px rgba(0,0,0,0.92), 0 0 12px rgba(0,0,0,0.45)",
           }}
           className={`font-poe w-full truncate font-semibold leading-tight tracking-[0.06em] ${
-            compact ? "text-[14px]" : "text-[16px]"
+            compact ? "text-[15.5px]" : "text-[21px]"
           }`}
         >
           {name}
@@ -456,7 +456,7 @@ export function PoEItemNameplate({
                 textShadow: "0 1px 2px rgba(0,0,0,0.9)",
               }}
               className={`font-poe mt-0.5 w-full truncate leading-tight tracking-[0.05em] opacity-90 ${
-                compact ? "text-[11px]" : "text-[12px]"
+                compact ? "text-[12.5px]" : "text-[15px]"
               }`}
             >
               {baseType}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ChevronDown,
+  Download,
   Minus,
   PanelRight,
   Square,
@@ -20,6 +21,7 @@ import { useAuthStore } from "@/store/useAuthStore";
 import { useComplexQueryStore } from "@/store/useComplexQueryStore";
 import { useEconomyStore } from "@/store/useEconomyStore";
 import { useTradeCompanionStore } from "@/store/useTradeCompanionStore";
+import { useUpdaterStore } from "@/store/useUpdaterStore";
 
 const FALLBACK_LEAGUES = [
   { name: "Forbidden Rites", displayName: "Forbidden Rites", hardcore: false },
@@ -39,6 +41,8 @@ export function TopBar() {
   const liveAlerts = useComplexQueryStore((s) => s.alerts);
   const liveStatuses = useComplexQueryStore((s) => s.liveStatuses);
   const tradeWhispers = useTradeCompanionStore((s) => s.whispers);
+  const updateInfo = useUpdaterStore((s) => s.info);
+  const openUpdateModal = useUpdaterStore((s) => s.openModal);
   const unseenLiveAlerts = liveAlerts.filter((a) => !a.seen).length;
   const activeIncomingWhispers = tradeWhispers.filter(
     (w) => w.status === "active" && w.direction === "incoming",
@@ -185,6 +189,18 @@ export function TopBar() {
             </div>
           )}
         </div>
+
+        {updateInfo?.updateAvailable && (
+          <button
+            type="button"
+            onClick={openUpdateModal}
+            title={`ExileVault II v${updateInfo.latestVersion} is ready to download`}
+            className="inline-flex items-center gap-1 rounded-[3px] border border-[#8C7653] bg-[#2D2416] px-2 py-0.5 text-[11px] font-semibold text-[#F3D999] transition-colors hover:bg-[#3E3220] tabular-nums"
+          >
+            <Download className="h-3 w-3" />
+            <span>Update v{updateInfo.latestVersion}</span>
+          </button>
+        )}
 
         {/* Account Login Status Indicator (DPAPI GGG Session) */}
         <button

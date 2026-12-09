@@ -30,4 +30,7 @@ Thumbs.db
 *_bundle.txt
 dev_jargon_scan.txt
 finish_v101.mjs
+apply_*.mjs
+fix_*.mjs
+resize_*.mjs
 publish_exilevault2.ps1
