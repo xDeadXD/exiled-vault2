@@ -44,6 +44,18 @@ A lightweight, native Windows overlay & companion application for **Path of Exil
 
 ---
 
+## Screenshots
+
+<img width="954" height="599" alt="{78AE4605-5279-4C61-A76D-6A19EF458806}" src="https://github.com/user-attachments/assets/c597c595-b2cb-4f1c-bc7c-b38014b8e743" />
+<img width="954" height="598" alt="{3DE18F12-7845-424C-8498-4A5383CD890D}" src="https://github.com/user-attachments/assets/69d5c4e9-20e9-40bb-b89c-492cc9b4ba8b" />
+<img width="1920" height="1080" alt="{C872EE8D-5099-48F8-A112-3781AD9AA7DD}" src="https://github.com/user-attachments/assets/6a136138-df9d-4abe-98b4-7f08b4862122" />
+<img width="1920" height="1080" alt="{EEC36E25-CFB0-4D4E-B71F-E6B3D99C1F8B}" src="https://github.com/user-attachments/assets/aed80fa3-46ef-4fee-b78b-6b3fe6c15b96" />
+<img width="1920" height="1080" alt="{CFB39E3B-8183-4012-BB38-7330B41A20F1}" src="https://github.com/user-attachments/assets/7be1a0be-f3c2-4fdd-b7ea-bf7185ae3d8a" />
+<img width="813" height="831" alt="image" src="https://github.com/user-attachments/assets/5558f54b-c0db-410a-928e-466e08a4b9a9" />
+<img width="812" height="1268" alt="image" src="https://github.com/user-attachments/assets/b207aca4-48a9-45b0-851e-b49de98a9da6" />
+
+---
+
 ## Build From Source (Windows)
 
 ### Prerequisites
