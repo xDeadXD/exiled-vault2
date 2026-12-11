@@ -764,8 +764,20 @@ pub fn open_trade2_url_in_browser(url: &str) -> AppResult<()> {
 
     #[cfg(windows)]
     {
-        std::process::Command::new("explorer")
-            .arg(parsed.as_str())
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let ps_lit = parsed.as_str().replace('\'', "''");
+        let ps_cmd = format!("Start-Process -FilePath '{ps_lit}'");
+        std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                &ps_cmd,
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .map_err(|e| {
                 AppError::Io(std::io::Error::other(format!(

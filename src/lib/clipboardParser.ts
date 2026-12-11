@@ -791,6 +791,11 @@ function inferTradeCategory(cls: string, rarity: string, name: string, base: str
   if (c.includes("quarterstaff") || b.includes("quarterstaff")) return "weapon.warstaff";
   if (c.includes("staff") || b.endsWith(" staff")) return "weapon.staff";
   if (c.includes("wand") || b.endsWith(" wand")) return "weapon.wand";
+  if (c.includes("two hand sword") || c.includes("two-handed sword")) return "weapon.twosword";
+  if (c.includes("sword")) return "weapon.onesword";
+  if (c.includes("dagger")) return "weapon.dagger";
+  if (c.includes("talisman")) return "weapon.talisman";
+  if (c === "traps" || (c.includes("trap") && !c.includes("gem"))) return "weapon.trap";
   if (c.includes("ring") || b.endsWith(" ring")) return "accessory.ring";
   if (c.includes("amulet") || b.endsWith(" amulet")) return "accessory.amulet";
   if (c.includes("belt") || b.endsWith(" belt")) return "accessory.belt";
@@ -835,6 +840,13 @@ function itemClassFromTradeCategory(tc: string): string {
     "weapon.bow": "Bows",
     "weapon.crossbow": "Crossbows",
     "weapon.warstaff": "Quarterstaves",
+    "weapon.staff": "Staves",
+    "weapon.wand": "Wands",
+    "weapon.onesword": "One Hand Swords",
+    "weapon.twosword": "Two Hand Swords",
+    "weapon.dagger": "Daggers",
+    "weapon.talisman": "Talismans",
+    "weapon.trap": "Traps",
     "armour.helmet": "Helmets",
     "armour.chest": "Body Armours",
     "armour.boots": "Boots",

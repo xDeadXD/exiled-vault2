@@ -601,6 +601,14 @@ pub fn build_trade2_public_url(league: &str, query_id: &str) -> String {
     format!("https://www.pathofexile.com/trade2/search/poe2/{enc_league}/{query_id}")
 }
 
+/// Builds a durable PoE 2 Trade website URL carrying `?q=<query_json>` so opening the link
+/// in an external browser never fails with "The search is no longer valid".
+pub fn build_trade2_query_url(league: &str, query_json: &str) -> String {
+    let enc_league = encode_path_segment(league);
+    let enc_q = encode_path_segment(query_json);
+    format!("https://www.pathofexile.com/trade2/search/poe2/{enc_league}?q={enc_q}")
+}
+
 pub(crate) fn encode_path_segment(seg: &str) -> String {
     url::form_urlencoded::byte_serialize(seg.as_bytes())
         .collect::<String>()
@@ -686,7 +694,12 @@ pub async fn run_live_trade2_search_with_schema(
     let search_parsed: TradeSearchApiResponse = serde_json::from_str(&search_resp.body)
         .map_err(|e| AppError::Network(format!("Invalid GGG trade2 search JSON: {e}")))?;
 
-    let trade_url = build_trade2_public_url(&req.league, &search_parsed.id);
+    let candidate_q_url = build_trade2_query_url(&req.league, &query_json);
+    let trade_url = if candidate_q_url.len() <= 1900 {
+        candidate_q_url
+    } else {
+        build_trade2_public_url(&req.league, &search_parsed.id)
+    };
     if search_parsed.total == 0 || search_parsed.result.is_empty() {
         return Ok(PriceCheckSearchResponse {
             league: req.league.clone(),
@@ -913,6 +926,125 @@ fn normalize_trade_price(
     (None, None)
 }
 
+#[derive(Default)]
+struct PartitionedTradeMods {
+    enchant: Vec<String>,
+    rune: Vec<String>,
+    implicit: Vec<String>,
+    fractured: Vec<String>,
+    explicit: Vec<String>,
+    crafted: Vec<String>,
+    desecrated: Vec<String>,
+}
+
+fn format_trade2_properties(val: Option<&Value>) -> Vec<String> {
+    let Some(arr) = val.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in arr {
+        let name = clean_poe2_markup(
+            entry
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim(),
+        );
+        if name.is_empty() {
+            continue;
+        }
+        let mut any_augmented = false;
+        let values: Vec<String> = entry
+            .get("values")
+            .and_then(Value::as_array)
+            .map(|vals| {
+                vals.iter()
+                    .filter_map(|pair| {
+                        if let Some(a) = pair.as_array() {
+                            if a.get(1).and_then(Value::as_i64) == Some(1) {
+                                any_augmented = true;
+                            }
+                            a.first().and_then(Value::as_str)
+                        } else {
+                            pair.as_str()
+                        }
+                    })
+                    .map(|s| clean_poe2_markup(s.trim()))
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        if values.is_empty() {
+            out.push(name);
+        } else {
+            let joined = values.join(", ");
+            if any_augmented && !joined.to_ascii_lowercase().contains("(augmented)") {
+                out.push(format!("{name}: {joined} (augmented)"));
+            } else {
+                out.push(format!("{name}: {joined}"));
+            }
+        }
+    }
+    out
+}
+
+fn route_trade_mod_array(
+    val: Option<&Value>,
+    default_bucket: &str,
+    out: &mut PartitionedTradeMods,
+) {
+    let Some(arr) = val.and_then(Value::as_array) else {
+        return;
+    };
+    for entry in arr {
+        let mut bucket = default_bucket;
+        let raw_text = if let Some(s) = entry.as_str() {
+            s
+        } else if let Some(obj) = entry.as_object() {
+            let flags = obj.get("flags").and_then(Value::as_object);
+            let has_flag = |k: &str| -> bool {
+                flags
+                    .and_then(|f| f.get(k))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+                    || obj.get(k).and_then(Value::as_bool).unwrap_or(false)
+            };
+            if has_flag("fractured") {
+                bucket = "fractured";
+            } else if has_flag("desecrated") {
+                bucket = "desecrated";
+            } else if has_flag("crafted") {
+                bucket = "crafted";
+            } else if has_flag("rune") {
+                bucket = "rune";
+            } else if has_flag("enchant") {
+                bucket = "enchant";
+            }
+            obj.get("description")
+                .or_else(|| obj.get("text"))
+                .or_else(|| obj.get("line"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+        } else {
+            ""
+        };
+        let cleaned = clean_poe2_markup(raw_text).trim().to_string();
+        if cleaned.is_empty() {
+            continue;
+        }
+        match bucket {
+            "enchant" => out.enchant.push(cleaned),
+            "rune" => out.rune.push(cleaned),
+            "implicit" => out.implicit.push(cleaned),
+            "fractured" => out.fractured.push(cleaned),
+            "crafted" => out.crafted.push(cleaned),
+            "desecrated" => out.desecrated.push(cleaned),
+            _ => out.explicit.push(cleaned),
+        }
+    }
+}
+
 fn build_rich_meta_from_trade_item(item: &Value, item_quality: Option<i32>) -> RichItemMetadata {
     let raw_name = item.get("name").and_then(Value::as_str).unwrap_or("").trim();
     let type_line = item
@@ -932,14 +1064,45 @@ fn build_rich_meta_from_trade_item(item: &Value, item_quality: Option<i32>) -> R
     } else {
         base_type
     };
-    let rarity = match item.get("frameType").and_then(Value::as_i64).unwrap_or(0) {
-        1 => "Magic",
-        2 => "Rare",
-        3 | 9 => "Unique",
-        4 => "Gem",
-        5 => "Currency",
-        _ => "Normal",
+    let rarity = match item
+        .get("frameTypeId")
+        .and_then(Value::as_str)
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("magic") => "Magic",
+        Some("rare") => "Rare",
+        Some("unique") | Some("foil") => "Unique",
+        Some("gem") => "Gem",
+        Some("currency") => "Currency",
+        Some("normal") => "Normal",
+        _ => match item.get("frameType").and_then(Value::as_i64).unwrap_or(0) {
+            1 => "Magic",
+            2 => "Rare",
+            3 | 9 => "Unique",
+            4 => "Gem",
+            5 => "Currency",
+            _ => "Normal",
+        },
     };
+
+    let mut mods = PartitionedTradeMods::default();
+    route_trade_mod_array(item.get("enchantMods"), "enchant", &mut mods);
+    route_trade_mod_array(item.get("runeMods"), "rune", &mut mods);
+    route_trade_mod_array(item.get("implicitMods"), "implicit", &mut mods);
+    route_trade_mod_array(item.get("fracturedMods"), "fractured", &mut mods);
+    route_trade_mod_array(item.get("explicitMods"), "explicit", &mut mods);
+    route_trade_mod_array(item.get("craftedMods"), "crafted", &mut mods);
+    route_trade_mod_array(item.get("desecratedMods"), "desecrated", &mut mods);
+
+    let mut props = format_trade2_properties(item.get("properties"));
+    let twice_corrupted = item
+        .get("twiceCorrupted")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if twice_corrupted && !props.iter().any(|p| p.eq_ignore_ascii_case("Twice Corrupted")) {
+        props.push("Twice Corrupted".to_string());
+    }
 
     RichItemMetadata {
         item_class: String::new(),
@@ -955,19 +1118,16 @@ fn build_rich_meta_from_trade_item(item: &Value, item_quality: Option<i32>) -> R
             .get("corrupted")
             .and_then(Value::as_bool)
             .unwrap_or(false)
-            || item
-                .get("twiceCorrupted")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-        properties: format_poe_kv_array(item.get("properties")),
+            || twice_corrupted,
+        properties: props,
         requirements: format_poe_kv_array(item.get("requirements")),
-        enchant_mods: extract_str_array(item.get("enchantMods")),
-        rune_mods: extract_str_array(item.get("runeMods")),
-        implicit_mods: extract_str_array(item.get("implicitMods")),
-        fractured_mods: extract_str_array(item.get("fracturedMods")),
-        explicit_mods: extract_str_array(item.get("explicitMods")),
-        crafted_mods: extract_str_array(item.get("craftedMods")),
-        desecrated_mods: extract_str_array(item.get("desecratedMods")),
+        enchant_mods: mods.enchant,
+        rune_mods: mods.rune,
+        implicit_mods: mods.implicit,
+        fractured_mods: mods.fractured,
+        explicit_mods: mods.explicit,
+        crafted_mods: mods.crafted,
+        desecrated_mods: mods.desecrated,
         flavour_text: extract_str_array(item.get("flavourText")),
         note: item
             .get("note")
@@ -1209,5 +1369,39 @@ mod tests {
         let empty = compute_price_stats(&[], Some(100.0));
         assert_eq!(empty.priced_count, 0);
         assert_eq!(empty.median_exalt, None);
+    }
+
+    #[test]
+    fn parses_2026_item_mod_flags_augmented_props_and_query_url() {
+        let item_json = json!({
+            "name": "Tempest Edge",
+            "typeLine": "Akoyan Spear",
+            "baseType": "Akoyan Spear",
+            "frameTypeId": "rare",
+            "ilvl": 82,
+            "properties": [
+                { "name": "Spear", "values": [] },
+                { "name": "[Quality]", "values": [["+30%", 1]] },
+                { "name": "Physical Damage", "values": [["357-631", 1]] }
+            ],
+            "explicitMods": [
+                { "description": "+5% to Critical Hit Chance", "flags": { "fractured": true } },
+                { "description": "28% increased Attack Speed", "flags": { "crafted": true } },
+                { "description": "+3 to Level of all Attack Skills", "flags": { "desecrated": true } },
+                { "description": "252% increased Physical Damage" }
+            ]
+        });
+
+        let rich = build_rich_meta_from_trade_item(&item_json, Some(30));
+        assert_eq!(rich.rarity, "Rare");
+        assert!(rich.properties.iter().any(|p| p == "Quality: +30% (augmented)"));
+        assert!(rich.properties.iter().any(|p| p == "Physical Damage: 357-631 (augmented)"));
+        assert_eq!(rich.fractured_mods, vec!["+5% to Critical Hit Chance".to_string()]);
+        assert_eq!(rich.crafted_mods, vec!["28% increased Attack Speed".to_string()]);
+        assert_eq!(rich.desecrated_mods, vec!["+3 to Level of all Attack Skills".to_string()]);
+        assert_eq!(rich.explicit_mods, vec!["252% increased Physical Damage".to_string()]);
+
+        let q_url = build_trade2_query_url("Standard", r#"{"query":{"status":{"option":"available"}}}"#);
+        assert!(q_url.starts_with("https://www.pathofexile.com/trade2/search/poe2/Standard?q="));
     }
 }

@@ -65,7 +65,7 @@ pub enum GamePhase {
     Unknown,
 }
 
-/// Resolves whether the player is currently in PoE 2's Campaign Acts/Interludes or Endgame.
+/// Resolves whether the player is currently in PoE 2's Campaign Acts 1-6 or Endgame.
 ///
 /// Key PoE 2 rules:
 /// - Hideouts log `level 60` (`Generating level 60 area "Hideout..."`) and are ALWAYS `Endgame`.
@@ -100,7 +100,7 @@ pub fn classify_game_phase(
                 GamePhase::Endgame
             } else {
                 // Sitting in Clearfell Encampment / Ardura Caravan / Ziggurat Encampment / Kingsmarch
-                // / Interlude towns immediately activates Campaign phase unless char is lv>=65 with no low area level
+                // / The Hideaway / All That Remains activates Campaign phase unless char is lv>=65 with no low area level
                 if area_level.is_none() && detected_char_level.is_some_and(|lvl| lvl >= 65) {
                     GamePhase::Endgame
                 } else {
@@ -1356,7 +1356,7 @@ mod tests {
             GamePhase::Campaign
         );
 
-        // The Ziggurat Refuge (Endgame Town) => Endgame, while Interlude 1 The Refuge (lv54) => Campaign
+        // The Ziggurat Refuge (Endgame Town) => Endgame, while Act 5/6 towns (< lv65) => Campaign
         assert_eq!(
             classify_game_phase(
                 GamePhase::Campaign,
@@ -1372,9 +1372,20 @@ mod tests {
             classify_game_phase(
                 GamePhase::Unknown,
                 Some(ZoneKind::Town),
-                Some(54),
-                Some("The Refuge"),
-                Some("P1_Town"),
+                Some(60),
+                Some("The Hideaway"),
+                Some("G5_town"),
+                None,
+            ),
+            GamePhase::Campaign
+        );
+        assert_eq!(
+            classify_game_phase(
+                GamePhase::Unknown,
+                Some(ZoneKind::Town),
+                Some(64),
+                Some("All That Remains"),
+                Some("G6_town"),
                 None,
             ),
             GamePhase::Campaign

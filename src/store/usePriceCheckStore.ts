@@ -159,12 +159,16 @@ function hasExtraAugmentSockets(item: ParsedPoe2Item): boolean {
     tc === "weapon.twosword" ||
     tc === "weapon.twoaxe" ||
     tc === "weapon.twomace" ||
+    tc === "weapon.trap" ||
+    tc === "weapon.talisman" ||
     cls.includes("body armour") ||
     cls.includes("two hand") ||
     cls.includes("spear") ||
     cls.includes("bow") ||
     cls.includes("quartersta") ||
-    cls.includes("staves");
+    cls.includes("staves") ||
+    cls.includes("talisman") ||
+    (cls.includes("trap") && !cls.includes("gem"));
   return isThreeSocketMaxBase ? s >= 3 : s >= 2;
 }
 

@@ -148,6 +148,20 @@ function currencySlugToKind(slug: string): CurrencyKind | null {
   return null;
 }
 
+function buildSafeTradeSiteUrl(
+  league: string,
+  fallbackUrl: string,
+  queryJson?: string | null,
+): string {
+  if (queryJson && queryJson.trim().startsWith("{")) {
+    const qUrl = `https://www.pathofexile.com/trade2/search/poe2/${encodeURIComponent(
+      league,
+    )}?q=${encodeURIComponent(queryJson.trim())}`;
+    if (qUrl.length <= 1900) return qUrl;
+  }
+  return fallbackUrl;
+}
+
 function toHoverRect(el: HTMLElement): ModHoverAnchor["rect"] {
   const r = el.getBoundingClientRect();
   return {
@@ -2413,7 +2427,11 @@ export function PriceCheckPopup({
                         {result?.tradeUrl ? (
                           <button
                             type="button"
-                            onClick={() => void openTradeUrlExternal(result.tradeUrl)}
+                            onClick={() =>
+                              void openTradeUrlExternal(
+                                buildSafeTradeSiteUrl(league, result.tradeUrl, result.queryJson),
+                              )
+                            }
                             className="inline-flex items-center gap-1 text-[#8A8276] transition-colors hover:text-[#EDE5D5]"
                           >
                             <span>Results from</span>

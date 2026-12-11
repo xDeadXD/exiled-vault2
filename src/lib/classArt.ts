@@ -166,7 +166,7 @@ export const POE2_ASCENDANCIES: AscendancyArtDef[] = [
     "id": "ritualist",
     "name": "Ritualist",
     "baseClass": "huntress",
-    "splashUrl": "https://cdn.poe2db.tw/image/art/2dart/baseclassillustrations/huntressbaseillustration.webp",
+    "splashUrl": "https://cdn.poe2db.tw/image/Art/2DArt/BaseClassIllustrations/PrimalistAscendancy.webp",
     "objectPosition": "50% 20%"
   },
   {
@@ -187,43 +187,40 @@ export const POE2_ASCENDANCIES: AscendancyArtDef[] = [
     "id": "knight",
     "name": "Knight",
     "baseClass": "duelist",
-    "splashUrl": "https://cdn.poe2db.tw/image/art/2dart/baseclassillustrations/duelistbaseillustration.webp",
+    "splashUrl": "https://cdn.poe2db.tw/image/Art/2DArt/BaseClassIllustrations/KnightAscendancy.webp",
     "objectPosition": "50% 20%"
   },
   {
     "id": "master at arms",
     "name": "Master at Arms",
     "baseClass": "duelist",
-    "splashUrl": "https://cdn.poe2db.tw/image/art/2dart/baseclassillustrations/duelistbaseillustration.webp",
+    "splashUrl": "https://cdn.poe2db.tw/image/Art/2DArt/BaseClassIllustrations/WeaponmasterAscendancy.webp",
     "objectPosition": "50% 20%"
   },
   {
     "id": "infiltrator",
     "name": "Infiltrator",
     "baseClass": "shadow",
-    "splashUrl": "https://cdn.poe2db.tw/image/art/2dart/baseclassillustrations/shadowbaseillustration.webp",
+    "splashUrl": "https://cdn.poe2db.tw/image/Art/2DArt/BaseClassIllustrations/ShadowInfiltratorAscendancy.webp",
     "objectPosition": "50% 20%"
   },
   {
     "id": "assassin",
     "name": "Assassin",
     "baseClass": "shadow",
-    "splashUrl": "https://cdn.poe2db.tw/image/art/2dart/baseclassillustrations/shadowbaseillustration.webp",
+    "splashUrl": "https://cdn.poe2db.tw/image/Art/2DArt/BaseClassIllustrations/ShadowAssassinAscendancy.webp",
     "objectPosition": "50% 20%"
   }
 ];
 
 /** Verified remote `cdn.poe2db.tw` atmospheric Act map backgrounds (no local PoE image assets). */
 export const POE2_ACT_MAP_BACKGROUNDS: Record<string, string> = {
-  "interlude-1": "https://cdn.poe2db.tw/image/0.3.0/Eye_of_the_Storm.webp",
-  "interlude-3": "https://cdn.poe2db.tw/image/0.3.0/Estazuntis_Vault.webp",
-  "interlude-2": "https://cdn.poe2db.tw/image/0.3.0/Temporal_Sandstorm.webp",
-  "act-5": "https://cdn.poe2db.tw/image/0.3.0/Estazuntis_Vault.webp",
-  "act-6": "https://cdn.poe2db.tw/image/0.3.0/Temporal_Sandstorm.webp",
+  "act-1": "https://cdn.poe2db.tw/image/0.3.0/Eye_of_the_Storm.webp",
+  "act-2": "https://cdn.poe2db.tw/image/0.3.0/Temporal_Sandstorm.webp",
   "act-3": "https://cdn.poe2db.tw/image/0.3.0/Estazuntis_Vault.webp",
   "act-4": "https://cdn.poe2db.tw/image/0.3.0/Eye_of_the_Storm.webp",
-  "act-2": "https://cdn.poe2db.tw/image/0.3.0/Temporal_Sandstorm.webp",
-  "act-1": "https://cdn.poe2db.tw/image/0.3.0/Eye_of_the_Storm.webp"
+  "act-5": "https://cdn.poe2db.tw/image/0.3.0/Estazuntis_Vault.webp",
+  "act-6": "https://cdn.poe2db.tw/image/0.3.0/Temporal_Sandstorm.webp"
 };
 
 const BASE_BY_ID = new Map(POE2_BASE_CLASSES.map((c) => [c.id, c]));

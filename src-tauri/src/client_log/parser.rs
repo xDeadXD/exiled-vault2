@@ -242,11 +242,13 @@ pub fn classify_area_code(area_code: &str, area_level: u32) -> ZoneKind {
         return ZoneKind::Map;
     }
 
-    // Standard PoE 2 campaign act / interlude area prefixes (G1_..G4_, C_G, I1_..I3_, P1_..P3_)
+    // Standard PoE 2 campaign act prefixes (G1_..G6_, C_G, plus legacy I1_..I3_ / P1_..P3_)
     if lower.starts_with("g1_")
         || lower.starts_with("g2_")
         || lower.starts_with("g3_")
         || lower.starts_with("g4_")
+        || lower.starts_with("g5_")
+        || lower.starts_with("g6_")
         || lower.starts_with("c_g")
         || lower.starts_with("i1_")
         || lower.starts_with("i2_")
@@ -283,6 +285,9 @@ pub fn classify_zone_name(zone_name: &str, known_area_level: Option<u32>) -> Zon
         "the ziggurat refuge",
         "ziggurat refuge",
         "kingsmarch",
+        "the hideaway",
+        "hideaway",
+        "all that remains",
         "the refuge",
         "the khari bazaar",
         "khari bazaar",

@@ -900,15 +900,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn builtin_campaign_poe2_covers_acts_1_to_4_and_3_interludes_validly() {
+    fn builtin_campaign_poe2_covers_acts_1_to_6_validly() {
         let data = validate_campaign_route_json(BUILTIN_CAMPAIGN_JSON)
             .expect("built-in campaign_poe2.json must validate cleanly");
-        assert_eq!(data.acts.len(), 7);
+        assert_eq!(data.acts.len(), 6);
         assert_eq!(data.acts[0].id, "act-1");
         assert_eq!(data.acts[3].id, "act-4");
-        assert_eq!(data.acts[4].id, "interlude-1");
-        assert_eq!(data.acts[5].id, "interlude-2");
-        assert_eq!(data.acts[6].id, "interlude-3");
+        assert_eq!(data.acts[4].id, "act-5");
+        assert_eq!(data.acts[5].id, "act-6");
 
         // Every connectedTo edge must point to an existing zone inside the same act
         for act in &data.acts {
@@ -968,9 +967,17 @@ mod tests {
         assert_eq!(svc.get_state(&db).unwrap().selected_zone_id, "clearfell");
 
         assert!(svc
-            .on_area_generated(&db, "P1_Town", 1_760_000_260)
-            .expect("area code match P1_Town"));
-        assert_eq!(svc.get_state(&db).unwrap().selected_zone_id, "the-refuge");
+            .on_area_generated(&db, "G5_town", 1_760_000_260)
+            .expect("area code match G5_town"));
+        assert_eq!(svc.get_state(&db).unwrap().selected_zone_id, "the-hideaway");
+
+        assert!(svc
+            .on_area_generated(&db, "G6_6_2", 1_760_000_265)
+            .expect("area code match G6_6_2"));
+        assert_eq!(
+            svc.get_state(&db).unwrap().selected_zone_id,
+            "nexus-of-nightmare"
+        );
 
         assert!(svc
             .on_zone_entered(&db, "Traitors Passage", 1_760_000_270)

@@ -73,19 +73,13 @@ export function rarityTextClass(rarity: string): string {
   }
 }
 
-/**
- * Formats GGG trade2 displayMode=3 property strings like
- * `"Consumes {0} of {1} Charges on use: 20, 53"` into clean PoE 2 tooltip text
- * with interpolated numeric values highlighted in warm ivory.
- */
 function renderTooltipProperty(raw: string) {
   const colonIdx = raw.indexOf(":");
   if (colonIdx > 0 && /\{\d+\}/.test(raw.slice(0, colonIdx))) {
     const template = raw.slice(0, colonIdx);
-    const values = raw
-      .slice(colonIdx + 1)
-      .split(",")
-      .map((v) => v.trim());
+    const isAugmented = raw.toLowerCase().includes("(augmented)");
+    const cleanRest = raw.slice(colonIdx + 1).replace(/\s*\(augmented\)\s*/gi, "");
+    const values = cleanRest.split(",").map((v) => v.trim());
     const parts = template.split(/(\{\d+\})/g);
     return (
       <>
@@ -94,7 +88,7 @@ function renderTooltipProperty(raw: string) {
           if (m) {
             const val = values[Number(m[1])] ?? "";
             return (
-              <span key={idx} className="text-[#EDE5D5]">
+              <span key={idx} className={isAugmented ? "text-[#8888FF]" : "text-[#C8C8C8]"}>
                 {val}
               </span>
             );
@@ -108,10 +102,14 @@ function renderTooltipProperty(raw: string) {
     const label = raw.slice(0, colonIdx + 1);
     const val = raw.slice(colonIdx + 1).trim();
     if (val) {
+      const isAugmented = val.toLowerCase().includes("(augmented)");
+      const cleanVal = val.replace(/\s*\(augmented\)\s*/gi, "").trim();
       return (
         <>
           <span>{label} </span>
-          <span className="text-[#EDE5D5]">{val}</span>
+          <span className={isAugmented ? "text-[#8888FF]" : "text-[#C8C8C8]"}>
+            {cleanVal}
+          </span>
         </>
       );
     }
@@ -120,10 +118,8 @@ function renderTooltipProperty(raw: string) {
 }
 
 /**
- * Authentic Path of Exile 2 dark-RPG hover item tooltip rendered in a fixed viewport-clamped portal.
- * Supports rarity frames, properties, requirements, implicit/explicit/enchant/rune mods,
- * inline `C` (Crafted), `F` (Fractured), and `D` (Desecrated) mod badges, Corrupted state,
- * and warm-gold italic flavour text.
+ * Authentic Path of Exile 2 hover item tooltip rendered with Fontin SmallCaps and exact
+ * PoE2DB/PoB2 hex colors (`#7F7F7F`, `#C8C8C8`, `#8888FF`, `#B8DAF2`, `#A29162`, `#60C060`, `#D20000`).
  */
 export function PoEItemTooltip({
   name,
@@ -146,7 +142,7 @@ export function PoEItemTooltip({
     const el = triggerRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const tooltipW = 340;
+    const tooltipW = 352;
     const tooltipH = measuredHeight ?? 340;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
@@ -226,7 +222,7 @@ export function PoEItemTooltip({
               top: `${pos.top}px`,
               borderColor: style.border,
             }}
-            className="pointer-events-none fixed z-[999] max-h-[calc(100vh-24px)] w-[336px] overflow-hidden rounded-[4px] border bg-[#0E0D0B]/97 text-center shadow-[0_18px_42px_rgba(0,0,0,0.92)] backdrop-blur-[4px]"
+            className="font-poe pointer-events-none fixed z-[999] max-h-[calc(100vh-24px)] w-[352px] overflow-hidden rounded-[4px] border bg-[#0C0B09]/[0.97] text-center font-normal tracking-normal shadow-[0_18px_42px_rgba(0,0,0,0.92)]"
           >
             {/* Authentic 3-Part PoE 2 Rarity Nameplate */}
             <PoEItemNameplate
@@ -237,25 +233,27 @@ export function PoEItemTooltip({
               className="rounded-none border-x-0 border-t-0"
             />
 
-            <div className="flex flex-col gap-1.5 px-3.5 py-2.5 text-[12px] leading-snug">
+            <div className="flex flex-col gap-1.5 px-3.5 py-2.5 text-[14.5px] leading-[1.18]">
               {/* Properties & Item Level */}
               {(meta?.properties.length || meta?.itemLevel || (meta && meta.stackSize > 1)) && (
-                <div className="flex flex-col gap-0.5 text-[#A59C8D] tabular-nums">
+                <div className="flex flex-col gap-0.5 text-[#7F7F7F]">
                   {meta?.properties.map((prop, i) => (
                     <div key={`p-${i}`}>{renderTooltipProperty(prop)}</div>
                   ))}
-                  {meta && meta.stackSize > 1 && !meta.properties.some((p) => p.startsWith("Stack Size")) && (
-                    <div>
-                      Stack Size:{" "}
-                      <span className="text-[#EDE5D5]">
-                        {meta.stackSize}
-                        {meta.maxStackSize ? `/${meta.maxStackSize}` : ""}
-                      </span>
-                    </div>
-                  )}
+                  {meta &&
+                    meta.stackSize > 1 &&
+                    !meta.properties.some((p) => p.startsWith("Stack Size")) && (
+                      <div>
+                        Stack Size:{" "}
+                        <span className="text-[#C8C8C8]">
+                          {meta.stackSize}
+                          {meta.maxStackSize ? `/${meta.maxStackSize}` : ""}
+                        </span>
+                      </div>
+                    )}
                   {meta?.itemLevel && (
                     <div>
-                      Item Level: <span className="text-[#EDE5D5]">{meta.itemLevel}</span>
+                      Item Level: <span className="text-[#C8C8C8]">{meta.itemLevel}</span>
                     </div>
                   )}
                 </div>
@@ -265,8 +263,9 @@ export function PoEItemTooltip({
               {meta && meta.requirements.length > 0 && (
                 <>
                   <div className="my-0.5 h-px w-full" style={{ background: style.barGradient }} />
-                  <div className="text-[11.5px] text-[#9A9080] tabular-nums">
-                    Requires {meta.requirements.join(", ")}
+                  <div className="text-[14px] text-[#7F7F7F]">
+                    Requires{" "}
+                    <span className="text-[#C8C8C8]">{meta.requirements.join(", ")}</span>
                   </div>
                 </>
               )}
@@ -283,7 +282,7 @@ export function PoEItemTooltip({
                     />
                     <div className="flex flex-col gap-0.5">
                       {meta.enchantMods.map((m, i) => (
-                        <div key={`en-${i}`} className="text-[#B8D4F5]">
+                        <div key={`en-${i}`} className="text-[#B8DAF2]">
                           {m}
                         </div>
                       ))}
@@ -292,23 +291,14 @@ export function PoEItemTooltip({
                         return (
                           <div
                             key={`rn-${i}`}
-                            className="flex items-start justify-center gap-1.5 text-[#94C9E8]"
+                            className={isBonded ? "text-[#B8DAF2]" : "text-[#C8C8C8]"}
                           >
-                            <span
-                              className={`mt-0.5 inline-flex h-[15px] w-[15px] shrink-0 items-center justify-center rounded-[2px] border text-[9.5px] font-bold ${
-                                isBonded
-                                  ? "border-[#4A8B9C] bg-[#122A32] text-[#9BE3F5]"
-                                  : "border-[#3D7A96] bg-[#11242E] text-[#8FD4F0]"
-                              }`}
-                            >
-                              {isBonded ? "B" : "R"}
-                            </span>
-                            <span>{m}</span>
+                            {m}
                           </div>
                         );
                       })}
                       {meta.implicitMods.map((m, i) => (
-                        <div key={`im-${i}`} className="text-[#8EB1F5]">
+                        <div key={`im-${i}`} className="text-[#8888FF]">
                           {m}
                         </div>
                       ))}
@@ -316,7 +306,7 @@ export function PoEItemTooltip({
                   </>
                 )}
 
-              {/* Main Modifiers with F / C / D inline badges */}
+              {/* Main Modifiers (Fractured #A29162, Explicit #8888FF, Crafted #B8DAF2, Desecrated #60C060) */}
               {meta &&
                 (meta.fracturedMods.length > 0 ||
                   meta.explicitMods.length > 0 ||
@@ -327,29 +317,29 @@ export function PoEItemTooltip({
                       className="my-0.5 h-px w-full"
                       style={{ background: style.barGradient }}
                     />
-                    <div className="flex flex-col gap-1">
+                    <div className="flex flex-col gap-0.5">
                       {meta.fracturedMods.map((m, i) => (
                         <div
                           key={`fr-${i}`}
-                          className="flex items-start justify-center gap-1.5 text-[#D2B27A]"
+                          className="flex items-center justify-center gap-1.5 text-[#A29162]"
                         >
-                          <span className="mt-0.5 inline-flex h-[15px] w-[15px] shrink-0 items-center justify-center rounded-[2px] border border-[#8E7344] bg-[#2D2415] text-[9.5px] font-bold text-[#E5C98E]">
+                          <span className="font-sans inline-flex h-[14px] w-[14px] shrink-0 items-center justify-center rounded-[2px] border border-[#7A6940] bg-[#221D13] text-[9px] font-bold text-[#A29162]">
                             F
                           </span>
                           <span>{m}</span>
                         </div>
                       ))}
                       {meta.explicitMods.map((m, i) => (
-                        <div key={`ex-${i}`} className="text-[#8EB1F5]">
+                        <div key={`ex-${i}`} className="text-[#8888FF]">
                           {m}
                         </div>
                       ))}
                       {meta.craftedMods.map((m, i) => (
                         <div
                           key={`cr-${i}`}
-                          className="flex items-start justify-center gap-1.5 text-[#C6E2FF]"
+                          className="flex items-center justify-center gap-1.5 text-[#B8DAF2]"
                         >
-                          <span className="mt-0.5 inline-flex h-[15px] w-[15px] shrink-0 items-center justify-center rounded-[2px] border border-[#4E7AA8] bg-[#142538] text-[9.5px] font-bold text-[#95C8FF]">
+                          <span className="font-sans inline-flex h-[14px] w-[14px] shrink-0 items-center justify-center rounded-[2px] border border-[#5280A6] bg-[#14202C] text-[9px] font-bold text-[#B8DAF2]">
                             C
                           </span>
                           <span>{m}</span>
@@ -358,9 +348,9 @@ export function PoEItemTooltip({
                       {meta.desecratedMods.map((m, i) => (
                         <div
                           key={`ds-${i}`}
-                          className="flex items-start justify-center gap-1.5 text-[#7AE8B0]"
+                          className="flex items-center justify-center gap-1.5 text-[#60C060]"
                         >
-                          <span className="mt-0.5 inline-flex h-[15px] w-[15px] shrink-0 items-center justify-center rounded-[2px] border border-[#2F7D56] bg-[#122D20] text-[9.5px] font-bold text-[#74DF84]">
+                          <span className="font-sans inline-flex h-[14px] w-[14px] shrink-0 items-center justify-center rounded-[2px] border border-[#3E7E3E] bg-[#132213] text-[9px] font-bold text-[#60C060]">
                             D
                           </span>
                           <span>{m}</span>
@@ -371,8 +361,8 @@ export function PoEItemTooltip({
                 )}
 
               {!hasMods && !meta?.properties.length && (
-                <div className="text-[11.5px] text-[#857C6E]">
-                  {rarity} · {meta?.category || "Path of Exile 2 Item"}
+                <div className="text-[13px] text-[#7F7F7F]">
+                  {rarity} - {meta?.category || "Path of Exile 2 Item"}
                 </div>
               )}
 
@@ -380,7 +370,7 @@ export function PoEItemTooltip({
               {meta?.corrupted && (
                 <>
                   <div className="my-0.5 h-px w-full" style={{ background: style.barGradient }} />
-                  <div className="font-semibold tracking-wide text-[#E05A5A]">
+                  <div className="text-[#D20000]">
                     {meta.properties.some((p) => p.toLowerCase() === "twice corrupted")
                       ? "Twice Corrupted"
                       : "Corrupted"}
@@ -392,7 +382,7 @@ export function PoEItemTooltip({
               {meta && meta.flavourText.length > 0 && (
                 <>
                   <div className="my-0.5 h-px w-full" style={{ background: style.barGradient }} />
-                  <div className="space-y-0.5 text-[11.5px] italic text-[#AF7E46]">
+                  <div className="space-y-0.5 text-[13.5px] italic text-[#AF6025]">
                     {meta.flavourText.map((line, i) => (
                       <div key={`fl-${i}`}>{line}</div>
                     ))}
@@ -404,7 +394,7 @@ export function PoEItemTooltip({
               {meta?.note && (
                 <>
                   <div className="my-0.5 h-px w-full" style={{ background: style.barGradient }} />
-                  <div className="font-mono text-[11px] text-[#C2A677]">{meta.note}</div>
+                  <div className="font-sans text-[11px] text-[#AA9E82]">{meta.note}</div>
                 </>
               )}
             </div>

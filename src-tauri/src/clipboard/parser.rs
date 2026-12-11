@@ -1389,6 +1389,9 @@ pub fn infer_trade_category(
     if cls.contains("flail") {
         return Some("weapon.flail".to_string());
     }
+    if cls == "traps" || (cls.contains("trap") && !cls.contains("gem")) {
+        return Some("weapon.trap".to_string());
+    }
     if cls.contains("ring") || base.ends_with(" ring") {
         return Some("accessory.ring".to_string());
     }
@@ -1519,6 +1522,7 @@ pub fn item_class_from_trade_category(tc: &str) -> &'static str {
         "weapon.claw" => "Claws",
         "weapon.flail" => "Flails",
         "weapon.talisman" => "Talismans",
+        "weapon.trap" => "Traps",
         "armour.helmet" => "Helmets",
         "armour.chest" => "Body Armours",
         "armour.gloves" => "Gloves",

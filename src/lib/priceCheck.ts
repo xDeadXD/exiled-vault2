@@ -843,7 +843,11 @@ async function devExecuteLiveSearch(
     result?: string[];
     total?: number;
   };
-  const tradeUrl = `https://www.pathofexile.com/trade2/search/poe2/${encLeague}/${searchData.id}`;
+  const qUrl = `https://www.pathofexile.com/trade2/search/poe2/${encLeague}?q=${encodeURIComponent(queryJson)}`;
+  const tradeUrl =
+    qUrl.length <= 1900
+      ? qUrl
+      : `https://www.pathofexile.com/trade2/search/poe2/${encLeague}/${searchData.id}`;
   const ids = (searchData.result ?? []).slice(0, 15);
   await ensureDevCurrencyRatesLoaded(req.league);
   const econ = useEconomyStore.getState();
@@ -1203,18 +1207,31 @@ function extractDevItemQuality(props: unknown): number | null {
   return null;
 }
 
-function formatDevKvArray(arr: unknown): string[] {
+function formatDevKvArray(arr: unknown, markAugmented = false): string[] {
   if (!Array.isArray(arr)) return [];
   const out: string[] = [];
   for (const p of arr) {
     const rec = p as { name?: string; values?: [string, number][] };
     if (!rec?.name) continue;
+    let anyAugmented = false;
     const vals = (rec.values ?? [])
-      .map((pair) => (Array.isArray(pair) ? cleanPoe2Markup(String(pair[0] ?? "")) : ""))
+      .map((pair) => {
+        if (Array.isArray(pair)) {
+          if (pair[1] === 1) anyAugmented = true;
+          return cleanPoe2Markup(String(pair[0] ?? ""));
+        }
+        return "";
+      })
       .filter(Boolean)
       .join(", ");
     const cleanName = cleanPoe2Markup(rec.name);
-    out.push(vals ? `${cleanName}: ${vals}` : cleanName);
+    if (!vals) {
+      out.push(cleanName);
+    } else if (markAugmented && anyAugmented && !vals.toLowerCase().includes("(augmented)")) {
+      out.push(`${cleanName}: ${vals} (augmented)`);
+    } else {
+      out.push(`${cleanName}: ${vals}`);
+    }
   }
   return out;
 }
@@ -1237,27 +1254,83 @@ function extractDevModStrings(val: unknown): string[] {
   return out;
 }
 
+function routeDevMods(
+  val: unknown,
+  defaultBucket: "enchant" | "rune" | "implicit" | "fractured" | "explicit" | "crafted" | "desecrated",
+  buckets: Record<"enchant" | "rune" | "implicit" | "fractured" | "explicit" | "crafted" | "desecrated", string[]>,
+) {
+  if (!Array.isArray(val)) return;
+  for (const entry of val) {
+    let bucket = defaultBucket;
+    let text = "";
+    if (typeof entry === "string") {
+      text = entry;
+    } else if (entry && typeof entry === "object") {
+      const obj = entry as {
+        description?: unknown;
+        text?: unknown;
+        line?: unknown;
+        flags?: Record<string, unknown>;
+        fractured?: unknown;
+        crafted?: unknown;
+        desecrated?: unknown;
+        rune?: unknown;
+        enchant?: unknown;
+      };
+      const flags = obj.flags ?? {};
+      if (flags.fractured || obj.fractured) bucket = "fractured";
+      else if (flags.desecrated || obj.desecrated) bucket = "desecrated";
+      else if (flags.crafted || obj.crafted) bucket = "crafted";
+      else if (flags.rune || obj.rune) bucket = "rune";
+      else if (flags.enchant || obj.enchant) bucket = "enchant";
+      if (typeof obj.description === "string") text = obj.description;
+      else if (typeof obj.text === "string") text = obj.text;
+      else if (typeof obj.line === "string") text = obj.line;
+    }
+    const cleaned = cleanPoe2Markup(text).trim();
+    if (cleaned) buckets[bucket].push(cleaned);
+  }
+}
+
 function buildDevRichItemJson(item: Record<string, unknown>, itemQuality: number | null): string {
+  const frameId = typeof item.frameTypeId === "string" ? item.frameTypeId.toLowerCase() : "";
   const frame = typeof item.frameType === "number" ? item.frameType : 0;
   const rarity =
-    frame === 1
+    frameId === "magic" || frame === 1
       ? "Magic"
-      : frame === 2
+      : frameId === "rare" || frame === 2
         ? "Rare"
-        : frame === 3 || frame === 9
+        : frameId === "unique" || frameId === "foil" || frame === 3 || frame === 9
           ? "Unique"
-          : frame === 4
+          : frameId === "gem" || frame === 4
             ? "Gem"
-            : frame === 5
+            : frameId === "currency" || frame === 5
               ? "Currency"
               : "Normal";
   const rawName = typeof item.name === "string" ? item.name.trim() : "";
   const typeLine = typeof item.typeLine === "string" ? item.typeLine.trim() : "";
   const baseType = typeof item.baseType === "string" && item.baseType.trim() ? item.baseType.trim() : typeLine;
-  const props = formatDevKvArray(item.properties);
+  const props = formatDevKvArray(item.properties, true);
   if (item.twiceCorrupted && !props.some((p) => p.toLowerCase() === "twice corrupted")) {
     props.push("Twice Corrupted");
   }
+  const buckets = {
+    enchant: [] as string[],
+    rune: [] as string[],
+    implicit: [] as string[],
+    fractured: [] as string[],
+    explicit: [] as string[],
+    crafted: [] as string[],
+    desecrated: [] as string[],
+  };
+  routeDevMods(item.enchantMods, "enchant", buckets);
+  routeDevMods(item.runeMods, "rune", buckets);
+  routeDevMods(item.implicitMods, "implicit", buckets);
+  routeDevMods(item.fracturedMods, "fractured", buckets);
+  routeDevMods(item.explicitMods, "explicit", buckets);
+  routeDevMods(item.craftedMods, "crafted", buckets);
+  routeDevMods(item.desecratedMods, "desecrated", buckets);
+
   return JSON.stringify({
     itemClass: "",
     rarity,
@@ -1271,13 +1344,13 @@ function buildDevRichItemJson(item: Record<string, unknown>, itemQuality: number
     corrupted: Boolean(item.corrupted || item.twiceCorrupted),
     properties: props,
     requirements: formatDevKvArray(item.requirements),
-    enchantMods: extractDevModStrings(item.enchantMods),
-    runeMods: extractDevModStrings(item.runeMods),
-    implicitMods: extractDevModStrings(item.implicitMods),
-    fracturedMods: extractDevModStrings(item.fracturedMods),
-    explicitMods: extractDevModStrings(item.explicitMods),
-    craftedMods: extractDevModStrings(item.craftedMods),
-    desecratedMods: extractDevModStrings(item.desecratedMods),
+    enchantMods: buckets.enchant,
+    runeMods: buckets.rune,
+    implicitMods: buckets.implicit,
+    fracturedMods: buckets.fractured,
+    explicitMods: buckets.explicit,
+    craftedMods: buckets.crafted,
+    desecratedMods: buckets.desecrated,
     flavourText: extractDevModStrings(item.flavourText),
     note: typeof item.note === "string" ? item.note : null,
   });
@@ -1424,6 +1497,11 @@ function itemClassFromTradeCat(tc: string): string {
     "weapon.warstaff": "Quarterstaves",
     "weapon.staff": "Staves",
     "weapon.wand": "Wands",
+    "weapon.onesword": "One Hand Swords",
+    "weapon.twosword": "Two Hand Swords",
+    "weapon.dagger": "Daggers",
+    "weapon.talisman": "Talismans",
+    "weapon.trap": "Traps",
     "armour.helmet": "Helmets",
     "armour.chest": "Body Armours",
     "armour.boots": "Boots",
@@ -1452,6 +1530,11 @@ function refineCategory(gid: string, base: string): string {
     if (b.includes("quarterstaff")) return "weapon.warstaff";
     if (b.includes("staff")) return "weapon.staff";
     if (b.includes("wand")) return "weapon.wand";
+    if (b.includes("greatsword") || b.includes("claymore") || b.includes("two hand sword")) return "weapon.twosword";
+    if (b.includes("sword") || b.includes("rapier") || b.includes("blade") || b.includes("sabre")) return "weapon.onesword";
+    if (b.includes("dagger") || b.includes("kris") || b.includes("dirk") || b.includes("stiletto")) return "weapon.dagger";
+    if (b.includes("talisman")) return "weapon.talisman";
+    if (b.includes("trap")) return "weapon.trap";
   }
   if (gid === "armour") {
     if (

@@ -1625,613 +1625,819 @@
       ]
     },
     {
-      "id": "interlude-1",
+      "id": "act-5",
       "actNumber": 5,
-      "name": "Interlude 1",
-      "subtitle": "The Curse of Holten — Ogham Return",
+      "name": "Act 5",
+      "subtitle": "Oriath \u2014 Oriath Harbour to Lumerius, the Saviour",
       "zones": [
         {
-          "id": "the-refuge",
-          "name": "The Refuge",
+          "id": "oriath-harbour",
+          "name": "Oriath Harbour",
           "areaLevel": 54,
+          "x": 85,
+          "y": 195,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "the-hideaway",
+            "slums-of-theopolis"
+          ],
+          "steps": [
+            {
+              "id": "a5-oh-1",
+              "text": "Defeat Odyg, the Watch Sergeant at Oriath Harbour",
+              "rewardLabel": "Harbour Cleared",
+              "rewardCategory": "quest"
+            },
+            {
+              "id": "a5-oh-2",
+              "text": "Unlock The Hideaway town hub or advance into Slums of Theopolis",
+              "targetZoneId": "slums-of-theopolis"
+            }
+          ],
+          "areaCodes": [
+            "G5_1"
+          ]
+        },
+        {
+          "id": "the-hideaway",
+          "name": "The Hideaway",
+          "zoneAliases": [
+            "Hideaway"
+          ],
+          "areaLevel": 60,
           "x": 115,
-          "y": 195,
+          "y": 292,
           "hasWaypoint": true,
           "isTown": true,
           "connectedTo": [
-            "scorched-farmlands"
+            "oriath-harbour",
+            "slums-of-theopolis"
           ],
           "steps": [
             {
-              "id": "i1-rf-1",
-              "text": "Speak with Renly & Una in The Refuge to investigate Holten's curse"
+              "id": "a5-hd-1",
+              "text": "Speak with Act 5 NPCs in The Hideaway to pick up Oriath quests",
+              "rewardLabel": "Act 5 Hub",
+              "rewardCategory": "quest"
             },
             {
-              "id": "i1-rf-2",
-              "text": "Go to Scorched Farmlands",
-              "targetZoneId": "scorched-farmlands"
+              "id": "a5-hd-2",
+              "text": "Continue through Slums of Theopolis",
+              "targetZoneId": "slums-of-theopolis"
             }
           ],
           "areaCodes": [
-            "P1_Town"
+            "G5_town"
           ]
         },
         {
-          "id": "scorched-farmlands",
-          "name": "Scorched Farmlands",
+          "id": "slums-of-theopolis",
+          "name": "Slums of Theopolis",
+          "areaLevel": 54,
+          "x": 215,
+          "y": 195,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "oriath-harbour",
+            "the-hideaway",
+            "the-cisterns",
+            "plaza-of-patrons"
+          ],
+          "steps": [
+            {
+              "id": "a5-st-1",
+              "text": "Defeat Ursea, Matron of the Slumborn",
+              "optional": true,
+              "rewardLabel": "Boss Kill",
+              "rewardCategory": "quest"
+            },
+            {
+              "id": "a5-st-2",
+              "text": "Enter The Cisterns for Restoring the Supply (+5% Max Life)",
+              "optional": true,
+              "rewardLabel": "+5% Max Life",
+              "rewardCategory": "quest",
+              "targetZoneId": "the-cisterns"
+            },
+            {
+              "id": "a5-st-3",
+              "text": "Proceed to Plaza of Patrons",
+              "targetZoneId": "plaza-of-patrons"
+            }
+          ],
+          "areaCodes": [
+            "G5_2"
+          ]
+        },
+        {
+          "id": "the-cisterns",
+          "name": "The Cisterns",
+          "zoneAliases": [
+            "Cisterns"
+          ],
           "areaLevel": 55,
-          "x": 270,
-          "y": 156,
-          "hasWaypoint": true,
-          "hasBoss": true,
-          "connectedTo": [
-            "the-refuge",
-            "stones-of-serle",
-            "the-blackwood"
-          ],
-          "steps": [
-            {
-              "id": "i1-sf-1",
-              "text": "Defeat Isolde & Heldra in the burned fields"
-            },
-            {
-              "id": "i1-sf-2",
-              "text": "Go to Stones of Serle",
-              "targetZoneId": "stones-of-serle"
-            }
-          ],
-          "areaCodes": [
-            "P1_1"
-          ]
-        },
-        {
-          "id": "stones-of-serle",
-          "name": "Stones of Serle",
-          "areaLevel": 56,
-          "x": 420,
-          "y": 106,
-          "hasWaypoint": true,
-          "hasBoss": true,
-          "connectedTo": [
-            "scorched-farmlands",
-            "the-blackwood"
-          ],
-          "steps": [
-            {
-              "id": "i1-ss-1",
-              "text": "Defeat Siora, Blade of the Mists to lift the mist barrier"
-            },
-            {
-              "id": "i1-ss-2",
-              "text": "Go to The Blackwood",
-              "targetZoneId": "the-blackwood"
-            }
-          ],
-          "areaCodes": [
-            "P1_2"
-          ]
-        },
-        {
-          "id": "the-blackwood",
-          "name": "The Blackwood",
-          "areaLevel": 57,
-          "x": 456,
-          "y": 244,
-          "hasWaypoint": true,
-          "connectedTo": [
-            "scorched-farmlands",
-            "stones-of-serle",
-            "holten"
-          ],
-          "steps": [
-            {
-              "id": "i1-bw-1",
-              "text": "Navigate through the corrupted woods into Holten",
-              "targetZoneId": "holten"
-            }
-          ],
-          "areaCodes": [
-            "P1_3"
-          ]
-        },
-        {
-          "id": "holten",
-          "name": "Holten",
-          "areaLevel": 58,
-          "x": 625,
-          "y": 195,
-          "hasWaypoint": true,
-          "hasBoss": true,
-          "connectedTo": [
-            "the-blackwood",
-            "wolvenhold",
-            "holten-estate"
-          ],
-          "steps": [
-            {
-              "id": "i1-ht-1",
-              "text": "Check the Ferryman by the docks for discounted Greater Runes",
-              "optional": true,
-              "rewardLabel": "Greater Runes",
-              "rewardCategory": "rune"
-            },
-            {
-              "id": "i1-ht-2",
-              "text": "Defeat Sigbert & Godwin in town square"
-            },
-            {
-              "id": "i1-ht-3",
-              "text": "Enter Wolvenhold for +2 Passive Points",
-              "optional": true,
-              "rewardLabel": "+2 Passive Points",
-              "rewardCategory": "passive",
-              "targetZoneId": "wolvenhold"
-            },
-            {
-              "id": "i1-ht-4",
-              "text": "Go to Holten Estate",
-              "targetZoneId": "holten-estate"
-            }
-          ],
-          "areaCodes": [
-            "P1_4"
-          ]
-        },
-        {
-          "id": "wolvenhold",
-          "name": "Wolvenhold",
-          "areaLevel": 58,
-          "x": 670,
-          "y": 98,
-          "hasWaypoint": true,
-          "hasBoss": true,
-          "hasUpgradeBoss": true,
-          "isSideArea": true,
-          "connectedTo": [
-            "holten"
-          ],
-          "steps": [
-            {
-              "id": "i1-wh-1",
-              "text": "Defeat Oswin, the Dread Warden inside Wolvenhold",
-              "rewardLabel": "+2 Passive Points",
-              "rewardCategory": "passive"
-            },
-            {
-              "id": "i1-wh-2",
-              "text": "Return to Holten",
-              "targetZoneId": "holten"
-            }
-          ],
-          "areaCodes": [
-            "P1_5"
-          ]
-        },
-        {
-          "id": "holten-estate",
-          "name": "Holten Estate",
-          "areaLevel": 59,
-          "x": 826,
-          "y": 195,
-          "hasWaypoint": true,
-          "hasBoss": true,
-          "isActBoss": true,
-          "connectedTo": [
-            "holten"
-          ],
-          "steps": [
-            {
-              "id": "i1-he-1",
-              "text": "Defeat Lady Elswyth & Thane Wulfric to break Holten's curse",
-              "rewardLabel": "Interlude 1 Complete",
-              "rewardCategory": "quest"
-            }
-          ],
-          "areaCodes": [
-            "P1_6"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "interlude-2",
-      "actNumber": 6,
-      "name": "Interlude 2",
-      "subtitle": "The Stolen Barya — Vastiri Desert Return",
-      "zones": [
-        {
-          "id": "the-khari-bazaar",
-          "name": "The Khari Bazaar",
-          "zoneAliases": [
-            "Khari Bazaar"
-          ],
-          "areaLevel": 59,
-          "x": 118,
-          "y": 195,
-          "hasWaypoint": true,
-          "isTown": true,
-          "connectedTo": [
-            "the-khari-crossing"
-          ],
-          "steps": [
-            {
-              "id": "i2-kb-1",
-              "text": "Speak with Sekhema Asala & Risu at The Khari Bazaar"
-            },
-            {
-              "id": "i2-kb-2",
-              "text": "Go to The Khari Crossing",
-              "targetZoneId": "the-khari-crossing"
-            }
-          ],
-          "areaCodes": [
-            "P2_Town"
-          ]
-        },
-        {
-          "id": "the-khari-crossing",
-          "name": "The Khari Crossing",
-          "zoneAliases": [
-            "Khari Crossing",
-            "Skullmaw Stairway"
-          ],
-          "areaLevel": 60,
-          "x": 290,
-          "y": 182,
+          "x": 215,
+          "y": 95,
           "hasWaypoint": true,
           "hasBoss": true,
           "hasUpgradeBoss": true,
           "connectedTo": [
-            "the-khari-bazaar",
-            "pools-of-khatal",
-            "galai-gates"
+            "slums-of-theopolis",
+            "den-of-pleasure"
           ],
           "steps": [
             {
-              "id": "i2-kc-1",
-              "text": "Find Skullmaw Stairway -> Molten One's Gift shrine",
-              "optional": true,
+              "id": "a5-ci-1",
+              "text": "Defeat The Vermin Lord and complete Restoring the Supply (Mysterious Vial)",
               "rewardLabel": "+5% Maximum Life",
-              "rewardCategory": "stat"
-            },
-            {
-              "id": "i2-kc-2",
-              "text": "Defeat Akthi, the Final Sting & Anundr, the Sandworm -> turn in to Risu",
-              "optional": true,
-              "rewardLabel": "+2 Passive Points",
-              "rewardCategory": "passive"
-            },
-            {
-              "id": "i2-kc-3",
-              "text": "Go to Pools of Khatal",
-              "targetZoneId": "pools-of-khatal"
-            }
-          ],
-          "areaCodes": [
-            "P2_1"
-          ]
-        },
-        {
-          "id": "pools-of-khatal",
-          "name": "Pools of Khatal",
-          "zoneAliases": [
-            "Sel Khari Sanctuary"
-          ],
-          "areaLevel": 60,
-          "x": 456,
-          "y": 106,
-          "hasWaypoint": true,
-          "hasBoss": true,
-          "connectedTo": [
-            "the-khari-crossing",
-            "galai-gates"
-          ],
-          "steps": [
-            {
-              "id": "i2-pk-1",
-              "text": "Clear Sel Khari Sanctuary & defeat Elzarah, the Cobra Lord"
-            },
-            {
-              "id": "i2-pk-2",
-              "text": "Go to Galai Gates",
-              "targetZoneId": "galai-gates"
-            }
-          ],
-          "areaCodes": [
-            "P2_2"
-          ]
-        },
-        {
-          "id": "galai-gates",
-          "name": "Galai Gates",
-          "areaLevel": 61,
-          "x": 512,
-          "y": 244,
-          "hasWaypoint": true,
-          "hasBoss": true,
-          "connectedTo": [
-            "the-khari-crossing",
-            "pools-of-khatal",
-            "qimah"
-          ],
-          "steps": [
-            {
-              "id": "i2-gg-1",
-              "text": "Defeat Vornas at the Galai Gates bridge"
-            },
-            {
-              "id": "i2-gg-2",
-              "text": "Go to Qimah",
-              "targetZoneId": "qimah"
-            }
-          ]
-        },
-        {
-          "id": "qimah",
-          "name": "Qimah",
-          "zoneAliases": [
-            "Orbala's Pillar"
-          ],
-          "areaLevel": 61,
-          "x": 684,
-          "y": 182,
-          "hasWaypoint": true,
-          "hasUpgradeBoss": true,
-          "connectedTo": [
-            "galai-gates",
-            "qimah-reservoir"
-          ],
-          "steps": [
-            {
-              "id": "i2-qm-1",
-              "text": "Select your swappable permanent Qimah Boon at Orbala's Pillar",
-              "optional": true,
-              "rewardLabel": "Permanent Qimah Boon",
-              "rewardCategory": "stat"
-            },
-            {
-              "id": "i2-qm-2",
-              "text": "Go to Qimah Reservoir",
-              "targetZoneId": "qimah-reservoir"
-            }
-          ],
-          "areaCodes": [
-            "P2_6"
-          ]
-        },
-        {
-          "id": "qimah-reservoir",
-          "name": "Qimah Reservoir",
-          "areaLevel": 62,
-          "x": 828,
-          "y": 156,
-          "hasWaypoint": true,
-          "hasBoss": true,
-          "isActBoss": true,
-          "connectedTo": [
-            "qimah"
-          ],
-          "steps": [
-            {
-              "id": "i2-qr-1",
-              "text": "Defeat Azmadi, the Faridun Prince to recover the Stolen Barya",
-              "rewardLabel": "Interlude 2 Complete",
               "rewardCategory": "quest"
-            }
-          ],
-          "areaCodes": [
-            "P2_7"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "interlude-3",
-      "actNumber": 7,
-      "name": "Interlude 3",
-      "subtitle": "Doryani's Contingency — Mount Kriar to Atlas Endgame",
-      "zones": [
-        {
-          "id": "the-glade",
-          "name": "The Glade",
-          "areaLevel": 61,
-          "x": 112,
-          "y": 195,
-          "hasWaypoint": true,
-          "isTown": true,
-          "connectedTo": [
-            "ashen-forest"
-          ],
-          "steps": [
-            {
-              "id": "i3-gl-1",
-              "text": "Speak with Doryani in The Glade to ascend Mount Kriar"
             },
             {
-              "id": "i3-gl-2",
-              "text": "Go to Ashen Forest",
-              "targetZoneId": "ashen-forest"
-            }
-          ],
-          "areaCodes": [
-            "P3_Town"
-          ]
-        },
-        {
-          "id": "ashen-forest",
-          "name": "Ashen Forest",
-          "areaLevel": 62,
-          "x": 260,
-          "y": 182,
-          "hasWaypoint": true,
-          "connectedTo": [
-            "the-glade",
-            "kriar-village"
-          ],
-          "steps": [
-            {
-              "id": "i3-af-1",
-              "text": "Push east through Ashen Forest to Kriar Village",
-              "targetZoneId": "kriar-village"
-            }
-          ],
-          "areaCodes": [
-            "P3_1"
-          ]
-        },
-        {
-          "id": "kriar-village",
-          "name": "Kriar Village",
-          "areaLevel": 62,
-          "x": 414,
-          "y": 144,
-          "hasWaypoint": true,
-          "hasBoss": true,
-          "hasUpgradeBoss": true,
-          "connectedTo": [
-            "ashen-forest",
-            "glacial-tarn"
-          ],
-          "steps": [
-            {
-              "id": "i3-kv-1",
-              "text": "Defeat Lythara, the Wayward Spear & consume Gemcrust Skull",
-              "rewardLabel": "+40 Spirit",
-              "rewardCategory": "spirit"
-            },
-            {
-              "id": "i3-kv-2",
-              "text": "Go to Glacial Tarn",
-              "targetZoneId": "glacial-tarn"
-            }
-          ],
-          "areaCodes": [
-            "P3_2"
-          ]
-        },
-        {
-          "id": "glacial-tarn",
-          "name": "Glacial Tarn",
-          "areaLevel": 63,
-          "x": 564,
-          "y": 212,
-          "hasWaypoint": true,
-          "connectedTo": [
-            "kriar-village",
-            "howling-caves",
-            "kriar-peaks"
-          ],
-          "steps": [
-            {
-              "id": "i3-gt-1",
-              "text": "Enter Howling Caves for +2 Passive Points",
+              "id": "a5-ci-2",
+              "text": "Optional: Visit Den of Pleasure (Lv 59) for Pleasure and Pain",
               "optional": true,
-              "rewardLabel": "+2 Passive Points",
-              "rewardCategory": "passive",
-              "targetZoneId": "howling-caves"
+              "targetZoneId": "den-of-pleasure"
             },
             {
-              "id": "i3-gt-2",
-              "text": "Climb to Kriar Peaks",
-              "targetZoneId": "kriar-peaks"
+              "id": "a5-ci-3",
+              "text": "Return to Slums of Theopolis",
+              "targetZoneId": "slums-of-theopolis"
             }
           ],
           "areaCodes": [
-            "P3_3"
+            "G5_3_1"
           ]
         },
         {
-          "id": "howling-caves",
-          "name": "Howling Caves",
-          "areaLevel": 63,
-          "x": 584,
-          "y": 100,
+          "id": "den-of-pleasure",
+          "name": "Den of Pleasure",
+          "areaLevel": 59,
+          "x": 335,
+          "y": 92,
           "hasWaypoint": false,
           "hasBoss": true,
-          "hasUpgradeBoss": true,
           "isSideArea": true,
           "connectedTo": [
-            "glacial-tarn"
+            "the-cisterns"
           ],
           "steps": [
             {
-              "id": "i3-hc-1",
-              "text": "Defeat The Abominable Yeti inside Howling Caves",
-              "rewardLabel": "+2 Passive Points",
-              "rewardCategory": "passive"
+              "id": "a5-dp-1",
+              "text": "Defeat Armando, the Showman for Pleasure and Pain",
+              "optional": true,
+              "rewardLabel": "Quest Reward",
+              "rewardCategory": "quest"
             },
             {
-              "id": "i3-hc-2",
-              "text": "Return to Glacial Tarn",
-              "targetZoneId": "glacial-tarn"
+              "id": "a5-dp-2",
+              "text": "Return to The Cisterns",
+              "targetZoneId": "the-cisterns"
             }
           ],
           "areaCodes": [
-            "P3_4"
+            "G5_4"
           ]
         },
         {
-          "id": "kriar-peaks",
-          "name": "Kriar Peaks",
-          "zoneAliases": [
-            "Etched Ravine"
-          ],
-          "areaLevel": 64,
-          "x": 698,
-          "y": 234,
+          "id": "plaza-of-patrons",
+          "name": "Plaza of Patrons",
+          "areaLevel": 55,
+          "x": 345,
+          "y": 195,
           "hasWaypoint": true,
           "hasBoss": true,
           "connectedTo": [
-            "glacial-tarn",
-            "the-cuachic-vault"
+            "slums-of-theopolis",
+            "the-grand-arena",
+            "eternal-pantheon",
+            "the-hallowed-tombs"
           ],
           "steps": [
             {
-              "id": "i3-kp-1",
-              "text": "Speak with Elder Madox & traverse Etched Ravine"
+              "id": "a5-pp-1",
+              "text": "Defeat The Profane Colossus in Plaza of Patrons",
+              "rewardLabel": "Main Objective",
+              "rewardCategory": "quest"
             },
             {
-              "id": "i3-kp-2",
-              "text": "Enter The Cuachic Vault",
-              "targetZoneId": "the-cuachic-vault"
+              "id": "a5-pp-2",
+              "text": "Optional: Visit The Grand Arena or The Hallowed Tombs",
+              "optional": true,
+              "targetZoneId": "the-grand-arena"
+            },
+            {
+              "id": "a5-pp-3",
+              "text": "Advance to Eternal Pantheon",
+              "targetZoneId": "eternal-pantheon"
             }
           ],
           "areaCodes": [
-            "P3_5"
+            "G5_5"
           ]
         },
         {
-          "id": "the-cuachic-vault",
-          "name": "The Cuachic Vault",
+          "id": "the-grand-arena",
+          "name": "The Grand Arena",
           "zoneAliases": [
-            "The Ziggurat Refuge"
+            "Grand Arena"
           ],
-          "areaLevel": 65,
-          "x": 822,
-          "y": 134,
+          "areaLevel": 56,
+          "x": 345,
+          "y": 292,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "plaza-of-patrons"
+          ],
+          "steps": [
+            {
+              "id": "a5-ga-1",
+              "text": "Defeat Thrax, Cyclops of Trarthus in the arena",
+              "optional": true,
+              "rewardLabel": "Arena Boss",
+              "rewardCategory": "quest"
+            },
+            {
+              "id": "a5-ga-2",
+              "text": "Return to Plaza of Patrons",
+              "targetZoneId": "plaza-of-patrons"
+            }
+          ],
+          "areaCodes": [
+            "G5_6"
+          ]
+        },
+        {
+          "id": "eternal-pantheon",
+          "name": "Eternal Pantheon",
+          "areaLevel": 56,
+          "x": 485,
+          "y": 195,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "plaza-of-patrons",
+            "gardens-of-cecilia"
+          ],
+          "steps": [
+            {
+              "id": "a5-ep-1",
+              "text": "Defeat Phanos, Last Disciple of Auria",
+              "rewardLabel": "Main Objective",
+              "rewardCategory": "quest"
+            },
+            {
+              "id": "a5-ep-2",
+              "text": "Continue to Gardens of Cecilia",
+              "targetZoneId": "gardens-of-cecilia"
+            }
+          ],
+          "areaCodes": [
+            "G5_7"
+          ]
+        },
+        {
+          "id": "the-hallowed-tombs",
+          "name": "The Hallowed Tombs",
+          "zoneAliases": [
+            "Hallowed Tombs"
+          ],
+          "areaLevel": 56,
+          "x": 485,
+          "y": 292,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "plaza-of-patrons",
+            "blighted-crypt"
+          ],
+          "steps": [
+            {
+              "id": "a5-ht-1",
+              "text": "Defeat Caelus, Blighted Knight and locate Blighted Crypt",
+              "optional": true,
+              "targetZoneId": "blighted-crypt"
+            }
+          ],
+          "areaCodes": [
+            "G5_8_1"
+          ]
+        },
+        {
+          "id": "blighted-crypt",
+          "name": "Blighted Crypt",
+          "areaLevel": 58,
+          "x": 615,
+          "y": 292,
+          "hasWaypoint": false,
+          "hasBoss": true,
+          "isSideArea": true,
+          "connectedTo": [
+            "the-hallowed-tombs"
+          ],
+          "steps": [
+            {
+              "id": "a5-bc-1",
+              "text": "Defeat Heart of the Blight for The Blighted quest",
+              "optional": true,
+              "rewardLabel": "Skill Gem (14)",
+              "rewardCategory": "gem"
+            },
+            {
+              "id": "a5-bc-2",
+              "text": "Return to The Hallowed Tombs",
+              "targetZoneId": "the-hallowed-tombs"
+            }
+          ],
+          "areaCodes": [
+            "G5_8_2"
+          ]
+        },
+        {
+          "id": "gardens-of-cecilia",
+          "name": "Gardens of Cecilia",
+          "areaLevel": 57,
+          "x": 565,
+          "y": 102,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "eternal-pantheon",
+            "fallen-estates"
+          ],
+          "steps": [
+            {
+              "id": "a5-gc-1",
+              "text": "Defeat Anatolia, the Dawn Artist in the gardens",
+              "optional": true,
+              "rewardLabel": "Boss Kill",
+              "rewardCategory": "quest"
+            },
+            {
+              "id": "a5-gc-2",
+              "text": "Proceed to Fallen Estates",
+              "targetZoneId": "fallen-estates"
+            }
+          ],
+          "areaCodes": [
+            "G5_9"
+          ]
+        },
+        {
+          "id": "fallen-estates",
+          "name": "Fallen Estates",
+          "areaLevel": 57,
+          "x": 645,
+          "y": 188,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "gardens-of-cecilia",
+            "estate-of-the-high-templar",
+            "the-undercroft"
+          ],
+          "steps": [
+            {
+              "id": "a5-fe-1",
+              "text": "Defeat Scion of Kitava in Fallen Estates",
+              "optional": true
+            },
+            {
+              "id": "a5-fe-2",
+              "text": "Optional: Explore The Undercroft side area",
+              "optional": true,
+              "targetZoneId": "the-undercroft"
+            },
+            {
+              "id": "a5-fe-3",
+              "text": "Enter Estate of the High Templar",
+              "targetZoneId": "estate-of-the-high-templar"
+            }
+          ],
+          "areaCodes": [
+            "G5_10"
+          ]
+        },
+        {
+          "id": "estate-of-the-high-templar",
+          "name": "Estate of the High Templar",
+          "areaLevel": 58,
+          "x": 725,
+          "y": 102,
           "hasWaypoint": true,
           "hasBoss": true,
           "hasUpgradeBoss": true,
-          "isActBoss": true,
           "connectedTo": [
-            "kriar-peaks"
+            "fallen-estates",
+            "cradle-of-the-nine"
           ],
           "steps": [
             {
-              "id": "i3-cv-1",
-              "text": "Defeat the final Interlude Vault boss & return to The Hooded One",
-              "rewardLabel": "+2 Passive Points",
+              "id": "a5-et-1",
+              "text": "Defeat Siro, the Tortured Beast and complete Dear Veronica (Book of Specialisation)",
+              "rewardLabel": "+2 Weapon Set Passives",
               "rewardCategory": "passive"
             },
             {
-              "id": "i3-cv-2",
-              "text": "Enter The Ziggurat Refuge & unlock the Endgame Atlas of Worlds",
-              "rewardLabel": "Atlas Endgame",
-              "rewardCategory": "quest"
+              "id": "a5-et-2",
+              "text": "Advance to Cradle of the Nine",
+              "targetZoneId": "cradle-of-the-nine"
             }
           ],
           "areaCodes": [
-            "P3_7"
+            "G5_11"
+          ]
+        },
+        {
+          "id": "the-undercroft",
+          "name": "The Undercroft",
+          "zoneAliases": [
+            "Undercroft"
+          ],
+          "areaLevel": 58,
+          "x": 745,
+          "y": 288,
+          "hasWaypoint": false,
+          "hasBoss": true,
+          "isSideArea": true,
+          "connectedTo": [
+            "fallen-estates"
+          ],
+          "steps": [
+            {
+              "id": "a5-uc-1",
+              "text": "Defeat Black Strider in The Undercroft",
+              "optional": true
+            },
+            {
+              "id": "a5-uc-2",
+              "text": "Return to Fallen Estates",
+              "targetZoneId": "fallen-estates"
+            }
+          ],
+          "areaCodes": [
+            "G5_12"
+          ]
+        },
+        {
+          "id": "cradle-of-the-nine",
+          "name": "Cradle of the Nine",
+          "areaLevel": 59,
+          "x": 775,
+          "y": 195,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "estate-of-the-high-templar",
+            "the-procession-hall"
+          ],
+          "steps": [
+            {
+              "id": "a5-cn-1",
+              "text": "Defeat Paulius, Protector of the Nine",
+              "rewardLabel": "Main Objective",
+              "rewardCategory": "quest"
+            },
+            {
+              "id": "a5-cn-2",
+              "text": "Enter The Procession Hall",
+              "targetZoneId": "the-procession-hall"
+            }
+          ],
+          "areaCodes": [
+            "G5_13"
+          ]
+        },
+        {
+          "id": "the-procession-hall",
+          "name": "The Procession Hall",
+          "zoneAliases": [
+            "Procession Hall"
+          ],
+          "areaLevel": 59,
+          "x": 885,
+          "y": 105,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "cradle-of-the-nine",
+            "noble-terraces"
+          ],
+          "steps": [
+            {
+              "id": "a5-ph-1",
+              "text": "Defeat Nero, Pontifex of Utopia",
+              "rewardLabel": "Main Objective",
+              "rewardCategory": "quest"
+            },
+            {
+              "id": "a5-ph-2",
+              "text": "Continue to Noble Terraces",
+              "targetZoneId": "noble-terraces"
+            }
+          ],
+          "areaCodes": [
+            "G5_14"
+          ]
+        },
+        {
+          "id": "noble-terraces",
+          "name": "Noble Terraces",
+          "areaLevel": 60,
+          "x": 885,
+          "y": 195,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "the-procession-hall",
+            "square-of-the-saviour"
+          ],
+          "steps": [
+            {
+              "id": "a5-nt-1",
+              "text": "Defeat Magnus, Gavel of the Saviour",
+              "rewardLabel": "Main Objective",
+              "rewardCategory": "quest"
+            },
+            {
+              "id": "a5-nt-2",
+              "text": "Enter Square of the Saviour for the Act 5 Boss",
+              "targetZoneId": "square-of-the-saviour"
+            }
+          ],
+          "areaCodes": [
+            "G5_15"
+          ]
+        },
+        {
+          "id": "square-of-the-saviour",
+          "name": "Square of the Saviour",
+          "areaLevel": 60,
+          "x": 885,
+          "y": 288,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "noble-terraces"
+          ],
+          "steps": [
+            {
+              "id": "a5-ss-1",
+              "text": "Defeat Lumerius, the Saviour to complete Act 5",
+              "rewardLabel": "Act 5 Complete",
+              "rewardCategory": "quest"
+            },
+            {
+              "id": "a5-ss-2",
+              "text": "Proceed onward to Act 6 (All That Remains)"
+            }
+          ],
+          "areaCodes": [
+            "G5_16"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "act-6",
+      "actNumber": 6,
+      "name": "Act 6",
+      "subtitle": "The Beast \u2014 All That Remains to Nexus of Nightmare",
+      "zones": [
+        {
+          "id": "all-that-remains",
+          "name": "All That Remains",
+          "areaLevel": 64,
+          "x": 105,
+          "y": 195,
+          "hasWaypoint": true,
+          "isTown": true,
+          "connectedTo": [
+            "corrupted-expanse"
+          ],
+          "steps": [
+            {
+              "id": "a6-ar-1",
+              "text": "Prepare gear and resistances in All That Remains before entering the dreams",
+              "rewardLabel": "Act 6 Hub",
+              "rewardCategory": "quest"
+            },
+            {
+              "id": "a6-ar-2",
+              "text": "Enter Corrupted Expanse",
+              "targetZoneId": "corrupted-expanse"
+            }
+          ],
+          "areaCodes": [
+            "G6_town"
+          ]
+        },
+        {
+          "id": "corrupted-expanse",
+          "name": "Corrupted Expanse",
+          "areaLevel": 61,
+          "x": 255,
+          "y": 195,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "all-that-remains",
+            "asalas-dream",
+            "doryanis-dream",
+            "tavakais-dream",
+            "orianas-dream"
+          ],
+          "steps": [
+            {
+              "id": "a6-ce-1",
+              "text": "Fight through Wicked Amalgam in Corrupted Expanse",
+              "optional": true
+            },
+            {
+              "id": "a6-ce-2",
+              "text": "Clear Asala's Dream, Doryani's Dream, and Tavakai's Dream",
+              "targetZoneId": "asalas-dream"
+            },
+            {
+              "id": "a6-ce-3",
+              "text": "Enter Oriana's Dream once the three dreams are freed",
+              "targetZoneId": "orianas-dream"
+            }
+          ],
+          "areaCodes": [
+            "G6_1"
+          ]
+        },
+        {
+          "id": "asalas-dream",
+          "name": "Asala's Dream",
+          "areaLevel": 61,
+          "x": 420,
+          "y": 95,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "corrupted-expanse"
+          ],
+          "steps": [
+            {
+              "id": "a6-ad-1",
+              "text": "Defeat Asala, the Divine Sekhema (Saving the Sekhema)",
+              "rewardLabel": "Dream Cleared",
+              "rewardCategory": "quest"
+            },
+            {
+              "id": "a6-ad-2",
+              "text": "Return to Corrupted Expanse",
+              "targetZoneId": "corrupted-expanse"
+            }
+          ],
+          "areaCodes": [
+            "G6_2"
+          ]
+        },
+        {
+          "id": "doryanis-dream",
+          "name": "Doryani's Dream",
+          "areaLevel": 61,
+          "x": 420,
+          "y": 195,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "corrupted-expanse"
+          ],
+          "steps": [
+            {
+              "id": "a6-dd-1",
+              "text": "Defeat Doryani, the Prodigium (Saving the Thaumaturge)",
+              "rewardLabel": "Dream Cleared",
+              "rewardCategory": "quest"
+            },
+            {
+              "id": "a6-dd-2",
+              "text": "Return to Corrupted Expanse",
+              "targetZoneId": "corrupted-expanse"
+            }
+          ],
+          "areaCodes": [
+            "G6_3"
+          ]
+        },
+        {
+          "id": "tavakais-dream",
+          "name": "Tavakai's Dream",
+          "areaLevel": 61,
+          "x": 420,
+          "y": 292,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "corrupted-expanse"
+          ],
+          "steps": [
+            {
+              "id": "a6-td-1",
+              "text": "Defeat Tavakai, the Ngakuramakoi (Saving the Chieftain)",
+              "rewardLabel": "Dream Cleared",
+              "rewardCategory": "quest"
+            },
+            {
+              "id": "a6-td-2",
+              "text": "Return to Corrupted Expanse",
+              "targetZoneId": "corrupted-expanse"
+            }
+          ],
+          "areaCodes": [
+            "G6_4"
+          ]
+        },
+        {
+          "id": "orianas-dream",
+          "name": "Oriana's Dream",
+          "areaLevel": 63,
+          "x": 585,
+          "y": 195,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "corrupted-expanse",
+            "domain-of-the-beast"
+          ],
+          "steps": [
+            {
+              "id": "a6-od-1",
+              "text": "Defeat Oriana, the Fractured in Oriana's Dream",
+              "rewardLabel": "Main Objective",
+              "rewardCategory": "quest"
+            },
+            {
+              "id": "a6-od-2",
+              "text": "Advance into Domain of the Beast",
+              "targetZoneId": "domain-of-the-beast"
+            }
+          ],
+          "areaCodes": [
+            "G6_5"
+          ]
+        },
+        {
+          "id": "domain-of-the-beast",
+          "name": "Domain of the Beast",
+          "areaLevel": 64,
+          "x": 735,
+          "y": 195,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "connectedTo": [
+            "orianas-dream",
+            "nexus-of-nightmare"
+          ],
+          "steps": [
+            {
+              "id": "a6-db-1",
+              "text": "Defeat Aperture of Nightmare inside Domain of the Beast",
+              "rewardLabel": "Main Objective",
+              "rewardCategory": "quest"
+            },
+            {
+              "id": "a6-db-2",
+              "text": "Enter Nexus of Nightmare for the final campaign encounter",
+              "targetZoneId": "nexus-of-nightmare"
+            }
+          ],
+          "areaCodes": [
+            "G6_6_1"
+          ]
+        },
+        {
+          "id": "nexus-of-nightmare",
+          "name": "Nexus of Nightmare",
+          "areaLevel": 64,
+          "x": 885,
+          "y": 195,
+          "hasWaypoint": true,
+          "hasBoss": true,
+          "hasUpgradeBoss": true,
+          "connectedTo": [
+            "domain-of-the-beast"
+          ],
+          "steps": [
+            {
+              "id": "a6-nn-1",
+              "text": "Defeat The Beast to complete The Edge of Oblivion and finish the campaign",
+              "rewardLabel": "Campaign Complete",
+              "rewardCategory": "passive"
+            },
+            {
+              "id": "a6-nn-2",
+              "text": "Travel to The Ziggurat Refuge to begin Endgame Atlas mapping"
+            }
+          ],
+          "areaCodes": [
+            "G6_6_2"
           ]
         }
       ]

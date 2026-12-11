@@ -823,7 +823,7 @@ export function CharacterMappingScreen() {
                     No campaign zone splits recorded yet
                   </p>
                   <p className="mt-1 max-w-[440px] text-[12px] text-[#857C6E]">
-                    Walk through Acts 1–4 or Interludes 1–3 with{" "}
+                    Walk through Acts 1–6 with{" "}
                     <code className="text-[#C5BCB0]">Client.txt</code> configured to log exact
                     per-zone timings and auto-advance the Campaign Guide.
                   </p>
