@@ -35,8 +35,8 @@ use crate::trade::query_builder::{
 };
 use crate::waystone::{detect_dangerous_waystone_mods, WaystoneDangerReport, WaystoneService};
 use crate::trade::search::{
-    run_live_trade2_search, PriceCheckFilterState, PriceCheckModFilter, PriceCheckSearchRequest,
-    PriceCheckSearchResponse,
+    run_live_trade2_search_with_schema, PriceCheckFilterState, PriceCheckModFilter,
+    PriceCheckSearchRequest, PriceCheckSearchResponse,
 };
 use crate::trade::static_data::{
     load_compiled_from_db_only, sync_and_compile_static_data, CompiledTradeStaticData,
@@ -344,13 +344,29 @@ impl TradeService {
         // Resolve live currency rates from SQLite-cached EconomyService
         let (rates, extra_exalt_map) = load_rates_and_currency_map(db, economy, &req.league).await;
 
-        let resp = run_live_trade2_search(
+        let fractured_filter_key: Option<String> = self
+            .get_cached_in_mem_or_db(db)
+            .and_then(|c| {
+                c.to_catalog_payload()
+                    .filters
+                    .into_iter()
+                    .find(|g| g.id == "misc_filters")
+                    .and_then(|g| {
+                        g.filters
+                            .into_iter()
+                            .find(|f| f.id == "fractured_item" || f.id == "fractured")
+                            .map(|f| f.id)
+                    })
+            });
+
+        let resp = run_live_trade2_search_with_schema(
             ggg_client,
             limiter,
             cookie_header.as_deref(),
             &req,
             &rates,
             &extra_exalt_map,
+            fractured_filter_key.as_deref(),
         )
         .await?;
 
@@ -660,7 +676,9 @@ pub fn build_suggested_filters(item: &ParsedPoe2Item) -> PriceCheckFilterState {
         } else {
             None
         },
-        corrupted: if item.corrupted {
+        corrupted: if item.twice_corrupted {
+            "yes".to_string()
+        } else if item.corrupted {
             "any".to_string()
         } else {
             "no".to_string()
@@ -686,26 +704,43 @@ pub fn build_suggested_filters(item: &ParsedPoe2Item) -> PriceCheckFilterState {
         f.min_gem_sockets = item.gem_sockets;
     }
 
-    // Populate mod checklist rows for every matched stat (unchecked by default on Uniques/Rares
-    // except key build-defining pipe-ID jewel mods like From Nothing, so initial open returns
-    // real market comps immediately and the user checks desired mods + clicks Search Trade).
-    for m in &item.mods {
+    // Primary mod filters (1:1 with mod_scorer filter indices; fractured mods default to their
+    // Explicit equivalent for normal pricing, while a dedicated Fractured twin is appended below).
+    let mut fractured_twins: Vec<PriceCheckModFilter> = Vec::new();
+    for (mod_idx, m) in item.mods.iter().enumerate() {
         let Some(ref stat_id) = m.stat_id else {
             continue;
         };
         let is_key_unique_variant = is_unique && stat_id.contains('|');
         let min_val = m.primary_value.map(|v| relax_filter_min(v, 0.10));
+        let has_explicit_eq = m.explicit_stat_id.is_some();
 
         f.mods.push(PriceCheckModFilter {
             stat_id: stat_id.clone(),
             explicit_stat_id: m.explicit_stat_id.clone(),
-            use_explicit_stat: m.explicit_stat_id.is_some()
+            use_explicit_stat: has_explicit_eq
                 && matches!(m.group.as_str(), "fractured" | "desecrated" | "crafted"),
             enabled: is_key_unique_variant,
             min: min_val,
             max: None,
+            source_mod_index: Some(mod_idx),
+            is_fractured_twin: false,
         });
+
+        if m.group == "fractured" && has_explicit_eq {
+            fractured_twins.push(PriceCheckModFilter {
+                stat_id: stat_id.clone(),
+                explicit_stat_id: None,
+                use_explicit_stat: false,
+                enabled: false,
+                min: min_val,
+                max: None,
+                source_mod_index: Some(mod_idx),
+                is_fractured_twin: true,
+            });
+        }
     }
+    f.mods.extend(fractured_twins);
 
     f
 }

@@ -14,11 +14,14 @@
 //! rows, lossless `"Edit in Complex Query"` JSON handoff, and automatic fallback from `weight` to
 //! `count` when unauthenticated GGG Trade2 returns `code: 2`.
 
+use std::collections::{BTreeMap, HashSet};
+
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::clipboard::{relax_filter_min, ParsedPoe2Item};
+use crate::clipboard::{relax_filter_min, ParsedItemMod, ParsedPoe2Item};
 use crate::trade::mod_scorer::{classify_poe2_slot, Poe2ItemSlot};
+use crate::trade::stat_matcher::canonical_mod_skeleton;
 
 // Live-verified PoE 2 `trade2/data/stats` IDs (probed directly from pathofexile.com/api/trade2/data/stats)
 pub const STAT_ADDS_FIRE_ATTACK: &str = "explicit.stat_1573130764";
@@ -73,15 +76,30 @@ pub struct CombinedModFilter {
     pub enabled: bool,
     pub weight_score: f64,
     pub value_reason: String,
+    /// True when this row merges 2+ duplicate/hybrid occurrences of the exact same stat (`⟑`).
+    #[serde(default)]
+    pub is_same_stat_merge: bool,
+    /// Compact tier display for merged rows (e.g. `"P + S1"`, `"Im + D"`).
+    #[serde(default)]
+    pub merged_tier_label: Option<String>,
+    /// Transparent additive 0.0–5.0 score breakdown (e.g. `"3.8 + 5.0"`).
+    #[serde(default)]
+    pub merged_score_breakdown: Option<String>,
+    /// Overall 0.0–5.0 Evaluate score for this row.
+    #[serde(default)]
+    pub score_5: f64,
+    /// Clean merged display text (e.g. `"46% increased Attack Speed"`).
+    #[serde(default)]
+    pub merged_display_text: Option<String>,
+    /// When all merged members share ONE exact Trade2 stat ID, emit directly into `stats[0]` (`and`).
+    #[serde(default)]
+    pub single_stat_id: Option<String>,
 }
 
 /// Scans an inspected PoE 2 item's intrinsic modifiers (excluding replaceable socketed runes/enchants)
 /// and synthesizes all applicable Combined Complex-Query rows.
 pub fn synthesize_combined_mods(item: &ParsedPoe2Item, relax_pct: f64) -> Vec<CombinedModFilter> {
-    if item.rarity.eq_ignore_ascii_case("Unique")
-        || item.rarity.eq_ignore_ascii_case("Currency")
-        || item.rarity.eq_ignore_ascii_case("Gem")
-    {
+    if item.rarity.eq_ignore_ascii_case("Currency") || item.rarity.eq_ignore_ascii_case("Gem") {
         return Vec::new();
     }
 
@@ -91,6 +109,11 @@ pub fn synthesize_combined_mods(item: &ParsedPoe2Item, relax_pct: f64) -> Vec<Co
         Poe2ItemSlot::Waystone | Poe2ItemSlot::Tablet | Poe2ItemSlot::FlaskOrCharm
     ) {
         return Vec::new();
+    }
+
+    let mut out: Vec<CombinedModFilter> = synthesize_same_stat_merges(item, relax_pct);
+    if item.rarity.eq_ignore_ascii_case("Unique") {
+        return out;
     }
 
     let mut ele_atk_members: Vec<(usize, f64)> = Vec::new();
@@ -156,8 +179,6 @@ pub fn synthesize_combined_mods(item: &ParsedPoe2Item, relax_pct: f64) -> Vec<Co
             extra_ele_members.push((idx, val));
         }
     }
-
-    let mut out: Vec<CombinedModFilter> = Vec::new();
 
     // A. Combined Added Elemental Damage to Attacks (2+ Fire/Cold/Lightning attack mods)
     if ele_atk_members.len() >= 2 {
@@ -225,6 +246,12 @@ pub fn synthesize_combined_mods(item: &ParsedPoe2Item, relax_pct: f64) -> Vec<Co
             enabled: false,
             weight_score: score,
             value_reason: reason,
+            is_same_stat_merge: false,
+            merged_tier_label: None,
+            merged_score_breakdown: None,
+            score_5: weight_to_score_5(score),
+            merged_display_text: None,
+            single_stat_id: None,
         });
     }
 
@@ -298,6 +325,12 @@ pub fn synthesize_combined_mods(item: &ParsedPoe2Item, relax_pct: f64) -> Vec<Co
                 all_atk.len(),
                 total
             ),
+            is_same_stat_merge: false,
+            merged_tier_label: None,
+            merged_score_breakdown: None,
+            score_5: weight_to_score_5(score),
+            merged_display_text: None,
+            single_stat_id: None,
         });
     }
 
@@ -363,6 +396,12 @@ pub fn synthesize_combined_mods(item: &ParsedPoe2Item, relax_pct: f64) -> Vec<Co
             } else {
                 format!("Combined Elemental Resistance (+{total:.0}%) — below high-value threshold")
             },
+            is_same_stat_merge: false,
+            merged_tier_label: None,
+            merged_score_breakdown: None,
+            score_5: weight_to_score_5(score),
+            merged_display_text: None,
+            single_stat_id: None,
         });
     }
 
@@ -426,6 +465,12 @@ pub fn synthesize_combined_mods(item: &ParsedPoe2Item, relax_pct: f64) -> Vec<Co
             } else {
                 format!("Combined Attributes (+{total:.0}) — below high-value threshold")
             },
+            is_same_stat_merge: false,
+            merged_tier_label: None,
+            merged_score_breakdown: None,
+            score_5: weight_to_score_5(score),
+            merged_display_text: None,
+            single_stat_id: None,
         });
     }
 
@@ -483,6 +528,12 @@ pub fn synthesize_combined_mods(item: &ParsedPoe2Item, relax_pct: f64) -> Vec<Co
                 "High-demand Gain % Extra Elemental Damage (+{total:.0}% across {} mods)",
                 extra_ele_members.len()
             ),
+            is_same_stat_merge: false,
+            merged_tier_label: None,
+            merged_score_breakdown: None,
+            score_5: weight_to_score_5(score),
+            merged_display_text: None,
+            single_stat_id: None,
         });
     }
 
@@ -551,16 +602,238 @@ pub fn build_trade2_combined_stat_group(cf: &CombinedModFilter, force_count_mode
     }
 }
 
+/// Detects 2+ intrinsic modifiers on the same item sharing an identical underlying stat
+/// (e.g. Prefix + Suffix Attack Speed -> `46% increased Attack Speed` with `P + S1`).
+pub fn synthesize_same_stat_merges(
+    item: &ParsedPoe2Item,
+    relax_pct: f64,
+) -> Vec<CombinedModFilter> {
+    let mut groups: BTreeMap<(String, bool), Vec<usize>> = BTreeMap::new();
+    for (idx, m) in item.mods.iter().enumerate() {
+        if matches!(m.group.as_str(), "rune" | "skill") || m.primary_value.is_none() {
+            continue;
+        }
+        let skel = canonical_mod_skeleton(&m.text);
+        if skel.is_empty() || !skel.contains('#') {
+            continue;
+        }
+        groups.entry((skel, m.negated)).or_default().push(idx);
+    }
+
+    let mut out = Vec::new();
+    for ((skel, _), indices) in groups {
+        if indices.len() < 2 {
+            continue;
+        }
+        let members: Vec<&ParsedItemMod> = indices.iter().map(|&i| &item.mods[i]).collect();
+
+        let mut seen_ids: HashSet<String> = HashSet::new();
+        let mut stat_entries: Vec<CombinedStatEntry> = Vec::new();
+        let mut raw_stat_ids: Vec<String> = Vec::new();
+        for m in &members {
+            if let Some(ref sid) = m.stat_id {
+                if seen_ids.insert(sid.clone()) {
+                    raw_stat_ids.push(sid.clone());
+                    stat_entries.push(CombinedStatEntry {
+                        id: sid.clone(),
+                        weight: 1.0,
+                        label: m.stat_text.clone().unwrap_or_else(|| m.text.clone()),
+                    });
+                }
+            }
+            if let Some(ref eid) = m.explicit_stat_id {
+                if seen_ids.insert(eid.clone()) {
+                    stat_entries.push(CombinedStatEntry {
+                        id: eid.clone(),
+                        weight: 1.0,
+                        label: m.stat_text.clone().unwrap_or_else(|| m.text.clone()),
+                    });
+                }
+            }
+        }
+        if stat_entries.is_empty() {
+            continue;
+        }
+
+        let total_value = round2(members.iter().filter_map(|m| m.primary_value).sum::<f64>());
+        let min_member = members
+            .iter()
+            .filter_map(|m| m.primary_value)
+            .map(f64::abs)
+            .fold(f64::INFINITY, f64::min);
+
+        let display_text = format_merged_mod_text(&members, total_value);
+        let tier_label = build_merged_tier_label(&members);
+        let single_stat_id = if raw_stat_ids.len() == 1 {
+            Some(raw_stat_ids[0].clone())
+        } else {
+            None
+        };
+        let slug = base_stat_slug(raw_stat_ids.first().map(String::as_str).unwrap_or(&skel));
+        let parts_summary: Vec<String> = members
+            .iter()
+            .filter_map(|m| m.primary_value.map(format_compact_num))
+            .collect();
+
+        out.push(CombinedModFilter {
+            id: format!("merge_same_{slug}"),
+            family: "same_stat_merge".to_string(),
+            label: display_text.clone(),
+            summary_text: display_text.clone(),
+            member_mod_indices: indices.clone(),
+            mode: "weight".to_string(),
+            count_min: indices.len() as u32,
+            total_value,
+            min: Some(relax_filter_min(total_value, relax_pct)),
+            max: None,
+            per_stat_min: if min_member.is_finite() {
+                Some(relax_filter_min(min_member, 0.15))
+            } else {
+                None
+            },
+            stat_entries,
+            enabled: false,
+            weight_score: 0.0,
+            value_reason: format!(
+                "Merged {} matching rolls ({})",
+                members.len(),
+                parts_summary.join(" + ")
+            ),
+            is_same_stat_merge: true,
+            merged_tier_label: tier_label,
+            merged_score_breakdown: None,
+            score_5: 0.0,
+            merged_display_text: Some(display_text),
+            single_stat_id,
+        });
+    }
+    out
+}
+
+fn base_stat_slug(stat_id: &str) -> String {
+    let tail = stat_id.split('.').next_back().unwrap_or(stat_id);
+    let clean: String = tail
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    if clean.len() > 36 { clean[..36].to_string() } else { clean }
+}
+
+fn build_merged_tier_label(members: &[&ParsedItemMod]) -> Option<String> {
+    let mut parts: Vec<String> = Vec::with_capacity(members.len());
+    for m in members {
+        let tag = if m.affix_kind.as_deref() == Some("Prefix") {
+            match m.tier { Some(t) => format!("P{t}"), None => "P".to_string() }
+        } else if m.affix_kind.as_deref() == Some("Suffix") {
+            match m.tier { Some(t) => format!("S{t}"), None => "S".to_string() }
+        } else {
+            match m.group.as_str() {
+                "fractured" => "F".to_string(),
+                "desecrated" => "D".to_string(),
+                "implicit" => "Im".to_string(),
+                "enchant" => "En".to_string(),
+                "crafted" => "C".to_string(),
+                _ => match m.tier { Some(t) => format!("T{t}"), None => "E".to_string() },
+            }
+        };
+        parts.push(tag);
+    }
+    if parts.is_empty() { None } else { Some(parts.join(" + ")) }
+}
+
+fn format_merged_mod_text(members: &[&ParsedItemMod], total_value: f64) -> String {
+    let template_src = members
+        .iter()
+        .find(|m| m.group == "explicit")
+        .or_else(|| members.first())
+        .map(|m| m.text.as_str())
+        .unwrap_or("");
+    if members.iter().all(|m| m.values.len() >= 2)
+        && template_src.to_ascii_lowercase().contains(" to ")
+    {
+        let sum_lo: f64 = members.iter().map(|m| m.values[0]).sum();
+        let sum_hi: f64 = members.iter().map(|m| m.values[1]).sum();
+        let replaced_first = replace_nth_number(template_src, 0, sum_lo);
+        return replace_nth_number(&replaced_first, 1, sum_hi);
+    }
+    replace_nth_number(template_src, 0, total_value)
+}
+
+fn replace_nth_number(text: &str, target_idx: usize, new_val: f64) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0usize;
+    let mut num_idx = 0usize;
+    let mut out = String::with_capacity(text.len() + 8);
+    while i < chars.len() {
+        let is_sign = (chars[i] == '+' || chars[i] == '-')
+            && i + 1 < chars.len()
+            && chars[i + 1].is_ascii_digit()
+            && (i == 0 || !chars[i - 1].is_ascii_alphanumeric());
+        if chars[i].is_ascii_digit() || is_sign {
+            let had_plus = chars[i] == '+';
+            let start = i;
+            i += 1;
+            let mut seen_dot = false;
+            while i < chars.len() {
+                if chars[i].is_ascii_digit() {
+                    i += 1;
+                } else if chars[i] == '.' && !seen_dot && i + 1 < chars.len() && chars[i + 1].is_ascii_digit() {
+                    seen_dot = true;
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            if num_idx == target_idx {
+                if had_plus && new_val >= 0.0 {
+                    out.push('+');
+                }
+                out.push_str(&format_compact_num(new_val));
+            } else {
+                for ch in &chars[start..i] {
+                    out.push(*ch);
+                }
+            }
+            num_idx += 1;
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+fn format_compact_num(v: f64) -> String {
+    let r = (v * 100.0).round() / 100.0;
+    if r.fract().abs() < 1e-6 {
+        format!("{}", r.round() as i64)
+    } else if (r * 10.0).fract().abs() < 1e-6 {
+        format!("{:.1}", r)
+    } else {
+        format!("{:.2}", r)
+    }
+}
+
 /// Returns true if a GGG error string indicates unauthenticated `weight` query rejection (`code: 2`).
 pub fn is_unauth_weight_rejection(err_msg: &str) -> bool {
     let lower = err_msg.to_ascii_lowercase();
+    if lower.contains("too complex") {
+        return false;
+    }
     (lower.contains("\"code\":2") || lower.contains("code: 2") || lower.contains("code\": 2"))
         || (lower.contains("weighted") && (lower.contains("logged in") || lower.contains("sign in")))
-        || (lower.contains("invalid query") && lower.contains("400"))
+}
+
+fn weight_to_score_5(weight: f64) -> f64 {
+    (((weight / 20.0).clamp(0.0, 5.0)) * 10.0).round() / 10.0
 }
 
 fn round1(v: f64) -> f64 {
     (v * 10.0).round() / 10.0
+}
+
+fn round2(v: f64) -> f64 {
+    (v * 100.0).round() / 100.0
 }
 
 #[cfg(test)]

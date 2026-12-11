@@ -21,37 +21,37 @@ const RARITY_STYLES: Record<
   Unique: {
     border: "#8E4B1E",
     headerBg: "linear-gradient(180deg, #3A1E0D 0%, #241309 100%)",
-    titleColor: "#DF7F3B",
+    titleColor: "#AF6025",
     barGradient: "linear-gradient(90deg, transparent, #AF6025, transparent)",
   },
   Rare: {
     border: "#9B8A3F",
     headerBg: "linear-gradient(180deg, #352F14 0%, #211D0E 100%)",
-    titleColor: "#F2E27D",
+    titleColor: "#FFFF77",
     barGradient: "linear-gradient(90deg, transparent, #B6A44B, transparent)",
   },
   Magic: {
     border: "#4B5D9E",
     headerBg: "linear-gradient(180deg, #19223E 0%, #121728 100%)",
-    titleColor: "#889EFF",
+    titleColor: "#8888FF",
     barGradient: "linear-gradient(90deg, transparent, #5E75C4, transparent)",
   },
   Currency: {
     border: "#7E6E52",
     headerBg: "linear-gradient(180deg, #2C251B 0%, #1B1712 100%)",
-    titleColor: "#D6C5A4",
+    titleColor: "#AA9E82",
     barGradient: "linear-gradient(90deg, transparent, #9C8A67, transparent)",
   },
   Gem: {
     border: "#1C7A75",
     headerBg: "linear-gradient(180deg, #0E2B2A 0%, #0B1D1C 100%)",
-    titleColor: "#33BFB8",
+    titleColor: "#1BA29B",
     barGradient: "linear-gradient(90deg, transparent, #1BA29B, transparent)",
   },
   Normal: {
     border: "#5A5247",
     headerBg: "linear-gradient(180deg, #24211D 0%, #181613 100%)",
-    titleColor: "#DDD6CC",
+    titleColor: "#C8C8C8",
     barGradient: "linear-gradient(90deg, transparent, #7A7063, transparent)",
   },
 };
@@ -59,17 +59,17 @@ const RARITY_STYLES: Record<
 export function rarityTextClass(rarity: string): string {
   switch (rarity) {
     case "Unique":
-      return "text-[#DF7F3B]";
+      return "text-[#AF6025]";
     case "Rare":
-      return "text-[#F2E27D]";
+      return "text-[#FFFF77]";
     case "Magic":
-      return "text-[#889EFF]";
+      return "text-[#8888FF]";
     case "Currency":
-      return "text-[#D6C5A4]";
+      return "text-[#AA9E82]";
     case "Gem":
-      return "text-[#33BFB8]";
+      return "text-[#1BA29B]";
     default:
-      return "text-[#EDE5D5]";
+      return "text-[#C8C8C8]";
   }
 }
 

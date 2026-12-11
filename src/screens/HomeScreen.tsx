@@ -3,11 +3,17 @@ import { Bookmark, Gem, RefreshCw, Shield, Store } from "lucide-react";
 import { AssetImage } from "@/components/ui/AssetImage";
 import { CurrencyGlyph } from "@/components/ui/CurrencyPill";
 import { GainBadge } from "@/components/ui/GainBadge";
-import { POE2_HERO_ART } from "@/lib/assets";
+import {
+  CLASS_OVERRIDE_EVENT,
+  POE2_ASCENDANCIES,
+  POE2_BASE_CLASSES,
+  getStoredClassOverride,
+  resolveCharacterArt,
+  setStoredClassOverride,
+} from "@/lib/classArt";
 import {
   formatDurationHHMMSS,
   formatDurationMMSS,
-  resolveClassCrestUrl,
 } from "@/lib/formatDuration";
 import {
   formatCompactNumber,
@@ -32,16 +38,39 @@ function MarketWatchRow({
   onClick: () => void;
 }) {
   const display = resolveHomeCardDisplay(row);
+  const isNeutral = Math.abs(display.deltaValue) < 0.005;
   const isPositive = display.deltaValue >= 0;
+  const cardTintStyle = isNeutral
+    ? { background: "#1B1815" }
+    : isPositive
+      ? {
+          background:
+            "linear-gradient(90deg, rgba(46, 108, 56, 0.20) 0%, rgba(24, 52, 30, 0.12) 60%, rgba(18, 24, 19, 0.08) 100%), #161412",
+        }
+      : {
+          background:
+            "linear-gradient(90deg, rgba(124, 42, 42, 0.20) 0%, rgba(64, 24, 24, 0.12) 60%, rgba(28, 17, 17, 0.08) 100%), #161412",
+        };
+  const cardBorderCls = isNeutral
+    ? "border-[#2A251F]/90 hover:border-[#4A4033]"
+    : isPositive
+      ? "border-[#253B29] hover:border-[#3D6344]"
+      : "border-[#3B2424] hover:border-[#643838]";
+  const iconBgCls = isNeutral
+    ? "bg-[#23201C]"
+    : isPositive
+      ? "bg-[#242E24]/90"
+      : "bg-[#2D2020]/90";
 
   return (
     <button
       type="button"
       onClick={onClick}
+      style={cardTintStyle}
       title={`${row.name} · 7d change: ${formatPercentDelta(row.change7dPercent)} · Click to inspect in Economy`}
-      className="group flex w-full items-center gap-3 rounded-[4px] border border-[#2A251F]/90 bg-[#1F1C18] px-3 py-2 text-left transition-colors hover:border-[#4A4033] hover:bg-[#26221C]"
+      className={`group flex h-[54px] w-full items-center gap-3 overflow-hidden rounded-[4px] border pr-3 pl-0 text-left transition-colors ${cardBorderCls}`}
     >
-      <div className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[4px] border border-[#2C261F] bg-[#12100E] shadow-[inset_0_2px_8px_rgba(0,0,0,0.85)]">
+      <div className={`flex h-full w-[48px] shrink-0 items-center justify-center ${iconBgCls}`}>
         <AssetImage
           src={row.iconUrl}
           alt={row.name}
@@ -66,8 +95,8 @@ function MarketWatchRow({
               Math.abs(display.deltaValue) < 0.005
                 ? "text-[#857C6E]"
                 : isPositive
-                  ? "text-[#6CE07E]"
-                  : "text-[#E05A5A]"
+                  ? "text-[#4EE878]"
+                  : "text-[#F25F5F]"
             }`}
           >
             <span>{display.deltaText}</span>
@@ -104,6 +133,14 @@ export function HomeScreen() {
   const hydrateMapping = useMappingStore((s) => s.hydrate);
 
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
+  const [classOverride, setClassOverride] = useState<string | null>(() => getStoredClassOverride());
+  const [classPickerOpen, setClassPickerOpen] = useState(false);
+
+  useEffect(() => {
+    const onSync = () => setClassOverride(getStoredClassOverride());
+    window.addEventListener(CLASS_OVERRIDE_EVENT, onSync);
+    return () => window.removeEventListener(CLASS_OVERRIDE_EVENT, onSync);
+  }, []);
 
   useEffect(() => {
     void loadStashLeague(settings.league);
@@ -145,6 +182,8 @@ export function HomeScreen() {
   const heroName =
     charProfile?.characterName ||
     (authStatus.connected && authStatus.accountName ? authStatus.accountName : "Exile");
+  const effectiveClassName = classOverride || charProfile?.className || null;
+  const heroArt = resolveCharacterArt(effectiveClassName);
 
   const openItemInEconomy = (row: EconomyItemRow) => {
     setSelectedCategory(row.category || "currency");
@@ -170,10 +209,10 @@ export function HomeScreen() {
           }}
         >
           <AssetImage
-            src={POE2_HERO_ART.bannerGemling}
+            src={heroArt.splashUrl}
             alt=""
             loading="eager"
-            className="h-full w-full object-cover object-[50%_22%] opacity-48 saturate-[0.78] contrast-[1.06]"
+            className="h-full w-full object-cover object-[50%_20%] opacity-50 saturate-[0.82] contrast-[1.06]"
           />
           <div
             className="absolute inset-0"
@@ -194,24 +233,100 @@ export function HomeScreen() {
         />
 
         <div className="relative z-10 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-5">
+          <div className="flex items-center gap-3.5">
             <div className="relative flex flex-col items-center">
-              <div className="relative flex h-[66px] w-[66px] items-center justify-center rounded-full border-2 border-[#7E6A4A] bg-gradient-to-b from-[#2C241B] to-[#120F0C] shadow-[0_0_20px_rgba(110,93,66,0.28)]">
-                <div className="flex h-[56px] w-[56px] items-center justify-center overflow-hidden rounded-full border border-[#4A4033] bg-[#16120F]">
+              <button
+                type="button"
+                onClick={() => setClassPickerOpen((v) => !v)}
+                title={`Class / Ascendancy: ${heroArt.displayLabel} (click to switch splash art)`}
+                className="relative flex h-[50px] w-[50px] cursor-pointer items-center justify-center rounded-full border-2 border-[#7E6A4A] bg-gradient-to-b from-[#2C241B] to-[#120F0C] shadow-[0_0_16px_rgba(110,93,66,0.26)] transition-colors hover:border-[#C2A46D]"
+              >
+                <div className="flex h-[42px] w-[42px] items-center justify-center overflow-hidden rounded-full border border-[#4A4033] bg-[#16120F]">
                   <AssetImage
-                    src={resolveClassCrestUrl(charProfile?.className)}
-                    alt="Exile class medallion"
-                    width={54}
-                    height={54}
+                    src={heroArt.crestUrl}
+                    alt={`${heroArt.displayLabel} medallion`}
+                    width={40}
+                    height={40}
                     loading="eager"
-                    className="h-[54px] w-[54px] object-cover object-top scale-110 brightness-110 contrast-105"
-                    fallback={<Shield className="h-6 w-6 text-[#A48B62]" />}
+                    className="h-[40px] w-[40px] object-cover object-top scale-105 brightness-110 contrast-105"
+                    fallback={<Shield className="h-5 w-5 text-[#A48B62]" />}
                   />
                 </div>
-              </div>
-              <span className="-mt-2 rounded-[3px] border border-[#4A4033] bg-[#141210] px-2 py-0.5 font-display text-[11px] font-semibold text-[#EDE5D5] tabular-nums">
+              </button>
+              <span className="-mt-1.5 rounded-[3px] border border-[#4A4033] bg-[#141210] px-1.5 py-[1px] font-display text-[10px] font-semibold text-[#EDE5D5] tabular-nums">
                 {charProfile?.level ? `Lv. ${charProfile.level}` : "Lv. —"}
               </span>
+
+              {classPickerOpen && (
+                <div className="absolute top-[58px] left-0 z-50 w-[236px] rounded-[4px] border border-[#5C4E38] bg-[#141210] p-2 text-left shadow-[0_14px_34px_rgba(0,0,0,0.92)]">
+                  <div className="mb-1.5 flex items-center justify-between border-b border-[#2A251F] pb-1 text-[10.5px] font-semibold tracking-wider text-[#A48B62] uppercase">
+                    <span>Class / Ascendancy Art</span>
+                    <button
+                      type="button"
+                      onClick={() => setClassPickerOpen(false)}
+                      className="text-[#857C6E] hover:text-[#EDE5D5]"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                  <div className="flex max-h-[260px] flex-col gap-0.5 overflow-y-auto text-[11.5px]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStoredClassOverride(null);
+                        setClassPickerOpen(false);
+                      }}
+                      className={`rounded-[2px] px-2 py-1 text-left transition-colors ${
+                        !classOverride
+                          ? "bg-[#3E362A] font-semibold text-[#EDE5D5]"
+                          : "text-[#C5BCB0] hover:bg-[#1F1C18]"
+                      }`}
+                    >
+                      Auto (from Client.txt{charProfile?.className ? `: ${charProfile.className}` : ""})
+                    </button>
+                    <div className="mt-1 px-2 text-[9.5px] font-semibold tracking-wider text-[#857C6E] uppercase">
+                      Base Classes (Unascended)
+                    </div>
+                    {POE2_BASE_CLASSES.map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => {
+                          setStoredClassOverride(c.name);
+                          setClassPickerOpen(false);
+                        }}
+                        className={`rounded-[2px] px-2 py-1 text-left transition-colors ${
+                          classOverride === c.name
+                            ? "bg-[#3E362A] font-semibold text-[#EDE5D5]"
+                            : "text-[#C5BCB0] hover:bg-[#1F1C18]"
+                        }`}
+                      >
+                        {c.name}
+                      </button>
+                    ))}
+                    <div className="mt-1.5 px-2 text-[9.5px] font-semibold tracking-wider text-[#857C6E] uppercase">
+                      Ascendancies
+                    </div>
+                    {POE2_ASCENDANCIES.map((a) => (
+                      <button
+                        key={a.id}
+                        type="button"
+                        onClick={() => {
+                          setStoredClassOverride(a.name);
+                          setClassPickerOpen(false);
+                        }}
+                        className={`rounded-[2px] px-2 py-1 text-left transition-colors ${
+                          classOverride === a.name
+                            ? "bg-[#3E362A] font-semibold text-[#EDE5D5]"
+                            : "text-[#C5BCB0] hover:bg-[#1F1C18]"
+                        }`}
+                      >
+                        {a.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div>

@@ -639,176 +639,92 @@ fn current_epoch_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// Immediately unregisters ONLY the dynamic PoE 2 foreground-only chat shortcuts (`F5` / `F6`)
-/// without disturbing persistent global shortcuts (`Shift+Space`, `F8`, `Ctrl+D`, etc.).
+/// Unregisters all dynamically bound PoE 2 overlay & chat shortcuts cleanly.
 pub fn unregister_foreground_chat_hotkeys(app: &AppHandle) {
-    let Some(state) = app.try_state::<OverlayRuntimeState>() else {
-        return;
-    };
-    let to_remove: Vec<String> = {
-        let Ok(mut guard) = state.active_foreground_hotkeys.lock() else {
-            return;
-        };
-        std::mem::take(&mut *guard)
-    };
-
-    if to_remove.is_empty() {
-        return;
-    }
-
-    let gs = app.global_shortcut();
-    for key_str in to_remove {
-        if let Ok(shortcut) = Shortcut::from_str(&key_str) {
-            if let Err(err) = gs.unregister(shortcut) {
-                warn!("Failed to unregister foreground chat shortcut '{key_str}': {err}");
-            } else {
-                info!("Unregistered foreground-only shortcut '{key_str}' (PoE 2 not focused)");
+    let _ = app.global_shortcut().unregister_all();
+    if let Some(state) = app.try_state::<OverlayRuntimeState>() {
+        if let Ok(mut guard) = state.active_foreground_hotkeys.lock() {
+            if !guard.is_empty() {
+                info!("Unregistered {} PoE 2 hotkeys (PoE 2 not focused)", guard.len());
+                guard.clear();
             }
         }
     }
 }
 
-/// Dynamically registers `F5` (`/hideout`) and `F6` (`/dnd`) ONLY while Path of Exile 2 is
-/// the active foreground window (and `chat_macros_enabled == true`), and unregisters them the
-/// instant PoE 2 loses focus so Chrome/Windows `F5` refresh is NEVER hijacked.
+/// Wrapper kept for settings save call sites.
 pub fn sync_foreground_chat_hotkeys(app: &AppHandle, poe2_focused: bool) {
+    let app_or_game = poe2_focused || crate::win32::is_current_process_foreground();
+    sync_runtime_hotkeys(app, poe2_focused, app_or_game);
+}
+
+/// Dynamically binds ALL ExileVault II hotkeys strictly based on executable focus:
+/// - **PoE 2 Focused ONLY:** `Ctrl+D`, `Ctrl+Shift+B/C/V`, `Alt+Arrows`, `F5` (`/hideout`), `F6` (`/dnd`).
+/// - **PoE 2 or ExileVault II Focused (while PoE 2 running / preview):** `Shift+Space`, `F8`.
+/// - **Other Games (CS2, etc.) / Browser / Desktop:** ZERO global hotkeys registered in Windows!
+pub fn sync_runtime_hotkeys(app: &AppHandle, poe2_focused: bool, overlay_controls_active: bool) {
     let settings = app
         .try_state::<Database>()
         .and_then(|db| db.get_settings().ok())
         .unwrap_or_default();
+    let cfg = &settings.hotkeys;
 
-    let desired: Vec<(&'static str, String)> = if poe2_focused && settings.chat_macros_enabled {
-        let mut list = Vec::new();
-        let ho = settings.hotkeys.quick_hideout.trim().to_string();
-        if !ho.is_empty() {
-            list.push(("quick_hideout", ho));
+    let mut desired: Vec<(&'static str, String)> = Vec::new();
+    let mut push_unique = |action: &'static str, raw: &str| {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() && !desired.iter().any(|(_, k)| k.eq_ignore_ascii_case(trimmed)) {
+            desired.push((action, trimmed.to_string()));
         }
-        let dnd = settings.hotkeys.quick_dnd.trim().to_string();
-        if !dnd.is_empty() && !list.iter().any(|(_, k)| k.eq_ignore_ascii_case(&dnd)) {
-            list.push(("quick_dnd", dnd));
-        }
-        list
-    } else {
-        Vec::new()
     };
 
-    let desired_keys: Vec<String> = desired.iter().map(|(_, k)| k.clone()).collect();
+    if overlay_controls_active {
+        push_unique("toggle_main", &cfg.toggle_main);
+        push_unique("toggle_hud_edit", &cfg.toggle_hud_edit);
+    }
+
+    if poe2_focused {
+        push_unique("price_check", &cfg.price_check);
+        push_unique("purchase_capture", &cfg.purchase_capture);
+        push_unique("stash_clipboard_scan", &cfg.stash_clipboard_scan);
+        push_unique("toggle_stash_overlay", &cfg.toggle_stash_overlay);
+        push_unique("stash_overlay_next_tab", &cfg.stash_overlay_next_tab);
+        push_unique("stash_overlay_prev_tab", &cfg.stash_overlay_prev_tab);
+        push_unique(
+            "stash_overlay_cycle_currency",
+            &cfg.stash_overlay_cycle_currency,
+        );
+        push_unique("stash_overlay_next_sub_tab", &cfg.stash_overlay_next_sub_tab);
+        if settings.chat_macros_enabled {
+            push_unique("quick_hideout", &cfg.quick_hideout);
+            push_unique("quick_dnd", &cfg.quick_dnd);
+        }
+    }
+
+    let desired_sig: Vec<String> = desired
+        .iter()
+        .map(|(act, key)| format!("{act}:{key}"))
+        .collect();
+
     if let Some(state) = app.try_state::<OverlayRuntimeState>() {
         if let Ok(guard) = state.active_foreground_hotkeys.lock() {
-            if *guard == desired_keys {
+            if *guard == desired_sig {
                 return;
             }
         }
     }
 
-    // Clear previous dynamic bindings before registering the new set
     unregister_foreground_chat_hotkeys(app);
     if desired.is_empty() {
         return;
     }
 
     let gs = app.global_shortcut();
-    let mut registered_keys = Vec::new();
+    let mut active_sig = Vec::new();
     for (action, key_str) in desired {
         let Ok(shortcut) = Shortcut::from_str(&key_str) else {
-            warn!("Invalid foreground chat shortcut '{key_str}' for {action}");
+            warn!("Invalid shortcut '{key_str}' for {action}");
             continue;
         };
-        let action_owned = action.to_string();
-        if let Err(err) = gs.on_shortcut(shortcut, move |app_handle, _sc, event| {
-            if event.state != ShortcutState::Pressed {
-                return;
-            }
-            let now_ms = current_epoch_ms();
-            let prev_ms = LAST_CHAT_MACRO_MS.load(Ordering::SeqCst);
-            if now_ms.saturating_sub(prev_ms) < 300 {
-                return;
-            }
-            LAST_CHAT_MACRO_MS.store(now_ms, Ordering::SeqCst);
-
-            let cmd_result = if action_owned == "quick_hideout" {
-                Ok(chat_macro::build_hideout_command().to_string())
-            } else {
-                let dnd_msg = app_handle
-                    .try_state::<Database>()
-                    .and_then(|db| db.get_settings().ok())
-                    .map(|s| s.dnd_message)
-                    .unwrap_or_default();
-                chat_macro::build_dnd_command(&dnd_msg)
-            };
-
-            match cmd_result {
-                Ok(command) => {
-                    tauri::async_runtime::spawn(async move {
-                        let res = tokio::task::spawn_blocking(move || {
-                            chat_macro::send_chat_command_to_poe2(&command)
-                        })
-                        .await;
-                        if let Ok(Err(err)) = res {
-                            warn!("Chat macro dispatch failed: {err}");
-                        }
-                    });
-                }
-                Err(err) => {
-                    warn!("Blocked unsafe chat macro command: {err}");
-                }
-            }
-        }) {
-            warn!("Could not register foreground shortcut '{key_str}' for {action}: {err}");
-        } else {
-            info!("Registered PoE 2 foreground-only shortcut '{key_str}' for {action}");
-            registered_keys.push(key_str);
-        }
-    }
-
-    if let Some(state) = app.try_state::<OverlayRuntimeState>() {
-        if let Ok(mut guard) = state.active_foreground_hotkeys.lock() {
-            *guard = registered_keys;
-        }
-    }
-}
-
-/// Registers the configurable global hotkeys (`toggle_main`, `toggle_hud_edit`, `price_check`,
-/// `purchase_capture`, `stash_clipboard_scan`, `toggle_stash_overlay`).
-/// Intentionally does NOT install a global `Escape` shortcut hook; `Escape` is handled safely
-/// by focused WebView `keydown` handlers so it can never remain hijacked in PoE 2.
-/// Foreground-only shortcuts (`F5`/`F6`) are managed separately via `sync_foreground_chat_hotkeys`.
-pub fn register_hotkeys(app: &AppHandle, config: &HotkeyConfig) -> AppResult<()> {
-    let gs = app.global_shortcut();
-    let _ = gs.unregister_all();
-    if let Some(state) = app.try_state::<OverlayRuntimeState>() {
-        if let Ok(mut guard) = state.active_foreground_hotkeys.lock() {
-            guard.clear();
-        }
-    }
-
-    let bindings: [(&str, &str); 10] = [
-        ("toggle_main", config.toggle_main.trim()),
-        ("toggle_hud_edit", config.toggle_hud_edit.trim()),
-        ("price_check", config.price_check.trim()),
-        ("purchase_capture", config.purchase_capture.trim()),
-        ("stash_clipboard_scan", config.stash_clipboard_scan.trim()),
-        ("toggle_stash_overlay", config.toggle_stash_overlay.trim()),
-        ("stash_overlay_next_tab", config.stash_overlay_next_tab.trim()),
-        ("stash_overlay_prev_tab", config.stash_overlay_prev_tab.trim()),
-        (
-            "stash_overlay_cycle_currency",
-            config.stash_overlay_cycle_currency.trim(),
-        ),
-        (
-            "stash_overlay_next_sub_tab",
-            config.stash_overlay_next_sub_tab.trim(),
-        ),
-    ];
-
-    for (action, key_str) in bindings {
-        if key_str.is_empty() {
-            continue;
-        }
-        let shortcut = Shortcut::from_str(key_str).map_err(|e| {
-            AppError::Hotkey(format!("Invalid shortcut '{key_str}' for {action}: {e}"))
-        })?;
-
         let action_owned = action.to_string();
         if let Err(err) = gs.on_shortcut(shortcut, move |app_handle, _shortcut, event| {
             if event.state != ShortcutState::Pressed {
@@ -871,16 +787,93 @@ pub fn register_hotkeys(app: &AppHandle, config: &HotkeyConfig) -> AppResult<()>
                         warn!("stash_overlay_next_sub_tab hotkey failed: {e}");
                     }
                 }
+                "quick_hideout" | "quick_dnd" => {
+                    let now_ms = current_epoch_ms();
+                    let prev_ms = LAST_CHAT_MACRO_MS.load(Ordering::SeqCst);
+                    if now_ms.saturating_sub(prev_ms) < 300 {
+                        return;
+                    }
+                    LAST_CHAT_MACRO_MS.store(now_ms, Ordering::SeqCst);
+
+                    let cmd_result = if action_owned == "quick_hideout" {
+                        Ok(chat_macro::build_hideout_command().to_string())
+                    } else {
+                        let dnd_msg = app_handle
+                            .try_state::<Database>()
+                            .and_then(|db| db.get_settings().ok())
+                            .map(|s| s.dnd_message)
+                            .unwrap_or_default();
+                        chat_macro::build_dnd_command(&dnd_msg)
+                    };
+
+                    match cmd_result {
+                        Ok(command) => {
+                            tauri::async_runtime::spawn(async move {
+                                let res = tokio::task::spawn_blocking(move || {
+                                    chat_macro::send_chat_command_to_poe2(&command)
+                                })
+                                .await;
+                                if let Ok(Err(err)) = res {
+                                    warn!("Chat macro dispatch failed: {err}");
+                                }
+                            });
+                        }
+                        Err(err) => warn!("Blocked unsafe chat macro command: {err}"),
+                    }
+                }
                 _ => {}
             }
         }) {
-            warn!("Could not register global shortcut '{key_str}' for {action}: {err}");
+            warn!("Could not register PoE 2 shortcut '{key_str}' for {action}: {err}");
         } else {
-            info!("Registered global shortcut '{key_str}' for {action}");
+            active_sig.push(format!("{action}:{key_str}"));
         }
     }
 
-    // Re-sync foreground-only chat shortcuts if PoE 2 is currently the active window
+    if !active_sig.is_empty() {
+        info!("Active PoE 2 foreground hotkeys: {}", active_sig.len());
+    }
+    if let Some(state) = app.try_state::<OverlayRuntimeState>() {
+        if let Ok(mut guard) = state.active_foreground_hotkeys.lock() {
+            *guard = active_sig;
+        }
+    }
+}
+
+/// Validates all configured shortcut syntax and immediately re-syncs foreground-only bindings.
+/// Never leaves global hotkeys active when PoE 2 is unfocused (e.g. CS2 or desktop).
+pub fn register_hotkeys(app: &AppHandle, config: &HotkeyConfig) -> AppResult<()> {
+    let to_validate: [(&str, &str); 12] = [
+        ("toggle_main", config.toggle_main.trim()),
+        ("toggle_hud_edit", config.toggle_hud_edit.trim()),
+        ("price_check", config.price_check.trim()),
+        ("purchase_capture", config.purchase_capture.trim()),
+        ("stash_clipboard_scan", config.stash_clipboard_scan.trim()),
+        ("toggle_stash_overlay", config.toggle_stash_overlay.trim()),
+        ("stash_overlay_next_tab", config.stash_overlay_next_tab.trim()),
+        ("stash_overlay_prev_tab", config.stash_overlay_prev_tab.trim()),
+        (
+            "stash_overlay_cycle_currency",
+            config.stash_overlay_cycle_currency.trim(),
+        ),
+        (
+            "stash_overlay_next_sub_tab",
+            config.stash_overlay_next_sub_tab.trim(),
+        ),
+        ("quick_hideout", config.quick_hideout.trim()),
+        ("quick_dnd", config.quick_dnd.trim()),
+    ];
+
+    for (action, key_str) in to_validate {
+        if !key_str.is_empty() {
+            Shortcut::from_str(key_str).map_err(|e| {
+                AppError::Hotkey(format!("Invalid shortcut '{key_str}' for {action}: {e}"))
+            })?;
+        }
+    }
+
+    // Force fresh sync on config edit
+    unregister_foreground_chat_hotkeys(app);
     let poe2_focused = app
         .try_state::<OverlayRuntimeState>()
         .and_then(|st| {
@@ -890,7 +883,18 @@ pub fn register_hotkeys(app: &AppHandle, config: &HotkeyConfig) -> AppResult<()>
                 .map(|gw| gw.detected && gw.focused && !gw.minimized)
         })
         .unwrap_or(false);
-    sync_foreground_chat_hotkeys(app, poe2_focused);
+    let poe2_detected = app
+        .try_state::<OverlayRuntimeState>()
+        .and_then(|st| st.game_window.lock().ok().map(|gw| gw.detected))
+        .unwrap_or(false);
+    let dev_preview = app
+        .try_state::<Database>()
+        .and_then(|db| db.get_settings().ok())
+        .map(|s| s.hud_dev_preview)
+        .unwrap_or(false);
+    let overlay_controls =
+        poe2_focused || (crate::win32::is_current_process_foreground() && (poe2_detected || dev_preview));
+    sync_runtime_hotkeys(app, poe2_focused, overlay_controls);
 
     Ok(())
 }

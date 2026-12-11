@@ -33,8 +33,8 @@ const NAMEPLATE_PALETTES: Record<NameplateThemeKey, NameplatePalette> = {
     bottomShadow: "rgba(18, 13, 5, 0.85)",
     plateBg:
       "linear-gradient(180deg, #3D3115 0%, #271F0E 48%, #1A1409 100%)",
-    titleColor: "#F6E59A",
-    subtitleColor: "#E4CF82",
+    titleColor: "#FFFF77",
+    subtitleColor: "#FFFF77",
     metalPrimary: "#BA9A4F",
     metalBright: "#F1D98A",
     metalDark: "#4B3B19",
@@ -48,8 +48,8 @@ const NAMEPLATE_PALETTES: Record<NameplateThemeKey, NameplatePalette> = {
     bottomShadow: "rgba(20, 9, 4, 0.88)",
     plateBg:
       "linear-gradient(180deg, #4B220D 0%, #301508 50%, #1D0D06 100%)",
-    titleColor: "#F29954",
-    subtitleColor: "#DF8642",
+    titleColor: "#AF6025",
+    subtitleColor: "#AF6025",
     metalPrimary: "#C76E32",
     metalBright: "#F3A363",
     metalDark: "#53250C",
@@ -63,8 +63,8 @@ const NAMEPLATE_PALETTES: Record<NameplateThemeKey, NameplatePalette> = {
     bottomShadow: "rgba(8, 11, 22, 0.88)",
     plateBg:
       "linear-gradient(180deg, #1B2A52 0%, #131D3A 50%, #0D1326 100%)",
-    titleColor: "#9AB4FA",
-    subtitleColor: "#85A0EA",
+    titleColor: "#8888FF",
+    subtitleColor: "#8888FF",
     metalPrimary: "#6B89D9",
     metalBright: "#B2C8FF",
     metalDark: "#243563",
@@ -78,8 +78,8 @@ const NAMEPLATE_PALETTES: Record<NameplateThemeKey, NameplatePalette> = {
     bottomShadow: "rgba(14, 12, 9, 0.86)",
     plateBg:
       "linear-gradient(180deg, #342B1E 0%, #231D15 50%, #16130E 100%)",
-    titleColor: "#E5D6B5",
-    subtitleColor: "#CBB996",
+    titleColor: "#AA9E82",
+    subtitleColor: "#AA9E82",
     metalPrimary: "#AD9A75",
     metalBright: "#E3D3B2",
     metalDark: "#493F2E",
@@ -93,8 +93,8 @@ const NAMEPLATE_PALETTES: Record<NameplateThemeKey, NameplatePalette> = {
     bottomShadow: "rgba(6, 16, 16, 0.88)",
     plateBg:
       "linear-gradient(180deg, #0E3432 0%, #0A2322 50%, #081717 100%)",
-    titleColor: "#50DDD4",
-    subtitleColor: "#3AC2B9",
+    titleColor: "#1BA29B",
+    subtitleColor: "#1BA29B",
     metalPrimary: "#33A69E",
     metalBright: "#7CECE4",
     metalDark: "#12423F",
@@ -123,8 +123,8 @@ const NAMEPLATE_PALETTES: Record<NameplateThemeKey, NameplatePalette> = {
     bottomShadow: "rgba(10, 9, 8, 0.86)",
     plateBg:
       "linear-gradient(180deg, #292622 0%, #1D1B18 50%, #131210 100%)",
-    titleColor: "#E8E1D5",
-    subtitleColor: "#BDB5A8",
+    titleColor: "#C8C8C8",
+    subtitleColor: "#C8C8C8",
     metalPrimary: "#8E8579",
     metalBright: "#CFC7BA",
     metalDark: "#3A352F",
@@ -238,10 +238,12 @@ export function PoEItemNameplate({
   const resolvedTitleColor =
     themeKey === "Waystone"
       ? rarity === "Magic"
-        ? "#9AB4FA"
+        ? "#8888FF"
         : rarity === "Normal"
-          ? "#E8E1D5"
-          : p.titleColor
+          ? "#C8C8C8"
+          : rarity === "Rare"
+            ? "#FFFF77"
+            : p.titleColor
       : p.titleColor;
 
   const endcapW = compact ? 30 : 38;
@@ -299,8 +301,8 @@ export function PoEItemNameplate({
               color: resolvedTitleColor,
               textShadow: "0 1px 3px rgba(0,0,0,0.96), 0 0 10px rgba(0,0,0,0.75)",
             }}
-            className={`font-poe w-full truncate font-semibold leading-[1.15] tracking-[0.04em] ${
-              compact ? "text-[15.5px]" : "text-[21px]"
+            className={`font-poe w-full truncate font-normal leading-[1.15] tracking-[0.03em] ${
+              compact ? "text-[16px]" : "text-[21px]"
             }`}
           >
             {name}
@@ -316,8 +318,8 @@ export function PoEItemNameplate({
                   color: p.subtitleColor,
                   textShadow: "0 1px 2px rgba(0,0,0,0.95)",
                 }}
-                className={`font-poe mt-0.5 w-full truncate font-medium leading-[1.15] tracking-[0.035em] opacity-95 ${
-                  compact ? "text-[12.5px]" : "text-[15px]"
+                className={`font-poe mt-0.5 w-full truncate font-normal leading-[1.15] tracking-[0.025em] opacity-95 ${
+                  compact ? "text-[13px]" : "text-[15.5px]"
                 }`}
               >
                 {baseType}
@@ -438,8 +440,8 @@ export function PoEItemNameplate({
             color: resolvedTitleColor,
             textShadow: "0 1px 3px rgba(0,0,0,0.92), 0 0 12px rgba(0,0,0,0.45)",
           }}
-          className={`font-poe w-full truncate font-semibold leading-tight tracking-[0.06em] ${
-            compact ? "text-[15.5px]" : "text-[21px]"
+          className={`font-poe w-full truncate font-normal leading-tight tracking-[0.03em] ${
+            compact ? "text-[16px]" : "text-[21px]"
           }`}
         >
           {name}
@@ -455,8 +457,8 @@ export function PoEItemNameplate({
                 color: p.subtitleColor,
                 textShadow: "0 1px 2px rgba(0,0,0,0.9)",
               }}
-              className={`font-poe mt-0.5 w-full truncate leading-tight tracking-[0.05em] opacity-90 ${
-                compact ? "text-[12.5px]" : "text-[15px]"
+              className={`font-poe mt-0.5 w-full truncate font-normal leading-tight tracking-[0.025em] opacity-95 ${
+                compact ? "text-[13px]" : "text-[15.5px]"
               }`}
             >
               {baseType}

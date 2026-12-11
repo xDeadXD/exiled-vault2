@@ -34,3 +34,10 @@ apply_*.mjs
 fix_*.mjs
 resize_*.mjs
 publish_exilevault2.ps1
+# Local release & temp files
+apply_*.ps1
+fix_*.ps1
+changes.txt
+uncommitted.txt
+RELEASE_NOTES*.md
+release_notes*.md

@@ -17,11 +17,14 @@ import { AssetImage } from "@/components/ui/AssetImage";
 import { CurrencyGlyph } from "@/components/ui/CurrencyPill";
 import { GainBadge } from "@/components/ui/GainBadge";
 import { SelectField } from "@/components/ui/SelectField";
-import { POE2_HERO_ART } from "@/lib/assets";
+import {
+  CLASS_OVERRIDE_EVENT,
+  getStoredClassOverride,
+  resolveCharacterArt,
+} from "@/lib/classArt";
 import {
   formatDurationHHMMSS,
   formatDurationMMSS,
-  resolveClassCrestUrl,
 } from "@/lib/formatDuration";
 import { formatCompactNumber, formatSyncTimestamp } from "@/lib/formatPrice";
 import { isTauriRuntime } from "@/lib/tauri";
@@ -56,6 +59,13 @@ export function CharacterMappingScreen() {
   const [sortAsc, setSortAsc] = useState(false);
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
   const [toast, setToast] = useState<string | null>(null);
+  const [classOverride, setClassOverride] = useState<string | null>(() => getStoredClassOverride());
+
+  useEffect(() => {
+    const onSync = () => setClassOverride(getStoredClassOverride());
+    window.addEventListener(CLASS_OVERRIDE_EVENT, onSync);
+    return () => window.removeEventListener(CLASS_OVERRIDE_EVENT, onSync);
+  }, []);
   const logFileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -114,6 +124,7 @@ export function CharacterMappingScreen() {
 
   const hasClientLog = settings.clientTxtPath.trim().length > 0;
   const profile = dashboard?.characterProfile ?? null;
+  const charArt = resolveCharacterArt(classOverride || profile?.className || null);
   const live = dashboard?.liveState;
   const summary = dashboard?.mappingSummary;
   const sessions = dashboard?.sessions ?? [];
@@ -243,9 +254,9 @@ export function CharacterMappingScreen() {
           }}
         >
           <AssetImage
-            src={POE2_HERO_ART.bannerGemling}
+            src={charArt.splashUrl}
             alt=""
-            className="h-full w-full object-cover object-[50%_20%] opacity-45 saturate-[0.78]"
+            className="h-full w-full object-cover object-[50%_20%] opacity-48 saturate-[0.82]"
           />
           <div
             className="absolute inset-0"
@@ -263,7 +274,7 @@ export function CharacterMappingScreen() {
               <div className="flex h-[64px] w-[64px] items-center justify-center rounded-full border-2 border-[#7E6A4A] bg-gradient-to-b from-[#29221A] to-[#120F0C] shadow-[0_0_16px_rgba(110,93,66,0.25)]">
                 <div className="flex h-[54px] w-[54px] items-center justify-center overflow-hidden rounded-full border border-[#4A4033] bg-[#181411]">
                   <AssetImage
-                    src={resolveClassCrestUrl(profile?.className)}
+                    src={charArt.crestUrl}
                     alt="Character class crest"
                     width={52}
                     height={52}

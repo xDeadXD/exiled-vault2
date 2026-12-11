@@ -15,6 +15,7 @@ import { AssetImage } from "@/components/ui/AssetImage";
 import { GainBadge } from "@/components/ui/GainBadge";
 import { SelectField } from "@/components/ui/SelectField";
 import { POE2_WORLDMAP_ASSETS } from "@/lib/assets";
+import { resolveActMapBackgroundUrl } from "@/lib/classArt";
 import { useAppStore } from "@/store/useAppStore";
 import { useCampaignStore } from "@/store/useCampaignStore";
 import type { CampaignZone, RewardCategory } from "@/types/app";
@@ -216,7 +217,7 @@ export function CampaignGuideScreen() {
               {toast && <GainBadge variant="gain">{toast}</GainBadge>}
             </div>
             <p className="mt-0.5 text-[12.5px] text-[#857C6E]">
-              {activeAct?.subtitle || "Acts 1–4 + Interludes 1–3 · Synced live to Act Tracker HUD"}
+              {activeAct?.subtitle || "Synced live to Act Tracker HUD"}
             </p>
           </div>
 
@@ -324,6 +325,21 @@ export function CampaignGuideScreen() {
               }}
             >
               <div className="relative h-[360px] w-full overflow-hidden select-none">
+                {/* Atmospheric remote poe2db.tw Act background (zero local PoE art files) */}
+                <AssetImage
+                  src={resolveActMapBackgroundUrl(activeAct?.id)}
+                  alt=""
+                  loading="eager"
+                  className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center opacity-42 saturate-[0.72] contrast-[1.08]"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0"
+                  style={{
+                    background:
+                      "radial-gradient(ellipse 80% 78% at 50% 48%, rgba(16,13,10,0.28) 0%, rgba(12,10,8,0.68) 72%, rgba(8,7,5,0.92) 100%)",
+                  }}
+                />
                 <svg
                   viewBox={`${MAP_VIEW_X} ${MAP_VIEW_Y} ${MAP_VIEW_W} ${MAP_VIEW_H}`}
                   preserveAspectRatio="none"
@@ -726,7 +742,11 @@ export function CampaignGuideScreen() {
 
             <div className="flex items-center justify-between border-t border-[#2A251F] px-4 py-2 text-[11px] text-[#857C6E]">
               <span>Progress saved locally · Synced live to Act Tracker HUD</span>
-              <span>Acts 1–4 + 3 Interludes</span>
+              <span>
+                {campaignData.acts.length > 0
+                  ? `${campaignData.acts.length} Chapters · ${campaignData.acts[0].name}–${campaignData.acts[campaignData.acts.length - 1].name}`
+                  : "Campaign Route"}
+              </span>
             </div>
           </div>
         </div>

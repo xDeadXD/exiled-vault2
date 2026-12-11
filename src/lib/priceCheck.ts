@@ -156,17 +156,82 @@ export interface DevSampleFixture {
 const BUILTIN_ARCHETYPE_FIXTURES: DevSampleFixture[] = [
   {
     id: "divine-orb",
-    label: "Divine Orb (Currency)",
+    label: "Divine Orb (×40 Stack)",
     rarity: "Currency",
     rawText: [
       "Item Class: Stackable Currency",
       "Rarity: Currency",
       "Divine Orb",
       "--------",
-      "Stack Size: 5/20",
+      "Stack Size: 40/20",
       "--------",
       "Randomises the numeric values of the random modifiers on an item",
       "Right click this item then left click a magic, rare or unique item to apply it.",
+    ].join("\n"),
+  },
+  {
+    id: "soaring-spear-eval",
+    label: "Soaring Spear (2.93 APS)",
+    rarity: "Rare",
+    rawText: [
+      "Item Class: Spears",
+      "Rarity: Rare",
+      "Golem Edge",
+      "Soaring Spear",
+      "--------",
+      "Quality: +5% (augmented)",
+      "Physical Damage: 37-68",
+      "Critical Hit Chance: 5.00%",
+      "Attacks per Second: 2.93 (augmented)",
+      "--------",
+      "Requires: Level 70, 41 Str, 115 Dex",
+      "--------",
+      "Sockets: S S S",
+      "--------",
+      "Item Level: 81",
+      "--------",
+      '{ Prefix Modifier "Speedcraft" (Tier: 1) — Speed }',
+      "37(35-40)% increased Explicit Speed Modifier magnitudes — Unscalable Value",
+      '{ Prefix Modifier "Hybrid" }',
+      "14% increased Attack Speed",
+      '{ Suffix Modifier "of Celebration" (Tier: 1) — Speed }',
+      "32(30-35)% increased Attack Speed",
+      '{ Suffix Modifier "of the Glutton" (Tier: 6) — Life }',
+      "Gain 11 Life per enemy killed",
+      '{ Suffix Modifier "of Augments" }',
+      "30% increased effect of Socketed Augment Items — Unscalable Value (crafted)",
+      "--------",
+      "Twice Corrupted",
+    ].join("\n"),
+  },
+  {
+    id: "morior-invictus-eval",
+    label: "Morior Invictus (Unique Roll %)",
+    rarity: "Unique",
+    rawText: [
+      "Item Class: Body Armours",
+      "Rarity: Unique",
+      "Morior Invictus",
+      "Grand Regalia",
+      "--------",
+      "Armour: 1024 (augmented)",
+      "Evasion Rating: 942 (augmented)",
+      "Energy Shield: 290 (augmented)",
+      "--------",
+      "Requires: Level 65, 41 Str, 41 Dex, 41 Int",
+      "--------",
+      "Sockets: S S S S S",
+      "--------",
+      "Item Level: 84",
+      "--------",
+      "11(10-20)% of Damage taken Recouped as Life (enchant)",
+      "--------",
+      "383(300-400)% increased Armour, Evasion and Energy Shield",
+      "12(8-12)% increased Global Armour, Evasion and Energy Shield per Socket filled",
+      "12(10-13)% to Chaos Resistance per Socket filled",
+      "+9(8-10)% to all Elemental Resistances per Socket filled",
+      "--------",
+      "Twice Corrupted",
     ].join("\n"),
   },
   {
@@ -458,6 +523,16 @@ async function devQuickParseAndValue(
       parsed.baseType = hit.baseType;
       parsed.tradeCategory = hit.tradeCategory;
     }
+  } else if (parsed.rarity === "Normal") {
+    const stripped = parsed.baseType.replace(/^(?:exceptional|superior)\s+/i, "").trim();
+    if (stripped !== parsed.baseType) {
+      parsed.baseType = stripped;
+      const info = cache.resolver.resolveBase(stripped);
+      if (info) {
+        parsed.tradeCategory = info.tradeCategory;
+        parsed.itemClass = info.itemClass;
+      }
+    }
   }
 
   annotateDevMods(parsed, cache.statsByGroupSkel);
@@ -510,7 +585,7 @@ function annotateDevMods(
         continue;
       }
     }
-    const m = { ...item.mods[i] };
+    const m = { ...item.mods[i], text: stripUnscalableText(item.mods[i].text) };
     const hit = matchDevStat(byGroupSkel, m.text, m.group, tc);
     if (hit) {
       m.statId = hit.statId;
@@ -676,17 +751,37 @@ function buildDevSuggestedFilters(item: ParsedPoe2Item): PriceCheckFilterState {
   const isGem = item.rarity === "Gem";
   const isJewel = item.tradeCategory === "jewel";
 
-  const mods: PriceCheckModFilter[] = item.mods
-    .filter((m) => Boolean(m.statId))
-    .map((m) => ({
-      statId: m.statId!,
+  const mods: PriceCheckModFilter[] = [];
+  const twins: PriceCheckModFilter[] = [];
+  item.mods.forEach((m, modIdx) => {
+    if (!m.statId) return;
+    const hasExplicitEq = Boolean(m.explicitStatId);
+    const minVal = m.primaryValue !== null ? relaxFilterMin(m.primaryValue, 0.1) : null;
+    mods.push({
+      statId: m.statId,
       explicitStatId: m.explicitStatId,
       useExplicitStat:
-        Boolean(m.explicitStatId) && ["fractured", "desecrated", "crafted"].includes(m.group),
-      enabled: isUnique && m.statId!.includes("|"),
-      min: m.primaryValue !== null ? relaxFilterMin(m.primaryValue, 0.1) : null,
+        hasExplicitEq && ["fractured", "desecrated", "crafted"].includes(m.group),
+      enabled: isUnique && m.statId.includes("|"),
+      min: minVal,
       max: null,
-    }));
+      sourceModIndex: modIdx,
+      isFracturedTwin: false,
+    });
+    if (m.group === "fractured" && hasExplicitEq) {
+      twins.push({
+        statId: m.statId,
+        explicitStatId: null,
+        useExplicitStat: false,
+        enabled: false,
+        min: minVal,
+        max: null,
+        sourceModIndex: modIdx,
+        isFracturedTwin: true,
+      });
+    }
+  });
+  mods.push(...twins);
 
   return {
     matchBaseType:
@@ -710,8 +805,9 @@ function buildDevSuggestedFilters(item: ParsedPoe2Item): PriceCheckFilterState {
     minWaystonePackSize: null,
     minGemLevel: isGem ? item.gemLevel : null,
     minGemSockets: isGem ? item.gemSockets : null,
-    corrupted: item.corrupted ? "any" : "no",
+    corrupted: item.twiceCorrupted ? "yes" : item.corrupted ? "any" : "no",
     twiceCorrupted: item.twiceCorrupted ? "yes" : "any",
+    fractured: "any",
     saleMode: "available",
     mods,
   };
@@ -903,7 +999,7 @@ function buildDevSearchPayload(req: PriceCheckSearchRequest): Record<string, unk
     query.type = item.baseType;
   }
 
-  const statFilters = f.mods
+  const statFilters: Record<string, unknown>[] = f.mods
     .filter((m) => m.enabled)
     .map((m) => {
       const id = m.useExplicitStat && m.explicitStatId ? m.explicitStatId : m.statId;
@@ -912,9 +1008,22 @@ function buildDevSearchPayload(req: PriceCheckSearchRequest): Record<string, unk
       if (m.max !== null && Number.isFinite(m.max)) val.max = m.max;
       return Object.keys(val).length > 0 ? { id, value: val, disabled: false } : { id, disabled: false };
     });
-  const combinedGroups = (f.combinedMods ?? [])
-    .filter((c) => c.enabled && c.statEntries.length > 0)
-    .map((c) => buildCombinedTradeGroup(c, false));
+  const combinedGroups: Record<string, unknown>[] = [];
+  for (const c of f.combinedMods ?? []) {
+    if (!c.enabled || c.statEntries.length === 0) continue;
+    if (c.isSameStatMerge && c.singleStatId) {
+      const val: Record<string, number> = {};
+      if (c.min !== null && Number.isFinite(c.min)) val.min = c.min;
+      if (c.max !== null && Number.isFinite(c.max)) val.max = c.max;
+      statFilters.push(
+        Object.keys(val).length > 0
+          ? { id: c.singleStatId, value: val, disabled: false }
+          : { id: c.singleStatId, disabled: false },
+      );
+    } else {
+      combinedGroups.push(buildCombinedTradeGroup(c, false));
+    }
+  }
   query.stats = [{ type: "and", filters: statFilters }, ...combinedGroups];
 
   const filters: Record<string, unknown> = {};
@@ -929,8 +1038,25 @@ function buildDevSearchPayload(req: PriceCheckSearchRequest): Record<string, unk
       ...(f.maxItemLevel ? { max: f.maxItemLevel } : {}),
     };
   }
-  if (f.minQuality) typeF.quality = { min: f.minQuality };
+  if (f.minQuality || f.maxQuality) {
+    typeF.quality = {
+      ...(f.minQuality ? { min: f.minQuality } : {}),
+      ...(f.maxQuality ? { max: f.maxQuality } : {}),
+    };
+  }
   if (Object.keys(typeF).length > 0) filters.type_filters = { disabled: false, filters: typeF };
+
+  if (f.minRequiresLevel || f.maxRequiresLevel) {
+    filters.req_filters = {
+      disabled: false,
+      filters: {
+        lvl: {
+          ...(f.minRequiresLevel ? { min: f.minRequiresLevel } : {}),
+          ...(f.maxRequiresLevel ? { max: f.maxRequiresLevel } : {}),
+        },
+      },
+    };
+  }
 
   const eqF: Record<string, unknown> = {};
   const addRange = (k: string, lo?: number | null, hi?: number | null) => {
@@ -940,12 +1066,14 @@ function buildDevSearchPayload(req: PriceCheckSearchRequest): Record<string, unk
   };
   addRange("dps", f.minDps, f.maxDps);
   addRange("pdps", f.minPdps, f.maxPdps);
-  addRange("edps", f.minEdps, null);
+  addRange("edps", f.minEdps, f.maxEdps);
+  addRange("aps", f.minAps, f.maxAps);
+  addRange("crit", f.minCrit, f.maxCrit);
   addRange("ar", f.minArmour, f.maxArmour);
   addRange("ev", f.minEvasion, f.maxEvasion);
   addRange("es", f.minEnergyShield, f.maxEnergyShield);
   addRange("ward", f.minRunicWard, f.maxRunicWard);
-  addRange("block", f.minBlock, null);
+  addRange("block", f.minBlock, f.maxBlock);
   addRange("spirit", f.minSpirit, f.maxSpirit);
   addRange("rune_sockets", f.minSockets, f.maxSockets);
   if (Object.keys(eqF).length > 0) filters.equipment_filters = { disabled: false, filters: eqF };
@@ -1225,8 +1353,15 @@ function canonicalTemplateSkeleton(t: string): string {
     .toLowerCase();
 }
 
-function canonicalModSkeleton(t: string): string {
+function stripUnscalableText(t: string): string {
   return t
+    .replace(/\s*(?:—|–|-)\s*unscalable value\b/gi, "")
+    .replace(/\s*\(unscalable value\)/gi, "")
+    .trim();
+}
+
+function canonicalModSkeleton(t: string): string {
+  return stripUnscalableText(t)
     .replace(/(^|[^A-Za-z0-9])[+-]?\d+(?:\.\d+)?/g, "$1#")
     .replace(/[ \t]+/g, " ")
     .trim()

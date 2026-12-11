@@ -29,6 +29,10 @@ pub struct PriceCheckModFilter {
     pub enabled: bool,
     pub min: Option<f64>,
     pub max: Option<f64>,
+    #[serde(default)]
+    pub source_mod_index: Option<usize>,
+    #[serde(default)]
+    pub is_fractured_twin: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -39,7 +43,13 @@ pub struct PriceCheckFilterState {
     pub min_item_level: Option<i32>,
     #[serde(default)]
     pub max_item_level: Option<i32>,
+    #[serde(default)]
+    pub min_requires_level: Option<i32>,
+    #[serde(default)]
+    pub max_requires_level: Option<i32>,
     pub min_quality: Option<i32>,
+    #[serde(default)]
+    pub max_quality: Option<i32>,
     pub min_dps: Option<f64>,
     #[serde(default)]
     pub max_dps: Option<f64>,
@@ -47,6 +57,16 @@ pub struct PriceCheckFilterState {
     #[serde(default)]
     pub max_pdps: Option<f64>,
     pub min_edps: Option<f64>,
+    #[serde(default)]
+    pub max_edps: Option<f64>,
+    #[serde(default)]
+    pub min_aps: Option<f64>,
+    #[serde(default)]
+    pub max_aps: Option<f64>,
+    #[serde(default)]
+    pub min_crit: Option<f64>,
+    #[serde(default)]
+    pub max_crit: Option<f64>,
     pub min_armour: Option<f64>,
     #[serde(default)]
     pub max_armour: Option<f64>,
@@ -60,6 +80,8 @@ pub struct PriceCheckFilterState {
     #[serde(default)]
     pub max_runic_ward: Option<f64>,
     pub min_block: Option<f64>,
+    #[serde(default)]
+    pub max_block: Option<f64>,
     pub min_spirit: Option<f64>,
     #[serde(default)]
     pub max_spirit: Option<f64>,
@@ -82,6 +104,9 @@ pub struct PriceCheckFilterState {
     pub corrupted: String,
     /// `"any" | "no" | "yes"`
     pub twice_corrupted: String,
+    /// `"any" | "no" | "yes"` (emitted when present in trade2/data/filters misc_filters)
+    #[serde(default = "default_any_tri_state")]
+    pub fractured: String,
     /// `"available" | "securable" | "onlineleague" | "any"`
     pub sale_mode: String,
     /// Verified `trade_filters.filters.indexed.option`: `None | "1hour" | "1day" | "1week"`
@@ -100,12 +125,20 @@ impl Default for PriceCheckFilterState {
             rarity_filter: None,
             min_item_level: None,
             max_item_level: None,
+            min_requires_level: None,
+            max_requires_level: None,
             min_quality: None,
+            max_quality: None,
             min_dps: None,
             max_dps: None,
             min_pdps: None,
             max_pdps: None,
             min_edps: None,
+            max_edps: None,
+            min_aps: None,
+            max_aps: None,
+            min_crit: None,
+            max_crit: None,
             min_armour: None,
             max_armour: None,
             min_evasion: None,
@@ -115,6 +148,7 @@ impl Default for PriceCheckFilterState {
             min_runic_ward: None,
             max_runic_ward: None,
             min_block: None,
+            max_block: None,
             min_spirit: None,
             max_spirit: None,
             min_sockets: None,
@@ -130,6 +164,7 @@ impl Default for PriceCheckFilterState {
             min_gem_sockets: None,
             corrupted: "any".to_string(),
             twice_corrupted: "any".to_string(),
+            fractured: "any".to_string(),
             sale_mode: "available".to_string(),
             listed_age: None,
             mods: Vec::new(),
@@ -150,6 +185,10 @@ pub struct PriceCheckSearchRequest {
 
 fn default_save_history() -> bool {
     true
+}
+
+fn default_any_tri_state() -> String {
+    "any".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -239,12 +278,13 @@ struct TradeFetchApiResponse {
 /// - **Currency / Gem:** sends `query.type = base_type` (never `query.name`).
 #[allow(dead_code)]
 pub fn build_trade2_search_payload(req: &PriceCheckSearchRequest) -> Value {
-    build_trade2_search_payload_inner(req, false)
+    build_trade2_search_payload_inner(req, false, None)
 }
 
 pub fn build_trade2_search_payload_inner(
     req: &PriceCheckSearchRequest,
     force_combined_count_mode: bool,
+    fractured_filter_key: Option<&str>,
 ) -> Value {
     let item = &req.parsed_item;
     let f = &req.filters;
@@ -317,20 +357,42 @@ pub fn build_trade2_search_payload_inner(
         stat_filters.push(Value::Object(entry));
     }
 
-    let mut stats_groups: Vec<Value> = vec![json!({
-        "type": "and",
-        "filters": stat_filters
-    })];
-
+    // Single-stat same-stat merges emit directly into stats[0] (`and`) to stay within anonymous limits
+    let mut extra_groups: Vec<Value> = Vec::new();
     for cf in &f.combined_mods {
         if !cf.enabled || cf.stat_entries.is_empty() {
             continue;
         }
-        stats_groups.push(build_trade2_combined_stat_group(
+        if cf.is_same_stat_merge {
+            if let Some(ref sid) = cf.single_stat_id {
+                let mut val_obj = serde_json::Map::new();
+                if let Some(min) = cf.min.filter(|v| v.is_finite()) {
+                    val_obj.insert("min".to_string(), json!(min));
+                }
+                if let Some(max) = cf.max.filter(|v| v.is_finite()) {
+                    val_obj.insert("max".to_string(), json!(max));
+                }
+                let mut entry = serde_json::Map::new();
+                entry.insert("id".to_string(), json!(sid));
+                if !val_obj.is_empty() {
+                    entry.insert("value".to_string(), Value::Object(val_obj));
+                }
+                entry.insert("disabled".to_string(), json!(false));
+                stat_filters.push(Value::Object(entry));
+                continue;
+            }
+        }
+        extra_groups.push(build_trade2_combined_stat_group(
             cf,
             force_combined_count_mode,
         ));
     }
+
+    let mut stats_groups: Vec<Value> = vec![json!({
+        "type": "and",
+        "filters": stat_filters
+    })];
+    stats_groups.extend(extra_groups);
 
     query.insert("stats".to_string(), Value::Array(stats_groups));
 
@@ -348,9 +410,7 @@ pub fn build_trade2_search_payload_inner(
         type_f.insert("rarity".to_string(), json!({ "option": rarity_opt }));
     }
     insert_range_i32(&mut type_f, "ilvl", f.min_item_level, f.max_item_level);
-    if let Some(qual) = f.min_quality.filter(|v| *v > 0) {
-        type_f.insert("quality".to_string(), json!({ "min": qual }));
-    }
+    insert_range_i32(&mut type_f, "quality", f.min_quality, f.max_quality);
     if !type_f.is_empty() {
         filters.insert(
             "type_filters".to_string(),
@@ -358,16 +418,28 @@ pub fn build_trade2_search_payload_inner(
         );
     }
 
+    // 1B. req_filters (Requires Level)
+    let mut req_f = serde_json::Map::new();
+    insert_range_i32(&mut req_f, "lvl", f.min_requires_level, f.max_requires_level);
+    if !req_f.is_empty() {
+        filters.insert(
+            "req_filters".to_string(),
+            json!({ "disabled": false, "filters": req_f }),
+        );
+    }
+
     // 2. equipment_filters
     let mut eq_f = serde_json::Map::new();
     insert_range_f64(&mut eq_f, "dps", f.min_dps, f.max_dps);
     insert_range_f64(&mut eq_f, "pdps", f.min_pdps, f.max_pdps);
-    insert_range_f64(&mut eq_f, "edps", f.min_edps, None);
+    insert_range_f64(&mut eq_f, "edps", f.min_edps, f.max_edps);
+    insert_range_f64(&mut eq_f, "aps", f.min_aps, f.max_aps);
+    insert_range_f64(&mut eq_f, "crit", f.min_crit, f.max_crit);
     insert_range_f64(&mut eq_f, "ar", f.min_armour, f.max_armour);
     insert_range_f64(&mut eq_f, "ev", f.min_evasion, f.max_evasion);
     insert_range_f64(&mut eq_f, "es", f.min_energy_shield, f.max_energy_shield);
     insert_range_f64(&mut eq_f, "ward", f.min_runic_ward, f.max_runic_ward);
-    insert_range_f64(&mut eq_f, "block", f.min_block, None);
+    insert_range_f64(&mut eq_f, "block", f.min_block, f.max_block);
     insert_range_f64(&mut eq_f, "spirit", f.min_spirit, f.max_spirit);
     insert_range_u32(&mut eq_f, "rune_sockets", f.min_sockets, f.max_sockets);
     if !eq_f.is_empty() {
@@ -416,6 +488,17 @@ pub fn build_trade2_search_payload_inner(
             misc_f.insert("twice_corrupted".to_string(), json!({ "option": "false" }));
         }
         _ => {}
+    }
+    if let Some(frac_key) = fractured_filter_key {
+        match f.fractured.as_str() {
+            "yes" => {
+                misc_f.insert(frac_key.to_string(), json!({ "option": "true" }));
+            }
+            "no" => {
+                misc_f.insert(frac_key.to_string(), json!({ "option": "false" }));
+            }
+            _ => {}
+        }
     }
     if let Some(lvl) = f.min_gem_level.filter(|v| *v > 0) {
         misc_f.insert("gem_level".to_string(), json!({ "min": lvl }));
@@ -528,6 +611,7 @@ pub(crate) fn encode_path_segment(seg: &str) -> String {
 /// `GggHttpClient` + `GggRateLimiter`, normalizes prices using live `EconomyService` rates,
 /// and computes Min / P25 / Median / P75 / Mean valuation stats.
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)]
 pub async fn run_live_trade2_search(
     ggg_client: &GggHttpClient,
     limiter: &GggRateLimiter,
@@ -536,7 +620,29 @@ pub async fn run_live_trade2_search(
     rates: &CurrencyRates,
     extra_currency_exalt: &HashMap<String, f64>,
 ) -> AppResult<PriceCheckSearchResponse> {
-    let mut payload = build_trade2_search_payload_inner(req, false);
+    run_live_trade2_search_with_schema(
+        ggg_client,
+        limiter,
+        cookie_header,
+        req,
+        rates,
+        extra_currency_exalt,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn run_live_trade2_search_with_schema(
+    ggg_client: &GggHttpClient,
+    limiter: &GggRateLimiter,
+    cookie_header: Option<&str>,
+    req: &PriceCheckSearchRequest,
+    rates: &CurrencyRates,
+    extra_currency_exalt: &HashMap<String, f64>,
+    fractured_filter_key: Option<&str>,
+) -> AppResult<PriceCheckSearchResponse> {
+    let mut payload = build_trade2_search_payload_inner(req, false, fractured_filter_key);
     let mut query_json = serde_json::to_string(&payload)?;
     let enc_league = encode_path_segment(&req.league);
     let search_url = format!("https://www.pathofexile.com/api/trade2/search/poe2/{enc_league}");
@@ -545,7 +651,7 @@ pub async fn run_live_trade2_search(
         .filters
         .combined_mods
         .iter()
-        .any(|c| c.enabled && !c.mode.eq_ignore_ascii_case("count"));
+        .any(|c| c.enabled && !(c.is_same_stat_merge && c.single_stat_id.is_some()) && !c.mode.eq_ignore_ascii_case("count"));
 
     let mut fallback_warning: Option<String> = None;
     let search_resp = match ggg_client
@@ -555,7 +661,7 @@ pub async fn run_live_trade2_search(
         Ok(resp) => resp,
         Err(err) if has_active_weight_combined && is_unauth_weight_rejection(&err.to_string()) => {
             // Graceful single-retry fallback from Weighted Sum -> Count (>= K) when unauthenticated
-            payload = build_trade2_search_payload_inner(req, true);
+            payload = build_trade2_search_payload_inner(req, true, fractured_filter_key);
             query_json = serde_json::to_string(&payload)?;
             fallback_warning = Some(
                 "Using Count match for combined stats — sign in to Path of Exile in Settings for Weighted Sum."
@@ -565,7 +671,16 @@ pub async fn run_live_trade2_search(
                 .post_json(limiter, "trade2:search", &search_url, cookie_header, &payload)
                 .await?
         }
-        Err(err) => return Err(err),
+        Err(err) => {
+            let msg = err.to_string();
+            if msg.to_ascii_lowercase().contains("too complex") {
+                return Err(AppError::Network(
+                    "Query is too complex. Please reduce the amount of filters used. Logging in will increase this limit."
+                        .to_string(),
+                ));
+            }
+            return Err(err);
+        }
     };
 
     let search_parsed: TradeSearchApiResponse = serde_json::from_str(&search_resp.body)
@@ -976,6 +1091,8 @@ mod tests {
                     enabled: true,
                     min: Some(70.0),
                     max: None,
+                    source_mod_index: None,
+                    is_fractured_twin: false,
                 }],
                 ..Default::default()
             },

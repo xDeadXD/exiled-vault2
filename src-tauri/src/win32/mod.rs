@@ -86,6 +86,18 @@ pub fn poe2_window_match_priority(title: &str, class_name: &str) -> u8 {
     }
 }
 
+/// Verifies a Windows process executable name belongs to Path of Exile 2 (Steam, Standalone,
+/// Epic, or Kakao) so other games like CS2, browsers, or desktop apps NEVER trigger PoE 2 hooks.
+pub fn is_poe2_executable_name(exe_path_or_name: &str) -> bool {
+    let file_name = exe_path_or_name
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    file_name.starts_with("pathofexile") && file_name.ends_with(".exe")
+}
+
 /// Checks whether a Win32 window belongs to Path of Exile 2.
 #[cfg(test)]
 pub fn is_poe2_window(title: &str, class_name: &str) -> bool {
@@ -147,9 +159,14 @@ pub fn clamp_drawer_origin(
 mod platform {
     use std::ffi::c_void;
 
-    use super::{poe2_window_match_priority, GameRect, GameWindowState};
-    use windows::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
+    use super::{is_poe2_executable_name, poe2_window_match_priority, GameRect, GameWindowState};
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, POINT, RECT};
     use windows::Win32::Graphics::Gdi::ClientToScreen;
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetAncestor, GetClassNameW, GetClientRect, GetCursorPos, GetForegroundWindow,
@@ -186,6 +203,12 @@ mod platform {
 
         let priority = poe2_window_match_priority(&title, &class_name);
         if priority > 0 {
+            if query_hwnd_exe_name(hwnd)
+                .as_deref()
+                .is_some_and(|exe| !is_poe2_executable_name(exe))
+            {
+                return BOOL(1);
+            }
             let ctx = &mut *(lparam.0 as *mut SearchContext);
             if priority > ctx.best_priority {
                 ctx.best_priority = priority;
@@ -214,6 +237,42 @@ mod platform {
         }
         ctx.found_hwnd
             .map(|hwnd| (hwnd, ctx.found_title.unwrap_or_default()))
+    }
+
+    unsafe fn query_hwnd_exe_name(hwnd: HWND) -> Option<String> {
+        let mut pid = 0u32;
+        let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 {
+            return None;
+        }
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 512];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        )
+        .is_ok();
+        let _ = CloseHandle(handle);
+        if ok && len > 0 {
+            Some(String::from_utf16_lossy(&buf[..len as usize]))
+        } else {
+            None
+        }
+    }
+
+    pub fn is_current_process_foreground() -> bool {
+        unsafe {
+            let fg = GetForegroundWindow();
+            if fg.0.is_null() {
+                return false;
+            }
+            let mut fg_pid = 0u32;
+            let _ = GetWindowThreadProcessId(fg, Some(&mut fg_pid));
+            fg_pid != 0 && fg_pid == std::process::id()
+        }
     }
 
     unsafe fn is_foreground_same_game(fg: HWND, poe_hwnd: HWND) -> bool {
@@ -347,12 +406,16 @@ mod platform {
         None
     }
 
+    pub fn is_current_process_foreground() -> bool {
+        false
+    }
+
     pub fn set_hwnd_display_affinity(_raw_hwnd: *mut c_void, _exclude: bool) -> bool {
         false
     }
 }
 
-pub use platform::{focus_game_window, get_cursor_physical_pos, query_game_window_state};
+pub use platform::{focus_game_window, get_cursor_physical_pos, is_current_process_foreground, query_game_window_state};
 
 /// Applies `SetWindowDisplayAffinity(..., WDA_EXCLUDEFROMCAPTURE)` on the named Tauri window
 /// (used on `"hud"` so passive `BitBlt` never captures our own overlay badges or scrims).
@@ -493,7 +556,14 @@ pub fn spawn_game_window_tracker(app: AppHandle) {
 
                 let poe2_actively_focused =
                     current.detected && current.focused && !current.minimized;
-                crate::hotkeys::sync_foreground_chat_hotkeys(&app, poe2_actively_focused);
+                let exilevault_focused = is_current_process_foreground();
+                let overlay_controls_active =
+                    poe2_actively_focused || (exilevault_focused && (current.detected || settings.hud_dev_preview));
+                crate::hotkeys::sync_runtime_hotkeys(
+                    &app,
+                    poe2_actively_focused,
+                    overlay_controls_active,
+                );
 
                 let state_changed = current != last_state;
                 if state_changed {
@@ -573,6 +643,18 @@ mod tests {
         assert!(!is_poe2_window("Path of Exile 2", "MozillaWindowClass"));
         assert!(!is_poe2_window("Path of Exile 2", "CabinetWClass"));
         assert!(!is_poe2_window("Visual Studio Code", "Chrome_WidgetWin_1"));
+    }
+
+    #[test]
+    fn poe2_executable_matcher_accepts_poe2_and_rejects_cs2_and_browsers() {
+        assert!(is_poe2_executable_name(r"C:\Steam\PathOfExileSteam.exe"));
+        assert!(is_poe2_executable_name("PathOfExile.exe"));
+        assert!(is_poe2_executable_name("PathOfExile_x64Steam.exe"));
+        assert!(is_poe2_executable_name("PathOfExile2.exe"));
+        assert!(!is_poe2_executable_name(r"C:\Steam\cs2.exe"));
+        assert!(!is_poe2_executable_name("chrome.exe"));
+        assert!(!is_poe2_executable_name("exile-vault-2.exe"));
+        assert!(!is_poe2_executable_name("Discord.exe"));
     }
 
     #[test]

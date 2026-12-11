@@ -1,3 +1,14 @@
+@font-face {
+  font-family: "Fontin SmallCaps";
+  src:
+    local("Fontin SmallCaps"),
+    local("Fontin-SmallCaps"),
+    url("https://db.onlinewebfonts.com/t/f5c59c89697ac8f3ee5f23de82ff2451.woff2") format("woff2"),
+    url("https://db.onlinewebfonts.com/t/f5c59c89697ac8f3ee5f23de82ff2451.woff") format("woff");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
 @import "@fontsource/cinzel/400.css";
 @import "@fontsource/cinzel/500.css";
 @import "@fontsource/cinzel/600.css";
@@ -88,9 +99,8 @@ html.hud-window body,
 
 /* Native PoE 2 Evaluate small-caps serif typography (Cinzel) */
 .font-poe {
-  font-family: "Cinzel", "Crimson Pro", Georgia, "Times New Roman", serif;
-  font-variant-caps: small-caps;
-  letter-spacing: 0.03em;
+  font-family: "Fontin SmallCaps", "Fontin", "Cinzel", serif;
+  font-variant: normal;
 }
 
 .tabular-nums {

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -43,6 +43,8 @@ pub struct ModScoreDetail {
     pub mod_index: usize,
     pub filter_index: Option<usize>,
     pub weight: f64,
+    #[serde(default)]
+    pub score_5: f64,
     pub auto_selected: bool,
     pub reason: Option<String>,
     pub is_redundant_with_aggregate: bool,
@@ -72,6 +74,12 @@ pub struct CouldValueSignal {
     pub mod_scores: Vec<ModScoreDetail>,
     #[serde(default)]
     pub combined_mods: Vec<CombinedModFilter>,
+    #[serde(default)]
+    pub property_scores: HashMap<String, f64>,
+}
+
+pub fn weight_to_score_5(weight: f64) -> f64 {
+    (((weight / 20.0).clamp(0.0, 5.0)) * 10.0).round() / 10.0
 }
 
 /// Classifies a parsed PoE 2 item into its exact equipment/endgame slot.
@@ -173,11 +181,16 @@ pub fn score_and_select_item(
         return score_unique_item(item, quick_val, &filter_idx_by_mod);
     }
 
-    // 1. Evaluate aggregate properties first (DPS, Defenses, Spirit, Sockets, Waystone props)
-    let (selected_properties, suppress_local_weapon_dmg, suppress_local_armour_def, prop_score_bonus) =
-        select_aggregate_properties(item, slot);
+    // 1. Evaluate aggregate properties & 0.0–5.0 property scores
+    let (
+        selected_properties,
+        suppress_local_weapon_dmg,
+        suppress_local_armour_def,
+        prop_score_bonus,
+        property_scores,
+    ) = select_aggregate_properties(item, slot);
 
-    // 2. Synthesize Combined Complex-Query rows (2+ related intrinsic mods)
+    // 2. Synthesize Same-Stat Merged (`⟑`) + Cross-Element Combined Complex-Query rows
     let mut combined_mods = synthesize_combined_mods(item, 0.10);
 
     // 3. Score every modifier with PoE 2 slot-aware rules (supporting BOTH Ctrl+Alt+C and plain Ctrl+C!)
@@ -191,9 +204,9 @@ pub fn score_and_select_item(
             suppress_local_weapon_dmg,
             suppress_local_armour_def,
         );
-        // Socketed runes/soul cores are replaceable — always excluded from intrinsic auto-select
         if m.group == "rune" {
             detail.weight = 0.0;
+            detail.score_5 = 0.0;
             detail.auto_selected = false;
             detail.reason = Some("Socketed augment — excluded from item pricing".to_string());
         } else if detail.reason.is_none() {
@@ -203,7 +216,47 @@ pub fn score_and_select_item(
                 "Modest roll — check manually to narrow results".to_string()
             });
         }
+        detail.score_5 = weight_to_score_5(detail.weight);
         mod_scores.push(detail);
+    }
+
+    // 3B. Calibrate Same-Stat Merged (`⟑`) rows & transparent `3.8 + 5.0` score breakdowns
+    for cf in &mut combined_mods {
+        if cf.is_same_stat_merge {
+            let members: Vec<&ModScoreDetail> = cf
+                .member_mod_indices
+                .iter()
+                .filter_map(|&m_idx| mod_scores.get(m_idx))
+                .collect();
+            let all_redundant = !members.is_empty() && members.iter().all(|d| d.is_redundant_with_aggregate);
+            let all_dead = !members.is_empty() && members.iter().all(|d| d.is_dead_mod);
+            if all_redundant {
+                cf.weight_score = 22.0;
+                cf.score_5 = weight_to_score_5(22.0);
+                cf.merged_score_breakdown = None;
+            } else if all_dead {
+                cf.weight_score = 8.0;
+                cf.score_5 = weight_to_score_5(8.0);
+                cf.merged_score_breakdown = None;
+            } else {
+                let merged_text = cf
+                    .merged_display_text
+                    .as_deref()
+                    .unwrap_or(&cf.summary_text)
+                    .to_ascii_lowercase();
+                let (merged_w, _, _) = classify_mod_for_slot(&merged_text, cf.total_value, slot);
+                let max_member_w = members.iter().map(|d| d.weight).fold(0.0_f64, f64::max);
+                let final_w = merged_w.max(max_member_w).clamp(0.0, 100.0);
+                cf.weight_score = final_w;
+                cf.score_5 = weight_to_score_5(final_w);
+                let parts: Vec<String> = members.iter().map(|d| format!("{:.1}", d.score_5)).collect();
+                if parts.len() >= 2 {
+                    cf.merged_score_breakdown = Some(parts.join(" + "));
+                }
+            }
+        } else {
+            cf.score_5 = weight_to_score_5(cf.weight_score);
+        }
     }
 
     // 4. Precision Zero-Junk Selection Budget:
@@ -427,6 +480,7 @@ pub fn score_and_select_item(
         selected_properties,
         mod_scores,
         combined_mods,
+        property_scores,
     }
 }
 
@@ -449,6 +503,8 @@ pub fn apply_could_value_to_filters(
             "pdps" => filters.min_pdps = Some(relaxed),
             "edps" => filters.min_edps = Some(relaxed),
             "dps" => filters.min_dps = Some(relaxed),
+            "aps" => filters.min_aps = Some(relaxed),
+            "crit" => filters.min_crit = Some(relaxed),
             "es" => filters.min_energy_shield = Some(relaxed),
             "ev" => filters.min_evasion = Some(relaxed),
             "ar" => filters.min_armour = Some(relaxed),
@@ -515,6 +571,7 @@ fn score_currency_or_gem(
             mod_index: i,
             filter_index: filter_idx_by_mod[i],
             weight: 0.0,
+            score_5: 0.0,
             auto_selected: false,
             reason: None,
             is_redundant_with_aggregate: false,
@@ -545,6 +602,7 @@ fn score_currency_or_gem(
             selected_properties: Vec::new(),
             mod_scores,
             combined_mods: Vec::new(),
+            property_scores: HashMap::new(),
         };
     }
 
@@ -581,6 +639,7 @@ fn score_currency_or_gem(
         selected_properties: Vec::new(),
         mod_scores,
         combined_mods: Vec::new(),
+        property_scores: HashMap::new(),
     }
 }
 
@@ -612,6 +671,7 @@ fn score_unique_item(
             mod_index: idx,
             filter_index: filter_idx_by_mod[idx],
             weight,
+            score_5: 0.0,
             auto_selected: auto_sel,
             reason: if is_pipe_variant {
                 Some("Variant-defining Unique mod".to_string())
@@ -683,21 +743,48 @@ fn score_unique_item(
         selected_properties: Vec::new(),
         mod_scores,
         combined_mods: Vec::new(),
+        property_scores: HashMap::new(),
     }
 }
 
 fn select_aggregate_properties(
     item: &ParsedPoe2Item,
     slot: Poe2ItemSlot,
-) -> (Vec<AutoSelectPropertySuggestion>, bool, bool, f64) {
+) -> (
+    Vec<AutoSelectPropertySuggestion>,
+    bool,
+    bool,
+    f64,
+    HashMap<String, f64>,
+) {
     let mut props = Vec::new();
+    let mut prop_scores: HashMap<String, f64> = HashMap::new();
     let mut suppress_local_weapon_dmg = false;
     let mut suppress_local_armour_def = false;
     let mut bonus = 0.0;
 
-    // Attack Weapons -> prefer pDPS / eDPS / Total DPS over local flat/% phys/ele mods!
+    // Attack Weapons -> score DPS / APS / Crit transparently and prefer pDPS / eDPS / DPS / high APS
     if slot == Poe2ItemSlot::AttackWeapon {
         if let Some(ref ws) = item.weapon_stats {
+            if ws.physical_dps >= 250.0 {
+                prop_scores.insert("pdps".to_string(), (((ws.physical_dps / 620.0) * 5.0).clamp(2.2, 5.0) * 10.0).round() / 10.0);
+            }
+            if ws.elemental_dps >= 250.0 {
+                prop_scores.insert("edps".to_string(), (((ws.elemental_dps / 620.0) * 5.0).clamp(2.2, 5.0) * 10.0).round() / 10.0);
+            }
+            if ws.total_dps >= 300.0 {
+                prop_scores.insert("dps".to_string(), (((ws.total_dps / 680.0) * 5.0).clamp(2.4, 5.0) * 10.0).round() / 10.0);
+            }
+            if ws.attacks_per_second >= 1.9 {
+                let aps_s = if ws.attacks_per_second >= 2.5 { 5.0 } else if ws.attacks_per_second >= 2.2 { 4.5 } else if ws.attacks_per_second >= 2.0 { 3.9 } else { 3.2 };
+                prop_scores.insert("aps".to_string(), aps_s);
+            }
+            if let Some(crit) = ws.crit_chance {
+                if crit >= 8.5 {
+                    let cs = if crit >= 11.5 { 4.8 } else if crit >= 10.0 { 4.2 } else { 3.5 };
+                    prop_scores.insert("crit".to_string(), cs);
+                }
+            }
             if ws.physical_dps >= 250.0 && ws.physical_dps >= ws.total_dps * 0.65 {
                 props.push(AutoSelectPropertySuggestion {
                     key: "pdps".to_string(),
@@ -743,6 +830,14 @@ fn select_aggregate_properties(
                 } else {
                     14.0
                 };
+            } else if ws.attacks_per_second >= 2.2 {
+                props.push(AutoSelectPropertySuggestion {
+                    key: "aps".to_string(),
+                    label: "Attacks per Second".to_string(),
+                    min_value: ws.attacks_per_second,
+                    reason: format!("{:.2} APS", ws.attacks_per_second),
+                });
+                bonus += if ws.attacks_per_second >= 2.6 { 30.0 } else { 18.0 };
             }
         }
     }
@@ -807,6 +902,7 @@ fn select_aggregate_properties(
                         reason: format!("{:.0} {label}", val),
                     });
                     suppress_local_armour_def = true;
+                    prop_scores.insert(key.to_string(), ((ratio * 3.2).clamp(2.5, 5.0) * 10.0).round() / 10.0);
                     bonus += (ratio * 14.0).clamp(12.0, 28.0);
                 }
             }
@@ -889,7 +985,14 @@ fn select_aggregate_properties(
         }
     }
 
-    (props, suppress_local_weapon_dmg, suppress_local_armour_def, bonus)
+    for p in &props {
+        if p.key == "spirit" {
+            prop_scores.entry("spirit".to_string()).or_insert(4.4);
+        } else if p.key == "sockets" {
+            prop_scores.entry("sockets".to_string()).or_insert(3.6);
+        }
+    }
+    (props, suppress_local_weapon_dmg, suppress_local_armour_def, bonus, prop_scores)
 }
 
 fn has_extra_sockets(item: &ParsedPoe2Item, slot: Poe2ItemSlot) -> bool {
@@ -919,6 +1022,7 @@ fn score_single_mod(
             mod_index,
             filter_index,
             weight: 0.0,
+            score_5: 0.0,
             auto_selected: false,
             reason: None,
             is_redundant_with_aggregate: false,
@@ -933,6 +1037,7 @@ fn score_single_mod(
             mod_index,
             filter_index,
             weight: 22.0,
+            score_5: 1.1,
             auto_selected: false,
             reason: Some("Covered by aggregate DPS filter".to_string()),
             is_redundant_with_aggregate: true,
@@ -945,6 +1050,7 @@ fn score_single_mod(
             mod_index,
             filter_index,
             weight: 20.0,
+            score_5: 1.0,
             auto_selected: false,
             reason: Some("Covered by aggregate Defense filter".to_string()),
             is_redundant_with_aggregate: true,
@@ -959,6 +1065,7 @@ fn score_single_mod(
             mod_index,
             filter_index,
             weight: 5.0,
+            score_5: 0.3,
             auto_selected: false,
             reason: Some("Low-impact modifier".to_string()),
             is_redundant_with_aggregate: false,
@@ -1013,10 +1120,12 @@ fn score_single_mod(
         _ => {}
     }
 
+    let clamped = weight.clamp(0.0, 100.0);
     ModScoreDetail {
         mod_index,
         filter_index,
-        weight: weight.clamp(0.0, 100.0),
+        weight: clamped,
+        score_5: weight_to_score_5(clamped),
         auto_selected: false,
         reason,
         is_redundant_with_aggregate: false,
@@ -1075,8 +1184,8 @@ fn is_dead_or_low_impact_mod(low: &str, val: f64, slot: Poe2ItemSlot) -> bool {
         || (low.contains("thorns damage") && val < 80.0)
         || (low.contains("stun threshold") && !low.contains("additional stun threshold equal"))
         || low.contains("stun recovery")
-        || (low.contains("life per enemy killed") && val < 40.0)
-        || (low.contains("mana per enemy killed") && val < 30.0)
+        || (low.contains("life per enemy killed") && val < 8.0)
+        || (low.contains("mana per enemy killed") && val < 8.0)
         || (low.contains("regenerate")
             && low.contains("life per second")
             && !low.contains('%')
@@ -1515,12 +1624,32 @@ fn classify_mod_for_slot(low: &str, val: f64, slot: Poe2ItemSlot) -> (f64, Optio
         }
     }
 
-    // 17. Skill Quality / Cooldown / Speed Magnitude / Charge Retention
+    // 17. Skill Quality / Explicit Modifier Magnitudes / Augment Effect / Weapon Accuracy / Life on Kill
     if low.contains("to quality of all skills") {
         return (80.0, Some(format!("+{:.0}% Skill Quality", val)), false);
     }
-    if low.contains("explicit speed modifier magnitudes") || low.contains("not remove charges") {
+    if low.contains("explicit speed modifier magnitudes") {
+        return (88.0, Some(format!("{:.0}% Speed Modifier Magnitudes", val)), false);
+    }
+    if low.contains("explicit ") && low.contains("modifier magnitudes") {
+        return (76.0, Some("Explicit Modifier Magnitudes".to_string()), false);
+    }
+    if low.contains("not remove charges") {
         return (72.0, Some("High-Demand Utility Mod".to_string()), false);
+    }
+    if low.contains("effect of socketed augment") {
+        return (30.0, Some(format!("{:.0}% Socketed Augment Effect", val)), false);
+    }
+    if low.contains("to accuracy rating") && matches!(slot, Poe2ItemSlot::AttackWeapon | Poe2ItemSlot::Quiver) {
+        let w = if val >= 450.0 { 76.0 } else if val >= 250.0 { 56.0 } else { 28.0 };
+        return (w, Some(format!("+{:.0} Accuracy", val)), false);
+    }
+    if low.contains("life per enemy killed") {
+        let w = if val >= 40.0 { 44.0 } else { 32.0 };
+        return (w, Some(format!("+{:.0} Life on Kill", val)), false);
+    }
+    if low.contains("mana per enemy killed") {
+        return (30.0, Some(format!("+{:.0} Mana on Kill", val)), false);
     }
 
     // Default neutral modifier

@@ -337,7 +337,7 @@ export function EconomyScreen() {
 
         {/* Dense Sortable Table matching 02_economy.png */}
         <div className="mt-4 flex min-h-0 flex-1 flex-col overflow-hidden">
-          <div className="grid grid-cols-[1fr_152px_112px_164px_64px] items-center gap-3 border-b border-[#2A251F] px-3 pb-2.5 text-[12px] font-medium text-[#857C6E]">
+          <div className="grid grid-cols-[1fr_152px_112px_176px_64px] items-center gap-3 border-b border-[#2A251F] px-3 pb-2.5 text-[12px] font-medium text-[#857C6E]">
             <button
               type="button"
               onClick={() => handleSort("item")}
@@ -375,7 +375,7 @@ export function EconomyScreen() {
               Array.from({ length: 10 }).map((_, idx) => (
                 <div
                   key={idx}
-                  className="grid h-[52px] grid-cols-[1fr_152px_112px_164px_64px] items-center gap-3 rounded-[4px] border border-[#2A251F]/60 bg-[#161412] px-3 animate-pulse"
+                  className="grid h-[52px] grid-cols-[1fr_152px_112px_176px_64px] items-center gap-3 rounded-[4px] border border-[#2A251F]/60 bg-[#161412] px-3 animate-pulse"
                 >
                   <div className="flex items-center gap-3">
                     <div className="h-[36px] w-[36px] rounded-[4px] bg-[#1F1C18]" />
@@ -419,25 +419,51 @@ export function EconomyScreen() {
                 const isFav =
                   favoriteKeySet.has(`${row.id}::${row.category}`) ||
                   favoriteKeySet.has(row.id);
+                const isNeutralChange = Math.abs(row.change7dPercent) < 0.005;
+                const isPositiveChange = row.change7dPercent > 0;
+                const rowTintStyle = isNeutralChange
+                  ? { background: "#161412" }
+                  : isPositiveChange
+                    ? {
+                        background:
+                          "linear-gradient(90deg, rgba(46, 108, 56, 0.20) 0%, rgba(26, 56, 33, 0.14) 55%, rgba(18, 34, 22, 0.09) 100%), #131210",
+                      }
+                    : {
+                        background:
+                          "linear-gradient(90deg, rgba(124, 42, 42, 0.20) 0%, rgba(68, 24, 24, 0.14) 55%, rgba(36, 17, 17, 0.09) 100%), #131210",
+                      };
+                const rowBorderCls = isNeutralChange
+                  ? "border-[#25211B] hover:border-[#4A4033]"
+                  : isPositiveChange
+                    ? "border-[#233627] hover:border-[#3A5F41]"
+                    : "border-[#382323] hover:border-[#603636]";
+                const iconColCls = isNeutralChange
+                  ? "bg-[#221F1B]"
+                  : isPositiveChange
+                    ? "bg-[#242D23]/90"
+                    : "bg-[#2C201F]/90";
 
                 return (
                   <div
                     key={`${row.category}::${row.id}`}
-                    className="grid grid-cols-[1fr_152px_112px_164px_64px] items-center gap-3 rounded-[4px] border border-[#25211B] bg-[#161412] px-3 py-[7px] transition-colors hover:border-[#4A4033] hover:bg-[#1D1A16]"
+                    style={rowTintStyle}
+                    className={`grid h-[54px] grid-cols-[1fr_152px_112px_176px_64px] items-center gap-3 overflow-hidden rounded-[4px] border pr-3 pl-0 transition-colors ${rowBorderCls}`}
                   >
-                    {/* Item: Dark-Framed Icon Slot + Name matching 02_economy.png */}
-                    <div className="flex min-w-0 items-center gap-3.5">
-                      <div className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[4px] border border-[#2C261F] bg-[#110F0D] shadow-[inset_0_2px_8px_rgba(0,0,0,0.85)]">
+                    {/* Seamless Full-Height Tinted Left Icon Column + Name */}
+                    <div className="flex h-full min-w-0 items-center gap-3.5">
+                      <div
+                        className={`flex h-full w-[56px] shrink-0 items-center justify-center ${iconColCls}`}
+                      >
                         <AssetImage
                           src={row.iconUrl}
                           alt={row.name}
-                          width={30}
-                          height={30}
-                          className="h-[30px] w-[30px] object-contain drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]"
+                          width={34}
+                          height={34}
+                          className="h-[34px] w-[34px] object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]"
                           fallback={<Gem className="h-4 w-4 text-[#6E5D42]" />}
                         />
                       </div>
-                      <span className="truncate text-[13px] font-medium text-[#EDE5D5]">
+                      <span className="truncate text-[13.5px] font-medium text-[#EDE5D5]">
                         {row.name}
                       </span>
                     </div>

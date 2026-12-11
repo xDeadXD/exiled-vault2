@@ -84,7 +84,8 @@ impl StatMatcher {
             let group_id = normalize_stat_group(&group.id);
             for entry in group.entries {
                 let raw_text = entry.text.replace("\r\n", "\n").replace('\r', "\n");
-                let (clean_text, scope) = split_scope_suffix(raw_text.trim());
+                let cleaned_unscalable = strip_unscalable_marker(raw_text.trim());
+                let (clean_text, scope) = split_scope_suffix(&cleaned_unscalable);
                 let skeleton = canonical_template_skeleton(clean_text);
                 if skeleton.is_empty() {
                     continue;
@@ -178,8 +179,9 @@ impl StatMatcher {
         trade_category: &str,
     ) -> Option<MatchedStat> {
         let group = normalize_stat_group(mod_group);
-        let raw_values = extract_numbers(mod_text);
-        let skeleton = canonical_mod_skeleton(mod_text);
+        let clean_mod = strip_unscalable_marker(mod_text);
+        let raw_values = extract_numbers(&clean_mod);
+        let skeleton = canonical_mod_skeleton(&clean_mod);
         if skeleton.is_empty() {
             return None;
         }
@@ -189,7 +191,7 @@ impl StatMatcher {
         for grp in &candidate_groups {
             if let Some((stat, negated)) = self.lookup_with_variants(grp, &skeleton, trade_category)
             {
-                let (values, primary) = finalize_matched_values(mod_text, &raw_values, negated);
+                let (values, primary) = finalize_matched_values(&clean_mod, &raw_values, negated);
                 let explicit_eq = if *grp != "explicit"
                     && matches!(group.as_str(), "fractured" | "desecrated" | "crafted")
                 {
@@ -280,6 +282,29 @@ impl StatMatcher {
     }
 }
 
+fn strip_unscalable_marker(text: &str) -> String {
+    let trimmed = text.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    const MARKERS: [&str; 4] = [
+        "— unscalable value",
+        "– unscalable value",
+        "- unscalable value",
+        "(unscalable value)",
+    ];
+    for marker in MARKERS {
+        if let Some(pos) = lower.find(marker) {
+            let before = trimmed[..pos].trim_end();
+            let after = trimmed[pos + marker.len()..].trim_start();
+            return if after.is_empty() {
+                before.to_string()
+            } else {
+                format!("{before} {after}")
+            };
+        }
+    }
+    trimmed.to_string()
+}
+
 fn normalize_stat_group(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
         "augment" | "rune" => "rune".to_string(),
@@ -341,8 +366,9 @@ fn split_scope_suffix(text: &str) -> (&str, StatScope) {
 /// Converts a `trade2/data/stats` template (e.g. `"+#% to all Elemental Resistances"`,
 /// `"Adds # to # Physical Damage"`) into a lowercase canonical skeleton (`"#% to all elemental resistances"`).
 pub fn canonical_template_skeleton(template: &str) -> String {
-    let mut out = String::with_capacity(template.len());
-    let chars: Vec<char> = template.chars().collect();
+    let clean = strip_unscalable_marker(template);
+    let mut out = String::with_capacity(clean.len());
+    let chars: Vec<char> = clean.chars().collect();
     let mut i = 0usize;
     let mut last_was_space = false;
 
@@ -382,8 +408,9 @@ pub fn canonical_template_skeleton(template: &str) -> String {
 /// `"Adds 12 to 27 Physical Damage to Attacks"`, `"-8% to all Elemental Resistances"`)
 /// into the exact same canonical `#` skeleton as `canonical_template_skeleton`.
 pub fn canonical_mod_skeleton(mod_text: &str) -> String {
-    let mut out = String::with_capacity(mod_text.len());
-    let chars: Vec<char> = mod_text.chars().collect();
+    let clean = strip_unscalable_marker(mod_text);
+    let mut out = String::with_capacity(clean.len());
+    let chars: Vec<char> = clean.chars().collect();
     let mut i = 0usize;
     let mut last_was_space = false;
 

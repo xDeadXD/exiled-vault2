@@ -74,6 +74,9 @@ pub struct ParsedItemMod {
     pub group: String,
     /// True when the line is a `Bonded: ... (rune)` augment modifier.
     pub is_bonded: bool,
+    /// True when PoE 2 tagged the modifier with `— Unscalable Value`.
+    #[serde(default)]
+    pub unscalable: bool,
     /// Optional `Ctrl+Alt+C` affix kind: `"Prefix" | "Suffix"`.
     pub affix_kind: Option<String>,
     /// Optional `Ctrl+Alt+C` or `poe2_mod_levels.json` tier number (`Tier: 1` -> `Some(1)`).
@@ -123,6 +126,8 @@ pub struct ParsedPoe2Item {
     pub stack_size: i64,
     pub max_stack_size: Option<i64>,
     pub item_level: Option<i32>,
+    #[serde(default)]
+    pub requires_level: Option<i32>,
     pub area_level: Option<i32>,
     pub quality: Option<i32>,
     pub quality_type: Option<String>,
@@ -231,6 +236,9 @@ pub fn parse_full_poe2_item(
             if rarity.eq_ignore_ascii_case("Magic") {
                 let extracted = extract_magic_base_type(&s, resolver);
                 (s, extracted)
+            } else if rarity.eq_ignore_ascii_case("Normal") {
+                let cleaned = extract_normal_base_type(&s, resolver);
+                (s, cleaned)
             } else {
                 (s.clone(), s)
             }
@@ -370,6 +378,11 @@ pub fn parse_full_poe2_item(
         //    and multi-line "Requirements:\nLevel: 64\nStr: 41")
         if section[0].starts_with("Requirements:") {
             for req in section.iter().skip(1) {
+                if item.requires_level.is_none() {
+                    if let Some(lvl) = extract_requires_level_token(req) {
+                        item.requires_level = Some(lvl);
+                    }
+                }
                 item.requirements.push((*req).to_string());
             }
             continue;
@@ -379,6 +392,11 @@ pub fn parse_full_poe2_item(
                 for part in rest.split(',') {
                     let clean = part.trim();
                     if !clean.is_empty() {
+                        if item.requires_level.is_none() {
+                            if let Some(lvl) = extract_requires_level_token(clean) {
+                                item.requires_level = Some(lvl);
+                            }
+                        }
                         item.requirements.push(clean.to_string());
                     }
                 }
@@ -546,7 +564,10 @@ pub fn parse_full_poe2_item(
                 continue;
             }
 
-            let (raw_without_tag, explicit_tag_group) = strip_known_mod_tag(line);
+            let (pre_clean, unscalable_a) = strip_unscalable_suffix(line);
+            let (after_tag, explicit_tag_group) = strip_known_mod_tag(&pre_clean);
+            let (raw_without_tag, unscalable_b) = strip_unscalable_suffix(&after_tag);
+            let unscalable = unscalable_a || unscalable_b;
             let group = explicit_tag_group
                 .map(str::to_string)
                 .or_else(|| {
@@ -592,6 +613,7 @@ pub fn parse_full_poe2_item(
                 raw_text: raw_without_tag,
                 group,
                 is_bonded,
+                unscalable,
                 affix_kind,
                 tier,
                 max_tier: None,
@@ -760,6 +782,34 @@ fn split_item_sections(trimmed: &str) -> Vec<Vec<&str>> {
 
 /// Extracts the clean base type from a PoE 2 Magic item name (e.g.
 /// `"Experimenter's Dousing Charm of the Perpetual"` -> `"Dousing Charm"`).
+/// Strips PoE 2 Normal item prefixes (`"Exceptional "`, `"Superior "`) so Trade2 receives
+/// the clean canonical base type (e.g. `"Exceptional Gemini Bow"` -> `"Gemini Bow"`).
+pub fn extract_normal_base_type(full_name: &str, resolver: Option<&dyn ItemBaseResolver>) -> String {
+    let trimmed = full_name.trim();
+    if let Some(r) = resolver {
+        if let Some(exact) = r.resolve_base(trimmed) {
+            return exact.base_type;
+        }
+    }
+    let mut cur = trimmed;
+    loop {
+        let lower = cur.to_ascii_lowercase();
+        if lower.starts_with("exceptional ") {
+            cur = cur["exceptional ".len()..].trim();
+        } else if lower.starts_with("superior ") {
+            cur = cur["superior ".len()..].trim();
+        } else {
+            break;
+        }
+    }
+    if let Some(r) = resolver {
+        if let Some(resolved) = r.resolve_base(cur) {
+            return resolved.base_type;
+        }
+    }
+    cur.to_string()
+}
+
 pub fn extract_magic_base_type(full_name: &str, resolver: Option<&dyn ItemBaseResolver>) -> String {
     if let Some(resolved) = resolver.and_then(|r| r.extract_magic_base(full_name)) {
         return resolved.base_type;
@@ -985,6 +1035,43 @@ fn parse_advanced_mod_header(line: &str) -> Option<PendingAdvancedHeader> {
     })
 }
 
+fn extract_requires_level_token(token: &str) -> Option<i32> {
+    let trimmed = token.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("level:") {
+        return parse_leading_i32(&trimmed["level:".len()..]).ok();
+    }
+    if lower.starts_with("level ") {
+        return parse_leading_i32(&trimmed["level ".len()..]).ok();
+    }
+    None
+}
+
+/// Strips PoE 2's `— Unscalable Value` marker so mods match Trade2 stat templates cleanly.
+pub fn strip_unscalable_suffix(line: &str) -> (String, bool) {
+    let trimmed = line.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    const MARKERS: [&str; 4] = [
+        "— unscalable value",
+        "– unscalable value",
+        "- unscalable value",
+        "(unscalable value)",
+    ];
+    for marker in MARKERS {
+        if let Some(pos) = lower.find(marker) {
+            let before = trimmed[..pos].trim_end();
+            let after = trimmed[pos + marker.len()..].trim_start();
+            let combined = if after.is_empty() {
+                before.to_string()
+            } else {
+                format!("{before} {after}")
+            };
+            return (combined, true);
+        }
+    }
+    (trimmed.to_string(), false)
+}
+
 fn compute_roll_percentile(values: &[f64], ranges: &[ModRollRange]) -> Option<f64> {
     if values.is_empty() || ranges.is_empty() {
         return None;
@@ -994,7 +1081,11 @@ fn compute_roll_percentile(values: &[f64], ranges: &[ModRollRange]) -> Option<f6
     for i in 0..count {
         let lo = ranges[i].min;
         let hi = ranges[i].max;
-        let v = values[i].abs();
+        let v = if lo >= 0.0 && hi >= 0.0 {
+            values[i].abs()
+        } else {
+            values[i]
+        };
         let pct = if (hi - lo).abs() < 1e-6 {
             100.0
         } else {
@@ -1089,23 +1180,19 @@ fn parse_roll_range_pair(inside: &str) -> Option<(f64, f64)> {
     if s.is_empty() {
         return None;
     }
-    // Find separator '-' that is NOT a leading sign
     let bytes = s.as_bytes();
-    let mut split_idx = None;
     for (idx, &b) in bytes.iter().enumerate().skip(1) {
         if b == b'-' {
-            split_idx = Some(idx);
-            break;
+            let left = s[..idx].trim();
+            let right = s[idx + 1..].trim();
+            if let (Ok(a), Ok(b)) = (left.parse::<f64>(), right.parse::<f64>()) {
+                if a.is_finite() && b.is_finite() {
+                    return Some((a, b));
+                }
+            }
         }
     }
-    let idx = split_idx?;
-    let a = s[..idx].trim().parse::<f64>().ok()?;
-    let b = s[idx + 1..].trim().parse::<f64>().ok()?;
-    if a.is_finite() && b.is_finite() {
-        Some((a, b))
-    } else {
-        None
-    }
+    None
 }
 
 pub fn extract_numbers(text: &str) -> Vec<f64> {

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
+  AlertCircle,
   AlertTriangle,
   ArrowUp,
   Check,
@@ -10,16 +12,14 @@ import {
   ExternalLink,
   Eye,
   HelpCircle,
-  Info,
   Layers,
   Loader2,
+  LogIn,
   MessageSquare,
   RefreshCw,
   Scale,
   ShieldAlert,
   SlidersHorizontal,
-  Sparkles,
-  Star,
   X,
 } from "lucide-react";
 import { CurrencyConverterWidget } from "@/components/economy/CurrencyConverterWidget";
@@ -47,12 +47,13 @@ import {
   type PriceCheckPresetId,
 } from "@/store/usePriceCheckStore";
 import type {
-  CouldValueSignal,
   ModScoreDetail,
   ParsedItemMod,
+  ParsedPoe2Item,
   PriceCheckFilterState,
   PriceCheckListedAge,
   PriceCheckSaleMode,
+  PriceCheckTriState,
   TradeListingRow,
   WaystoneModDangerMatch,
 } from "@/types/app";
@@ -69,6 +70,12 @@ interface PriceCheckPopupProps {
 }
 
 type DisplayCurrencyPref = "auto" | "exalt" | "divine";
+type ResizeDir = "e" | "w" | "s" | "se" | "sw";
+
+interface SavedPopupSize {
+  width: number;
+  height: number | null;
+}
 
 interface PropertyRowSpec {
   key: string;
@@ -76,9 +83,42 @@ interface PropertyRowSpec {
   displayValue: string;
   minKey: keyof PriceCheckFilterState;
   maxKey?: keyof PriceCheckFilterState;
-  defaultMin: number;
+  defaultMin?: number;
+  defaultMax?: number;
   isInteger?: boolean;
-  autoReason?: string;
+  score5?: number;
+  accentValue?: boolean;
+  section: "meta" | "sockets" | "combat";
+}
+
+const EQUIP_SIZE_KEY = "exilevault2.pc_size.equip.v6";
+const EXCHANGE_SIZE_KEY = "exilevault2.pc_size.exchange.v1";
+
+function loadSavedSize(key: string, fallbackWidth: number): SavedPopupSize {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return { width: fallbackWidth, height: null };
+    const parsed = JSON.parse(raw) as Partial<SavedPopupSize>;
+    const width =
+      typeof parsed.width === "number" && Number.isFinite(parsed.width)
+        ? Math.round(parsed.width)
+        : fallbackWidth;
+    const height =
+      typeof parsed.height === "number" && Number.isFinite(parsed.height)
+        ? Math.round(parsed.height)
+        : null;
+    return { width, height };
+  } catch {
+    return { width: fallbackWidth, height: null };
+  }
+}
+
+function savePopupSize(key: string, size: SavedPopupSize): void {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(size));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 const CURRENCY_SLUG_NAME_ALIASES: Record<string, string[]> = {
@@ -125,75 +165,270 @@ function formatListedAgeShort(iso: string): string {
   const ts = Date.parse(iso);
   if (!Number.isFinite(ts)) return "—";
   const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (diffSec < 60) return `${diffSec}s`;
+  if (diffSec < 60) return `${diffSec}s ago`;
   const min = Math.floor(diffSec / 60);
-  if (min < 60) return `${min}m`;
+  if (min < 60) return `${min}m ago`;
   const hr = Math.floor(min / 60);
-  if (hr < 24) return `${hr}h`;
+  if (hr < 24) return `${hr}h ago`;
   const days = Math.floor(hr / 24);
-  if (days < 30) return `${days}d`;
-  return `${Math.floor(days / 30)}mo`;
+  if (days < 30) return `${days}d ago`;
+  return `${Math.floor(days / 30)}mo ago`;
 }
 
-function formatModGutterTag(mod: ParsedItemMod): { text: string; colorClass: string } {
-  if (mod.affixKind === "Prefix" && mod.tier !== null) {
-    return { text: `P${mod.tier}`, colorClass: "text-[#8BA8D9]" };
+function extractRequiresLevel(item: ParsedPoe2Item): number | null {
+  if (item.requiresLevel !== null && item.requiresLevel !== undefined && item.requiresLevel > 0) {
+    return item.requiresLevel;
   }
-  if (mod.affixKind === "Suffix" && mod.tier !== null) {
-    return { text: `S${mod.tier}`, colorClass: "text-[#A79AE6]" };
+  for (const req of item.requirements ?? []) {
+    const m = req.match(/level\s*:?\s*(\d+)/i);
+    if (m) {
+      const n = Number.parseInt(m[1], 10);
+      if (Number.isFinite(n) && n > 0) return n;
+    }
   }
-  if (mod.isBonded) return { text: "B", colorClass: "text-[#92DFF5]" };
+  return null;
+}
+
+function scoreColorClass(score5: number): string {
+  if (score5 >= 4.0) return "text-[#EAE0CC]";
+  if (score5 >= 3.0) return "text-[#C9C0B0]";
+  if (score5 >= 1.5) return "text-[#9A9082]";
+  return "text-[#6E665B]";
+}
+
+function MergeBranchIcon() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 12 12"
+      fill="none"
+      aria-hidden="true"
+      className="inline-block shrink-0 text-[#B8AA92]"
+    >
+      <path
+        d="M6 1.5V6.2M6 1.5L3.6 3.9M6 1.5L8.4 3.9M6 6.2L2.7 10.5M6 6.2L9.3 10.5"
+        stroke="currentColor"
+        strokeWidth="1.25"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function renderTierBadge(
+  mod: ParsedItemMod,
+  isUnique: boolean,
+  forceExplicitView = false,
+): { text: string; colorClass: string } {
+  if (isUnique) {
+    const hasVariableRange = mod.rollRanges.some((r) => Math.abs(r.max - r.min) > 1e-6);
+    if (
+      hasVariableRange &&
+      mod.rollPercentile !== null &&
+      mod.rollPercentile !== undefined &&
+      Number.isFinite(mod.rollPercentile)
+    ) {
+      return {
+        text: `${Math.round(mod.rollPercentile)}%`,
+        colorClass: "text-[#B47AEA]",
+      };
+    }
+    if (mod.group === "desecrated") return { text: "D", colorClass: "text-[#60C060]" };
+    if (mod.group === "enchant") return { text: "En", colorClass: "text-[#B8DAF2]" };
+    if (mod.group === "crafted") return { text: "C", colorClass: "text-[#B8DAF2]" };
+    if (mod.group === "implicit") return { text: "Im", colorClass: "text-[#8888FF]" };
+    return { text: "", colorClass: "" };
+  }
+
+  if (mod.group === "crafted") {
+    return {
+      text: mod.tier !== null ? `C${mod.tier}` : "C",
+      colorClass: "text-[#B8DAF2]",
+    };
+  }
+  if (mod.group === "enchant") {
+    return { text: "En", colorClass: "text-[#B8DAF2]" };
+  }
+  if (mod.isBonded) return { text: "B", colorClass: "text-[#B8DAF2]" };
+  if (mod.group === "rune") return { text: "R", colorClass: "text-[#C8C8C8]" };
+  if (mod.group === "skill") return { text: "Sk", colorClass: "text-[#7F7F7F]" };
+
+  if (mod.group === "fractured" && !forceExplicitView) {
+    return { text: "F", colorClass: "text-[#A29162]" };
+  }
+  if (mod.group === "desecrated" && !forceExplicitView) {
+    return { text: "D", colorClass: "text-[#60C060]" };
+  }
+
+  if (mod.affixKind === "Prefix") {
+    return {
+      text: mod.tier !== null ? `P${mod.tier}` : "P",
+      colorClass: mod.tier === 1 ? "text-[#E67373]" : "text-[#D47A7A]",
+    };
+  }
+  if (mod.affixKind === "Suffix") {
+    return {
+      text: mod.tier !== null ? `S${mod.tier}` : "S",
+      colorClass: "text-[#8888FF]",
+    };
+  }
+
   switch (mod.group) {
-    case "enchant":
-      return { text: "En", colorClass: "text-[#B8D4F5]" };
     case "implicit":
-      return { text: "Im", colorClass: "text-[#8FAEE6]" };
+      return { text: "Im", colorClass: "text-[#8888FF]" };
     case "fractured":
-      return { text: "F", colorClass: "text-[#E4C684]" };
+      return { text: "F", colorClass: "text-[#A29162]" };
     case "desecrated":
-      return { text: "D", colorClass: "text-[#74DF84]" };
-    case "crafted":
-      return { text: "C", colorClass: "text-[#95C8FF]" };
-    case "rune":
-      return { text: "R", colorClass: "text-[#8FD4F0]" };
-    case "skill":
-      return { text: "Sk", colorClass: "text-[#DFC38E]" };
+      return { text: "D", colorClass: "text-[#60C060]" };
     default:
-      return { text: mod.tier !== null ? `T${mod.tier}` : "E", colorClass: "text-[#7E96C2]" };
+      return {
+        text: mod.tier !== null ? `T${mod.tier}` : "",
+        colorClass: "text-[#8888FF]",
+      };
   }
 }
 
-function couldValueTierStyle(tier: string): {
-  pillCls: string;
-  barCls: string;
-} {
-  switch (tier) {
-    case "High Potential":
-      return {
-        pillCls: "border-[#2F6A40] bg-[#162C1D] text-[#7CE58C]",
-        barCls: "bg-gradient-to-r from-[#56B868] to-[#DFC38E]",
-      };
-    case "Decent / Sellable":
-      return {
-        pillCls: "border-[#6E5D42] bg-[#282013] text-[#E9D199]",
-        barCls: "bg-[#C8A866]",
-      };
-    case "Crafting Base":
-      return {
-        pillCls: "border-[#7A5E35] bg-[#261C10] text-[#DFB574]",
-        barCls: "bg-[#C88E46]",
-      };
-    case "Niche / Check":
-      return {
-        pillCls: "border-[#3C4F78] bg-[#172033] text-[#9EB7F5]",
-        barCls: "bg-[#6C8AD6]",
-      };
-    default:
-      return {
-        pillCls: "border-[#36312B] bg-[#1A1816] text-[#9A9184]",
-        barCls: "bg-[#635B51]",
-      };
+function renderMergedTierTokens(label: string) {
+  const parts = label.split("+").map((p) => p.trim());
+  return (
+    <span className="inline-flex items-center justify-center gap-[1px] whitespace-nowrap text-[9px] font-semibold tabular-nums">
+      {parts.map((tok, i) => {
+        const cls = tok.startsWith("P")
+          ? "text-[#E67373]"
+          : tok.startsWith("S")
+            ? "text-[#8888FF]"
+            : tok.startsWith("C")
+              ? "text-[#B8DAF2]"
+              : tok === "F"
+                ? "text-[#A29162]"
+                : tok === "D"
+                  ? "text-[#60C060]"
+                  : "text-[#A7B5D4]";
+        return (
+          <span key={`${tok}-${i}`} className="inline-flex items-center gap-[1px]">
+            {i > 0 && <span className="text-[#7F7F7F]">+</span>}
+            <span className={cls}>{tok}</span>
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
+function getModButtonStyle(
+  mod: ParsedItemMod,
+  opts: {
+    matched: boolean;
+    enabled: boolean;
+    coveredCross: boolean;
+    isDeadly: boolean;
+    isCaution: boolean;
+    forceExplicitView?: boolean;
+  },
+): string {
+  const { matched, enabled, coveredCross, isDeadly, isCaution, forceExplicitView } = opts;
+
+  if (mod.group === "rune") {
+    return mod.isBonded
+      ? "cursor-default border-transparent bg-transparent text-[#B8DAF2]"
+      : "cursor-default border-transparent bg-transparent text-[#C8C8C8]";
   }
+  if (mod.group === "skill") {
+    return "cursor-default border-transparent bg-transparent text-[#7F7F7F]";
+  }
+  if (isDeadly) {
+    return enabled
+      ? "border-[#B03E3E] bg-[#361517] text-[#FFD8D8]"
+      : "border-[#632626] bg-[#211112] text-[#F2A6A6] hover:border-[#8C3737]";
+  }
+  if (isCaution) {
+    return enabled
+      ? "border-[#A6742B] bg-[#32230F] text-[#FFECB8]"
+      : "border-[#59411A] bg-[#1E170C] text-[#F2CD88] hover:border-[#7E5B24]";
+  }
+
+  const effectiveGroup = forceExplicitView ? "explicit" : mod.group;
+  switch (effectiveGroup) {
+    case "fractured":
+      return enabled
+        ? "border-[#8A774C] bg-[#221D13] text-[#C2AE7A]"
+        : !matched
+          ? "cursor-default border-transparent bg-transparent text-[#A29162]/85"
+          : "border-transparent bg-transparent text-[#A29162] hover:bg-[#191610]";
+    case "desecrated":
+      return enabled
+        ? "border-[#3E7E3E] bg-[#132213] text-[#80DF80]"
+        : !matched
+          ? "cursor-default border-transparent bg-transparent text-[#60C060]/85"
+          : "border-transparent bg-transparent text-[#60C060] hover:bg-[#121C12]";
+    case "crafted":
+    case "enchant":
+      return enabled
+        ? "border-[#5280A6] bg-[#14202C] text-[#CBE6FA]"
+        : !matched
+          ? "cursor-default border-transparent bg-transparent text-[#B8DAF2]/85"
+          : "border-transparent bg-transparent text-[#B8DAF2] hover:bg-[#141C24]";
+    default:
+      if (!matched) {
+        return "cursor-default border-transparent bg-transparent text-[#9E9E9E]";
+      }
+      if (enabled) {
+        return "border-[#4A539E] bg-[#161A30] text-[#9E9EFF]";
+      }
+      if (coveredCross) {
+        return "border-transparent bg-transparent text-[#7F7F7F] hover:text-[#C8C8C8]";
+      }
+      return "border-transparent bg-transparent text-[#8888FF] hover:bg-[#141622]";
+  }
+}
+
+function renderModTextContent(mod: ParsedItemMod) {
+  const clean = mod.text.replace(/\n/g, " ");
+  if (mod.group === "skill") {
+    const colonIdx = clean.indexOf(":");
+    if (colonIdx > 0 && colonIdx < clean.length - 1) {
+      const prefix = clean.slice(0, colonIdx + 1);
+      const skillName = clean.slice(colonIdx + 1).trim();
+      return (
+        <span className="line-clamp-2">
+          <span className="text-[#7F7F7F]">{prefix} </span>
+          <span className="text-[#8888FF]">{skillName}</span>
+        </span>
+      );
+    }
+  }
+  return <span className="line-clamp-2">{clean}</span>;
+}
+
+function renderScoreBreakdown(breakdown?: string | null, score5?: number) {
+  if (breakdown) {
+    const parts = breakdown.split("+").map((p) => p.trim());
+    return (
+      <span className="inline-flex items-center justify-end gap-0.5 whitespace-nowrap text-[9.5px] font-medium tabular-nums">
+        {parts.map((tok, i) => {
+          const v = Number.parseFloat(tok);
+          return (
+            <span key={`${tok}-${i}`} className="inline-flex items-center gap-0.5">
+              {i > 0 && <span className="text-[#6E665B]">+</span>}
+              <span className={Number.isFinite(v) ? scoreColorClass(v) : "text-[#9A9082]"}>
+                {tok}
+              </span>
+            </span>
+          );
+        })}
+      </span>
+    );
+  }
+  if (score5 !== undefined && score5 > 0) {
+    return (
+      <span className={`text-[10.5px] font-medium tabular-nums ${scoreColorClass(score5)}`}>
+        {score5.toFixed(1)}
+      </span>
+    );
+  }
+  return null;
 }
 
 function computeReliability(
@@ -249,13 +484,15 @@ export function PriceCheckPopup({
 
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteDraft, setPasteDraft] = useState("");
-  const [showSocketedAugments, setShowSocketedAugments] = useState(false);
+  const [showHiddenMods, setShowHiddenMods] = useState(false);
   const [forceTradeOnExchange, setForceTradeOnExchange] = useState(false);
   const [hoverAnchor, setHoverAnchor] = useState<ModHoverAnchor | null>(null);
   const [displayCurr, setDisplayCurr] = useState<DisplayCurrencyPref>("auto");
   const [converterOpen, setConverterOpen] = useState(false);
   const [copiedListingId, setCopiedListingId] = useState<string | null>(null);
   const [devSamples, setDevSamples] = useState<DevSampleFixture[]>([]);
+
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   const currencySnap = useEconomyStore((s) => s.categories[categoryCacheKey(league, "currency")]);
   const loadEconomyCategory = useEconomyStore((s) => s.loadCategory);
@@ -283,7 +520,7 @@ export function PriceCheckPopup({
   }, [currencySnap]);
 
   useEffect(() => {
-    setShowSocketedAugments(false);
+    setShowHiddenMods(false);
     setForceTradeOnExchange(false);
     setHoverAnchor(null);
     if (initialRawText && initialRawText.trim().length > 0) {
@@ -309,28 +546,167 @@ export function PriceCheckPopup({
   const isUnique = parsedItem?.rarity === "Unique";
   const isGem = parsedItem?.rarity === "Gem";
   const isWaystone = Boolean(
-    parsedItem &&
-      (parsedItem.tradeCategory === "map.waystone" || waystoneDanger?.isWaystone),
+    parsedItem && (parsedItem.tradeCategory === "map.waystone" || waystoneDanger?.isWaystone),
   );
+  const showScoringCol = !isUnique && !isWaystone && !isGem;
 
-  // Unified self-contained frame (`492px` equipment, `432px` Exchange Card), viewport-clamped
-  const clampedBox = useMemo(() => {
+  // Wider TIERING (64px) & SCORING (66px) so 3-part merged tags like "P5 + P7 + S1" & "2.8 + 2.6 + 5.0" never clip
+  const gridColsClass = showScoringCol
+    ? "grid-cols-[68px_1fr_66px_46px_46px]"
+    : "grid-cols-[56px_1fr_46px_46px]";
+
+  // -------------------------------------------------------------------------
+  // Moveable + Multi-Edge Resizable Window Geometry (Persisted per mode)
+  // -------------------------------------------------------------------------
+  const sizeStorageKey = isExchangeCardMode ? EXCHANGE_SIZE_KEY : EQUIP_SIZE_KEY;
+  const defaultWidth = isExchangeCardMode ? 464 : 736;
+  const minWidth = isExchangeCardMode ? 396 : 510;
+  const minHeight = isExchangeCardMode ? 240 : 380;
+
+  const [size, setSize] = useState<SavedPopupSize>(() =>
+    loadSavedSize(sizeStorageKey, defaultWidth),
+  );
+  const [pos, setPos] = useState<{ left: number; top: number }>(() => {
     const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
     const vh = typeof window !== "undefined" ? window.innerHeight : 800;
-    const width = isExchangeCardMode ? 448 : 544;
-    const maxHeight = Math.max(440, Math.min(Math.round(vh * 0.90), 840));
-    const left = Math.max(12, Math.min(Math.round(x), vw - width - 12));
-    const top = Math.max(12, Math.min(Math.round(y), Math.max(12, vh - maxHeight - 12)));
-    return { left, top, width, maxHeight };
-  }, [x, y, isExchangeCardMode]);
+    const w = Math.min(defaultWidth, vw - 24);
+    const maxH = Math.max(460, Math.min(Math.round(vh * 0.92), 880));
+    return {
+      left: Math.max(12, Math.min(Math.round(x), vw - w - 12)),
+      top: Math.max(12, Math.min(Math.round(y), Math.max(12, vh - maxH - 12))),
+    };
+  });
+  const [interacting, setInteracting] = useState(false);
 
-  const autoPropReasonByKey = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const p of couldValue?.selectedProperties ?? []) {
-      map.set(p.key, p.reason);
-    }
-    return map;
-  }, [couldValue]);
+  // Reload saved size when toggling between Equipment & Currency Exchange modes
+  useEffect(() => {
+    const loaded = loadSavedSize(sizeStorageKey, defaultWidth);
+    const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
+    const vh = typeof window !== "undefined" ? window.innerHeight : 800;
+    const clampedW = Math.max(minWidth, Math.min(loaded.width, vw - 24));
+    const clampedH =
+      loaded.height !== null ? Math.max(minHeight, Math.min(loaded.height, vh - 24)) : null;
+    setSize({ width: clampedW, height: clampedH });
+    setPos((prev) => ({
+      left: Math.max(8, Math.min(prev.left, vw - clampedW - 8)),
+      top: Math.max(8, Math.min(prev.top, vh - 80)),
+    }));
+  }, [sizeStorageKey, defaultWidth, minWidth, minHeight]);
+
+  // Re-anchor smoothly near cursor when triggered for a fresh item
+  useEffect(() => {
+    const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
+    const vh = typeof window !== "undefined" ? window.innerHeight : 800;
+    const w = Math.max(minWidth, Math.min(size.width, vw - 24));
+    const estH = size.height ?? Math.min(Math.round(vh * 0.9), 860);
+    setPos({
+      left: Math.max(12, Math.min(Math.round(x), vw - w - 12)),
+      top: Math.max(12, Math.min(Math.round(y), Math.max(12, vh - estH - 12))),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [x, y, triggerNonce]);
+
+  const startDragMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    if ((e.target as HTMLElement).closest("button, input, textarea")) return;
+    e.preventDefault();
+    setHoverAnchor(null);
+    setInteracting(true);
+
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+    const startLeft = pos.left;
+    const startTop = pos.top;
+    const curW = dialogRef.current?.getBoundingClientRect().width ?? size.width;
+
+    const onMove = (ev: PointerEvent) => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const nextLeft = Math.max(8, Math.min(startLeft + (ev.clientX - startClientX), vw - curW - 8));
+      const nextTop = Math.max(8, Math.min(startTop + (ev.clientY - startClientY), vh - 64));
+      setPos({ left: Math.round(nextLeft), top: Math.round(nextTop) });
+    };
+
+    const onUp = () => {
+      setInteracting(false);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const startResize = (dir: ResizeDir) => (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setHoverAnchor(null);
+    setInteracting(true);
+
+    const rect = dialogRef.current?.getBoundingClientRect();
+    const startW = rect ? rect.width : size.width;
+    const startH = rect ? rect.height : (size.height ?? 620);
+    const startLeft = pos.left;
+    const startTop = pos.top;
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+
+    let latestSize: SavedPopupSize = { width: Math.round(startW), height: size.height };
+
+    const onMove = (ev: PointerEvent) => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const dx = ev.clientX - startClientX;
+      const dy = ev.clientY - startClientY;
+      const maxW = Math.min(isExchangeCardMode ? 760 : 960, vw - 16);
+      const maxH = vh - startTop - 10;
+
+      let nextW = startW;
+      let nextLeft = startLeft;
+      let nextH: number | null = size.height;
+
+      if (dir.includes("e")) {
+        nextW = Math.max(minWidth, Math.min(startW + dx, Math.min(maxW, vw - startLeft - 8)));
+      }
+      if (dir.includes("w")) {
+        const rawW = Math.max(minWidth, Math.min(startW - dx, maxW));
+        const candidateLeft = startLeft + (startW - rawW);
+        if (candidateLeft >= 8) {
+          nextW = rawW;
+          nextLeft = candidateLeft;
+        } else {
+          nextLeft = 8;
+          nextW = Math.max(minWidth, startLeft + startW - 8);
+        }
+      }
+      if (dir.includes("s")) {
+        nextH = Math.round(Math.max(minHeight, Math.min(startH + dy, Math.max(minHeight, maxH))));
+      }
+
+      latestSize = { width: Math.round(nextW), height: nextH };
+      setSize(latestSize);
+      if (dir.includes("w")) {
+        setPos({ left: Math.round(nextLeft), top: startTop });
+      }
+    };
+
+    const onUp = () => {
+      setInteracting(false);
+      savePopupSize(sizeStorageKey, latestSize);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const resetPopupSize = () => {
+    const reset: SavedPopupSize = { width: defaultWidth, height: null };
+    setSize(reset);
+    savePopupSize(sizeStorageKey, reset);
+  };
 
   const scoreDetailByModIndex = useMemo(() => {
     const map = new Map<number, ModScoreDetail>();
@@ -348,49 +724,136 @@ export function PriceCheckPopup({
     return map;
   }, [waystoneDanger]);
 
+  const propScores = couldValue?.propertyScores ?? {};
+
   const propertyRows = useMemo<PropertyRowSpec[]>(() => {
     if (!parsedItem || isExchangeCardMode || isCurrency) return [];
     const rows: PropertyRowSpec[] = [];
+
+    if (parsedItem.itemLevel !== null) {
+      rows.push({
+        key: "ilvl",
+        label: "Item Level",
+        displayValue: String(parsedItem.itemLevel),
+        minKey: "minItemLevel",
+        maxKey: "maxItemLevel",
+        defaultMin: parsedItem.itemLevel,
+        isInteger: true,
+        section: "meta",
+      });
+    }
+
+    const reqLvl = extractRequiresLevel(parsedItem);
+    if (reqLvl !== null) {
+      rows.push({
+        key: "reqlvl",
+        label: "Requires Level",
+        displayValue: String(reqLvl),
+        minKey: "minRequiresLevel",
+        maxKey: "maxRequiresLevel",
+        defaultMax: reqLvl,
+        isInteger: true,
+        section: "meta",
+      });
+    }
+
+    if (parsedItem.sockets && parsedItem.sockets > 0) {
+      rows.push({
+        key: "sockets",
+        label: "Rune Sockets",
+        displayValue: String(parsedItem.sockets),
+        minKey: "minSockets",
+        maxKey: "maxSockets",
+        defaultMin: parsedItem.sockets,
+        defaultMax: parsedItem.sockets,
+        isInteger: true,
+        score5: propScores.sockets,
+        section: "sockets",
+      });
+    }
+
+    if (parsedItem.quality !== null && parsedItem.quality > 0) {
+      rows.push({
+        key: "quality",
+        label: "Quality",
+        displayValue: `+${parsedItem.quality}%`,
+        minKey: "minQuality",
+        maxKey: "maxQuality",
+        defaultMin: parsedItem.quality,
+        isInteger: true,
+        accentValue: true,
+        section: "combat",
+      });
+    }
+
     if (parsedItem.weaponStats) {
-      if (parsedItem.weaponStats.physicalDps > 0) {
+      const ws = parsedItem.weaponStats;
+      if (ws.totalDps > 0) {
+        rows.push({
+          key: "dps",
+          label: "DPS",
+          displayValue: ws.totalDps.toFixed(2),
+          minKey: "minDps",
+          maxKey: "maxDps",
+          defaultMin: Number(ws.totalDps.toFixed(2)),
+          score5: propScores.dps,
+          accentValue: true,
+          section: "combat",
+        });
+      }
+      if (ws.physicalDps > 0) {
         rows.push({
           key: "pdps",
           label: "Physical DPS",
-          displayValue: parsedItem.weaponStats.physicalDps.toFixed(1),
+          displayValue: ws.physicalDps.toFixed(2),
           minKey: "minPdps",
           maxKey: "maxPdps",
-          defaultMin: Math.floor(parsedItem.weaponStats.physicalDps * 0.9),
-          autoReason: autoPropReasonByKey.get("pdps"),
+          defaultMin: Number(ws.physicalDps.toFixed(2)),
+          score5: propScores.pdps,
+          accentValue: true,
+          section: "combat",
         });
       }
-      if (
-        parsedItem.weaponStats.elementalDps > 0 &&
-        parsedItem.weaponStats.elementalDps >= parsedItem.weaponStats.totalDps * 0.4
-      ) {
+      if (ws.elementalDps > 0) {
         rows.push({
           key: "edps",
           label: "Elemental DPS",
-          displayValue: parsedItem.weaponStats.elementalDps.toFixed(1),
+          displayValue: ws.elementalDps.toFixed(2),
           minKey: "minEdps",
-          defaultMin: Math.floor(parsedItem.weaponStats.elementalDps * 0.9),
-          autoReason: autoPropReasonByKey.get("edps"),
+          maxKey: "maxEdps",
+          defaultMin: Number(ws.elementalDps.toFixed(2)),
+          score5: propScores.edps,
+          accentValue: true,
+          section: "combat",
         });
       }
-      if (
-        parsedItem.weaponStats.totalDps > 0 &&
-        Math.abs(parsedItem.weaponStats.totalDps - parsedItem.weaponStats.physicalDps) > 1
-      ) {
+      if (ws.critChance !== null) {
         rows.push({
-          key: "dps",
-          label: "Total DPS",
-          displayValue: parsedItem.weaponStats.totalDps.toFixed(1),
-          minKey: "minDps",
-          maxKey: "maxDps",
-          defaultMin: Math.floor(parsedItem.weaponStats.totalDps * 0.9),
-          autoReason: autoPropReasonByKey.get("dps"),
+          key: "crit",
+          label: "Critical Hit Chance",
+          displayValue: `${ws.critChance.toFixed(2)}%`,
+          minKey: "minCrit",
+          maxKey: "maxCrit",
+          defaultMin: ws.critChance,
+          score5: propScores.crit,
+          section: "combat",
+        });
+      }
+      if (ws.attacksPerSecond > 0) {
+        rows.push({
+          key: "aps",
+          label: "Attacks per Second",
+          displayValue: ws.attacksPerSecond.toFixed(2),
+          minKey: "minAps",
+          maxKey: "maxAps",
+          defaultMin: ws.attacksPerSecond,
+          score5: propScores.aps,
+          accentValue: true,
+          section: "combat",
         });
       }
     }
+
     if (parsedItem.defenseStats) {
       const d = parsedItem.defenseStats;
       if (d.armour) {
@@ -400,9 +863,11 @@ export function PriceCheckPopup({
           displayValue: String(Math.round(d.armour)),
           minKey: "minArmour",
           maxKey: "maxArmour",
-          defaultMin: Math.floor(d.armour * 0.9),
+          defaultMin: Math.round(d.armour),
           isInteger: true,
-          autoReason: autoPropReasonByKey.get("ar"),
+          score5: propScores.ar,
+          accentValue: true,
+          section: "combat",
         });
       }
       if (d.evasion) {
@@ -412,9 +877,11 @@ export function PriceCheckPopup({
           displayValue: String(Math.round(d.evasion)),
           minKey: "minEvasion",
           maxKey: "maxEvasion",
-          defaultMin: Math.floor(d.evasion * 0.9),
+          defaultMin: Math.round(d.evasion),
           isInteger: true,
-          autoReason: autoPropReasonByKey.get("ev"),
+          score5: propScores.ev,
+          accentValue: true,
+          section: "combat",
         });
       }
       if (d.energyShield) {
@@ -424,9 +891,11 @@ export function PriceCheckPopup({
           displayValue: String(Math.round(d.energyShield)),
           minKey: "minEnergyShield",
           maxKey: "maxEnergyShield",
-          defaultMin: Math.floor(d.energyShield * 0.9),
+          defaultMin: Math.round(d.energyShield),
           isInteger: true,
-          autoReason: autoPropReasonByKey.get("es"),
+          score5: propScores.es,
+          accentValue: true,
+          section: "combat",
         });
       }
       if (d.runicWard) {
@@ -436,9 +905,23 @@ export function PriceCheckPopup({
           displayValue: String(Math.round(d.runicWard)),
           minKey: "minRunicWard",
           maxKey: "maxRunicWard",
-          defaultMin: Math.floor(d.runicWard * 0.9),
+          defaultMin: Math.round(d.runicWard),
           isInteger: true,
-          autoReason: autoPropReasonByKey.get("ward"),
+          score5: propScores.ward,
+          accentValue: true,
+          section: "combat",
+        });
+      }
+      if (d.blockChance) {
+        rows.push({
+          key: "block",
+          label: "Block Chance",
+          displayValue: `${d.blockChance}%`,
+          minKey: "minBlock",
+          maxKey: "maxBlock",
+          defaultMin: d.blockChance,
+          isInteger: true,
+          section: "combat",
         });
       }
       if (d.spirit) {
@@ -450,10 +933,13 @@ export function PriceCheckPopup({
           maxKey: "maxSpirit",
           defaultMin: Math.round(d.spirit),
           isInteger: true,
-          autoReason: autoPropReasonByKey.get("spirit"),
+          score5: propScores.spirit,
+          accentValue: true,
+          section: "combat",
         });
       }
     }
+
     if (parsedItem.waystoneStats) {
       const w = parsedItem.waystoneStats;
       if (w.tier !== null) {
@@ -465,7 +951,7 @@ export function PriceCheckPopup({
           maxKey: "maxWaystoneTier",
           defaultMin: w.tier,
           isInteger: true,
-          autoReason: autoPropReasonByKey.get("waystone_tier"),
+          section: "combat",
         });
       }
       if (w.itemRarity) {
@@ -475,107 +961,229 @@ export function PriceCheckPopup({
           displayValue: `+${Math.round(w.itemRarity)}%`,
           minKey: "minWaystoneIir",
           maxKey: "maxWaystoneIir",
-          defaultMin: Math.floor(w.itemRarity * 0.9),
+          defaultMin: Math.round(w.itemRarity),
           isInteger: true,
-          autoReason: autoPropReasonByKey.get("waystone_iir"),
+          accentValue: true,
+          section: "combat",
         });
       }
       if (w.packSize) {
         rows.push({
           key: "waystone_pack",
-          label: "Pack Size",
+          label: "Monster Pack Size",
           displayValue: `+${Math.round(w.packSize)}%`,
           minKey: "minWaystonePackSize",
           maxKey: "maxWaystonePackSize",
-          defaultMin: Math.floor(w.packSize * 0.9),
+          defaultMin: Math.round(w.packSize),
           isInteger: true,
-          autoReason: autoPropReasonByKey.get("waystone_pack"),
+          accentValue: true,
+          section: "combat",
         });
       }
     }
-    if (parsedItem.sockets && parsedItem.sockets > 0) {
-      const sockCount = parsedItem.socketedRuneCount ?? 0;
-      const openCount =
-        parsedItem.openAugmentSockets ?? Math.max(0, parsedItem.sockets - sockCount);
-      rows.push({
-        key: "sockets",
-        label: "Augmentable Sockets",
-        displayValue:
-          sockCount > 0 ? `${parsedItem.sockets} (${openCount} open)` : String(parsedItem.sockets),
-        minKey: "minSockets",
-        maxKey: "maxSockets",
-        defaultMin: parsedItem.sockets,
-        isInteger: true,
-        autoReason: autoPropReasonByKey.get("sockets"),
-      });
+
+    if (isGem) {
+      if (parsedItem.gemLevel !== null) {
+        rows.push({
+          key: "gem_level",
+          label: "Gem Level",
+          displayValue: String(parsedItem.gemLevel),
+          minKey: "minGemLevel",
+          defaultMin: parsedItem.gemLevel,
+          isInteger: true,
+          section: "combat",
+        });
+      }
+      if (parsedItem.gemSockets !== null) {
+        rows.push({
+          key: "gem_sockets",
+          label: "Support Sockets",
+          displayValue: String(parsedItem.gemSockets),
+          minKey: "minGemSockets",
+          defaultMin: parsedItem.gemSockets,
+          isInteger: true,
+          section: "combat",
+        });
+      }
     }
+
     return rows;
-  }, [parsedItem, isExchangeCardMode, isCurrency, autoPropReasonByKey]);
-
-  // Split ALL modifiers into Intrinsic (ALWAYS 100% VISIBLE — zero hidden mods!) vs Socketed Augments
-  const { intrinsicModRows, socketedAugmentRows } = useMemo(() => {
-    if (!parsedItem || !filters) {
-      return { intrinsicModRows: [], socketedAugmentRows: [] };
-    }
-    let cursor = 0;
-    const intrinsic = [];
-    const augments = [];
-
-    for (let modIndex = 0; modIndex < parsedItem.mods.length; modIndex += 1) {
-      const mod = parsedItem.mods[modIndex];
-      const scoreDetail = scoreDetailByModIndex.get(modIndex) ?? null;
-      const dangerMatch = dangerByModIndex.get(modIndex) ?? null;
-      let filterIdx: number | null = null;
-      let filter = null;
-      if (mod.statId && cursor < filters.mods.length) {
-        filterIdx = cursor;
-        filter = filters.mods[cursor];
-        cursor += 1;
-      }
-      const row = { mod, modIndex, filterIdx, filter, scoreDetail, dangerMatch };
-      if (mod.group === "rune") {
-        augments.push(row);
-      } else {
-        intrinsic.push(row);
-      }
-    }
-
-    return { intrinsicModRows: intrinsic, socketedAugmentRows: augments };
-  }, [parsedItem, filters, scoreDetailByModIndex, dangerByModIndex]);
+  }, [parsedItem, isExchangeCardMode, isCurrency, isGem, propScores]);
 
   const combinedModRows = filters?.combinedMods ?? [];
+  const sameStatMergedRows = useMemo(
+    () => combinedModRows.filter((c) => c.isSameStatMerge),
+    [combinedModRows],
+  );
+  const crossElementCombinedRows = useMemo(
+    () => combinedModRows.filter((c) => !c.isSameStatMerge),
+    [combinedModRows],
+  );
 
-  const coveredMemberModIndices = useMemo(() => {
+  const mergedMemberIndices = useMemo(() => {
     const set = new Set<number>();
-    for (const c of combinedModRows) {
+    for (const c of sameStatMergedRows) {
+      for (const mIdx of c.memberModIndices) set.add(mIdx);
+    }
+    return set;
+  }, [sameStatMergedRows]);
+
+  const coveredByEnabledCrossCombined = useMemo(() => {
+    const set = new Set<number>();
+    for (const c of crossElementCombinedRows) {
       if (c.enabled) {
         for (const mIdx of c.memberModIndices) set.add(mIdx);
       }
     }
     return set;
-  }, [combinedModRows]);
+  }, [crossElementCombinedRows]);
 
-  const emptyAffixLines = useMemo(() => {
-    if (!parsedItem) return [];
-    const hasAffixData = parsedItem.mods.some(
-      (m) => m.affixKind === "Prefix" || m.affixKind === "Suffix",
+  const isCraftingBaseView = activePreset === "crafting_base";
+
+  const visibleSameStatRows = useMemo(
+    () => (isCraftingBaseView ? sameStatMergedRows.filter((c) => c.enabled) : sameStatMergedRows),
+    [isCraftingBaseView, sameStatMergedRows],
+  );
+  const visibleCrossCombinedRows = useMemo(
+    () =>
+      isCraftingBaseView
+        ? crossElementCombinedRows.filter((c) => c.enabled)
+        : crossElementCombinedRows,
+    [isCraftingBaseView, crossElementCombinedRows],
+  );
+
+  const { visibleModRows, hiddenModRows } = useMemo(() => {
+    if (!parsedItem || !filters) {
+      return { visibleModRows: [], hiddenModRows: [] };
+    }
+
+    const primaryByModIdx = new Map<number, { fIdx: number; filter: (typeof filters.mods)[number] }>();
+    const twinByModIdx = new Map<number, { fIdx: number; filter: (typeof filters.mods)[number] }>();
+    const hasExplicitMapping = filters.mods.some(
+      (mf) => mf.sourceModIndex !== undefined && mf.sourceModIndex !== null,
     );
-    if (!hasAffixData) return [];
-    const maxSlots = parsedItem.rarity === "Rare" ? 3 : parsedItem.rarity === "Magic" ? 1 : 0;
-    if (maxSlots === 0) return [];
-    const prefixes = parsedItem.mods.filter((m) => m.affixKind === "Prefix").length;
-    const suffixes = parsedItem.mods.filter((m) => m.affixKind === "Suffix").length;
-    const lines: string[] = [];
-    if (prefixes < maxSlots) {
-      const n = maxSlots - prefixes;
-      lines.push(`${n} Open ${n === 1 ? "Prefix" : "Prefixes"}`);
+
+    if (hasExplicitMapping) {
+      filters.mods.forEach((mf, fIdx) => {
+        if (mf.sourceModIndex === undefined || mf.sourceModIndex === null) return;
+        if (mf.isFracturedTwin) {
+          twinByModIdx.set(mf.sourceModIndex, { fIdx, filter: mf });
+        } else {
+          primaryByModIdx.set(mf.sourceModIndex, { fIdx, filter: mf });
+        }
+      });
+    } else {
+      let cursor = 0;
+      for (let modIndex = 0; modIndex < parsedItem.mods.length; modIndex += 1) {
+        const mod = parsedItem.mods[modIndex];
+        if (mod.statId && cursor < filters.mods.length) {
+          primaryByModIdx.set(modIndex, { fIdx: cursor, filter: filters.mods[cursor] });
+          cursor += 1;
+        }
+      }
     }
-    if (suffixes < maxSlots) {
-      const n = maxSlots - suffixes;
-      lines.push(`${n} Open ${n === 1 ? "Suffix" : "Suffixes"}`);
+
+    const visible: {
+      rowKey: string;
+      mod: ParsedItemMod;
+      modIndex: number;
+      filterIdx: number | null;
+      filter: (typeof filters.mods)[number] | null;
+      scoreDetail: ModScoreDetail | null;
+      dangerMatch: WaystoneModDangerMatch | null;
+      isExplicitTwinView: boolean;
+      isFracturedTwinView: boolean;
+    }[] = [];
+    const hidden: typeof visible = [];
+
+    for (let modIndex = 0; modIndex < parsedItem.mods.length; modIndex += 1) {
+      const mod = parsedItem.mods[modIndex];
+      const scoreDetail = scoreDetailByModIndex.get(modIndex) ?? null;
+      const dangerMatch = dangerByModIndex.get(modIndex) ?? null;
+      const primary = primaryByModIdx.get(modIndex) ?? null;
+      const fracTwin = twinByModIdx.get(modIndex) ?? null;
+
+      if (mod.group === "fractured" && fracTwin && primary) {
+        // 1. Explicit row (S1..S8 / P1..P8 in #8888FF) for Normal search (Exact / Broad)
+        const expRow = {
+          rowKey: `${mod.key}-exp`,
+          mod,
+          modIndex,
+          filterIdx: primary.fIdx,
+          filter: primary.filter,
+          scoreDetail,
+          dangerMatch,
+          isExplicitTwinView: true,
+          isFracturedTwinView: false,
+        };
+        // 2. Fractured row (F in #A29162) — hidden on Exact/Broad, primary shown on Crafting Base!
+        const fracRow = {
+          rowKey: `${mod.key}-frac`,
+          mod,
+          modIndex,
+          filterIdx: fracTwin.fIdx,
+          filter: fracTwin.filter,
+          scoreDetail,
+          dangerMatch,
+          isExplicitTwinView: false,
+          isFracturedTwinView: true,
+        };
+
+        if (isCraftingBaseView) {
+          visible.push(fracRow);
+          if (primary.filter.enabled) visible.push(expRow);
+          else hidden.push(expRow);
+        } else {
+          if (mergedMemberIndices.has(modIndex) && !primary.filter.enabled) {
+            hidden.push(expRow);
+          } else {
+            visible.push(expRow);
+          }
+          if (fracTwin.filter.enabled) {
+            visible.push(fracRow);
+          } else {
+            hidden.push(fracRow);
+          }
+        }
+        continue;
+      }
+
+      const filterIdx = primary?.fIdx ?? null;
+      const filter = primary?.filter ?? null;
+      const row = {
+        rowKey: mod.key,
+        mod,
+        modIndex,
+        filterIdx,
+        filter,
+        scoreDetail,
+        dangerMatch,
+        isExplicitTwinView: false,
+        isFracturedTwinView: mod.group === "fractured",
+      };
+
+      if (isCraftingBaseView) {
+        if (mod.group === "fractured" || Boolean(filter?.enabled)) {
+          visible.push(row);
+        } else {
+          hidden.push(row);
+        }
+      } else if (mod.group === "rune" || (mergedMemberIndices.has(modIndex) && !filter?.enabled)) {
+        hidden.push(row);
+      } else {
+        visible.push(row);
+      }
     }
-    return lines;
-  }, [parsedItem]);
+
+    return { visibleModRows: visible, hiddenModRows: hidden };
+  }, [
+    parsedItem,
+    filters,
+    scoreDetailByModIndex,
+    dangerByModIndex,
+    mergedMemberIndices,
+    isCraftingBaseView,
+  ]);
 
   const estimatedDisplay = useMemo(() => {
     const st = result?.stats;
@@ -598,23 +1206,29 @@ export function PriceCheckPopup({
         reliability: rel,
       };
     }
-
-    if (quickValuation) {
-      const useDiv =
-        displayCurr === "divine" ||
-        (displayCurr === "auto" && quickValuation.unitDivine >= 1);
-      return {
-        valueText: formatCompactNumber(
-          useDiv ? quickValuation.unitDivine : quickValuation.unitExalt,
-        ),
-        kind: (useDiv ? "divine" : "exalt") as CurrencyKind,
-        rangeText: quickValuation.source === "poe.ninja" ? "poe.ninja" : "Market estimate",
-        reliability: { label: "Cached", colorClass: "text-[#C5BCB0]" },
-      };
-    }
-
     return null;
-  }, [quickValuation, result, displayCurr]);
+  }, [result, displayCurr]);
+
+  const displayError = error
+    ? error.replace(/^(?:Network|Api|Trade|Auth)\s+error:\s*/i, "").trim()
+    : null;
+  const isTooComplexError = Boolean(
+    displayError && displayError.toLowerCase().includes("too complex"),
+  );
+
+  const handleOpenLogin = async () => {
+    if (isTauriRuntime()) {
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        await invoke("auth_open_login_window");
+        return;
+      } catch {
+        // Fallback: open Settings in main window where GGG Login lives
+      }
+    }
+    useAppStore.getState().setActiveRoute("settings");
+    onClose();
+  };
 
   const handleParseDraft = () => {
     if (!pasteDraft.trim()) return;
@@ -652,15 +1266,9 @@ export function PriceCheckPopup({
     if (!parsedItem || !filters || !parsedItem.baseType || parsedItem.baseType === parsedItem.name) {
       return undefined;
     }
-    const labelText = (() => {
-      if (filters.matchBaseType) return parsedItem.baseType;
-      const cls = parsedItem.itemClass || "Any";
-      const singular = cls.toLowerCase().replace(/s$/, "");
-      if (singular.length >= 4 && parsedItem.baseType.toLowerCase().includes(singular)) {
-        return `${cls} (Any Base)`;
-      }
-      return `${cls} (${parsedItem.baseType})`;
-    })();
+    const labelText = filters.matchBaseType
+      ? parsedItem.baseType
+      : `${parsedItem.itemClass || "Any"} (${parsedItem.baseType})`;
 
     return (
       <button
@@ -676,8 +1284,11 @@ export function PriceCheckPopup({
               : `Broadened to ${parsedItem.itemClass || "Category"}. Click to lock exact base "${parsedItem.baseType}".`
             : undefined
         }
-        className={`font-poe inline-flex max-w-full items-center gap-1 truncate text-[15px] font-medium leading-[1.15] tracking-[0.035em] text-[#EDE5D5]/95 ${
-          canToggleBaseVsCat ? "cursor-pointer hover:text-white hover:underline" : "cursor-default"
+        style={{ textShadow: "0 1px 2px rgba(0,0,0,0.95)" }}
+        className={`font-poe inline-flex max-w-full items-center gap-1 truncate text-[15.5px] font-normal leading-[1.15] tracking-[0.025em] opacity-95 ${rarityTextClass(
+          parsedItem.rarity,
+        )} ${
+          canToggleBaseVsCat ? "cursor-pointer hover:brightness-110 hover:underline" : "cursor-default"
         }`}
       >
         <span className="truncate">{labelText}</span>
@@ -690,32 +1301,6 @@ export function PriceCheckPopup({
     );
   }, [parsedItem, filters, canToggleBaseVsCat, updateFilters]);
 
-  const activeFilterCount = useMemo(() => {
-    if (!filters) return 0;
-    let c = filters.mods.filter((m) => m.enabled).length;
-    c += (filters.combinedMods ?? []).filter((cm) => cm.enabled).length;
-    for (const p of propertyRows) {
-      const minV = filters[p.minKey];
-      const maxV = p.maxKey ? filters[p.maxKey] : null;
-      if ((minV !== null && minV !== undefined) || (maxV !== null && maxV !== undefined)) {
-        c += 1;
-      }
-    }
-    return c;
-  }, [filters, propertyRows]);
-
-  const noValuableModsDetected = Boolean(
-    parsedItem &&
-      !isUnique &&
-      !isCurrency &&
-      !isGem &&
-      !isWaystone &&
-      couldValue &&
-      couldValue.selectedModIndices.length === 0 &&
-      couldValue.selectedProperties.length === 0 &&
-      !(couldValue.combinedMods ?? []).some((c) => c.enabled),
-  );
-
   const dangerousSummaryMatches = useMemo(() => {
     if (!waystoneDanger?.isWaystone) return [];
     return waystoneDanger.matches.filter(
@@ -723,20 +1308,86 @@ export function PriceCheckPopup({
     );
   }, [waystoneDanger]);
 
-  const socketsBadgeInfo = useMemo(() => {
-    if (!parsedItem || !parsedItem.sockets || parsedItem.sockets <= 0) return null;
-    const total = parsedItem.sockets;
-    const socketed = parsedItem.socketedRuneCount ?? 0;
-    const bonded = parsedItem.bondedRuneCount ?? 0;
-    const open = parsedItem.openAugmentSockets ?? Math.max(0, total - socketed);
-    const detail =
-      socketed > 0
-        ? bonded > 0
-          ? `${socketed} socketed · ${bonded} bonded · ${open} open`
-          : `${socketed} socketed · ${open} open`
-        : `${total} open`;
-    return { total, socketed, bonded, open, detail };
-  }, [parsedItem]);
+  const metaRows = propertyRows.filter((r) => r.section === "meta");
+  const socketRows = propertyRows.filter((r) => r.section === "sockets");
+  const combatRows = propertyRows.filter((r) => r.section === "combat");
+
+  const renderPropertyRow = (prop: PropertyRowSpec) => {
+    if (!filters) return null;
+    const curMin = filters[prop.minKey] as number | null | undefined;
+    const curMax = prop.maxKey ? (filters[prop.maxKey] as number | null | undefined) : null;
+    const active =
+      (curMin !== null && curMin !== undefined) || (curMax !== null && curMax !== undefined);
+
+    return (
+      <div
+        key={prop.key}
+        className={`grid ${gridColsClass} items-center gap-x-1.5`}
+      >
+        <span />
+        <button
+          type="button"
+          onClick={() => {
+            const patch: Partial<PriceCheckFilterState> = {};
+            if (active) {
+              (patch as Record<string, unknown>)[prop.minKey] = null;
+              if (prop.maxKey) (patch as Record<string, unknown>)[prop.maxKey] = null;
+            } else {
+              if (prop.defaultMin !== undefined) {
+                (patch as Record<string, unknown>)[prop.minKey] = prop.defaultMin;
+              }
+              if (prop.maxKey && prop.defaultMax !== undefined) {
+                (patch as Record<string, unknown>)[prop.maxKey] = prop.defaultMax;
+              }
+            }
+            updateFilters(patch);
+          }}
+          className={`font-poe flex h-[22px] min-w-0 items-center justify-center gap-1.5 rounded-[2px] border px-2 text-[14.5px] font-normal tracking-normal transition-colors focus:outline-none ${
+            active
+              ? "border-[#544A3C] bg-[#1D1A16] text-[#9A9A9A]"
+              : "border-transparent bg-transparent text-[#7F7F7F] hover:bg-[#161411] hover:text-[#A5A5A5]"
+          }`}
+        >
+          <span className="truncate">{prop.label}:</span>
+          <span className={prop.accentValue ? "text-[#8888FF]" : "text-[#C8C8C8]"}>
+            {prop.displayValue}
+          </span>
+        </button>
+
+        {showScoringCol && (
+          <div className="flex items-center justify-end pr-1">
+            {renderScoreBreakdown(null, prop.score5)}
+          </div>
+        )}
+
+        <InlineRangeInputs
+          active={active}
+          minVal={curMin ?? null}
+          maxVal={curMax ?? null}
+          minPlaceholder={prop.defaultMin !== undefined ? String(prop.defaultMin) : "min"}
+          maxPlaceholder={prop.defaultMax !== undefined ? String(prop.defaultMax) : "max"}
+          hideMax={!prop.maxKey}
+          onChangeMin={(v) => {
+            const patch: Partial<PriceCheckFilterState> = {};
+            (patch as Record<string, unknown>)[prop.minKey] =
+              v !== null && prop.isInteger ? Math.round(v) : v;
+            updateFilters(patch);
+          }}
+          onChangeMax={(v) => {
+            if (!prop.maxKey) return;
+            const patch: Partial<PriceCheckFilterState> = {};
+            (patch as Record<string, unknown>)[prop.maxKey] =
+              v !== null && prop.isInteger ? Math.round(v) : v;
+            updateFilters(patch);
+          }}
+        />
+      </div>
+    );
+  };
+
+  const hasListingsPane = Boolean(result || (searching && !dirtyFilters));
+  const viewportMaxH =
+    typeof window !== "undefined" ? Math.max(460, window.innerHeight - pos.top - 12) : 860;
 
   return (
     <>
@@ -750,26 +1401,34 @@ export function PriceCheckPopup({
         }`}
       />
 
-      {/* Unified Self-Contained Obsidian-Gold PoE 2 Card */}
+      {/* Moveable & Resizable Evaluate-Style Obsidian-Gold Card */}
       <div
+        ref={dialogRef}
         role="dialog"
         aria-label="ExileVault II Price Check"
         onKeyDown={handleKeyDownInside}
         style={{
-          left: `${clampedBox.left}px`,
-          top: `${clampedBox.top}px`,
-          width: `${clampedBox.width}px`,
-          maxHeight: `${clampedBox.maxHeight}px`,
+          left: `${pos.left}px`,
+          top: `${pos.top}px`,
+          width: `${size.width}px`,
+          height: size.height !== null ? `${size.height}px` : undefined,
+          maxHeight: `${viewportMaxH}px`,
         }}
-        className="pointer-events-auto fixed z-50 flex max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-[3px] border border-[#443A2E] bg-[#0D0C0A]/97 text-[#EDE5D5] shadow-[0_22px_60px_rgba(0,0,0,0.95),0_0_0_1px_rgba(110,93,66,0.24)] backdrop-blur-[6px]"
+        className={`pointer-events-auto fixed z-50 flex max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-[3px] border border-[#443A2E] bg-[#0C0B09]/[0.97] text-[#EDE5D5] shadow-[0_22px_60px_rgba(0,0,0,0.95),0_0_0_1px_rgba(110,93,66,0.24)] ${
+          interacting ? "select-none" : ""
+        }`}
       >
-        {/* 1. Native 28px Titlebar */}
-        <div className="flex h-[28px] shrink-0 items-center justify-between border-b border-[#24201B] bg-[#141210] px-2.5">
+        {/* 1. Native 28px Draggable Titlebar (Double-click resets size) */}
+        <div
+          onPointerDown={startDragMove}
+          onDoubleClick={resetPopupSize}
+          title="Drag to move · Double-click to reset size"
+          className="flex h-[28px] shrink-0 cursor-grab items-center justify-between border-b border-[#24201B] bg-[#141210] px-2.5 active:cursor-grabbing"
+        >
           <div className="flex min-w-0 items-center gap-1.5">
             <Scale className="h-3.5 w-3.5 shrink-0 text-[#B39869]" />
             <span className="truncate text-[11px] font-medium text-[#9D9487]">
-              ExileVault II · Price Check{" "}
-              <span className="text-[#E5DDD0]">({league})</span>
+              ExileVault II · Evaluate <span className="text-[#E5DDD0]">({league})</span>
             </span>
           </div>
           <div className="flex items-center gap-1">
@@ -827,7 +1486,7 @@ export function PriceCheckPopup({
               rows={3}
               value={pasteDraft}
               onChange={(e) => setPasteDraft(e.target.value)}
-              placeholder="Rarity: Rare&#10;Storm Stride&#10;Sekhema Sandals&#10;--------..."
+              placeholder="Rarity: Rare&#10;Golem Edge&#10;Soaring Spear&#10;--------..."
               className="mt-1.5 w-full rounded-[2px] border border-[#2A251F] bg-[#0B0A08] p-1.5 font-mono text-[10.5px] text-[#EDE5D5] placeholder-[#6E665A] focus:border-[#6E5D42] focus:outline-none"
             />
             {devSamples.length > 0 && (
@@ -873,9 +1532,9 @@ export function PriceCheckPopup({
               <code className="text-[#EDE5D5]">{hotkeyLabel}</code>, or click{" "}
               <strong className="text-[#C5BCB0]">Paste</strong> above.
             </p>
-            {error && (
+            {displayError && (
               <div className="mt-1 rounded-[2px] border border-[#5C2B2B] bg-[#281414] px-3 py-1.5 text-[11px] text-[#F0A4A4]">
-                {error}
+                {displayError}
               </div>
             )}
           </div>
@@ -896,25 +1555,28 @@ export function PriceCheckPopup({
               />
             </div>
 
-            {/* FAST PATH: All 14 poe.ninja Currency Exchange Categories (<10ms, 0 Trade2 Calls) */}
+            {/* FAST PATH: Currency Exchange Card */}
             {isExchangeCardMode && quickValuation ? (
-              <CurrencyExchangeCard
-                item={parsedItem}
-                valuation={quickValuation}
-                searchingTrade={searching}
-                onSearchTradeAnyway={() => {
-                  setForceTradeOnExchange(true);
-                  void runSearch(league);
-                }}
-                onOpenTradeSite={() =>
-                  void openTradeUrlExternal(
-                    `https://www.pathofexile.com/trade2/exchange/poe2/${encodeURIComponent(league)}`,
-                  )
-                }
-              />
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                <CurrencyExchangeCard
+                  league={league}
+                  item={parsedItem}
+                  valuation={quickValuation}
+                  searchingTrade={searching}
+                  onSearchTradeAnyway={() => {
+                    setForceTradeOnExchange(true);
+                    void runSearch(league);
+                  }}
+                  onOpenTradeSite={() =>
+                    void openTradeUrlExternal(
+                      `https://www.pathofexile.com/trade2/exchange/poe2/${encodeURIComponent(league)}`,
+                    )
+                  }
+                />
+              </div>
             ) : (
               <>
-                {/* 2B. Waystone Danger Callout Bar */}
+                {/* Waystone Danger Callout Bar */}
                 {isWaystone && dangerousSummaryMatches.length > 0 && (
                   <div className="mx-2.5 mb-1.5 shrink-0 rounded-[3px] border border-[#6E2A2A] bg-[#211111] px-2.5 py-1.5">
                     <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -953,214 +1615,148 @@ export function PriceCheckPopup({
                   </div>
                 )}
 
-                {/* 3. Item Metadata (iLvl + Augmentable Sockets) + Value Signal Strip */}
+                {/* 3. Evaluate Filter & Modifier Grid (Flex-expands cleanly when resized!) */}
                 {!isCurrency && (
-                  <div className="mx-2.5 mb-1.5 flex shrink-0 flex-col gap-1.5 rounded-[3px] border border-[#24201B] bg-[#141210] px-2.5 py-1.5">
-                    <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10.5px]">
-                      <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
-                        {parsedItem.itemLevel !== null && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateFilters({
-                                minItemLevel:
-                                  filters.minItemLevel !== null ? null : parsedItem.itemLevel,
-                                maxItemLevel:
-                                  filters.minItemLevel !== null
-                                    ? null
-                                    : (filters.maxItemLevel ?? null),
-                              })
-                            }
-                            title="Click to toggle Item Level filter"
-                            className={`rounded-[2px] border px-1.5 py-[1px] transition-colors ${
-                              filters.minItemLevel !== null || (filters.maxItemLevel ?? null) !== null
-                                ? "border-[#46639C] bg-[#22314F] text-[#B8CCFF]"
-                                : "border-[#2D2822] bg-[#1A1815] text-[#B5ADA0] hover:border-[#4A4033]"
-                            }`}
-                          >
-                            iLvl <strong className="text-[#EDE5D5]">{parsedItem.itemLevel}</strong>
-                          </button>
-                        )}
-
-                        {parsedItem.quality !== null && parsedItem.quality > 0 && (
-                          <span className="rounded-[2px] border border-[#2A251F] bg-[#1A1815] px-1.5 py-[1px] text-[#A8A092]">
-                            Q <strong className="text-[#EDE5D5]">+{parsedItem.quality}%</strong>
-                          </span>
-                        )}
-
-                        {socketsBadgeInfo && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateFilters({
-                                minSockets:
-                                  filters.minSockets !== null ? null : socketsBadgeInfo.total,
-                                maxSockets:
-                                  filters.minSockets !== null
-                                    ? null
-                                    : (filters.maxSockets ?? null),
-                              })
-                            }
-                            title={`Augmentable Sockets: ${socketsBadgeInfo.total} (${socketsBadgeInfo.detail}). Replaceable socketed runes are excluded from price filters.`}
-                            className={`rounded-[2px] border px-1.5 py-[1px] transition-colors ${
-                              filters.minSockets !== null || (filters.maxSockets ?? null) !== null
-                                ? "border-[#46639C] bg-[#22314F] text-[#B8CCFF]"
-                                : "border-[#2D2822] bg-[#1A1815] text-[#B5ADA0] hover:border-[#4A4033]"
-                            }`}
-                          >
-                            Sockets <strong className="text-[#DFC38E]">{socketsBadgeInfo.total}</strong>
-                            {socketsBadgeInfo.socketed > 0 && (
-                              <span className="ml-1 text-[9.5px] text-[#8FD4F0]">
-                                ({socketsBadgeInfo.open} open)
-                              </span>
-                            )}
-                          </button>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateFilters({
-                              corrupted:
-                                filters.corrupted === "no"
-                                  ? "any"
-                                  : filters.corrupted === "any"
-                                    ? "yes"
-                                    : "no",
-                            })
-                          }
-                          title="Cycle Corrupted filter (Modifiable / Any / Corrupted)"
-                          className={`rounded-[2px] border px-1.5 py-[1px] font-medium transition-colors ${
-                            parsedItem.twiceCorrupted
-                              ? "border-[#7A2D2D] bg-[#301516] text-[#F08888]"
-                              : filters.corrupted === "yes" ||
-                                  (parsedItem.corrupted && filters.corrupted !== "no")
-                                ? "border-[#6A2B2B] bg-[#2A1516] text-[#E68282]"
-                                : filters.corrupted === "no"
-                                  ? "border-[#394A6B] bg-[#1D2534] text-[#9BB4F0]"
-                                  : "border-[#2F2B26] bg-[#1A1816] text-[#9A9285]"
-                          }`}
-                        >
-                          {parsedItem.twiceCorrupted
-                            ? "Twice Corrupted"
-                            : filters.corrupted === "yes"
-                              ? "Corrupted"
-                              : filters.corrupted === "no"
-                                ? "Modifiable"
-                                : parsedItem.corrupted
-                                  ? "Corrupted · Any"
-                                  : "Any Corrupt"}
-                        </button>
-
-                        {parsedItem.mirrored && (
-                          <span className="rounded-[2px] border border-[#354E70] bg-[#162333] px-1.5 py-[1px] text-[#92B4F2]">
-                            Mirrored
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="w-[104px] shrink-0">
-                        <FlatSelect
-                          ariaLabel="Filter rarity"
-                          compact
-                          value={filters.rarityFilter ?? ""}
-                          onChange={(val) => updateFilters({ rarityFilter: val || null })}
-                          options={[
-                            { value: "", label: "Any Rarity" },
-                            { value: "nonunique", label: "Non-Unique" },
-                            { value: "rare", label: "Rare" },
-                            { value: "magic", label: "Magic" },
-                            { value: "normal", label: "Normal" },
-                            { value: "unique", label: "Unique" },
-                          ]}
-                        />
-                      </div>
-                    </div>
-
-                    {couldValue && <CouldValueStrip signal={couldValue} />}
-                  </div>
-                )}
-
-                {/* 4. Unified Aligned Filter & Modifier Grid — ALL Intrinsic Mods Always Visible */}
-                {!isCurrency && (
-                  <div className="flex shrink-0 flex-col px-2.5">
-                    <div className="grid shrink-0 grid-cols-[28px_1fr_54px_54px] items-center gap-x-1.5 border-b border-[#24201B] pb-1 text-[9.5px] font-semibold tracking-wider text-[#857C6E] uppercase">
-                      <span className="text-center">Tier</span>
-                      <div className="flex items-center justify-between pr-1">
-                        <span>
-                          Filters ({activeFilterCount} active) · Hover mod for details
-                        </span>
-                        {emptyAffixLines.length > 0 && (
-                          <span className="font-normal tracking-normal normal-case text-[#7D7569]">
-                            {emptyAffixLines.join(" · ")}
-                          </span>
-                        )}
-                      </div>
-                      <span className="border-l border-[#26221D] pl-1 text-center">Min</span>
-                      <span className="text-center">Max</span>
-                    </div>
-
+                  <div
+                    className={`flex min-h-0 flex-col px-2.5 ${
+                      hasListingsPane ? "shrink min-h-[150px]" : "flex-1"
+                    }`}
+                  >
                     <div
                       onScroll={() => setHoverAnchor(null)}
-                      className={`flex flex-col gap-[3px] overflow-y-auto py-1.5 pr-0.5 ${
-                        isWaystone && dangerousSummaryMatches.length > 0
-                          ? "max-h-[224px]"
-                          : "max-h-[268px]"
+                      className={`flex flex-col gap-[2px] overflow-y-auto py-1 pr-0.5 ${
+                        hasListingsPane
+                          ? size.height !== null
+                            ? "max-h-[48vh]"
+                            : "max-h-[430px]"
+                          : "flex-1"
                       }`}
                     >
-                      {/* Honest notice when 0 valuable modifiers crossed the threshold */}
-                      {noValuableModsDetected && activeFilterCount === 0 && (
-                        <div className="mb-0.5 flex items-center gap-1.5 rounded-[2px] border border-[#2B2620] bg-[#151311] px-2 py-1 text-[10.5px] text-[#9A9184]">
-                          <Info className="h-3 w-3 shrink-0 text-[#857C6E]" />
-                          <span>
-                            No high-value modifiers detected — select modifiers manually to narrow results.
-                          </span>
+                      {/* Top Meta Block: Item Rarity + Item Level + Requires Level + Rune Sockets */}
+                      {!isUnique && (
+                        <div className={`grid ${gridColsClass} items-center gap-x-1.5`}>
+                          <span />
+                          <div className="font-poe flex h-[22px] items-center justify-center gap-1.5 text-[14.5px] font-normal tracking-normal text-[#7F7F7F]">
+                            <span>Item Rarity:</span>
+                            <span className={rarityTextClass(parsedItem.rarity)}>
+                              {parsedItem.rarity}
+                            </span>
+                          </div>
+                          {showScoringCol && <span />}
+                          <div className="col-span-2">
+                            <FlatSelect
+                              ariaLabel="Filter rarity"
+                              compact
+                              value={filters.rarityFilter ?? ""}
+                              onChange={(val) => updateFilters({ rarityFilter: val || null })}
+                              options={[
+                                { value: "", label: "Any" },
+                                { value: "rare", label: "Rare" },
+                                { value: "magic", label: "Magic" },
+                                { value: "normal", label: "Normal" },
+                                { value: "nonunique", label: "Non-Unique" },
+                                { value: "unique", label: "Unique" },
+                              ]}
+                            />
+                          </div>
                         </div>
                       )}
 
-                      {/* Active Item Level filter row */}
-                      {parsedItem.itemLevel !== null &&
-                        (filters.minItemLevel !== null || (filters.maxItemLevel ?? null) !== null) && (
-                          <div className="grid grid-cols-[28px_1fr_54px_54px] items-center gap-x-1.5">
-                            <span className="text-center text-[10px] font-semibold text-[#8BA8D9]">
-                              iL
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                updateFilters({ minItemLevel: null, maxItemLevel: null })
-                              }
-                              className="flex h-[24px] min-w-0 items-center justify-between rounded-[2px] border border-[#455F94] bg-[#223250] px-2 text-[11.5px] text-[#BDD0FF] transition-colors hover:bg-[#2A3D61]"
-                            >
-                              <span>Item Level</span>
-                              <strong className="tabular-nums">{parsedItem.itemLevel}</strong>
-                            </button>
-                            <InlineRangeInputs
-                              active
-                              minVal={filters.minItemLevel}
-                              maxVal={filters.maxItemLevel ?? null}
-                              minPlaceholder={String(parsedItem.itemLevel)}
-                              onChangeMin={(v) =>
-                                updateFilters({ minItemLevel: v !== null ? Math.round(v) : null })
-                              }
-                              onChangeMax={(v) =>
-                                updateFilters({ maxItemLevel: v !== null ? Math.round(v) : null })
-                              }
-                            />
-                          </div>
-                        )}
+                      {metaRows.map(renderPropertyRow)}
 
-                      {/* Synthesized Combined Complex-Query Rows (`SUM` / `CNT ≥K`) */}
-                      {combinedModRows.map((cf) => {
+                      {socketRows.length > 0 && (
+                        <div className="mt-1 flex flex-col gap-[2px]">
+                          {socketRows.map(renderPropertyRow)}
+                        </div>
+                      )}
+
+                      {/* Clean Borderless TIERING / SCORING / MIN / MAX Header */}
+                      <div
+                        className={`mt-1 grid ${gridColsClass} items-center gap-x-1.5 py-0.5 text-[9px] font-semibold tracking-wider text-[#7F7F7F] uppercase`}
+                      >
+                        <span className="text-center">Tiering</span>
+                        <span />
+                        {showScoringCol && <span className="pr-1 text-right">Scoring</span>}
+                        <span className="text-center">Min</span>
+                        <span className="text-center">Max</span>
+                      </div>
+
+                      {/* Weapon / Defense / Quality / Waystone / Gem Properties */}
+                      {combatRows.map(renderPropertyRow)}
+
+                      {combatRows.length > 0 && <div className="h-[2px]" />}
+
+                      {/* Same-Stat Merged Rows (SVG merge icon + P + S1 + 3.8 + 5.0) */}
+                      {visibleSameStatRows.map((cf) => (
+                        <div
+                          key={cf.id}
+                          className={`grid ${gridColsClass} items-center gap-x-1.5`}
+                        >
+                          <div className="flex items-center justify-center">
+                            {cf.mergedTierLabel ? (
+                              renderMergedTierTokens(cf.mergedTierLabel)
+                            ) : (
+                              <MergeBranchIcon />
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => toggleCombinedMod(cf.id)}
+                            onMouseEnter={(e) =>
+                              setHoverAnchor({
+                                rect: toHoverRect(e.currentTarget),
+                                combined: cf,
+                                autoSelected: cf.enabled,
+                              })
+                            }
+                            onMouseLeave={() => setHoverAnchor(null)}
+                            className={`font-poe flex min-h-[23px] min-w-0 items-center justify-center gap-1.5 rounded-[2px] border px-2 py-[2px] text-center text-[15px] font-normal leading-[1.15] tracking-normal transition-colors focus:outline-none ${
+                              cf.enabled
+                                ? "border-[#4A539E] bg-[#161A30] text-[#9E9EFF]"
+                                : "border-transparent bg-transparent text-[#8888FF] hover:bg-[#141622]"
+                            }`}
+                          >
+                            <span title="Merged same-stat rolls" className="inline-flex shrink-0">
+                              <MergeBranchIcon />
+                            </span>
+                            <span className="line-clamp-2">
+                              {cf.mergedDisplayText || cf.summaryText}
+                            </span>
+                          </button>
+
+                          {showScoringCol && (
+                            <div className="flex items-center justify-end pr-1">
+                              {renderScoreBreakdown(cf.mergedScoreBreakdown, cf.score5)}
+                            </div>
+                          )}
+
+                          <InlineRangeInputs
+                            active={cf.enabled}
+                            minVal={cf.min}
+                            maxVal={cf.max}
+                            minPlaceholder={String(cf.totalValue)}
+                            onChangeMin={(v) =>
+                              updateCombinedMod(cf.id, { min: v, enabled: true })
+                            }
+                            onChangeMax={(v) =>
+                              updateCombinedMod(cf.id, { max: v, enabled: true })
+                            }
+                          />
+                        </div>
+                      ))}
+
+                      {/* Cross-Element Combined Rows (`SUM` / `CNT ≥K`) */}
+                      {visibleCrossCombinedRows.map((cf) => {
                         const isCount = cf.mode === "count";
                         return (
                           <div
                             key={cf.id}
-                            className="grid grid-cols-[28px_1fr_54px_54px] items-center gap-x-1.5"
+                            className={`grid ${gridColsClass} items-center gap-x-1.5`}
                           >
                             <span
-                              title="Combined group matching cross-element equivalents"
-                              className="flex items-center justify-center gap-0.5 text-[10.5px] font-bold text-[#E5C98B]"
+                              title="Combined cross-element stat group"
+                              className="flex items-center justify-center text-[#E5C98B]"
                             >
                               <Layers className="h-3 w-3" />
                             </span>
@@ -1177,10 +1773,10 @@ export function PriceCheckPopup({
                                   })
                                 }
                                 onMouseLeave={() => setHoverAnchor(null)}
-                                className={`flex h-[24px] min-w-0 flex-1 items-center justify-between gap-1.5 rounded-[2px] border px-2 text-left text-[11px] leading-none transition-colors tabular-nums focus:outline-none ${
+                                className={`font-poe flex min-h-[23px] min-w-0 flex-1 items-center justify-center rounded-[2px] border px-2 py-[2px] text-center text-[14.5px] font-normal leading-[1.15] tracking-normal transition-colors focus:outline-none ${
                                   cf.enabled
-                                    ? "border-[#8C7141] bg-[#2D2415] text-[#F5E3BA]"
-                                    : "border-[#382F22] bg-[#1A1611] text-[#D4C3A1] hover:border-[#6E5D42] hover:text-[#F5E3BA]"
+                                    ? "border-[#8A6F3E] bg-[#261E12] text-[#FAF0D2]"
+                                    : "border-[#322A1F] bg-[#16130F] text-[#E6D4B0] hover:border-[#6E5D42]"
                                 }`}
                               >
                                 <span className="truncate font-medium">{cf.summaryText}</span>
@@ -1194,12 +1790,7 @@ export function PriceCheckPopup({
                                     enabled: true,
                                   })
                                 }
-                                title={
-                                  isCount
-                                    ? `Count mode (at least ${cf.countMin} matching mods). Click to switch to Weighted Sum.`
-                                    : "Weighted Sum mode. Click to switch to Count mode."
-                                }
-                                className={`h-[22px] shrink-0 rounded-[2px] border px-1.5 text-[9px] font-semibold uppercase tabular-nums transition-colors ${
+                                className={`h-[21px] shrink-0 rounded-[2px] border px-1 text-[8.5px] font-semibold uppercase tabular-nums ${
                                   isCount
                                     ? "border-[#4A6A9C] bg-[#18253A] text-[#A8C4FF]"
                                     : "border-[#6E5D42] bg-[#241D12] text-[#E8CF96]"
@@ -1208,6 +1799,12 @@ export function PriceCheckPopup({
                                 {isCount ? `CNT≥${cf.countMin}` : "SUM"}
                               </button>
                             </div>
+
+                            {showScoringCol && (
+                              <div className="flex items-center justify-end pr-1">
+                                {renderScoreBreakdown(null, cf.score5)}
+                              </div>
+                            )}
 
                             {isCount ? (
                               <InlineRangeInputs
@@ -1242,114 +1839,50 @@ export function PriceCheckPopup({
                         );
                       })}
 
-                      {/* Combat / Defense / Waystone / Augmentable Sockets Property Rows */}
-                      {propertyRows.map((prop) => {
-                        const curMin = filters[prop.minKey] as number | null | undefined;
-                        const curMax = prop.maxKey
-                          ? (filters[prop.maxKey] as number | null | undefined)
-                          : null;
-                        const active =
-                          (curMin !== null && curMin !== undefined) ||
-                          (curMax !== null && curMax !== undefined);
-                        const isSmartPicked = Boolean(prop.autoReason);
-
-                        return (
-                          <div
-                            key={prop.key}
-                            className="grid grid-cols-[28px_1fr_54px_54px] items-center gap-x-1.5"
-                          >
-                            <span
-                              title={prop.autoReason || prop.label}
-                              className="flex items-center justify-center text-[10px] font-semibold text-[#C8AE79]"
-                            >
-                              {isSmartPicked ? (
-                                <Star className="h-3 w-3 fill-[#DFC38E] text-[#DFC38E]" />
-                              ) : (
-                                "Pr"
-                              )}
-                            </span>
-
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const patch: Partial<PriceCheckFilterState> = {};
-                                (patch as Record<string, unknown>)[prop.minKey] = active
-                                  ? null
-                                  : prop.defaultMin;
-                                if (prop.maxKey && active) {
-                                  (patch as Record<string, unknown>)[prop.maxKey] = null;
-                                }
-                                updateFilters(patch);
-                              }}
-                              title={
-                                prop.autoReason
-                                  ? `${prop.autoReason} (click to toggle)`
-                                  : `Click to filter by ${prop.label}`
-                              }
-                              className={`flex h-[24px] min-w-0 items-center justify-between rounded-[2px] border px-2 text-[11.5px] transition-colors tabular-nums focus:outline-none ${
-                                active
-                                  ? "border-[#455F94] bg-[#223250] text-[#C0D3FF]"
-                                  : "border-[#26221D] bg-[#191715] text-[#C2BAB0] hover:border-[#3D362D] hover:bg-[#201D1A] hover:text-[#EDE5D5]"
-                              }`}
-                            >
-                              <span className="truncate font-medium">{prop.label}</span>
-                              <strong className={active ? "text-[#DCE6FF]" : "text-[#9AB4F2]"}>
-                                {prop.displayValue}
-                              </strong>
-                            </button>
-
-                            <InlineRangeInputs
-                              active={active}
-                              minVal={curMin ?? null}
-                              maxVal={curMax ?? null}
-                              minPlaceholder={String(prop.defaultMin)}
-                              hideMax={!prop.maxKey}
-                              onChangeMin={(v) => {
-                                const patch: Partial<PriceCheckFilterState> = {};
-                                (patch as Record<string, unknown>)[prop.minKey] =
-                                  v !== null && prop.isInteger ? Math.round(v) : v;
-                                updateFilters(patch);
-                              }}
-                              onChangeMax={(v) => {
-                                if (!prop.maxKey) return;
-                                const patch: Partial<PriceCheckFilterState> = {};
-                                (patch as Record<string, unknown>)[prop.maxKey] =
-                                  v !== null && prop.isInteger ? Math.round(v) : v;
-                                updateFilters(patch);
-                              }}
-                            />
-                          </div>
-                        );
-                      })}
-
-                      {/* ALL Intrinsic Modifier Rows (Never Hidden) */}
-                      {intrinsicModRows.map(
-                        ({ mod, modIndex, filterIdx, filter, scoreDetail, dangerMatch }) => {
+                      {/* Intrinsic Modifier Rows (Fontin `font-poe`) */}
+                      {visibleModRows.map(
+                        ({
+                          rowKey,
+                          mod,
+                          modIndex,
+                          filterIdx,
+                          filter,
+                          scoreDetail,
+                          dangerMatch,
+                          isExplicitTwinView,
+                          isFracturedTwinView,
+                        }) => {
                           const matched = filterIdx !== null && filter !== null;
                           const enabled = Boolean(filter?.enabled);
-                          const gutter = formatModGutterTag(mod);
-                          const isAutoSelected = Boolean(scoreDetail?.autoSelected);
-                          const coveredByCombined = coveredMemberModIndices.has(modIndex);
+                          const tierBadge = renderTierBadge(mod, isUnique, isExplicitTwinView);
+                          const coveredCross = coveredByEnabledCrossCombined.has(modIndex);
                           const canToggleScope = Boolean(
-                            matched &&
+                            !isExplicitTwinView &&
+                              !isFracturedTwinView &&
+                              matched &&
                               enabled &&
                               mod.explicitStatId &&
-                              ["fractured", "desecrated", "crafted"].includes(mod.group),
+                              ["desecrated", "crafted"].includes(mod.group),
                           );
                           const isDeadly = dangerMatch?.severity === "Deadly";
                           const isCaution = dangerMatch?.severity === "Caution";
                           const isBonus = dangerMatch?.severity === "Bonus";
+                          const hideScoreForGroup =
+                            mod.group === "skill" || mod.group === "rune";
+                          const rowScore5 = hideScoreForGroup
+                            ? 0
+                            : (scoreDetail?.score5 ??
+                              (scoreDetail && scoreDetail.weight > 0
+                                ? Math.round((scoreDetail.weight / 20) * 10) / 10
+                                : 0));
 
                           return (
                             <div
-                              key={mod.key}
-                              className="grid grid-cols-[28px_1fr_54px_54px] items-center gap-x-1.5"
+                              key={rowKey}
+                              className={`grid ${gridColsClass} items-center gap-x-1.5`}
                             >
-                              <div className="flex items-center justify-center gap-0.5 text-[9.5px] font-semibold tabular-nums">
-                                {isAutoSelected && (
-                                  <Star className="h-2.5 w-2.5 shrink-0 fill-[#DFC38E] text-[#DFC38E]" />
-                                )}
-                                <span className={gutter.colorClass}>{gutter.text}</span>
+                              <div className="flex items-center justify-center text-[10.5px] font-semibold tabular-nums">
+                                <span className={tierBadge.colorClass}>{tierBadge.text}</span>
                               </div>
 
                               <div className="flex min-w-0 items-center gap-1">
@@ -1366,49 +1899,36 @@ export function PriceCheckPopup({
                                       rect: toHoverRect(e.currentTarget),
                                       mod,
                                       scoreDetail,
-                                      autoSelected: isAutoSelected,
+                                      autoSelected: Boolean(scoreDetail?.autoSelected),
                                     })
                                   }
                                   onMouseLeave={() => setHoverAnchor(null)}
-                                  className={`flex h-[24px] min-w-0 flex-1 items-center justify-between gap-1.5 rounded-[2px] border px-2 text-left text-[11.5px] leading-none transition-colors tabular-nums focus:outline-none ${
-                                    !matched
-                                      ? "cursor-default border-transparent bg-transparent text-[#6E675C]"
-                                      : isDeadly
-                                        ? enabled
-                                          ? "border-[#A13D3D] bg-[#3B181A] text-[#FFD0D0]"
-                                          : "border-[#632626] bg-[#241213] text-[#F2A6A6] hover:border-[#8C3737]"
-                                        : isCaution
-                                          ? enabled
-                                            ? "border-[#966826] bg-[#35250F] text-[#FFE0A6]"
-                                            : "border-[#59411A] bg-[#21190D] text-[#E8C17A] hover:border-[#7E5B24]"
-                                          : enabled
-                                            ? "border-[#466196] bg-[#223250] text-[#C4D6FF]"
-                                            : coveredByCombined
-                                              ? "border-[#2D271E] bg-[#151310] text-[#8E8474] hover:border-[#4A4033] hover:text-[#EDE5D5]"
-                                              : "border-[#25211D] bg-[#191715] text-[#CFC7B9] hover:border-[#3E372E] hover:bg-[#201D1A] hover:text-[#EDE5D5]"
-                                  }`}
+                                  className={`font-poe flex min-h-[23px] min-w-0 flex-1 items-center justify-center gap-1.5 rounded-[2px] border px-2 py-[2px] text-center text-[15px] font-normal leading-[1.15] tracking-normal transition-colors focus:outline-none ${getModButtonStyle(
+                                    mod,
+                                    {
+                                      matched,
+                                      enabled,
+                                      coveredCross,
+                                      isDeadly,
+                                      isCaution,
+                                      forceExplicitView: isExplicitTwinView,
+                                    },
+                                  )}`}
                                 >
-                                  <span className="truncate">{mod.text.replace(/\n/g, " ")}</span>
-                                  <div className="flex shrink-0 items-center gap-1">
-                                    {coveredByCombined && !enabled && (
-                                      <span className="rounded-[2px] bg-[#262015] px-1 py-[1px] text-[8.5px] font-semibold text-[#C9B17E]">
-                                        In Σ
-                                      </span>
-                                    )}
-                                    {(isDeadly || isCaution || isBonus) && (
-                                      <span
-                                        className={`rounded-[2px] px-1 py-[1px] text-[8.5px] font-bold uppercase ${
-                                          isDeadly
-                                            ? "bg-[#4A1919] text-[#FF9494]"
-                                            : isCaution
-                                              ? "bg-[#3B2910] text-[#F2BE66]"
-                                              : "bg-[#17301F] text-[#74DF84]"
-                                        }`}
-                                      >
-                                        {dangerMatch?.severity}
-                                      </span>
-                                    )}
-                                  </div>
+                                  {renderModTextContent(mod)}
+                                  {(isDeadly || isCaution || isBonus) && (
+                                    <span
+                                      className={`font-sans shrink-0 rounded-[2px] px-1 py-[1px] text-[8.5px] font-bold uppercase ${
+                                        isDeadly
+                                          ? "bg-[#4A1919] text-[#FF9494]"
+                                          : isCaution
+                                            ? "bg-[#3B2910] text-[#F2BE66]"
+                                            : "bg-[#17301F] text-[#74DF84]"
+                                      }`}
+                                    >
+                                      {dangerMatch?.severity}
+                                    </span>
+                                  )}
                                 </button>
 
                                 {canToggleScope && filterIdx !== null && filter && (
@@ -1421,15 +1941,31 @@ export function PriceCheckPopup({
                                     }
                                     title={
                                       filter.useExplicitStat
-                                        ? "Matching any explicit roll (click for exact tag)"
-                                        : `Requiring exact ${mod.group} tag (click for any explicit)`
+                                        ? `Matching any explicit roll (click to filter specifically as ${mod.group})`
+                                        : `Filtering strictly as ${mod.group} modifier (click for any explicit)`
                                     }
-                                    className="h-[22px] shrink-0 rounded-[2px] border border-[#383128] bg-[#171513] px-1.5 text-[9px] font-medium text-[#B8AE9E] hover:border-[#6E5D42] hover:text-[#EDE5D5]"
+                                    className={`h-[21px] shrink-0 rounded-[2px] border px-1 text-[8.5px] font-medium transition-colors ${
+                                      !filter.useExplicitStat && mod.group === "fractured"
+                                        ? "border-[#7A6940] bg-[#221D13] text-[#D8C18B] hover:border-[#9F8852]"
+                                        : "border-[#383128] bg-[#171513] text-[#B8AE9E] hover:border-[#6E5D42] hover:text-[#EDE5D5]"
+                                    }`}
                                   >
-                                    {filter.useExplicitStat ? "Any" : "Tag"}
+                                    {filter.useExplicitStat
+                                      ? "Any"
+                                      : mod.group === "fractured"
+                                        ? "Frac"
+                                        : mod.group === "desecrated"
+                                          ? "Des"
+                                          : "Craft"}
                                   </button>
                                 )}
                               </div>
+
+                              {showScoringCol && (
+                                <div className="flex items-center justify-end pr-1">
+                                  {renderScoreBreakdown(null, rowScore5)}
+                                </div>
+                              )}
 
                               {matched && filter && filterIdx !== null ? (
                                 <InlineRangeInputs
@@ -1437,7 +1973,7 @@ export function PriceCheckPopup({
                                   minVal={filter.min}
                                   maxVal={filter.max}
                                   minPlaceholder={
-                                    mod.primaryValue !== null ? String(mod.primaryValue) : "—"
+                                    mod.primaryValue !== null ? String(mod.primaryValue) : "min"
                                   }
                                   disabledNumeric={mod.primaryValue === null}
                                   onChangeMin={(v) =>
@@ -1457,58 +1993,127 @@ export function PriceCheckPopup({
                         },
                       )}
 
-                      {/* Separated Replaceable Socketed Augments (`rune` / `Bonded:`) Section */}
-                      {socketedAugmentRows.length > 0 && (
-                        <div className="mt-1 border-t border-[#221E1A] pt-1">
-                          <button
-                            type="button"
-                            onClick={() => setShowSocketedAugments((v) => !v)}
-                            className="flex w-full items-center justify-between rounded-[2px] px-1.5 py-0.5 text-[10px] text-[#7D9BB0] transition-colors hover:bg-[#16191D] hover:text-[#A4D0EB]"
-                          >
-                            <span>
-                              Socketed Augments ({socketedAugmentRows.length}) · Excluded from
-                              pricing
-                            </span>
-                            {showSocketedAugments ? (
-                              <ChevronUp className="h-3 w-3" />
-                            ) : (
-                              <ChevronDown className="h-3 w-3" />
-                            )}
-                          </button>
+                      {/* Collapsible Hidden Mods (Socketed Augments + Merged Duplicate Members) */}
+                      {hiddenModRows.length > 0 && (
+                        <div className="mt-1 flex flex-col gap-[2px]">
+                          <div className={`grid ${gridColsClass} items-center gap-x-1.5`}>
+                            <span />
+                            <button
+                              type="button"
+                              onClick={() => setShowHiddenMods((v) => !v)}
+                              className="mx-auto flex items-center justify-center gap-1 rounded-[2px] px-2 py-0.5 text-[10.5px] text-[#8E867A] transition-colors hover:bg-[#191714] hover:text-[#DFD6C5]"
+                            >
+                              {showHiddenMods ? (
+                                <>
+                                  <ChevronUp className="h-3 w-3" />
+                                  <span>Collapse Hidden Mods</span>
+                                </>
+                              ) : (
+                                <>
+                                  <ChevronDown className="h-3 w-3" />
+                                  <span>
+                                    Show {hiddenModRows.length} Hidden{" "}
+                                    {hiddenModRows.length === 1 ? "Mod" : "Mods"}
+                                  </span>
+                                </>
+                              )}
+                            </button>
+                          </div>
 
-                          {showSocketedAugments && (
-                            <div className="mt-1 flex flex-col gap-[2px]">
-                              {socketedAugmentRows.map(({ mod, scoreDetail }) => {
-                                const gutter = formatModGutterTag(mod);
-                                return (
-                                  <div
-                                    key={mod.key}
-                                    className="grid grid-cols-[28px_1fr_54px_54px] items-center gap-x-1.5 opacity-80"
-                                  >
-                                    <span
-                                      className={`text-center text-[9.5px] font-semibold ${gutter.colorClass}`}
-                                    >
-                                      {gutter.text}
-                                    </span>
+                          {showHiddenMods && (
+                            <div className="flex flex-col gap-[2px]">
+                              {hiddenModRows.map(
+                                ({
+                                  rowKey,
+                                  mod,
+                                  filterIdx,
+                                  filter,
+                                  scoreDetail,
+                                  isExplicitTwinView,
+                                }) => {
+                                  const matched = filterIdx !== null && filter !== null;
+                                  const enabled = Boolean(filter?.enabled);
+                                  const isRune = mod.group === "rune";
+                                  const tierBadge = renderTierBadge(mod, isUnique, isExplicitTwinView);
+                                  const hideScoreForGroup =
+                                    mod.group === "skill" || mod.group === "rune";
+                                  const rowScore5 = hideScoreForGroup
+                                    ? 0
+                                    : (scoreDetail?.score5 ??
+                                      (scoreDetail && scoreDetail.weight > 0
+                                        ? Math.round((scoreDetail.weight / 20) * 10) / 10
+                                        : 0));
+
+                                  return (
                                     <div
-                                      onMouseEnter={(e) =>
-                                        setHoverAnchor({
-                                          rect: toHoverRect(e.currentTarget),
-                                          mod,
-                                          scoreDetail,
-                                          autoSelected: false,
-                                        })
-                                      }
-                                      onMouseLeave={() => setHoverAnchor(null)}
-                                      className="flex h-[22px] items-center truncate rounded-[2px] border border-[#22303B] bg-[#11171D] px-2 text-[11px] text-[#8BBAD4]"
+                                      key={rowKey}
+                                      className={`grid ${gridColsClass} items-center gap-x-1.5 opacity-85`}
                                     >
-                                      <span className="truncate">
-                                        {mod.text.replace(/\n/g, " ")}
+                                      <span
+                                        className={`text-center text-[10px] font-semibold ${tierBadge.colorClass}`}
+                                      >
+                                        {tierBadge.text}
                                       </span>
-                                    </div>
-                                    <div className="col-span-2 text-center text-[9.5px] text-[#5A6A76]">
-                                      Socketed
-                                    </div>
+
+                                      <button
+                                        type="button"
+                                        disabled={!matched || isRune}
+                                        onClick={() => {
+                                          if (!isRune && filterIdx !== null && filter) {
+                                            updateModFilter(filterIdx, { enabled: !filter.enabled });
+                                          }
+                                        }}
+                                        onMouseEnter={(e) =>
+                                          setHoverAnchor({
+                                            rect: toHoverRect(e.currentTarget),
+                                            mod,
+                                            scoreDetail,
+                                            autoSelected: false,
+                                          })
+                                        }
+                                        onMouseLeave={() => setHoverAnchor(null)}
+                                        className={`font-poe flex min-h-[22px] min-w-0 items-center justify-center rounded-[2px] border px-2 py-[2px] text-center text-[14.5px] font-normal leading-[1.15] tracking-normal ${getModButtonStyle(
+                                          mod,
+                                          {
+                                            matched,
+                                            enabled,
+                                            coveredCross: false,
+                                            isDeadly: false,
+                                            isCaution: false,
+                                            forceExplicitView: isExplicitTwinView,
+                                          },
+                                        )}`}
+                                      >
+                                      {renderModTextContent(mod)}
+                                    </button>
+
+                                    {showScoringCol && (
+                                      <div className="flex items-center justify-end pr-1">
+                                        {!isRune && renderScoreBreakdown(null, rowScore5)}
+                                      </div>
+                                    )}
+
+                                    {!isRune && matched && filter && filterIdx !== null ? (
+                                      <InlineRangeInputs
+                                        active={enabled}
+                                        minVal={filter.min}
+                                        maxVal={filter.max}
+                                        minPlaceholder={
+                                          mod.primaryValue !== null ? String(mod.primaryValue) : "min"
+                                        }
+                                        disabledNumeric={mod.primaryValue === null}
+                                        onChangeMin={(v) =>
+                                          updateModFilter(filterIdx, { min: v, enabled: true })
+                                        }
+                                        onChangeMax={(v) =>
+                                          updateModFilter(filterIdx, { max: v, enabled: true })
+                                        }
+                                      />
+                                    ) : (
+                                      <div className="col-span-2 text-center text-[9.5px] text-[#5A6A76]">
+                                        {isRune ? "Socketed" : "—"}
+                                      </div>
+                                    )}
                                   </div>
                                 );
                               })}
@@ -1516,20 +2121,152 @@ export function PriceCheckPopup({
                           )}
                         </div>
                       )}
+
+                      {/* Clickable Corrupted / Twice Corrupted / Fractured Rows */}
+                      <div className="mt-1.5 flex flex-col gap-[2px]">
+                        <div className={`grid ${gridColsClass} items-center gap-x-1.5`}>
+                          <span />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next: PriceCheckTriState =
+                                filters.corrupted === "any"
+                                  ? "no"
+                                  : filters.corrupted === "no"
+                                    ? "yes"
+                                    : "any";
+                              updateFilters({ corrupted: next });
+                            }}
+                            title="Click to cycle Corrupted filter (Any / No / Yes)"
+                            className={`font-poe flex h-[23px] items-center justify-center rounded-[2px] border text-[14.5px] font-normal tracking-normal transition-colors focus:outline-none ${
+                              filters.corrupted === "yes"
+                                ? "border-[#632626] bg-[#220A0A]/90 text-[#D20000]"
+                                : filters.corrupted === "no"
+                                  ? "border-[#4A4135] bg-[#1C1915] text-[#C8C8C8]"
+                                  : parsedItem.corrupted
+                                    ? "border-transparent bg-transparent text-[#D20000]/80 hover:bg-[#191212]"
+                                    : "border-transparent bg-transparent text-[#7F7F7F] hover:bg-[#161411]"
+                            }`}
+                          >
+                            Corrupted
+                          </button>
+                          {showScoringCol && <span />}
+                          <div className="col-span-2">
+                            <FlatSelect
+                              ariaLabel="Corrupted filter"
+                              compact
+                              value={filters.corrupted}
+                              onChange={(val) =>
+                                updateFilters({ corrupted: val as PriceCheckTriState })
+                              }
+                              options={[
+                                { value: "any", label: "Any" },
+                                { value: "no", label: "No" },
+                                { value: "yes", label: "Yes" },
+                              ]}
+                            />
+                          </div>
+                        </div>
+
+                        {(parsedItem.twiceCorrupted || filters.twiceCorrupted !== "any") && (
+                          <div className={`grid ${gridColsClass} items-center gap-x-1.5`}>
+                            <span />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next: PriceCheckTriState =
+                                  filters.twiceCorrupted === "any"
+                                    ? "yes"
+                                    : filters.twiceCorrupted === "yes"
+                                      ? "no"
+                                      : "any";
+                                updateFilters({ twiceCorrupted: next });
+                              }}
+                              title="Click to cycle Twice Corrupted filter (Any / Yes / No)"
+                              className={`font-poe flex h-[23px] items-center justify-center rounded-[2px] border text-[14.5px] font-normal tracking-normal transition-colors focus:outline-none ${
+                                filters.twiceCorrupted === "yes"
+                                  ? "border-[#632626] bg-[#220A0A]/90 text-[#D20000]"
+                                  : filters.twiceCorrupted === "no"
+                                    ? "border-[#4A4135] bg-[#1C1915] text-[#C8C8C8]"
+                                    : "border-transparent bg-transparent text-[#D20000]/80 hover:bg-[#191212]"
+                              }`}
+                            >
+                              Twice Corrupted
+                            </button>
+                            {showScoringCol && <span />}
+                            <div className="col-span-2">
+                              <FlatSelect
+                                ariaLabel="Twice Corrupted filter"
+                                compact
+                                value={filters.twiceCorrupted}
+                                onChange={(val) =>
+                                  updateFilters({ twiceCorrupted: val as PriceCheckTriState })
+                                }
+                                options={[
+                                  { value: "any", label: "Any" },
+                                  { value: "no", label: "No" },
+                                  { value: "yes", label: "Yes" },
+                                ]}
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        {(parsedItem.mods.some((m) => m.group === "fractured") ||
+                          (filters.fractured && filters.fractured !== "any")) && (
+                          <div className={`grid ${gridColsClass} items-center gap-x-1.5`}>
+                            <span />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const cur = filters.fractured ?? "any";
+                                const next: PriceCheckTriState =
+                                  cur === "any" ? "yes" : cur === "yes" ? "no" : "any";
+                                updateFilters({ fractured: next });
+                              }}
+                              title="Click to cycle Fractured filter (Any / Yes / No)"
+                              className={`font-poe flex h-[23px] items-center justify-center rounded-[2px] border text-[14.5px] font-normal tracking-normal transition-colors focus:outline-none ${
+                                filters.fractured === "yes"
+                                  ? "border-[#7A6940] bg-[#221D13]/90 text-[#A29162]"
+                                  : filters.fractured === "no"
+                                    ? "border-[#4A4135] bg-[#1C1915] text-[#C8C8C8]"
+                                    : "border-transparent bg-transparent text-[#A29162]/85 hover:bg-[#191610]"
+                              }`}
+                            >
+                              Fractured
+                            </button>
+                            {showScoringCol && <span />}
+                            <div className="col-span-2">
+                              <FlatSelect
+                                ariaLabel="Fractured filter"
+                                compact
+                                value={filters.fractured ?? "any"}
+                                onChange={(val) =>
+                                  updateFilters({ fractured: val as PriceCheckTriState })
+                                }
+                                options={[
+                                  { value: "any", label: "Any" },
+                                  { value: "no", label: "No" },
+                                  { value: "yes", label: "Yes" },
+                                ]}
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     </div>
                   </div>
                 )}
 
-                {/* 5. Four One-Click Presets */}
+                {/* 4. Three Clean Presets: Exact Match | Broad (-10%) | Crafting Base */}
                 {!isCurrency && (
-                  <div className="flex shrink-0 flex-wrap items-center justify-center gap-1.5 border-t border-[#221E1A] bg-[#12100E] px-2.5 py-1.5 text-[10.5px]">
+                  <div className="flex shrink-0 flex-wrap items-center justify-center gap-2 border-t border-[#221E1A] bg-[#110F0D] px-2.5 py-1.5 text-[11px]">
                     {(
                       [
-                        { id: "smart_value", label: "Smart Value", isStar: true },
-                        { id: "high_tier_strict", label: "High-Tier Strict" },
-                        { id: "broad_15", label: "Broad (-15%)" },
+                        { id: "exact_match", label: "Exact Match" },
+                        { id: "broad_10", label: "Broad (-10%)" },
                         { id: "crafting_base", label: "Crafting Base" },
-                      ] as { id: PriceCheckPresetId; label: string; isStar?: boolean }[]
+                      ] as { id: PriceCheckPresetId; label: string }[]
                     ).map((p) => {
                       const active = activePreset === p.id;
                       return (
@@ -1538,18 +2275,18 @@ export function PriceCheckPopup({
                           type="button"
                           disabled={searching}
                           onClick={() => void applyPreset(league, p.id)}
-                          className={`inline-flex items-center gap-1 rounded-[2px] border px-2 py-0.5 transition-colors disabled:opacity-50 ${
+                          className={`inline-flex items-center gap-1.5 rounded-[2px] border px-2 py-0.5 transition-colors disabled:opacity-50 ${
                             active
-                              ? "border-[#7E6A49] bg-[#2D2418] font-medium text-[#F2E5C6]"
-                              : "border-[#2A251F] bg-[#181614] text-[#9A9184] hover:border-[#4A4033] hover:text-[#EDE5D5]"
+                              ? "border-[#7E6A49] bg-[#282015] font-medium text-[#F4E7C9]"
+                              : "border-transparent bg-transparent text-[#A39A8C] hover:border-[#3A332A] hover:bg-[#191714] hover:text-[#EDE5D5]"
                           }`}
                         >
                           <span
-                            className={`text-[10px] leading-none ${
+                            className={`text-[11px] leading-none ${
                               active ? "text-[#E5C98B]" : "text-[#7A7062]"
                             }`}
                           >
-                            {p.isStar ? "★" : active ? "◆" : "◇"}
+                            {active ? "◆" : "◇"}
                           </span>
                           <span>{p.label}</span>
                         </button>
@@ -1558,343 +2295,390 @@ export function PriceCheckPopup({
                   </div>
                 )}
 
-                {/* 6. Recessed Estimated Value Strip */}
-                <div className="flex shrink-0 items-center justify-between gap-3 border-y border-[#28241F] bg-[#0B0A08] px-3.5 py-1.5">
-                  <div className="flex flex-col">
-                    <div className="flex items-center gap-1 text-[9.5px] tracking-wider text-[#857C6E] uppercase">
-                      <span>Estimated Value</span>
-                      <span
-                        title={
-                          result?.stats.divineToExalt
-                            ? `Computed from live Path of Exile 2 trade listings normalized via poe.ninja (1 Divine = ${formatCompactNumber(result.stats.divineToExalt)} Exalt).`
-                            : "Computed from live Path of Exile 2 trade listings or cached market rates."
-                        }
-                        className="inline-flex cursor-help items-center text-[#6E665A] hover:text-[#C5BCB0]"
-                      >
-                        <HelpCircle className="h-2.5 w-2.5" />
-                      </span>
+                {/* 5. Error / "Query is too complex" Login CTA + Ornate Search Button */}
+                {isTooComplexError ? (
+                  <div className="mx-2.5 mt-1.5 mb-2 flex shrink-0 flex-col gap-2">
+                    <div className="flex items-start gap-2 rounded-[3px] border border-[#592626] bg-[#1D1212] px-3 py-2 text-[11.5px] text-[#E6DDD0]">
+                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#E04F4F]" />
+                      <span className="leading-snug">{displayError}</span>
                     </div>
-                    <div className="mt-0.5 flex items-center gap-2 text-[10px] text-[#857C6E] tabular-nums">
-                      <span>
-                        Range:{" "}
-                        <strong className="font-medium text-[#C5BCB0]">
-                          {estimatedDisplay?.rangeText ?? "—"}
-                        </strong>
-                      </span>
-                      <span>·</span>
-                      <span>
-                        Confidence:{" "}
-                        <strong
-                          className={`font-medium ${estimatedDisplay?.reliability.colorClass ?? "text-[#857C6E]"}`}
-                        >
-                          {estimatedDisplay?.reliability.label ?? "—"}
-                        </strong>
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 text-[18px] font-bold leading-none text-[#EDE5D5] tabular-nums">
-                    {searching && !estimatedDisplay ? (
-                      <Loader2 className="h-4 w-4 animate-spin text-[#C2A677]" />
-                    ) : estimatedDisplay ? (
-                      <>
-                        <span className="text-[14px] font-normal text-[#9E9588]">≈</span>
-                        <span>{estimatedDisplay.valueText}</span>
-                        <CurrencyGlyph kind={estimatedDisplay.kind} size={18} />
-                      </>
-                    ) : (
-                      <span className="text-[14px] font-normal text-[#857C6E]">—</span>
-                    )}
-                  </div>
-                </div>
-
-                {/* Warning / Error Banner */}
-                {(error || result?.warning) && (
-                  <div className="mx-2.5 mt-1.5 flex shrink-0 items-start gap-1.5 rounded-[2px] border border-[#593E20] bg-[#241A10] px-2.5 py-1.5 text-[10.5px] text-[#D99B38]">
-                    <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
-                    <span className="leading-snug">{error || result?.warning}</span>
-                  </div>
-                )}
-
-                {/* 7. Trade Status + 3-Dropdown Filter Bar */}
-                <div className="shrink-0 px-2.5 pt-1.5 pb-1.5">
-                  <div className="flex items-center justify-between gap-2 text-[10.5px]">
-                    <span className="font-medium text-[#9A9184] tabular-nums">
-                      {result
-                        ? `${result.fetchedCount} / ${result.totalMatches.toLocaleString("en-US")} listed`
-                        : "0 / 0 listed"}
-                    </span>
-
-                    {result?.tradeUrl ? (
+                    <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
-                        onClick={() => void openTradeUrlExternal(result.tradeUrl)}
-                        className="inline-flex items-center gap-1 text-[#8A8276] transition-colors hover:text-[#EDE5D5]"
+                        onClick={() => void handleOpenLogin()}
+                        className="inline-flex h-[32px] items-center justify-center gap-1.5 rounded-[2px] border border-[#8E764C] bg-[#1C1812] text-[12px] font-semibold text-[#F4E7CA] transition-colors hover:border-[#B69862] hover:bg-[#272017]"
                       >
-                        <span>Open on</span>
-                        <span className="font-medium text-[#E5DDD0] hover:underline">
-                          pathofexile.com/trade2
-                        </span>
-                        <ExternalLink className="h-2.5 w-2.5 text-[#A48B62]" />
+                        <LogIn className="h-3.5 w-3.5 text-[#DFC38E]" />
+                        <span>Login</span>
                       </button>
-                    ) : quickValuation?.isExchangeFastPath ? (
                       <button
                         type="button"
-                        onClick={() => setForceTradeOnExchange(false)}
-                        className="text-[#C8AE79] hover:underline"
+                        disabled={searching}
+                        onClick={() => void runSearch(league)}
+                        className="inline-flex h-[32px] items-center justify-center gap-1.5 rounded-[2px] border border-[#473E32] bg-[#181613] text-[12px] font-semibold text-[#EDE5D5] transition-colors hover:border-[#7E6A49] hover:bg-[#241E16] disabled:opacity-50"
                       >
-                        ← Back to Currency Exchange
+                        <RefreshCw className={`h-3.5 w-3.5 ${searching ? "animate-spin" : ""}`} />
+                        <span>Search</span>
                       </button>
-                    ) : (
-                      <span className="text-[#857C6E]">pathofexile.com/trade2</span>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    {(displayError || result?.warning) && (
+                      <div className="mx-2.5 mt-1.5 flex shrink-0 items-start gap-1.5 rounded-[2px] border border-[#593E20] bg-[#241A10] px-2.5 py-1.5 text-[10.5px] text-[#D99B38]">
+                        <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+                        <span className="leading-snug">{displayError || result?.warning}</span>
+                      </div>
                     )}
 
-                    <button
-                      type="button"
-                      disabled={searching}
-                      onClick={() => void runSearch(league)}
-                      className={`inline-flex items-center gap-1 rounded-[2px] border px-2 py-0.5 text-[10.5px] font-semibold transition-colors disabled:opacity-50 ${
-                        dirtyFilters
-                          ? "border-[#A47A36] bg-[#332715] text-[#F5E4BE] hover:bg-[#42321B]"
-                          : "border-[#2D2822] bg-[#181614] text-[#A89F91] hover:border-[#4A4033] hover:text-[#EDE5D5]"
-                      }`}
-                    >
-                      <RefreshCw className={`h-3 w-3 ${searching ? "animate-spin" : ""}`} />
-                      <span>Search</span>
-                    </button>
-                  </div>
-
-                  <div className="mt-1.5 grid grid-cols-3 gap-1.5">
-                    <FlatSelect
-                      ariaLabel="Display currency"
-                      value={displayCurr}
-                      onChange={(val) => setDisplayCurr(val as DisplayCurrencyPref)}
-                      options={[
-                        { value: "auto", label: "Auto Currency" },
-                        { value: "exalt", label: "Exalted Orb" },
-                        { value: "divine", label: "Divine Orb" },
-                      ]}
-                    />
-
-                    <FlatSelect
-                      ariaLabel="Buyout mode"
-                      value={filters.saleMode}
-                      onChange={(val) =>
-                        void updateFiltersAndSearch(league, {
-                          saleMode: val as PriceCheckSaleMode,
-                        })
-                      }
-                      options={[
-                        { value: "available", label: "All Buyout" },
-                        { value: "securable", label: "Instant Buyout" },
-                        { value: "onlineleague", label: "Online In-Person" },
-                        { value: "any", label: "Any Status" },
-                      ]}
-                    />
-
-                    <FlatSelect
-                      ariaLabel="Listed age"
-                      value={filters.listedAge ?? ""}
-                      onChange={(val) =>
-                        void updateFiltersAndSearch(league, {
-                          listedAge: (val || null) as PriceCheckListedAge | null,
-                        })
-                      }
-                      options={[
-                        { value: "", label: "Any Time" },
-                        { value: "1hour", label: "Last Hour" },
-                        { value: "1day", label: "Last Day" },
-                        { value: "1week", label: "7 Days" },
-                      ]}
-                    />
-                  </div>
-                </div>
-
-                {/* 8. Market Listings Table */}
-                <div className="flex min-h-[156px] max-h-[264px] flex-1 flex-col overflow-hidden">
-                  <div className="grid shrink-0 grid-cols-[26px_96px_38px_40px_1fr_44px] items-center gap-1.5 border-y border-[#2A2622] bg-[#1A1816] px-2.5 py-1 text-[10px] font-medium text-[#B5ADA0]">
-                    <span aria-hidden="true" />
-                    <span className="inline-flex items-center gap-0.5 text-[#EDE5D5]">
-                      <ArrowUp className="h-3 w-3 shrink-0 text-[#B8B0A2]" />
-                      <span>Price</span>
-                    </span>
-                    <span className="text-center">iLvl</span>
-                    <span className="text-center">Q%</span>
-                    <span>Account</span>
-                    <span className="text-right">Listed</span>
-                  </div>
-
-                  <div className="min-h-0 flex-1 divide-y divide-[#1B1917] overflow-y-auto">
-                    {searching && !result ? (
-                      <div className="flex items-center justify-center gap-2 py-8 text-[11.5px] text-[#857C6E]">
-                        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#C2A677]" />
-                        <span>Fetching live listings…</span>
-                      </div>
-                    ) : !result ? (
-                      <div className="px-4 py-6 text-center text-[11.5px] text-[#857C6E]">
-                        Adjust filters above and click Search.
-                      </div>
-                    ) : result.listings.length === 0 ? (
-                      <div className="px-4 py-6 text-center text-[11.5px] text-[#857C6E]">
-                        No matching listings. Click{" "}
+                    {(!result || dirtyFilters) && (
+                      <div className="shrink-0 px-2.5 pt-1.5 pb-1.5">
                         <button
                           type="button"
-                          onClick={() => void applyPreset(league, "broad_15")}
-                          className="font-semibold text-[#DFC38E] underline"
+                          disabled={searching}
+                          onClick={() => void runSearch(league)}
+                          className="flex h-[32px] w-full items-center justify-center gap-2 rounded-[2px] border border-[#7E6A49] bg-[#1B1712] text-[12px] font-semibold tracking-wide text-[#F3E6C8] transition-colors hover:border-[#B59763] hover:bg-[#272017] disabled:opacity-55"
                         >
-                          Broad (-15%)
-                        </button>{" "}
-                        to widen bounds.
+                          {searching ? (
+                            <>
+                              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#DFC38E]" />
+                              <span>Searching Trade2…</span>
+                            </>
+                          ) : (
+                            <>
+                              <span className="text-[#C8AE79]">◇</span>
+                              <span>Search</span>
+                              <span className="text-[#C8AE79]">◇</span>
+                            </>
+                          )}
+                        </button>
                       </div>
-                    ) : (
-                      result.listings.map((row) => {
-                        const rawKind = currencySlugToKind(row.priceCurrency);
-                        const isCopied = copiedListingId === row.id;
+                    )}
+                  </>
+                )}
 
-                        let displayPriceAmt = row.priceAmount;
-                        let displayKind: CurrencyKind | null = rawKind;
-                        let displaySlug = row.priceCurrency;
-                        if (displayCurr === "exalt" && row.valueExalt !== null) {
-                          displayPriceAmt = row.valueExalt;
-                          displayKind = "exalt";
-                          displaySlug = "exalt";
-                        } else if (displayCurr === "divine" && row.valueDivine !== null) {
-                          displayPriceAmt = row.valueDivine;
-                          displayKind = "divine";
-                          displaySlug = "divine";
-                        }
-
-                        const dynamicIconUrl = !displayKind
-                          ? (currencyIconBySlug.get(displaySlug.toLowerCase()) ?? null)
-                          : null;
-
-                        return (
-                          <div
-                            key={row.id}
-                            className="group grid h-[26px] grid-cols-[26px_96px_38px_40px_1fr_44px] items-center gap-1.5 px-2.5 text-[11.5px] transition-colors hover:bg-[#1A1815]"
-                          >
-                            <div className="flex items-center justify-center">
-                              <PoEItemTooltip
-                                name={row.itemName || parsedItem.name}
-                                baseType={row.baseType || parsedItem.baseType}
-                                rarity={row.rarity || parsedItem.rarity}
-                                itemJson={row.itemJson}
-                                preferSide="left"
-                              >
-                                <span
-                                  aria-label="Inspect listed item tooltip"
-                                  className="flex h-[18px] w-[18px] cursor-help items-center justify-center rounded-[2px] text-[#8A8276] transition-colors hover:text-[#EDE5D5]"
-                                >
-                                  <Eye className="h-3.5 w-3.5" />
-                                </span>
-                              </PoEItemTooltip>
-                            </div>
-
-                            <div
+                {/* 6. Estimated Value + Live Market Listings */}
+                {hasListingsPane && (
+                  <>
+                    {estimatedDisplay && (
+                      <div className="flex shrink-0 items-center justify-between gap-3 border-y border-[#28241F] bg-[#0B0A08] px-3.5 py-1.5">
+                        <div className="flex flex-col">
+                          <div className="flex items-center gap-1 text-[9.5px] tracking-wider text-[#857C6E] uppercase">
+                            <span>Estimated Value</span>
+                            <span
                               title={
-                                row.valueExalt !== null
-                                  ? `${row.priceAmount} ${row.priceCurrency} (≈ ${formatCompactNumber(row.valueExalt)} ex)`
-                                  : `${row.priceAmount} ${row.priceCurrency}`
+                                result?.stats.divineToExalt
+                                  ? `Computed from live Path of Exile 2 trade listings normalized via poe.ninja (1 Divine = ${formatCompactNumber(result.stats.divineToExalt)} Exalt).`
+                                  : "Computed from live Path of Exile 2 trade listings."
                               }
-                              className="flex items-center gap-1 font-semibold text-[#EDE5D5] tabular-nums"
+                              className="inline-flex cursor-help items-center text-[#6E665A] hover:text-[#C5BCB0]"
                             >
-                              <span>{formatCompactNumber(displayPriceAmt)}×</span>
-                              {displayKind ? (
-                                <CurrencyGlyph kind={displayKind} size={15} />
-                              ) : dynamicIconUrl ? (
-                                <AssetImage
-                                  src={dynamicIconUrl}
-                                  alt={displaySlug}
-                                  width={15}
-                                  height={15}
-                                  loading="eager"
-                                  className="inline-block h-[15px] w-[15px] shrink-0 object-contain"
-                                  fallback={
+                              <HelpCircle className="h-2.5 w-2.5" />
+                            </span>
+                          </div>
+                          <div className="mt-0.5 flex items-center gap-2 text-[10px] text-[#857C6E] tabular-nums">
+                            <span>
+                              Range:{" "}
+                              <strong className="font-medium text-[#C5BCB0]">
+                                {estimatedDisplay.rangeText}
+                              </strong>
+                            </span>
+                            <span>·</span>
+                            <span>
+                              Confidence:{" "}
+                              <strong className={`font-medium ${estimatedDisplay.reliability.colorClass}`}>
+                                {estimatedDisplay.reliability.label}
+                              </strong>
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 text-[17px] font-bold leading-none text-[#EDE5D5] tabular-nums">
+                          <span className="text-[13px] font-normal text-[#9E9588]">≈</span>
+                          <span>{estimatedDisplay.valueText}</span>
+                          <CurrencyGlyph kind={estimatedDisplay.kind} size={17} />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Trade Status + 3-Dropdown Bar */}
+                    <div className="shrink-0 px-2.5 pt-1.5 pb-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                        <span className="font-medium text-[#9A9184] tabular-nums">
+                          {result
+                            ? `${result.fetchedCount} / ${result.totalMatches.toLocaleString("en-US")}`
+                            : "0 / 0"}
+                        </span>
+
+                        {result?.tradeUrl ? (
+                          <button
+                            type="button"
+                            onClick={() => void openTradeUrlExternal(result.tradeUrl)}
+                            className="inline-flex items-center gap-1 text-[#8A8276] transition-colors hover:text-[#EDE5D5]"
+                          >
+                            <span>Results from</span>
+                            <span className="font-medium text-[#E5DDD0] hover:underline">
+                              pathofexile.com/trade2
+                            </span>
+                            <ExternalLink className="h-2.5 w-2.5 text-[#A48B62]" />
+                          </button>
+                        ) : quickValuation?.isExchangeFastPath ? (
+                          <button
+                            type="button"
+                            onClick={() => setForceTradeOnExchange(false)}
+                            className="text-[#C8AE79] hover:underline"
+                          >
+                            ← Back to Currency Exchange
+                          </button>
+                        ) : (
+                          <span className="text-[#857C6E]">pathofexile.com/trade2</span>
+                        )}
+
+                        <button
+                          type="button"
+                          disabled={searching}
+                          onClick={() => void runSearch(league)}
+                          title="Refresh results"
+                          className="flex h-[20px] w-[20px] items-center justify-center rounded-[2px] text-[#9A9184] transition-colors hover:bg-[#1E1B17] hover:text-[#EDE5D5] disabled:opacity-40"
+                        >
+                          <RefreshCw className={`h-3 w-3 ${searching ? "animate-spin" : ""}`} />
+                        </button>
+                      </div>
+
+                      <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+                        <FlatSelect
+                          ariaLabel="Display currency"
+                          value={displayCurr}
+                          onChange={(val) => setDisplayCurr(val as DisplayCurrencyPref)}
+                          options={[
+                            { value: "auto", label: "Auto Currency" },
+                            { value: "exalt", label: "Exalted Orb" },
+                            { value: "divine", label: "Divine Orb" },
+                          ]}
+                        />
+
+                        <FlatSelect
+                          ariaLabel="Buyout mode"
+                          value={filters.saleMode}
+                          onChange={(val) =>
+                            void updateFiltersAndSearch(league, {
+                              saleMode: val as PriceCheckSaleMode,
+                            })
+                          }
+                          options={[
+                            { value: "available", label: "All Buyout" },
+                            { value: "securable", label: "Instant Buyout" },
+                            { value: "onlineleague", label: "Online In-Person" },
+                            { value: "any", label: "Any Status" },
+                          ]}
+                        />
+
+                        <FlatSelect
+                          ariaLabel="Listed age"
+                          value={filters.listedAge ?? ""}
+                          onChange={(val) =>
+                            void updateFiltersAndSearch(league, {
+                              listedAge: (val || null) as PriceCheckListedAge | null,
+                            })
+                          }
+                          options={[
+                            { value: "", label: "Any Time" },
+                            { value: "1hour", label: "Last Hour" },
+                            { value: "1day", label: "Last Day" },
+                            { value: "1week", label: "7 Days" },
+                          ]}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Market Listings Table (Flex-expands cleanly when resized!) */}
+                    <div
+                      className={`flex min-h-[120px] flex-1 flex-col overflow-hidden ${
+                        size.height === null ? "max-h-[260px]" : ""
+                      }`}
+                    >
+                      <div className="grid shrink-0 grid-cols-[26px_96px_38px_40px_1fr_56px] items-center gap-1.5 border-y border-[#2A2622] bg-[#1A1816] px-2.5 py-1 text-[10px] font-medium text-[#B5ADA0]">
+                        <span aria-hidden="true" />
+                        <span className="inline-flex items-center gap-0.5 text-[#EDE5D5]">
+                          <ArrowUp className="h-3 w-3 shrink-0 text-[#B8B0A2]" />
+                          <span>Price</span>
+                        </span>
+                        <span className="text-center">iLvl</span>
+                        <span className="text-center">Q%</span>
+                        <span>Account</span>
+                        <span className="text-right">Listed</span>
+                      </div>
+
+                      <div className="min-h-0 flex-1 divide-y divide-[#1B1917] overflow-y-auto">
+                        {searching && !result ? (
+                          <div className="flex items-center justify-center gap-2 py-8 text-[11.5px] text-[#857C6E]">
+                            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#C2A677]" />
+                            <span>Fetching live listings…</span>
+                          </div>
+                        ) : result && result.listings.length === 0 ? (
+                          <div className="px-4 py-6 text-center text-[11.5px] text-[#857C6E]">
+                            No matching listings. Click{" "}
+                            <button
+                              type="button"
+                              onClick={() => void applyPreset(league, "broad_10")}
+                              className="font-semibold text-[#DFC38E] underline"
+                            >
+                              Broad (-10%)
+                            </button>{" "}
+                            to widen bounds.
+                          </div>
+                        ) : (
+                          (result?.listings ?? []).map((row) => {
+                            const rawKind = currencySlugToKind(row.priceCurrency);
+                            const isCopied = copiedListingId === row.id;
+
+                            let displayPriceAmt = row.priceAmount;
+                            let displayKind: CurrencyKind | null = rawKind;
+                            let displaySlug = row.priceCurrency;
+                            if (displayCurr === "exalt" && row.valueExalt !== null) {
+                              displayPriceAmt = row.valueExalt;
+                              displayKind = "exalt";
+                              displaySlug = "exalt";
+                            } else if (displayCurr === "divine" && row.valueDivine !== null) {
+                              displayPriceAmt = row.valueDivine;
+                              displayKind = "divine";
+                              displaySlug = "divine";
+                            }
+
+                            const dynamicIconUrl = !displayKind
+                              ? (currencyIconBySlug.get(displaySlug.toLowerCase()) ?? null)
+                              : null;
+
+                            return (
+                              <div
+                                key={row.id}
+                                className="group grid h-[26px] grid-cols-[26px_96px_38px_40px_1fr_56px] items-center gap-1.5 px-2.5 text-[11.5px] transition-colors hover:bg-[#1A1815]"
+                              >
+                                <div className="flex items-center justify-center">
+                                  <PoEItemTooltip
+                                    name={row.itemName || parsedItem.name}
+                                    baseType={row.baseType || parsedItem.baseType}
+                                    rarity={row.rarity || parsedItem.rarity}
+                                    itemJson={row.itemJson}
+                                    preferSide="left"
+                                  >
+                                    <span
+                                      aria-label="Inspect listed item tooltip"
+                                      className="flex h-[18px] w-[18px] cursor-help items-center justify-center rounded-[2px] text-[#8A8276] transition-colors hover:text-[#EDE5D5]"
+                                    >
+                                      <Eye className="h-3.5 w-3.5" />
+                                    </span>
+                                  </PoEItemTooltip>
+                                </div>
+
+                                <div
+                                  title={
+                                    row.valueExalt !== null
+                                      ? `${row.priceAmount} ${row.priceCurrency} (≈ ${formatCompactNumber(row.valueExalt)} ex)`
+                                      : `${row.priceAmount} ${row.priceCurrency}`
+                                  }
+                                  className="flex items-center gap-1 font-semibold text-[#EDE5D5] tabular-nums"
+                                >
+                                  <span>{formatCompactNumber(displayPriceAmt)}×</span>
+                                  {displayKind ? (
+                                    <CurrencyGlyph kind={displayKind} size={15} />
+                                  ) : dynamicIconUrl ? (
+                                    <AssetImage
+                                      src={dynamicIconUrl}
+                                      alt={displaySlug}
+                                      width={15}
+                                      height={15}
+                                      loading="eager"
+                                      className="inline-block h-[15px] w-[15px] shrink-0 object-contain"
+                                      fallback={
+                                        <span className="truncate text-[10px] font-normal text-[#A48B62]">
+                                          {displaySlug}
+                                        </span>
+                                      }
+                                    />
+                                  ) : (
                                     <span className="truncate text-[10px] font-normal text-[#A48B62]">
                                       {displaySlug}
                                     </span>
-                                  }
-                                />
-                              ) : (
-                                <span className="truncate text-[10px] font-normal text-[#A48B62]">
-                                  {displaySlug}
-                                </span>
-                              )}
-                            </div>
-
-                            <span className="text-center text-[11px] text-[#A8A092] tabular-nums">
-                              {row.itemLevel ?? "—"}
-                            </span>
-
-                            <span className="text-center text-[11px] text-[#A8A092] tabular-nums">
-                              {row.itemQuality !== null ? `${row.itemQuality}%` : "0%"}
-                            </span>
-
-                            <div className="flex min-w-0 items-center justify-between gap-1.5">
-                              <span
-                                title={row.accountName}
-                                className="truncate text-[11px] text-[#C8C0B4]"
-                              >
-                                {row.accountName}
-                              </span>
-
-                              {row.whisper ? (
-                                <button
-                                  type="button"
-                                  onClick={() => handleCopyWhisper(row)}
-                                  title="Click to copy trade whisper"
-                                  className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[2px] transition-opacity ${
-                                    isCopied
-                                      ? "text-[#74DF84] opacity-100"
-                                      : "text-[#A89E8E] opacity-40 group-hover:opacity-100 hover:text-[#EDE5D5]"
-                                  }`}
-                                >
-                                  {isCopied ? (
-                                    <Check className="h-3 w-3" />
-                                  ) : (
-                                    <MessageSquare className="h-3 w-3" />
                                   )}
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    result.tradeUrl && void openTradeUrlExternal(result.tradeUrl)
-                                  }
-                                  title={
-                                    row.goldFee
-                                      ? `Instant Buyout (${row.goldFee.toLocaleString("en-US")} Gold fee) — open on trade site`
-                                      : "Instant Buyout — open on trade site"
-                                  }
-                                  className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[2px] text-[#C2A46D] opacity-40 transition-opacity group-hover:opacity-100 hover:text-[#EDE5D5]"
-                                >
-                                  <Coins className="h-3 w-3" />
-                                </button>
-                              )}
-                            </div>
+                                </div>
 
-                            <span className="text-right text-[10.5px] text-[#8A8276] tabular-nums">
-                              {formatListedAgeShort(row.indexedAt)}
-                            </span>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-                </div>
+                                <span className="text-center text-[11px] text-[#A8A092] tabular-nums">
+                                  {row.itemLevel ?? "—"}
+                                </span>
+
+                                <span className="text-center text-[11px] text-[#A8A092] tabular-nums">
+                                  {row.itemQuality !== null ? `${row.itemQuality}%` : "0%"}
+                                </span>
+
+                                <div className="flex min-w-0 items-center justify-between gap-1.5">
+                                  <span
+                                    title={row.accountName}
+                                    className="truncate text-[11px] text-[#C8C0B4]"
+                                  >
+                                    {row.accountName}
+                                  </span>
+
+                                  {row.whisper ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCopyWhisper(row)}
+                                      title="Click to copy trade whisper"
+                                      className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[2px] transition-opacity ${
+                                        isCopied
+                                          ? "text-[#74DF84] opacity-100"
+                                          : "text-[#A89E8E] opacity-40 group-hover:opacity-100 hover:text-[#EDE5D5]"
+                                      }`}
+                                    >
+                                      {isCopied ? (
+                                        <Check className="h-3 w-3" />
+                                      ) : (
+                                        <MessageSquare className="h-3 w-3" />
+                                      )}
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        result?.tradeUrl &&
+                                        void openTradeUrlExternal(result.tradeUrl)
+                                      }
+                                      title={
+                                        row.goldFee
+                                          ? `Instant Buyout (${row.goldFee.toLocaleString("en-US")} Gold fee) — open on trade site`
+                                          : "Instant Buyout — open on trade site"
+                                      }
+                                      className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[2px] text-[#C2A46D] opacity-40 transition-opacity group-hover:opacity-100 hover:text-[#EDE5D5]"
+                                    >
+                                      <Coins className="h-3 w-3" />
+                                    </button>
+                                  )}
+                                </div>
+
+                                <span className="text-right text-[10px] text-[#8A8276] tabular-nums">
+                                  {formatListedAgeShort(row.indexedAt)}
+                                </span>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  </>
+                )}
               </>
             )}
           </div>
         )}
 
-        {/* 9. Slim Bottom Strip (`Edit in Complex Query` + Collapsible Converter) */}
+        {/* 7. Slim Bottom Strip (`Edit in Complex Query` + Collapsible Converter + Corner Resize Grip) */}
         <div className="shrink-0 border-t border-[#24201B] bg-[#13110F]">
           {converterOpen && (
             <div className="border-b border-[#24201B] px-2.5 py-2">
               <CurrencyConverterWidget league={league} compact />
             </div>
           )}
-          <div className="relative flex h-[24px] items-center justify-between px-2.5">
+          <div className="relative flex h-[24px] items-center justify-between pr-4 pl-2.5">
             {parsedItem && filters && !isExchangeCardMode ? (
               <button
                 type="button"
@@ -1950,45 +2734,48 @@ export function PriceCheckPopup({
             </button>
           </div>
         </div>
-      </div>
 
-      {/* Viewport-Clamped Fixed Portal Hover Card (Never Clipped by Scroll Container) */}
-      <ModHoverCard anchor={hoverAnchor} />
-    </>
-  );
-}
-
-function CouldValueStrip({ signal }: { signal: CouldValueSignal }) {
-  const st = couldValueTierStyle(signal.tier);
-  const reasonsSummary = signal.reasons.slice(0, 3).join(" · ");
-  return (
-    <div className="flex items-center justify-between gap-2 border-t border-[#221E1A] pt-1.5">
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-        <span
-          className={`inline-flex shrink-0 items-center gap-1 rounded-[2px] border px-1.5 py-[1px] text-[10px] font-semibold ${st.pillCls}`}
+        {/* Multi-Edge & Corner Resize Handles */}
+        <div
+          aria-hidden="true"
+          onPointerDown={startResize("e")}
+          className="absolute top-7 right-0 bottom-3 z-[60] w-[5px] cursor-ew-resize"
+        />
+        <div
+          aria-hidden="true"
+          onPointerDown={startResize("w")}
+          className="absolute top-7 bottom-3 left-0 z-[60] w-[5px] cursor-ew-resize"
+        />
+        <div
+          aria-hidden="true"
+          onPointerDown={startResize("s")}
+          className="absolute right-3 bottom-0 left-3 z-[60] h-[5px] cursor-ns-resize"
+        />
+        <div
+          aria-hidden="true"
+          onPointerDown={startResize("sw")}
+          className="absolute bottom-0 left-0 z-[65] h-3.5 w-3.5 cursor-nesw-resize"
+        />
+        <div
+          aria-hidden="true"
+          title="Drag to resize"
+          onPointerDown={startResize("se")}
+          className="absolute right-0 bottom-0 z-[65] flex h-3.5 w-3.5 cursor-nwse-resize items-end justify-end p-[2px] text-[#6E604C] hover:text-[#C8AE79]"
         >
-          <Sparkles className="h-2.5 w-2.5" />
-          <span>{signal.tier}</span>
-        </span>
-        {reasonsSummary && (
-          <span
-            title={signal.reasons.join(" · ")}
-            className="min-w-0 truncate text-[10px] text-[#B8AFA0]"
-          >
-            {reasonsSummary}
-          </span>
-        )}
-      </div>
-
-      <div className="flex shrink-0 items-center gap-1.5 tabular-nums">
-        <div className="h-[4px] w-[42px] overflow-hidden rounded-full bg-[#24201B]">
-          <div
-            style={{ width: `${Math.max(4, Math.min(100, signal.score))}%` }}
-            className={`h-full rounded-full ${st.barCls}`}
-          />
+          <svg width="9" height="9" viewBox="0 0 9 9" fill="none">
+            <path
+              d="M8.5 1.5L1.5 8.5M8.5 5L5 8.5"
+              stroke="currentColor"
+              strokeWidth="1.2"
+              strokeLinecap="round"
+            />
+          </svg>
         </div>
       </div>
-    </div>
+
+      {/* Viewport-Clamped Fixed Portal Hover Card */}
+      <ModHoverCard anchor={hoverAnchor} />
+    </>
   );
 }
 
@@ -1997,6 +2784,7 @@ function InlineRangeInputs({
   minVal,
   maxVal,
   minPlaceholder,
+  maxPlaceholder = "max",
   hideMax = false,
   disabledNumeric = false,
   onChangeMin,
@@ -2006,6 +2794,7 @@ function InlineRangeInputs({
   minVal: number | null;
   maxVal: number | null;
   minPlaceholder: string;
+  maxPlaceholder?: string;
   hideMax?: boolean;
   disabledNumeric?: boolean;
   onChangeMin: (v: number | null) => void;
@@ -2013,11 +2802,11 @@ function InlineRangeInputs({
 }) {
   if (disabledNumeric) {
     return (
-      <div className="col-span-2 border-l border-[#26221D] pl-1.5">
+      <div className="col-span-2">
         <span
           className={`flex h-[22px] w-full items-center justify-center rounded-[2px] border text-[9.5px] ${
             active
-              ? "border-[#466196] bg-[#223250] text-[#B8CCFF]"
+              ? "border-[#4A539E] bg-[#161A30] text-[#9E9EFF]"
               : "border-[#2A251F] bg-[#161412] text-[#6E675D]"
           }`}
         >
@@ -2033,35 +2822,33 @@ function InlineRangeInputs({
 
   return (
     <>
-      <div className="flex h-[22px] items-center border-l border-[#26221D] pl-1.5">
-        <input
-          type="text"
-          inputMode="decimal"
-          aria-label="Filter minimum"
-          placeholder={minPlaceholder}
-          value={minVal === null ? "" : String(minVal)}
-          onChange={(e) => {
-            const s = e.target.value.replace(",", ".").trim();
-            if (s === "") {
-              onChangeMin(null);
-            } else {
-              const n = Number.parseFloat(s);
-              if (Number.isFinite(n)) onChangeMin(n);
-            }
-          }}
-          className={`h-[22px] w-full rounded-[2px] border px-1 text-center text-[11px] tabular-nums focus:border-[#8C7653] focus:outline-none ${inputCls}`}
-        />
-      </div>
+      <input
+        type="text"
+        inputMode="decimal"
+        aria-label="Filter minimum"
+        placeholder={minPlaceholder}
+        value={minVal === null ? "" : String(minVal)}
+        onChange={(e) => {
+          const s = e.target.value.replace(",", ".").trim();
+          if (s === "") {
+            onChangeMin(null);
+          } else {
+            const n = Number.parseFloat(s);
+            if (Number.isFinite(n)) onChangeMin(n);
+          }
+        }}
+        className={`h-[22px] w-full rounded-[2px] border px-1 text-center text-[11px] tabular-nums focus:border-[#8C7653] focus:outline-none ${inputCls}`}
+      />
       {hideMax ? (
         <div className="flex h-[22px] items-center justify-center rounded-[2px] border border-[#221E1A] bg-[#12100E] text-[10px] text-[#504A42]">
-          —
+          -
         </div>
       ) : (
         <input
           type="text"
           inputMode="decimal"
           aria-label="Filter maximum"
-          placeholder="max"
+          placeholder={maxPlaceholder}
           value={maxVal === null ? "" : String(maxVal)}
           onChange={(e) => {
             const s = e.target.value.replace(",", ".").trim();
@@ -2093,12 +2880,43 @@ function FlatSelect({
   onChange: (value: string) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [menuRect, setMenuRect] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    openUp: boolean;
+  } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  const toggleMenu = () => {
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    const r = rootRef.current?.getBoundingClientRect();
+    if (!r) return;
+    const estH = options.length * 26 + 8;
+    const vh = typeof window !== "undefined" ? window.innerHeight : 800;
+    const openUp = r.bottom + estH > vh - 12 && r.top > estH + 12;
+    setMenuRect({
+      left: Math.round(r.left),
+      top: openUp ? Math.round(r.top - 2) : Math.round(r.bottom + 2),
+      width: Math.max(88, Math.round(r.width)),
+      openUp,
+    });
+    setOpen(true);
+  };
 
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        rootRef.current &&
+        !rootRef.current.contains(target) &&
+        (!menuRef.current || !menuRef.current.contains(target))
+      ) {
         setOpen(false);
       }
     };
@@ -2108,11 +2926,14 @@ function FlatSelect({
         setOpen(false);
       }
     };
+    const onScroll = () => setOpen(false);
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey, true);
+    window.addEventListener("scroll", onScroll, true);
     return () => {
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("scroll", onScroll, true);
     };
   }, [open]);
 
@@ -2125,7 +2946,7 @@ function FlatSelect({
         aria-label={ariaLabel}
         aria-haspopup="listbox"
         aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
+        onClick={toggleMenu}
         className={`flex w-full items-center justify-between gap-1 rounded-[2px] border text-left transition-colors focus:outline-none ${
           compact
             ? "h-[22px] border-[#302B25] bg-[#181614] px-2 text-[10px] text-[#DDD5C7] hover:border-[#4D453B]"
@@ -2140,37 +2961,48 @@ function FlatSelect({
         />
       </button>
 
-      {open && (
-        <div
-          role="listbox"
-          aria-label={ariaLabel}
-          className="absolute top-[calc(100%+2px)] left-0 z-[70] min-w-full overflow-hidden rounded-[2px] border border-[#3B342B] bg-[#141210] py-0.5 shadow-[0_12px_26px_rgba(0,0,0,0.92)]"
-        >
-          {options.map((opt) => {
-            const selected = opt.value === value;
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                role="option"
-                aria-selected={selected}
-                onClick={() => {
-                  setOpen(false);
-                  if (opt.value !== value) onChange(opt.value);
-                }}
-                className={`flex w-full items-center justify-between px-2 py-1 text-left text-[11px] transition-colors ${
-                  selected
-                    ? "bg-[#28241F] font-medium text-[#EDE5D5]"
-                    : "text-[#B5AEA2] hover:bg-[#1F1C18] hover:text-[#EDE5D5]"
-                }`}
-              >
-                <span className="truncate">{opt.label}</span>
-                {selected && <Check className="h-3 w-3 shrink-0 text-[#C4A775]" />}
-              </button>
-            );
-          })}
-        </div>
-      )}
+      {open &&
+        menuRect &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={menuRef}
+            role="listbox"
+            aria-label={ariaLabel}
+            style={{
+              left: `${menuRect.left}px`,
+              top: `${menuRect.top}px`,
+              minWidth: `${menuRect.width}px`,
+              transform: menuRect.openUp ? "translateY(-100%)" : undefined,
+            }}
+            className="fixed z-[9999] overflow-hidden rounded-[2px] border border-[#3B342B] bg-[#141210] py-0.5 shadow-[0_12px_26px_rgba(0,0,0,0.92)]"
+          >
+            {options.map((opt) => {
+              const selected = opt.value === value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  onClick={() => {
+                    setOpen(false);
+                    if (opt.value !== value) onChange(opt.value);
+                  }}
+                  className={`flex w-full items-center justify-between gap-2 px-2 py-1 text-left text-[11px] transition-colors ${
+                    selected
+                      ? "bg-[#28241F] font-medium text-[#EDE5D5]"
+                      : "text-[#B5AEA2] hover:bg-[#1F1C18] hover:text-[#EDE5D5]"
+                  }`}
+                >
+                  <span className="truncate">{opt.label}</span>
+                  {selected && <Check className="h-3 w-3 shrink-0 text-[#C4A775]" />}
+                </button>
+              );
+            })}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

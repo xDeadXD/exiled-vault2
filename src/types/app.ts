@@ -825,6 +825,7 @@ export interface ParsedItemMod {
     | "skill"
     | string;
   isBonded: boolean;
+  unscalable?: boolean;
   affixKind: "Prefix" | "Suffix" | string | null;
   tier: number | null;
   maxTier?: number | null;
@@ -852,6 +853,7 @@ export interface ParsedPoe2Item {
   stackSize: number;
   maxStackSize: number | null;
   itemLevel: number | null;
+  requiresLevel?: number | null;
   areaLevel: number | null;
   quality: number | null;
   qualityType: string | null;
@@ -933,6 +935,12 @@ export interface CombinedModFilter {
   enabled: boolean;
   weightScore: number;
   valueReason: string;
+  isSameStatMerge?: boolean;
+  mergedTierLabel?: string | null;
+  mergedScoreBreakdown?: string | null;
+  score5?: number;
+  mergedDisplayText?: string | null;
+  singleStatId?: string | null;
 }
 
 export interface PriceCheckModFilter {
@@ -942,6 +950,8 @@ export interface PriceCheckModFilter {
   enabled: boolean;
   min: number | null;
   max: number | null;
+  sourceModIndex?: number | null;
+  isFracturedTwin?: boolean;
 }
 
 export type PriceCheckTriState = "any" | "no" | "yes";
@@ -954,12 +964,20 @@ export interface PriceCheckFilterState {
   rarityFilter: string | null;
   minItemLevel: number | null;
   maxItemLevel?: number | null;
+  minRequiresLevel?: number | null;
+  maxRequiresLevel?: number | null;
   minQuality: number | null;
+  maxQuality?: number | null;
   minDps: number | null;
   maxDps?: number | null;
   minPdps: number | null;
   maxPdps?: number | null;
   minEdps: number | null;
+  maxEdps?: number | null;
+  minAps?: number | null;
+  maxAps?: number | null;
+  minCrit?: number | null;
+  maxCrit?: number | null;
   minArmour: number | null;
   maxArmour?: number | null;
   minEvasion: number | null;
@@ -969,6 +987,7 @@ export interface PriceCheckFilterState {
   minRunicWard: number | null;
   maxRunicWard?: number | null;
   minBlock: number | null;
+  maxBlock?: number | null;
   minSpirit: number | null;
   maxSpirit?: number | null;
   minSockets: number | null;
@@ -984,6 +1003,7 @@ export interface PriceCheckFilterState {
   minGemSockets: number | null;
   corrupted: PriceCheckTriState;
   twiceCorrupted: PriceCheckTriState;
+  fractured?: PriceCheckTriState;
   saleMode: PriceCheckSaleMode;
   listedAge?: PriceCheckListedAge | null;
   mods: PriceCheckModFilter[];
@@ -1001,6 +1021,7 @@ export interface ModScoreDetail {
   modIndex: number;
   filterIndex: number | null;
   weight: number;
+  score5?: number;
   autoSelected: boolean;
   reason: string | null;
   isRedundantWithAggregate: boolean;
@@ -1023,6 +1044,7 @@ export interface CouldValueSignal {
   selectedProperties: AutoSelectPropertySuggestion[];
   modScores: ModScoreDetail[];
   combinedMods?: CombinedModFilter[];
+  propertyScores?: Record<string, number>;
 }
 
 export interface WaystoneModDangerMatch {
