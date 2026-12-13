@@ -334,6 +334,27 @@ export function TabDetectorDiagnosticsPanel({
                 <span>Non-Stash / Closed</span>
               </span>
             )}
+            {diag?.chromePass !== undefined && (
+              <span
+                title={
+                  diag.chromePass
+                    ? "Outer stash panel chrome verified"
+                    : `Outer stash panel chrome check failed (${diag.chromeReason || "bezel"})`
+                }
+                className={`inline-flex items-center gap-1 rounded-[2px] border px-1.5 py-0.5 text-[9.5px] font-semibold ${
+                  diag.chromePass
+                    ? "border-[#294D33] bg-[#1A3020] text-[#74DF84]"
+                    : "border-[#593E20] bg-[#241A10] text-[#D99B38]"
+                }`}
+              >
+                <span>
+                  Chrome:{" "}
+                  {diag.chromePass
+                    ? "Pass"
+                    : `Fail (${diag.chromeReason || "bezel"})`}
+                </span>
+              </span>
+            )}
           </div>
           {diag?.suppressionReason && (
             <span className="truncate text-[10px] text-[#E6C080]" title={diag.suppressionReason}>

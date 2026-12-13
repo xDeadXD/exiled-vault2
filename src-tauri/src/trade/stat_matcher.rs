@@ -72,6 +72,7 @@ pub struct MatchedStat {
 /// singular/plural normalization, and all live PoE 2 `1.0` scope suffixes.
 pub struct StatMatcher {
     stats: Vec<CompiledStat>,
+    known_stat_ids: HashSet<String>,
     /// Key: `(group, canonical_skeleton)` -> indices into `stats`
     by_group_skeleton: HashMap<(String, String), Vec<usize>>,
     /// Key: `(group, single_line_collapsed_skeleton)` for resilient multi-line matching
@@ -88,12 +89,16 @@ impl StatMatcher {
 
     pub fn from_response(resp: TradeStatsResponse) -> Self {
         let mut stats = Vec::new();
+        let mut known_stat_ids: HashSet<String> = HashSet::new();
         let mut by_group_skeleton: HashMap<(String, String), Vec<usize>> = HashMap::new();
         let mut by_group_collapsed: HashMap<(String, String), Vec<usize>> = HashMap::new();
 
         for group in resp.result {
             let group_id = normalize_stat_group(&group.id);
             for entry in group.entries {
+                if !entry.id.trim().is_empty() {
+                    known_stat_ids.insert(entry.id.clone());
+                }
                 let raw_text = entry.text.replace("\r\n", "\n").replace('\r', "\n");
                 let cleaned_unscalable = strip_unscalable_marker(raw_text.trim());
                 let (clean_text, scope) = split_scope_suffix(&cleaned_unscalable);
@@ -126,6 +131,7 @@ impl StatMatcher {
 
         Self {
             stats,
+            known_stat_ids,
             by_group_skeleton,
             by_group_collapsed,
         }
@@ -133,6 +139,15 @@ impl StatMatcher {
 
     pub fn stat_count(&self) -> usize {
         self.stats.len()
+    }
+
+    pub fn known_stat_ids(&self) -> &HashSet<String> {
+        &self.known_stat_ids
+    }
+
+    #[allow(dead_code)]
+    pub fn has_stat_id(&self, id: &str) -> bool {
+        self.known_stat_ids.contains(id)
     }
 
     /// Annotates every modifier on a `ParsedPoe2Item` with official PoE 2 `trade2` stat IDs,
@@ -315,12 +330,13 @@ impl StatMatcher {
             self.by_group_collapsed
                 .get(&(group.to_string(), collapsed))
         })?;
-        self.select_best_candidate(indices, mod_numbers, trade_category)
+        self.select_best_candidate(indices, skeleton, mod_numbers, trade_category)
     }
 
     fn select_best_candidate(
         &self,
         indices: &[usize],
+        skeleton: &str,
         mod_numbers: &[f64],
         trade_category: &str,
     ) -> Option<&CompiledStat> {
@@ -353,7 +369,7 @@ impl StatMatcher {
             return self.stats.get(top_literal[0]);
         }
 
-        let pref = preferred_scopes_for_category(trade_category);
+        let pref = preferred_scopes_for_stat(skeleton, trade_category);
         for wanted in pref {
             if let Some(&idx) = top_literal
                 .iter()
@@ -450,8 +466,113 @@ fn candidate_group_order(group: &str, trade_category: &str) -> Vec<&'static str>
     }
 }
 
-fn preferred_scopes_for_category(trade_category: &str) -> &'static [StatScope] {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LocalStatDomain {
+    /// Local ONLY on `weapon.*`; strictly Global/Unscoped on Armours (incl. Gloves/Quivers), Accessories, Jewels, Flasks.
+    WeaponOnly,
+    /// Local ONLY on `armour.*` (excluding `armour.quiver`); strictly Global/Unscoped on Weapons, Accessories, Quivers, Jewels.
+    ArmourOnly,
+    /// Category-driven scope preference (e.g. Forgemark `(Weapons)` vs `(Armour)`).
+    CategoryDefault,
+}
+
+fn classify_local_stat_domain(skeleton: &str) -> LocalStatDomain {
+    let s = skeleton.trim();
+
+    // Weapon-local stats in PoE 2 (`trade2/data/stats`):
+    // - `#% increased attack speed` (Local on weapons, Global on gloves/rings/quivers/jewels)
+    // - `# to accuracy rating` (Local on weapons, Global on gloves/helmets/rings/quivers)
+    // - Local weapon phys/crit/flat damage/reload/range
+    if s == "#% increased attack speed"
+        || s == "# to accuracy rating"
+        || s == "#% increased physical damage"
+        || s == "#% to critical hit chance"
+        || s == "#% increased critical hit chance"
+        || s == "#% increased reload speed"
+        || s == "#% reduced reload time"
+        || (s.starts_with("adds # to # ")
+            && s.ends_with(" damage")
+            && !s.contains("to attacks")
+            && !s.contains("for spells")
+            && !s.contains("to spells"))
+    {
+        return LocalStatDomain::WeaponOnly;
+    }
+
+    // Armour-local stats in PoE 2 (`trade2/data/stats`):
+    // - `# to armour`, `#% increased armour`
+    // - `# to evasion rating`, `#% increased evasion rating`
+    // - `# to maximum energy shield`, `#% increased energy shield`, `#% increased maximum energy shield`
+    // - `#% increased block chance`, `#% to block chance`
+    // - `# to runic ward`, `#% increased runic ward`, `# to ward`, `#% increased ward`
+    if s == "# to armour"
+        || s == "#% increased armour"
+        || s == "# to evasion rating"
+        || s == "#% increased evasion rating"
+        || s == "# to maximum energy shield"
+        || s == "#% increased energy shield"
+        || s == "#% increased maximum energy shield"
+        || s == "#% increased block chance"
+        || s == "#% to block chance"
+        || s == "# to runic ward"
+        || s == "#% increased runic ward"
+        || s == "# to ward"
+        || s == "#% increased ward"
+    {
+        return LocalStatDomain::ArmourOnly;
+    }
+
+    LocalStatDomain::CategoryDefault
+}
+
+fn preferred_scopes_for_stat(skeleton: &str, trade_category: &str) -> &'static [StatScope] {
     let tc = trade_category.trim().to_ascii_lowercase();
+    match classify_local_stat_domain(skeleton) {
+        LocalStatDomain::WeaponOnly => {
+            if tc.starts_with("weapon") {
+                &[
+                    StatScope::Local,
+                    StatScope::Weapons,
+                    StatScope::Default,
+                    StatScope::Global,
+                ]
+            } else {
+                // Armours (Gloves, Chest, Helmet, Boots, Shield, Focus, Quiver), Accessories, Jewels, Flasks -> NEVER Local!
+                &[
+                    StatScope::Global,
+                    StatScope::Default,
+                    StatScope::Jewellery,
+                    StatScope::Armour,
+                    StatScope::Jewel,
+                    StatScope::Local,
+                ]
+            }
+        }
+        LocalStatDomain::ArmourOnly => {
+            if tc.starts_with("armour") && tc != "armour.quiver" {
+                &[
+                    StatScope::Local,
+                    StatScope::Armour,
+                    StatScope::Default,
+                    StatScope::Global,
+                ]
+            } else {
+                // Weapons, Accessories, Quivers, Jewels, Flasks -> NEVER Local!
+                &[
+                    StatScope::Global,
+                    StatScope::Default,
+                    StatScope::Jewellery,
+                    StatScope::Weapons,
+                    StatScope::Jewel,
+                    StatScope::Local,
+                ]
+            }
+        }
+        LocalStatDomain::CategoryDefault => preferred_scopes_for_category(&tc),
+    }
+}
+
+fn preferred_scopes_for_category(tc: &str) -> &'static [StatScope] {
     if tc.starts_with("weapon") {
         &[
             StatScope::Local,
@@ -862,9 +983,16 @@ mod tests {
                     "entries": [
                         { "id": "explicit.stat_4052037485", "text": "# to maximum Energy Shield (Local)", "type": "explicit" },
                         { "id": "explicit.stat_3489782002", "text": "# to maximum Energy Shield", "type": "explicit" },
+                        { "id": "explicit.stat_3484657501", "text": "# to Armour (Local)", "type": "explicit" },
+                        { "id": "explicit.stat_809229260", "text": "# to Armour", "type": "explicit" },
+                        { "id": "explicit.stat_691932474", "text": "# to Accuracy Rating (Local)", "type": "explicit" },
+                        { "id": "explicit.stat_803737631", "text": "# to Accuracy Rating", "type": "explicit" },
+                        { "id": "explicit.stat_2481353198", "text": "#% increased Block chance (Local)", "type": "explicit" },
+                        { "id": "explicit.stat_4147897060", "text": "#% increased Block chance", "type": "explicit" },
                         { "id": "explicit.stat_2901986750", "text": "#% to all Elemental Resistances", "type": "explicit" },
                         { "id": "explicit.stat_1940865751", "text": "Adds # to # Physical Damage", "type": "explicit" },
                         { "id": "explicit.stat_1509134228", "text": "#% increased Physical Damage", "type": "explicit" },
+                        { "id": "explicit.stat_210067635", "text": "#% increased Attack Speed (Local)", "type": "explicit" },
                         { "id": "explicit.stat_681332047", "text": "#% increased Attack Speed", "type": "explicit" },
                         { "id": "explicit.stat_3917489142", "text": "#% increased Rarity of Items found", "type": "explicit" },
                         { "id": "explicit.stat_3891355829|3", "text": "Upgrades Radius to Very Large", "type": "explicit" },
@@ -897,7 +1025,11 @@ mod tests {
                 {
                     "id": "fractured",
                     "entries": [
-                        { "id": "fractured.stat_518292764", "text": "#% to Critical Hit Chance", "type": "fractured" }
+                        { "id": "fractured.stat_518292764", "text": "#% to Critical Hit Chance", "type": "fractured" },
+                        { "id": "fractured.stat_210067635", "text": "#% increased Attack Speed (Local)", "type": "fractured" },
+                        { "id": "fractured.stat_681332047", "text": "#% increased Attack Speed", "type": "fractured" },
+                        { "id": "fractured.stat_3484657501", "text": "# to Armour (Local)", "type": "fractured" },
+                        { "id": "fractured.stat_809229260", "text": "# to Armour", "type": "fractured" }
                     ]
                 },
                 {
@@ -1119,5 +1251,112 @@ Line Three Final";
         assert_eq!(parsed.mods[1].primary_value, Some(-10.0));
         assert_eq!(parsed.mods[2].stat_id.as_deref(), Some("explicit.stat_3line"));
         assert_eq!(parsed.mods[2].primary_value, Some(25.0));
+    }
+
+    #[test]
+    fn disambiguates_weapon_local_vs_armour_local_across_explicit_and_fractured() {
+        let m = sample_matcher();
+
+        // 1. Attack Speed -> (Local) ONLY on weapons; strictly Global on Gloves, Chest, Quiver, Ring, Amulet!
+        let wep_as = m
+            .match_mod_text("24% increased Attack Speed", "explicit", "weapon.spear")
+            .expect("weapon local attack speed");
+        assert_eq!(wep_as.stat_id, "explicit.stat_210067635");
+
+        let wep_frac_as = m
+            .match_mod_text("24% increased Attack Speed", "fractured", "weapon.bow")
+            .expect("weapon fractured local attack speed");
+        assert_eq!(wep_frac_as.stat_id, "fractured.stat_210067635");
+        assert_eq!(
+            wep_frac_as.explicit_stat_id.as_deref(),
+            Some("explicit.stat_210067635")
+        );
+
+        for non_weapon_cat in [
+            "armour.gloves",
+            "armour.chest",
+            "armour.quiver",
+            "accessory.ring",
+            "accessory.amulet",
+            "accessory.belt",
+            "jewel",
+        ] {
+            let exp_hit = m
+                .match_mod_text("14% increased Attack Speed", "explicit", non_weapon_cat)
+                .unwrap_or_else(|| panic!("explicit global attack speed on {non_weapon_cat}"));
+            assert_eq!(
+                exp_hit.stat_id, "explicit.stat_681332047",
+                "Attack Speed on '{non_weapon_cat}' MUST resolve to Global, not (Local)"
+            );
+
+            let frac_hit = m
+                .match_mod_text("14% increased Attack Speed", "fractured", non_weapon_cat)
+                .unwrap_or_else(|| panic!("fractured global attack speed on {non_weapon_cat}"));
+            assert_eq!(
+                frac_hit.stat_id, "fractured.stat_681332047",
+                "Fractured Attack Speed on '{non_weapon_cat}' MUST resolve to Global"
+            );
+            assert_eq!(
+                frac_hit.explicit_stat_id.as_deref(),
+                Some("explicit.stat_681332047"),
+                "Fractured Attack Speed explicit_stat_id on '{non_weapon_cat}' MUST resolve to Global"
+            );
+        }
+
+        // 2. Accuracy Rating -> (Local) on weapons, Global on Gloves & Rings
+        assert_eq!(
+            m.match_mod_text("+350 to Accuracy Rating", "explicit", "weapon.bow")
+                .unwrap()
+                .stat_id,
+            "explicit.stat_691932474"
+        );
+        assert_eq!(
+            m.match_mod_text("+350 to Accuracy Rating", "explicit", "armour.gloves")
+                .unwrap()
+                .stat_id,
+            "explicit.stat_803737631"
+        );
+        assert_eq!(
+            m.match_mod_text("+350 to Accuracy Rating", "explicit", "accessory.ring")
+                .unwrap()
+                .stat_id,
+            "explicit.stat_803737631"
+        );
+
+        // 3. Armour & Energy Shield -> (Local) ONLY on armour.* (excl. quiver), strictly Global on Rings & Weapons
+        let chest_ar = m
+            .match_mod_text("+120 to Armour", "explicit", "armour.chest")
+            .unwrap();
+        assert_eq!(chest_ar.stat_id, "explicit.stat_3484657501");
+        let chest_frac_ar = m
+            .match_mod_text("+120 to Armour", "fractured", "armour.chest")
+            .unwrap();
+        assert_eq!(chest_frac_ar.stat_id, "fractured.stat_3484657501");
+        assert_eq!(
+            chest_frac_ar.explicit_stat_id.as_deref(),
+            Some("explicit.stat_3484657501")
+        );
+
+        let ring_ar = m
+            .match_mod_text("+120 to Armour", "explicit", "accessory.ring")
+            .unwrap();
+        assert_eq!(ring_ar.stat_id, "explicit.stat_809229260");
+        let ring_frac_ar = m
+            .match_mod_text("+120 to Armour", "fractured", "accessory.ring")
+            .unwrap();
+        assert_eq!(ring_frac_ar.stat_id, "fractured.stat_809229260");
+        assert_eq!(
+            ring_frac_ar.explicit_stat_id.as_deref(),
+            Some("explicit.stat_809229260")
+        );
+
+        let wep_es = m
+            .match_mod_text("+40 to maximum Energy Shield", "explicit", "weapon.sceptre")
+            .unwrap();
+        assert_eq!(wep_es.stat_id, "explicit.stat_3489782002");
+        let chest_es = m
+            .match_mod_text("+40 to maximum Energy Shield", "explicit", "armour.chest")
+            .unwrap();
+        assert_eq!(chest_es.stat_id, "explicit.stat_4052037485");
     }
 }

@@ -6,7 +6,7 @@ import { defineConfig, type Plugin } from "vite";
 
 const host = process.env.TAURI_DEV_HOST;
 const DEV_UA =
-  "ExileVaultII/1.0.0 (https://github.com/exilevault/exile-vault-2; dev-preview)";
+  "ExileVaultII/1.1.2 (https://github.com/exilevault/exile-vault-2; dev-preview)";
 
 const DEV_STASH_REF_FILES: Record<string, string> = {
   abyss: "20261207195726_1.jpg",

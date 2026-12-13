@@ -232,12 +232,27 @@ pub struct TradeItemFlags {
     pub unique: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct UnidentifiedUniqueCandidate {
+    pub name: String,
+    pub base_type: String,
+    pub trade_category: String,
+    pub icon_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_exalt: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub price_divine: Option<f64>,
+}
+
 #[derive(Debug, Clone)]
 pub struct TradeItemsIndex {
     base_by_lower: HashMap<String, ResolvedBaseInfo>,
     /// `(lower_name, lower_base)` -> canonical `(name, base_type, trade_category)`
     uniques_by_pair: HashMap<(String, String), (String, String, String)>,
     uniques_by_name: HashMap<String, (String, String, String)>,
+    /// `lower_base_type` -> deduplicated `(name, base_type, trade_category)` sorted alphabetically by `name`.
+    uniques_by_base: HashMap<String, Vec<(String, String, String)>>,
     /// Sorted by base_type length descending for accurate Magic item base extraction.
     bases_desc_len: Vec<(String, ResolvedBaseInfo)>,
     /// Flat catalog entries for the Complex Query Builder item picker.
@@ -256,6 +271,7 @@ impl TradeItemsIndex {
         let mut uniques_by_pair: HashMap<(String, String), (String, String, String)> =
             HashMap::new();
         let mut uniques_by_name: HashMap<String, (String, String, String)> = HashMap::new();
+        let mut uniques_by_base: HashMap<String, Vec<(String, String, String)>> = HashMap::new();
         let mut catalog_items: Vec<TradeCatalogItem> = Vec::new();
         let mut seen_catalog_keys: std::collections::HashSet<(bool, String, String)> =
             std::collections::HashSet::new();
@@ -300,12 +316,19 @@ impl TradeItemsIndex {
                     {
                         let pair_key = (u_name.to_ascii_lowercase(), base_lower.clone());
                         let canon = (u_name.to_string(), base.to_string(), trade_cat.clone());
+                        let is_new_pair = !uniques_by_pair.contains_key(&pair_key);
                         uniques_by_pair
                             .entry(pair_key.clone())
                             .or_insert_with(|| canon.clone());
                         uniques_by_name
                             .entry(u_name.to_ascii_lowercase())
-                            .or_insert(canon);
+                            .or_insert_with(|| canon.clone());
+                        if is_new_pair {
+                            uniques_by_base
+                                .entry(base_lower.clone())
+                                .or_default()
+                                .push(canon);
+                        }
 
                         if seen_catalog_keys.insert((true, pair_key.0, pair_key.1)) {
                             catalog_items.push(TradeCatalogItem {
@@ -332,6 +355,14 @@ impl TradeItemsIndex {
             }
         }
 
+        for list in uniques_by_base.values_mut() {
+            list.sort_by(|a, b| {
+                a.0.to_ascii_lowercase()
+                    .cmp(&b.0.to_ascii_lowercase())
+                    .then_with(|| a.0.cmp(&b.0))
+            });
+        }
+
         let mut bases_desc_len: Vec<(String, ResolvedBaseInfo)> = base_by_lower
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
@@ -342,6 +373,7 @@ impl TradeItemsIndex {
             base_by_lower,
             uniques_by_pair,
             uniques_by_name,
+            uniques_by_base,
             bases_desc_len,
             catalog_items,
         }
@@ -367,6 +399,30 @@ impl TradeItemsIndex {
             .get(&(n.clone(), b))
             .or_else(|| self.uniques_by_name.get(&n))
             .cloned()
+    }
+
+    /// Returns all known PoE 2 Unique items sharing `base_type`, sorted alphabetically by `name`.
+    pub fn uniques_for_base_type(&self, base_type: &str) -> Vec<UnidentifiedUniqueCandidate> {
+        let key = base_type.trim().to_ascii_lowercase();
+        if key.is_empty() {
+            return Vec::new();
+        }
+        self.uniques_by_base
+            .get(&key)
+            .map(|entries| {
+                entries
+                    .iter()
+                    .map(|(name, base, trade_cat)| UnidentifiedUniqueCandidate {
+                        name: name.clone(),
+                        base_type: base.clone(),
+                        trade_category: trade_cat.clone(),
+                        icon_url: String::new(),
+                        price_exalt: None,
+                        price_divine: None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 }
 
@@ -805,6 +861,60 @@ mod tests {
         assert_eq!(
             groups[2].filters[1].options[1].id.as_deref(),
             Some("divine")
+        );
+    }
+
+    #[test]
+    fn uniques_for_base_type_handles_zero_one_and_multi_candidate_bases() {
+        let sample_json = r#"{
+            "result": [
+                {
+                    "id": "weapon",
+                    "label": "Weapons",
+                    "entries": [
+                        { "type": "Shrine Sceptre" },
+                        { "type": "Shrine Sceptre", "name": "Sacred Flame", "flags": { "unique": true } }
+                    ]
+                },
+                {
+                    "id": "jewel",
+                    "label": "Jewels",
+                    "entries": [
+                        { "type": "Diamond" },
+                        { "type": "Diamond", "name": "The Adorned", "flags": { "unique": true } },
+                        { "type": "Diamond", "name": "From Nothing", "flags": { "unique": true } },
+                        { "type": "Diamond", "name": "Controlled Metamorphosis", "flags": { "unique": true } },
+                        { "type": "Diamond", "name": "From Nothing", "flags": { "unique": true } },
+                        { "type": "Diamond", "name": "Prism of Belief", "flags": { "unique": true } }
+                    ]
+                }
+            ]
+        }"#;
+
+        let idx = TradeItemsIndex::from_json(sample_json).expect("parse items index");
+
+        // 0 candidates
+        assert!(idx.uniques_for_base_type("Unknown Base").is_empty());
+        assert!(idx.uniques_for_base_type("").is_empty());
+
+        // 1 candidate (case-insensitive)
+        let single = idx.uniques_for_base_type("shrine sceptre");
+        assert_eq!(single.len(), 1);
+        assert_eq!(single[0].name, "Sacred Flame");
+        assert_eq!(single[0].base_type, "Shrine Sceptre");
+        assert_eq!(single[0].trade_category, "weapon.sceptre");
+
+        // Multi-candidate base (deduplicated + sorted alphabetically)
+        let diamonds = idx.uniques_for_base_type("Diamond");
+        let names: Vec<&str> = diamonds.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "Controlled Metamorphosis",
+                "From Nothing",
+                "Prism of Belief",
+                "The Adorned"
+            ]
         );
     }
 }

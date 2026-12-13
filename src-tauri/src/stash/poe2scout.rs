@@ -6,7 +6,7 @@ use url::Url;
 
 use crate::db::{unix_timestamp, CachedPoe2ScoutUniques, Database};
 use crate::error::{AppError, AppResult};
-use crate::net::build_http_client;
+use crate::net::{build_http_client, build_http_client_with_timeouts};
 
 const POE2SCOUT_BASE: &str = "https://api.poe2scout.com/poe2/Leagues";
 
@@ -218,6 +218,69 @@ impl Poe2ScoutClient {
         }
 
         Ok(dedup.into_values().collect())
+    }
+
+    /// Tightly bounded (`<= 2s`) single-category `poe2scout` Unique lookup used ONLY on cold
+    /// starts when `poe2scout_unique_cache` has no rows for `league` yet, keeping `Ctrl+D` fast.
+    pub async fn fetch_category_uniques_fast(
+        league: &str,
+        category: &str,
+    ) -> AppResult<Vec<UniquePriceEntry>> {
+        let client = build_http_client_with_timeouts(2, 2)?;
+        let encoded_league = url::form_urlencoded::byte_serialize(league.as_bytes())
+            .collect::<String>()
+            .replace('+', "%20");
+        let mut url = Url::parse(&format!(
+            "{POE2SCOUT_BASE}/{encoded_league}/Uniques/ByCategory"
+        ))
+        .map_err(|e| AppError::InvalidInput(e.to_string()))?;
+        url.query_pairs_mut()
+            .append_pair("category", category)
+            .append_pair("page", "1")
+            .append_pair("perPage", "100")
+            .append_pair("referenceCurrency", "exalted");
+
+        let resp = client
+            .get(url)
+            .send()
+            .await
+            .map_err(|e| AppError::Network(format!("poe2scout fast category fetch failed: {e}")))?;
+
+        if !resp.status().is_success() {
+            return Ok(Vec::new());
+        }
+
+        let parsed: ScoutUniquePageResponse = resp
+            .json()
+            .await
+            .map_err(|e| AppError::Network(format!("Invalid poe2scout unique JSON: {e}")))?;
+
+        let mut out = Vec::with_capacity(parsed.items.len());
+        for item in parsed.items {
+            let name = item.name.trim().to_string();
+            if name.is_empty() {
+                continue;
+            }
+            let base = item.base_type.trim().to_string();
+            let icon = normalize_scout_icon_url(&item.icon_url);
+            let price = item
+                .current_price
+                .filter(|p| p.is_finite() && *p > 0.0)
+                .unwrap_or(0.0);
+            out.push(UniquePriceEntry {
+                name,
+                base_type: base,
+                category: if item.category_api_id.is_empty() {
+                    category.to_string()
+                } else {
+                    item.category_api_id
+                },
+                icon_url: icon,
+                price_exalt: price,
+                quantity: item.current_quantity.unwrap_or(0),
+            });
+        }
+        Ok(out)
     }
 }
 

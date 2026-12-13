@@ -8,7 +8,8 @@ pub mod stat_matcher;
 pub mod static_data;
 
 use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
@@ -19,28 +20,31 @@ use crate::clipboard::{
     parse_full_poe2_item, relax_filter_min, ParsedPoe2Item,
 };
 use crate::db::{Database, NewPriceCheckHistory};
-use crate::economy::types::CurrencyRates;
+use crate::economy::normalize::resolve_icon_url;
+use crate::economy::types::{CurrencyRates, NinjaExchangeOverview, NinjaStashItemOverview};
 use crate::economy::EconomyService;
 use crate::error::{AppError, AppResult};
 use crate::net::ggg_client::GggHttpClient;
 use crate::net::rate_limiter::GggRateLimiter;
-use crate::stash::poe2scout::UniquePriceEntry;
+use crate::stash::poe2scout::{
+    normalize_scout_icon_url, Poe2ScoutClient, UniquePriceEntry, POE2SCOUT_TTL_SECS,
+};
 use crate::stash::valuation::{normalize_item_lookup_key, StashPriceIndex};
 use crate::trade::mod_levels::annotate_item_mod_levels;
 use crate::trade::mod_scorer::{
-    apply_could_value_to_filters, score_and_select_item, CouldValueSignal,
+    apply_could_value_to_filters, score_and_select_item_with_known_stats, CouldValueSignal,
 };
 use crate::trade::query_builder::{
     run_complex_trade2_search, ComplexQuerySearchRequest, ComplexQuerySearchResponse,
 };
 use crate::waystone::{detect_dangerous_waystone_mods, WaystoneDangerReport, WaystoneService};
 use crate::trade::search::{
-    run_live_trade2_search_with_schema, PriceCheckFilterState, PriceCheckModFilter,
-    PriceCheckSearchRequest, PriceCheckSearchResponse,
+    run_live_trade2_search_with_misc_schema, MiscFilterSchemaKeys, PriceCheckFilterState,
+    PriceCheckModFilter, PriceCheckSearchRequest, PriceCheckSearchResponse,
 };
 use crate::trade::static_data::{
     load_compiled_from_db_only, sync_and_compile_static_data, CompiledTradeStaticData,
-    TradeCatalogPayload, TradeStaticStatus,
+    TradeCatalogPayload, TradeStaticStatus, UnidentifiedUniqueCandidate,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -86,14 +90,46 @@ pub struct QuickPriceCheckResult {
     pub should_auto_search: bool,
     pub static_data_ready: bool,
     pub icon_url: String,
+    #[serde(default)]
+    pub unidentified_unique_candidates: Vec<UnidentifiedUniqueCandidate>,
 }
+
+type ScoutCategoryCacheMap = HashMap<(String, String), (i64, Vec<UniquePriceEntry>)>;
 
 #[derive(Default)]
 pub struct TradeService {
     compiled: RwLock<Option<Arc<CompiledTradeStaticData>>>,
+    scout_category_cache: RwLock<ScoutCategoryCacheMap>,
+    search_seq: AtomicU64,
+    active_search: Mutex<Option<(u64, tokio::sync::oneshot::Sender<()>)>>,
+}
+
+struct ActiveSearchGuard<'a> {
+    service: &'a TradeService,
+    seq: u64,
+}
+
+impl Drop for ActiveSearchGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.service.active_search.lock() {
+            if guard.as_ref().map(|(id, _)| *id) == Some(self.seq) {
+                *guard = None;
+            }
+        }
+    }
 }
 
 impl TradeService {
+    /// Immediately cancels any in-flight interactive Price Check search so stale requests
+    /// never hold sockets or overwrite newer results.
+    pub fn cancel_active_search(&self) {
+        self.search_seq.fetch_add(1, Ordering::SeqCst);
+        if let Ok(mut guard) = self.active_search.lock() {
+            if let Some((_, tx)) = guard.take() {
+                let _ = tx.send(());
+            }
+        }
+    }
     /// Returns current static trade2 cache status (in-memory or SQLite).
     pub fn get_static_status(&self, db: &Database) -> AppResult<TradeStaticStatus> {
         if let Ok(guard) = self.compiled.read() {
@@ -234,9 +270,46 @@ impl TradeService {
             .map(|c| &c.items_index as &dyn crate::clipboard::ItemBaseResolver);
         let mut parsed = parse_full_poe2_item(raw_text, resolver)?;
 
+        // Sub-10ms local SQLite valuation index (used for currency rates, fast valuation & candidate prices)
+        let (mut price_index, _) = StashPriceIndex::build_from_cached_db(db, league);
+
+        let mut unidentified_unique_candidates: Vec<UnidentifiedUniqueCandidate> = Vec::new();
         if let Some(ref c) = static_data {
             if parsed.rarity.eq_ignore_ascii_case("Unique") {
-                if let Some((canon_name, canon_base, canon_cat)) =
+                if parsed.unidentified && parsed.name.trim().is_empty() {
+                    let mut candidates = c.items_index.uniques_for_base_type(&parsed.base_type);
+                    if !candidates.is_empty() {
+                        let extra_scout = if candidates.len() > 1 {
+                            let scout_cat = infer_poe2scout_unique_category(
+                                parsed
+                                    .trade_category
+                                    .as_deref()
+                                    .or_else(|| candidates.first().map(|u| u.trade_category.as_str())),
+                                &parsed.item_class,
+                            );
+                            self.load_cold_start_scout_category(db, league, scout_cat)
+                                .await
+                        } else {
+                            Vec::new()
+                        };
+                        hydrate_unidentified_unique_candidates(
+                            db,
+                            league,
+                            &price_index,
+                            &extra_scout,
+                            &mut candidates,
+                        );
+                    }
+                    if candidates.len() == 1 {
+                        let only = &candidates[0];
+                        parsed.name = only.name.clone();
+                        if parsed.trade_category.is_none() && !only.trade_category.is_empty() {
+                            parsed.trade_category = Some(only.trade_category.clone());
+                        }
+                        parsed.rich_meta.name = parsed.name.clone();
+                    }
+                    unidentified_unique_candidates = candidates;
+                } else if let Some((canon_name, canon_base, canon_cat)) =
                     c.items_index.resolve_unique(&parsed.name, &parsed.base_type)
                 {
                     parsed.name = canon_name;
@@ -250,8 +323,6 @@ impl TradeService {
         // Annotate PoE 2 Tier, Max Tier, Mod Level (Req iLvl), Affix Name, Roll Ranges & Percentile
         annotate_item_mod_levels(&mut parsed);
 
-        // Sub-10ms local SQLite valuation across all 14 poe.ninja exchange categories
-        let (mut price_index, _) = StashPriceIndex::build_from_cached_db(db, league);
         let mut quick_val = lookup_fast_valuation(db, league, &price_index, &parsed);
 
         // If item is exchangeable and its category isn't cached in SQLite yet (fresh install),
@@ -272,6 +343,15 @@ impl TradeService {
             .as_ref()
             .map(|q| q.icon_url.clone())
             .filter(|s| !s.is_empty())
+            .or_else(|| {
+                if unidentified_unique_candidates.len() == 1 {
+                    let u = &unidentified_unique_candidates[0].icon_url;
+                    if !u.is_empty() {
+                        return Some(u.clone());
+                    }
+                }
+                None
+            })
             .unwrap_or_default();
 
         let auto_select_enabled = db
@@ -280,7 +360,14 @@ impl TradeService {
             .unwrap_or(true);
 
         let mut suggested_filters = build_suggested_filters(&parsed);
-        let could_value = score_and_select_item(&parsed, quick_val.as_ref());
+        let known_stat_ids = static_data
+            .as_ref()
+            .map(|c| c.stat_matcher.known_stat_ids());
+        let could_value = score_and_select_item_with_known_stats(
+            &parsed,
+            quick_val.as_ref(),
+            known_stat_ids,
+        );
         // Always attach synthesized combined rows so the UI displays them even if auto-select is off
         suggested_filters.combined_mods = could_value
             .combined_mods
@@ -305,12 +392,18 @@ impl TradeService {
             None
         };
 
-        // Policy: Exchangeable items (all 14 poe.ninja categories) NEVER auto-query /api/trade2/search;
-        // they display the instant Currency Exchange Card (<10ms) with a secondary "Search Trade Site Anyway" button.
-        let should_auto_search = !quick_val
-            .as_ref()
-            .map(|q| q.is_exchange_fast_path)
-            .unwrap_or(false);
+        // Policy:
+        // - Exchangeable items (all 14 poe.ninja categories) NEVER auto-query /api/trade2/search.
+        // - Unidentified Uniques with 2+ base-type candidates pause on the "Select Item" picker first.
+        let awaiting_unique_disambiguation = parsed.rarity.eq_ignore_ascii_case("Unique")
+            && parsed.unidentified
+            && parsed.name.trim().is_empty()
+            && unidentified_unique_candidates.len() > 1;
+        let should_auto_search = !awaiting_unique_disambiguation
+            && !quick_val
+                .as_ref()
+                .map(|q| q.is_exchange_fast_path)
+                .unwrap_or(false);
 
         Ok(QuickPriceCheckResult {
             league: league.to_string(),
@@ -323,6 +416,7 @@ impl TradeService {
             should_auto_search,
             static_data_ready: static_data.is_some(),
             icon_url,
+            unidentified_unique_candidates,
         })
     }
 
@@ -348,33 +442,80 @@ impl TradeService {
         // Resolve live currency rates from SQLite-cached EconomyService
         let (rates, extra_exalt_map) = load_rates_and_currency_map(db, economy, &req.league).await;
 
-        let fractured_filter_key: Option<String> = self
+        let (fractured_filter_key, identified_filter_key, unidentified_tier_key): (
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        ) = self
             .get_cached_in_mem_or_db(db)
             .and_then(|c| {
-                c.to_catalog_payload()
-                    .filters
-                    .into_iter()
+                c.filters_schema
+                    .iter()
                     .find(|g| g.id == "misc_filters")
-                    .and_then(|g| {
-                        g.filters
-                            .into_iter()
+                    .map(|g| {
+                        let frac = g
+                            .filters
+                            .iter()
                             .find(|f| f.id == "fractured_item" || f.id == "fractured")
-                            .map(|f| f.id)
+                            .map(|f| f.id.clone());
+                        let ident = g
+                            .filters
+                            .iter()
+                            .find(|f| f.id == "identified")
+                            .map(|f| f.id.clone());
+                        let unid_tier = g
+                            .filters
+                            .iter()
+                            .find(|f| f.id == "unidentified_tier")
+                            .map(|f| f.id.clone());
+                        (frac, ident, unid_tier)
                     })
+            })
+            .unwrap_or_else(|| {
+                (
+                    None,
+                    Some("identified".to_string()),
+                    Some("unidentified_tier".to_string()),
+                )
             });
 
-        let resp = run_live_trade2_search_with_schema(
-            ggg_client,
-            limiter,
-            cookie_header.as_deref(),
-            &req,
-            &rates,
-            &extra_exalt_map,
-            fractured_filter_key.as_deref(),
-        )
-        .await?;
+        let misc_schema_keys = MiscFilterSchemaKeys {
+            fractured: fractured_filter_key.as_deref(),
+            identified: identified_filter_key.as_deref(),
+            unidentified_tier: unidentified_tier_key.as_deref(),
+        };
 
-        if req.save_history {
+        // Register this search as the active interactive search and cancel any prior in-flight one.
+        let seq = self.search_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
+        if let Ok(mut guard) = self.active_search.lock() {
+            if let Some((_, prev_tx)) = guard.replace((seq, cancel_tx)) {
+                let _ = prev_tx.send(());
+            }
+        }
+        let _active_guard = ActiveSearchGuard { service: self, seq };
+
+        let resp = tokio::select! {
+            biased;
+            _ = cancel_rx => return Err(AppError::Cancelled),
+            res = run_live_trade2_search_with_misc_schema(
+                ggg_client,
+                limiter,
+                cookie_header.as_deref(),
+                &req,
+                &rates,
+                &extra_exalt_map,
+                misc_schema_keys,
+            ) => res?,
+        };
+
+        // Never write stale history if a newer search or explicit cancel superseded this call,
+        // or if the search fast-failed due to rate limiting.
+        if self.search_seq.load(Ordering::SeqCst) != seq {
+            return Err(AppError::Cancelled);
+        }
+
+        if req.save_history && !resp.rate_limited {
             let item = &req.parsed_item;
             let parsed_item_json =
                 serde_json::to_string(&item.rich_meta).unwrap_or_else(|_| "{}".to_string());
@@ -383,9 +524,17 @@ impl TradeService {
             // `rawText` so BOTH `PoEItemTooltip` AND "Reopen Check" work seamlessly!
             let enriched_json = build_history_item_json(item, &parsed_item_json);
 
+            let history_name = if !item.name.trim().is_empty() {
+                item.name.clone()
+            } else if item.unidentified && !item.base_type.trim().is_empty() {
+                format!("Unidentified {}", item.base_type.trim())
+            } else {
+                item.base_type.clone()
+            };
+
             let record = db.insert_price_check_history(&NewPriceCheckHistory {
                 league: req.league.clone(),
-                item_name: item.name.clone(),
+                item_name: history_name,
                 base_type: item.base_type.clone(),
                 rarity: item.rarity.clone(),
                 icon_url: resp.resolved_icon_url.clone(),
@@ -421,6 +570,274 @@ impl TradeService {
             return Some(arc);
         }
         None
+    }
+
+    /// Guardrailed (`<= 2s` timeout) cold-start single-category `poe2scout` fetch.
+    /// Skips immediately if SQLite `poe2scout_unique_cache` already has rows for `league`,
+    /// or if this `(league, category)` was already warmed in-memory within 60 minutes.
+    async fn load_cold_start_scout_category(
+        &self,
+        db: &Database,
+        league: &str,
+        scout_category: Option<&str>,
+    ) -> Vec<UniquePriceEntry> {
+        let Some(cat) = scout_category else {
+            return Vec::new();
+        };
+        if let Ok(Some(cached)) = db.get_poe2scout_unique_cache(league) {
+            if let Ok(entries) = serde_json::from_str::<Vec<UniquePriceEntry>>(&cached.payload_json)
+            {
+                if !entries.is_empty() {
+                    return Vec::new();
+                }
+            }
+        }
+        let now = crate::db::unix_timestamp();
+        let cache_key = (league.to_ascii_lowercase(), cat.to_string());
+        if let Ok(guard) = self.scout_category_cache.read() {
+            if let Some((fetched_at, entries)) = guard.get(&cache_key) {
+                if now.saturating_sub(*fetched_at) < POE2SCOUT_TTL_SECS {
+                    return entries.clone();
+                }
+            }
+        }
+        match Poe2ScoutClient::fetch_category_uniques_fast(league, cat).await {
+            Ok(entries) => {
+                if let Ok(mut guard) = self.scout_category_cache.write() {
+                    guard.insert(cache_key, (now, entries.clone()));
+                }
+                entries
+            }
+            Err(err) => {
+                warn!("Cold-start poe2scout icon hydration skipped for {league}/{cat}: {err}");
+                Vec::new()
+            }
+        }
+    }
+}
+
+fn infer_poe2scout_unique_category(
+    trade_category: Option<&str>,
+    item_class: &str,
+) -> Option<&'static str> {
+    let tc = trade_category.unwrap_or("").to_ascii_lowercase();
+    let cls = item_class.to_ascii_lowercase();
+    if tc == "jewel" || cls.contains("jewel") {
+        return Some("jewel");
+    }
+    if tc.starts_with("accessory")
+        || cls.contains("ring")
+        || cls.contains("amulet")
+        || cls.contains("belt")
+    {
+        return Some("accessory");
+    }
+    if tc.starts_with("armour")
+        || cls.contains("armour")
+        || cls.contains("helmet")
+        || cls.contains("boot")
+        || cls.contains("glove")
+        || cls.contains("shield")
+        || cls.contains("buckler")
+        || cls.contains("focus")
+        || cls.contains("foci")
+        || cls.contains("quiver")
+    {
+        return Some("armour");
+    }
+    if tc.starts_with("weapon")
+        || cls.contains("bow")
+        || cls.contains("spear")
+        || cls.contains("wand")
+        || cls.contains("staff")
+        || cls.contains("staves")
+        || cls.contains("sceptre")
+        || cls.contains("sword")
+        || cls.contains("axe")
+        || cls.contains("mace")
+        || cls.contains("dagger")
+        || cls.contains("flail")
+        || cls.contains("claw")
+        || cls.contains("talisman")
+        || cls.contains("trap")
+    {
+        return Some("weapon");
+    }
+    if tc.starts_with("flask") || cls.contains("flask") || cls.contains("charm") {
+        return Some("flask");
+    }
+    if tc.starts_with("map") || cls.contains("waystone") || cls.contains("tablet") {
+        return Some("map");
+    }
+    if tc.starts_with("sanctum") || cls.contains("relic") {
+        return Some("sanctum");
+    }
+    None
+}
+
+/// Verified remote `cdn.poe2db.tw` artwork fallbacks (all HTTP 200 WebP, zero local art files)
+/// for multi-unique bases omitted by `poe2scout`.
+fn fallback_poe2db_unique_icon(name: &str) -> Option<&'static str> {
+    match normalize_item_lookup_key(name).as_str() {
+        "controlled metamorphosis" => {
+            Some("https://cdn.poe2db.tw/image/Art/2DItems/Jewels/BreachJewel.webp")
+        }
+        "pale sovereign's demand" => {
+            Some("https://cdn.poe2db.tw/image/Art/2DItems/Jewels/Uniques/ConquerorsDemand.webp")
+        }
+        "hinekora's will" => {
+            Some("https://cdn.poe2db.tw/image/Art/2DItems/Amulets/Uniques/HinekorasFarsight.webp")
+        }
+        _ => None,
+    }
+}
+
+/// Hydrates remote `icon_url` and optional cached `price_exalt` / `price_divine` on unidentified
+/// Unique candidates from SQLite `poe2scout_unique_cache` (+ cold-start single-category cache),
+/// SQLite `economy_snapshots` (`poe.ninja` stash/exchange), SQLite `price_check_history`, and
+/// verified `cdn.poe2db.tw` remote fallbacks.
+pub fn hydrate_unidentified_unique_candidates(
+    db: &Database,
+    league: &str,
+    price_index: &StashPriceIndex,
+    extra_scout_entries: &[UniquePriceEntry],
+    candidates: &mut [UnidentifiedUniqueCandidate],
+) {
+    if candidates.is_empty() {
+        return;
+    }
+
+    #[derive(Default, Clone)]
+    struct HydratedMeta {
+        icon_url: String,
+        price_exalt: Option<f64>,
+        price_divine: Option<f64>,
+    }
+
+    let d2e = price_index.rates.divine_to_exalt.filter(|r| *r > 0.0);
+    let mut by_pair: HashMap<(String, String), HydratedMeta> = HashMap::new();
+    let mut by_name: HashMap<String, HydratedMeta> = HashMap::new();
+
+    let mut merge_meta = |name: &str,
+                          base: &str,
+                          icon: String,
+                          ex_opt: Option<f64>,
+                          div_opt: Option<f64>| {
+        let n_key = normalize_item_lookup_key(name);
+        if n_key.is_empty() {
+            return;
+        }
+        let b_key = normalize_item_lookup_key(base);
+        let apply = |slot: &mut HydratedMeta| {
+            if slot.icon_url.is_empty() && !icon.is_empty() {
+                slot.icon_url = icon.clone();
+            }
+            if slot.price_exalt.is_none() {
+                if let Some(ex) = ex_opt.filter(|v| v.is_finite() && *v > 0.0) {
+                    slot.price_exalt = Some(ex);
+                }
+            }
+            if slot.price_divine.is_none() {
+                if let Some(div) = div_opt.filter(|v| v.is_finite() && *v > 0.0) {
+                    slot.price_divine = Some(div);
+                } else if let (Some(ex), Some(rate)) = (slot.price_exalt, d2e) {
+                    slot.price_divine = Some(ex / rate);
+                }
+            }
+        };
+        if !b_key.is_empty() {
+            apply(by_pair.entry((n_key.clone(), b_key)).or_default());
+        }
+        apply(by_name.entry(n_key).or_default());
+    };
+
+    // 1. SQLite `poe2scout_unique_cache` (web.poecdn.com artwork + Exalt prices)
+    if let Ok(Some(cached)) = db.get_poe2scout_unique_cache(league) {
+        if let Ok(entries) = serde_json::from_str::<Vec<UniquePriceEntry>>(&cached.payload_json) {
+            for u in entries {
+                let icon = normalize_scout_icon_url(&u.icon_url);
+                let ex = (u.price_exalt.is_finite() && u.price_exalt > 0.0).then_some(u.price_exalt);
+                let div = ex.and_then(|e| d2e.map(|r| e / r));
+                merge_meta(&u.name, &u.base_type, icon, ex, div);
+            }
+        }
+    }
+
+    // 1B. Optional bounded cold-start single-category `poe2scout` entries
+    for u in extra_scout_entries {
+        let icon = normalize_scout_icon_url(&u.icon_url);
+        let ex = (u.price_exalt.is_finite() && u.price_exalt > 0.0).then_some(u.price_exalt);
+        let div = ex.and_then(|e| d2e.map(|r| e / r));
+        merge_meta(&u.name, &u.base_type, icon, ex, div);
+    }
+
+    // 2. SQLite `economy_snapshots` (`poe.ninja` Unique stash & exchange snapshots -> assets.poe.ninja / web.poecdn.com)
+    if let Ok(snaps) = db.list_economy_snapshots_for_league(league) {
+        for snap in snaps {
+            if snap.category.starts_with("stash:") {
+                if let Ok(stash_ov) = serde_json::from_str::<NinjaStashItemOverview>(&snap.payload_json) {
+                    for line in stash_ov.lines {
+                        let icon = resolve_icon_url(&line.icon);
+                        let div = line.divine_value.filter(|v| v.is_finite() && *v > 0.0);
+                        let ex = line
+                            .exalted_value
+                            .filter(|v| v.is_finite() && *v > 0.0)
+                            .or_else(|| div.and_then(|d| d2e.map(|r| d * r)));
+                        let base = line.base_type.as_deref().unwrap_or("");
+                        merge_meta(&line.name, base, icon, ex, div);
+                    }
+                }
+            } else if snap.category.starts_with("exchange:") {
+                if let Ok(ex_ov) = serde_json::from_str::<NinjaExchangeOverview>(&snap.payload_json) {
+                    for item in ex_ov.items {
+                        let icon = resolve_icon_url(&item.image);
+                        if !icon.is_empty() {
+                            merge_meta(&item.name, "", icon, None, None);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. SQLite `price_check_history` (previously resolved Trade2 Unique icons)
+    if let Ok(history) = db.list_price_check_history(None, None, 200) {
+        for row in history {
+            if row.rarity.eq_ignore_ascii_case("Unique") && !row.icon_url.trim().is_empty() {
+                merge_meta(
+                    &row.item_name,
+                    &row.base_type,
+                    resolve_icon_url(&row.icon_url),
+                    None,
+                    None,
+                );
+            }
+        }
+    }
+
+    // Apply hydrated metadata + verified `cdn.poe2db.tw` remote fallbacks onto candidates
+    for cand in candidates.iter_mut() {
+        let n_key = normalize_item_lookup_key(&cand.name);
+        let b_key = normalize_item_lookup_key(&cand.base_type);
+        let hit = by_pair
+            .get(&(n_key.clone(), b_key))
+            .or_else(|| by_name.get(&n_key));
+        if let Some(meta) = hit {
+            if cand.icon_url.is_empty() && !meta.icon_url.is_empty() {
+                cand.icon_url = meta.icon_url.clone();
+            }
+            if cand.price_exalt.is_none() {
+                cand.price_exalt = meta.price_exalt;
+            }
+            if cand.price_divine.is_none() {
+                cand.price_divine = meta.price_divine;
+            }
+        }
+        if cand.icon_url.is_empty() {
+            if let Some(url) = fallback_poe2db_unique_icon(&cand.name) {
+                cand.icon_url = url.to_string();
+            }
+        }
     }
 }
 
@@ -561,8 +978,8 @@ pub fn lookup_fast_valuation(
         }
     }
 
-    // 2. Unique fast path (cached market estimate)
-    if item.rarity.eq_ignore_ascii_case("Unique") {
+    // 2. Unique fast path (cached market estimate; requires a resolved Unique name)
+    if item.rarity.eq_ignore_ascii_case("Unique") && !item.name.trim().is_empty() {
         if let Ok(Some(cached)) = db.get_poe2scout_unique_cache(league) {
             if let Ok(entries) = serde_json::from_str::<Vec<UniquePriceEntry>>(&cached.payload_json)
             {
@@ -674,9 +1091,14 @@ pub fn build_suggested_filters(item: &ParsedPoe2Item) -> PriceCheckFilterState {
             || is_gem
             || is_jewel
             || item.rarity.eq_ignore_ascii_case("Currency")
-            || item.rarity.eq_ignore_ascii_case("Normal"),
-        rarity_filter: if item.rarity.eq_ignore_ascii_case("Rare") && !is_waystone {
+            || item.rarity.eq_ignore_ascii_case("Normal")
+            || (item.unidentified && !is_waystone),
+        rarity_filter: if is_unique && item.unidentified && item.name.trim().is_empty() {
+            Some("unique".to_string())
+        } else if item.rarity.eq_ignore_ascii_case("Rare") && !is_waystone {
             Some("rare".to_string())
+        } else if item.rarity.eq_ignore_ascii_case("Magic") && item.unidentified && !is_waystone {
+            Some("magic".to_string())
         } else {
             None
         },
@@ -691,6 +1113,16 @@ pub fn build_suggested_filters(item: &ParsedPoe2Item) -> PriceCheckFilterState {
             "yes".to_string()
         } else {
             "any".to_string()
+        },
+        identified: if item.unidentified {
+            "no".to_string()
+        } else {
+            "any".to_string()
+        },
+        min_unidentified_tier: if item.unidentified {
+            item.unidentified_tier
+        } else {
+            None
         },
         sale_mode: "available".to_string(),
         ..Default::default()
@@ -875,5 +1307,134 @@ mod tests {
             .expect("Omen must hit instant exchange path");
         assert!(qv_omen.is_exchange_fast_path);
         assert_eq!(qv_omen.category, "Ritual");
+    }
+
+    #[test]
+    fn unidentified_suggested_filters_and_remote_candidate_hydration() {
+        use crate::db::{CachedEconomySnapshot, CachedPoe2ScoutUniques};
+
+        let db = Database::open_in_memory().expect("open db");
+        let league = "Conquerors of Wraeclast";
+
+        // 1. Suggested filters on Unidentified Unique Diamond -> identified="no", min_item_level=None!
+        let unid_diamond = parse_full_poe2_item(
+            "Item Class: Jewels\nRarity: Unique\nDiamond\n--------\nItem Level: 84\n--------\nUnidentified",
+            None,
+        )
+        .unwrap();
+        let f_unid_u = build_suggested_filters(&unid_diamond);
+        assert_eq!(f_unid_u.identified, "no");
+        assert_eq!(f_unid_u.min_item_level, None, "Uniques must not pre-fill minItemLevel");
+        assert_eq!(f_unid_u.rarity_filter.as_deref(), Some("unique"));
+
+        // 2. Suggested filters on Unidentified Tier 5 Rare -> identified="no", min_unidentified_tier=Some(5)
+        let unid_rare = parse_full_poe2_item(
+            "Item Class: Rings\nRarity: Rare\nSapphire Ring (Tier 5)\n--------\nItem Level: 81\n--------\nUnidentified",
+            None,
+        )
+        .unwrap();
+        let f_unid_r = build_suggested_filters(&unid_rare);
+        assert_eq!(f_unid_r.identified, "no");
+        assert_eq!(f_unid_r.min_unidentified_tier, Some(5));
+        assert_eq!(f_unid_r.rarity_filter.as_deref(), Some("rare"));
+        assert!(f_unid_r.match_base_type);
+
+        // 3. Layered candidate hydration: poe2scout SQLite + poe.ninja stash SQLite + cdn.poe2db.tw fallback
+        let scout_entries = vec![UniquePriceEntry {
+            name: "From Nothing".to_string(),
+            base_type: "Diamond".to_string(),
+            category: "jewel".to_string(),
+            icon_url: "https://web.poecdn.com//gen/image/from_nothing.png".to_string(),
+            price_exalt: 120.0,
+            quantity: 18,
+        }];
+        db.upsert_poe2scout_unique_cache(&CachedPoe2ScoutUniques {
+            league: league.to_string(),
+            fetched_at: 1_760_000_000,
+            payload_json: serde_json::to_string(&scout_entries).unwrap(),
+        })
+        .unwrap();
+
+        let ninja_stash = r#"{
+            "lines": [
+                {
+                    "id": 99,
+                    "name": "The Adorned",
+                    "icon": "https://assets.poe.ninja/poe2/items/jewels/theadorned.webp",
+                    "baseType": "Diamond",
+                    "divineValue": 12.5
+                }
+            ]
+        }"#;
+        db.upsert_economy_snapshot(&CachedEconomySnapshot {
+            league: league.to_string(),
+            category: "stash:UniqueJewel".to_string(),
+            fetched_at: 1_760_000_000,
+            primary_currency: "divine".to_string(),
+            secondary_currency: "chaos".to_string(),
+            divine_to_exalt: Some(100.0),
+            divine_to_chaos: None,
+            divine_to_annul: None,
+            payload_json: ninja_stash.to_string(),
+        })
+        .unwrap();
+
+        let rates = CurrencyRates {
+            primary: "divine".to_string(),
+            secondary: "exalted".to_string(),
+            divine_to_exalt: Some(100.0),
+            divine_to_chaos: None,
+            divine_to_annul: None,
+        };
+        let price_index = StashPriceIndex::from_maps(rates, HashMap::new(), &[]);
+
+        let mut candidates = vec![
+            UnidentifiedUniqueCandidate {
+                name: "Controlled Metamorphosis".to_string(),
+                base_type: "Diamond".to_string(),
+                trade_category: "jewel".to_string(),
+                icon_url: String::new(),
+                price_exalt: None,
+                price_divine: None,
+            },
+            UnidentifiedUniqueCandidate {
+                name: "From Nothing".to_string(),
+                base_type: "Diamond".to_string(),
+                trade_category: "jewel".to_string(),
+                icon_url: String::new(),
+                price_exalt: None,
+                price_divine: None,
+            },
+            UnidentifiedUniqueCandidate {
+                name: "The Adorned".to_string(),
+                base_type: "Diamond".to_string(),
+                trade_category: "jewel".to_string(),
+                icon_url: String::new(),
+                price_exalt: None,
+                price_divine: None,
+            },
+        ];
+
+        hydrate_unidentified_unique_candidates(&db, league, &price_index, &[], &mut candidates);
+
+        // Controlled Metamorphosis -> cdn.poe2db.tw remote fallback
+        assert_eq!(
+            candidates[0].icon_url,
+            "https://cdn.poe2db.tw/image/Art/2DItems/Jewels/BreachJewel.webp"
+        );
+        // From Nothing -> poe2scout normalized web.poecdn.com + price
+        assert_eq!(
+            candidates[1].icon_url,
+            "https://web.poecdn.com/gen/image/from_nothing.png"
+        );
+        assert_eq!(candidates[1].price_exalt, Some(120.0));
+        assert_eq!(candidates[1].price_divine, Some(1.2));
+        // The Adorned -> poe.ninja stash assets.poe.ninja + price
+        assert_eq!(
+            candidates[2].icon_url,
+            "https://assets.poe.ninja/poe2/items/jewels/theadorned.webp"
+        );
+        assert_eq!(candidates[2].price_divine, Some(12.5));
+        assert_eq!(candidates[2].price_exalt, Some(1250.0));
     }
 }

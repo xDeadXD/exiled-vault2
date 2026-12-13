@@ -468,16 +468,18 @@ export function scoreItemDev(
 
   if (slot === "AttackWeapon" && item.weaponStats) {
     const ws = item.weaponStats;
-    if (ws.physicalDps >= 250 && ws.physicalDps >= ws.totalDps * 0.65) {
+    const effPdps = ws.physicalDpsQ20 ?? ws.physicalDps;
+    const effTotal = ws.totalDpsQ20 ?? ws.totalDps;
+    if (effPdps >= 250 && effPdps >= effTotal * 0.65) {
       selectedProperties.push({
         key: "pdps",
         label: "Physical DPS",
-        minValue: ws.physicalDps,
-        reason: `${Math.round(ws.physicalDps)} pDPS`,
+        minValue: effPdps,
+        reason: `${Math.round(effPdps)} pDPS`,
       });
       suppressLocalWeapon = true;
-      propBonus += ws.physicalDps >= 600 ? 38 : ws.physicalDps >= 420 ? 26 : 15;
-    } else if (ws.elementalDps >= 250 && ws.elementalDps >= ws.totalDps * 0.65) {
+      propBonus += effPdps >= 600 ? 38 : effPdps >= 420 ? 26 : 15;
+    } else if (ws.elementalDps >= 250 && ws.elementalDps >= effTotal * 0.65) {
       selectedProperties.push({
         key: "edps",
         label: "Elemental DPS",
@@ -486,15 +488,15 @@ export function scoreItemDev(
       });
       suppressLocalWeapon = true;
       propBonus += ws.elementalDps >= 600 ? 36 : ws.elementalDps >= 420 ? 24 : 14;
-    } else if (ws.totalDps >= 300) {
+    } else if (effTotal >= 300) {
       selectedProperties.push({
         key: "dps",
         label: "Total DPS",
-        minValue: ws.totalDps,
-        reason: `${Math.round(ws.totalDps)} Total DPS`,
+        minValue: effTotal,
+        reason: `${Math.round(effTotal)} Total DPS`,
       });
       suppressLocalWeapon = true;
-      propBonus += ws.totalDps >= 650 ? 36 : ws.totalDps >= 450 ? 24 : 14;
+      propBonus += effTotal >= 650 ? 36 : effTotal >= 450 ? 24 : 14;
     }
   }
 
@@ -515,10 +517,10 @@ export function scoreItemDev(
         if (!best || ratio > best.ratio) best = { key, label, val, ratio };
       }
     };
-    consider("es", "Energy Shield", d.energyShield, thresh.es);
-    consider("ward", "Runic Ward", d.runicWard, thresh.ward);
-    consider("ev", "Evasion", d.evasion, thresh.ev);
-    consider("ar", "Armour", d.armour, thresh.ar);
+    consider("es", "Energy Shield", d.energyShieldQ20 ?? d.energyShield, thresh.es);
+    consider("ward", "Runic Ward", d.runicWardQ20 ?? d.runicWard, thresh.ward);
+    consider("ev", "Evasion", d.evasionQ20 ?? d.evasion, thresh.ev);
+    consider("ar", "Armour", d.armourQ20 ?? d.armour, thresh.ar);
 
     if (best && (slot !== "Boots" || (best as { ratio: number }).ratio >= 1.25)) {
       const b = best as { key: string; label: string; val: number; ratio: number };
@@ -684,14 +686,106 @@ export function scoreItemDev(
     };
   });
 
-  const propUsed = selectedProperties.length;
+  const eleResMembers: [number, number][] = [];
+  if (item.rarity.toLowerCase() !== "unique") {
+    item.mods.forEach((m, idx) => {
+      if (["rune", "enchant", "skill"].includes(m.group)) return;
+      const low = m.text.toLowerCase();
+      const val = Math.abs(m.primaryValue ?? 0);
+      if (val <= 0) return;
+      if (low.includes("resistance") && !low.includes("chaos") && !low.includes("maximum")) {
+        if (low.includes("to all elemental resistances")) {
+          eleResMembers.push([idx, val * 3]);
+        } else if (
+          low.includes("to fire resistance") ||
+          low.includes("to cold resistance") ||
+          low.includes("to lightning resistance")
+        ) {
+          eleResMembers.push([idx, val]);
+        }
+      }
+    });
+  }
+
+  const combinedMods: import("@/types/app").CombinedModFilter[] = [];
+  const eleResCovered = new Set<number>();
+  if (eleResMembers.length > 0) {
+    const total = Math.round(eleResMembers.reduce((acc, [, v]) => acc + v, 0) * 10) / 10;
+    const singleAll =
+      eleResMembers.length === 1 &&
+      item.mods[eleResMembers[0][0]].text.toLowerCase().includes("to all elemental resistances");
+    let eleWeight =
+      eleResMembers.length === 1
+        ? singleAll
+          ? total >= 42
+            ? 80
+            : total >= 30
+              ? 70
+              : total >= 21
+                ? 56
+                : 38
+          : total >= 38
+            ? 74
+            : total >= 30
+              ? 64
+              : total >= 22
+                ? 50
+                : 30
+        : total >= 100
+          ? 84
+          : total >= 72
+            ? 74
+            : total >= 55
+              ? 58
+              : 38;
+    for (const [mIdx] of eleResMembers) {
+      eleResCovered.add(mIdx);
+      const ms = modScores[mIdx];
+      if (ms && !ms.isDeadMod && !ms.isRedundantWithAggregate) {
+        eleWeight = Math.max(eleWeight, ms.weight);
+      }
+    }
+    eleWeight = Math.max(0, Math.min(100, eleWeight));
+    const shouldEnableEleRes = slot !== "Waystone" && eleWeight >= 66;
+    combinedMods.push({
+      id: "combined_ele_res",
+      family: "ele_res",
+      label: "Total Elemental Resistance",
+      summaryText:
+        eleResMembers.length === 1
+          ? `+${Math.round(total)}% Total Elemental Resistance`
+          : `+${Math.round(total)}% Total Elemental Resistance (${eleResMembers.length} mods)`,
+      memberModIndices: eleResMembers.map(([i]) => i),
+      mode: "weight",
+      countMin: eleResMembers.length,
+      totalValue: total,
+      min: relaxFilterMin(total, 0.1),
+      max: null,
+      perStatMin: relaxFilterMin(Math.min(...eleResMembers.map(([, v]) => v), 45), 0.15),
+      statEntries: [
+        { id: "explicit.stat_3372524247", weight: 1, label: "+#% to Fire Resistance" },
+        { id: "explicit.stat_4220027924", weight: 1, label: "+#% to Cold Resistance" },
+        { id: "explicit.stat_1671376347", weight: 1, label: "+#% to Lightning Resistance" },
+        { id: "explicit.stat_2901986750", weight: 3, label: "+#% to all Elemental Resistances" },
+      ],
+      enabled: shouldEnableEleRes,
+      weightScore: eleWeight,
+      valueReason: `Total Elemental Resistance (+${Math.round(total)}%)`,
+      isSameStatMerge: false,
+      score5: Math.round(Math.min(5, Math.max(0, eleWeight / 20)) * 10) / 10,
+      pseudoStatId: "pseudo.pseudo_total_elemental_resistance",
+    });
+  }
+
+  const propUsed = selectedProperties.length + combinedMods.filter((c) => c.enabled).length;
   const maxMods =
-    slot === "Waystone" ? 0 : slot === "Jewel" ? 3 : Math.max(1, Math.min(4, MAX_AUTO_FILTERS - propUsed));
+    slot === "Waystone" ? 0 : slot === "Jewel" ? 3 : Math.max(0, Math.min(4, MAX_AUTO_FILTERS - propUsed));
   const candidates = modScores
     .filter(
       (d) =>
         !d.isDeadMod &&
         !d.isRedundantWithAggregate &&
+        !eleResCovered.has(d.modIndex) &&
         d.weight >= 44 &&
         !["rune", "enchant", "skill"].includes(item.mods[d.modIndex].group),
     )
@@ -708,6 +802,11 @@ export function scoreItemDev(
   const reasonsPrio: [number, string][] = [];
   for (const p of selectedProperties) {
     reasonsPrio.push([p.key === "pdps" || p.key === "edps" || p.key === "dps" ? 88 : 74, p.reason]);
+  }
+  for (const cf of combinedMods) {
+    if (cf.enabled) {
+      reasonsPrio.push([cf.weightScore, cf.summaryText]);
+    }
   }
   for (const idx of selectedModIndices) {
     const r = modScores[idx].reason;
@@ -782,6 +881,7 @@ export function scoreItemDev(
     selectedModIndices,
     selectedProperties,
     modScores,
+    combinedMods,
   };
 }
 
@@ -794,6 +894,13 @@ export function applyCouldValueToFiltersTs(
   const next: PriceCheckFilterState = {
     ...filters,
     mods: filters.mods.map((m) => ({ ...m })),
+    combinedMods: (signal.combinedMods ?? filters.combinedMods ?? []).map((c) => ({
+      ...c,
+      memberModIndices: [...c.memberModIndices],
+      statEntries: c.statEntries.map((e) => ({ ...e })),
+      min: relaxPct <= 0 ? c.totalValue : relaxFilterMin(c.totalValue, relaxPct),
+      max: null,
+    })),
   };
 
   for (const p of signal.selectedProperties) {

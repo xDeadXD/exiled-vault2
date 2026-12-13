@@ -480,6 +480,8 @@ pub fn run() {
             commands::trade_sync_static_data,
             commands::price_check_parse_item,
             commands::price_check_search,
+            commands::price_check_cancel_search,
+            commands::trade_get_rate_limit_wait,
             commands::price_check_list_history,
             commands::price_check_delete_history,
             commands::price_check_clear_history,

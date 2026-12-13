@@ -27,6 +27,8 @@ import {
   stopAllLiveSearches,
   stopLiveSearch,
 } from "@/lib/complexQuery";
+import { getTradeRateLimitWait } from "@/lib/priceCheck";
+import { isValidSaleMode, saveSaleMode } from "@/lib/tradePrefs";
 import type {
   AutoRelaxResult,
   ComplexFilterValue,
@@ -36,6 +38,7 @@ import type {
   ComplexStatGroup,
   LiveSearchAlertRecord,
   LiveSearchSubscriptionState,
+  PriceCheckSaleMode,
   SavedQueryFolderRecord,
   SavedQueryRecord,
   StatCombinatorType,
@@ -134,6 +137,7 @@ interface ComplexQueryStoreState {
   clearHandoffNotice: () => void;
 
   // Actions — Search & Auto-Relax
+  syncPreferredSaleMode: (mode: PriceCheckSaleMode) => void;
   runSearch: (league: string) => Promise<void>;
   applyAutoRelax: (league: string, autoRun?: boolean) => Promise<AutoRelaxResult>;
   undoAutoRelax: () => void;
@@ -379,7 +383,10 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
       dirty: true,
     })),
 
-  setQueryTopLevel: (patch) =>
+  setQueryTopLevel: (patch) => {
+    if (patch.status !== undefined && isValidSaleMode(patch.status)) {
+      saveSaleMode(patch.status);
+    }
     set((s) => ({
       doc: {
         ...s.doc,
@@ -390,7 +397,8 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
         ...(patch.sort !== undefined ? { sort: patch.sort } : {}),
       },
       dirty: true,
-    })),
+    }));
+  },
 
   setFilterValue: (groupId, fieldId, value) =>
     set((s) => {
@@ -571,6 +579,14 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
 
   clearHandoffNotice: () => set({ handoffNotice: null }),
 
+  syncPreferredSaleMode: (mode) =>
+    set((s) => {
+      if (s.activeQueryId !== null || s.dirty) return s;
+      return {
+        doc: { ...s.doc, status: mode },
+      };
+    }),
+
   runSearch: async (league) => {
     const { doc, activeQueryId } = get();
     set({ searching: true, searchError: null });
@@ -581,15 +597,23 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
         savedQueryId: activeQueryId,
       });
       set({
-        searching: false,
         searchResult: resp,
         searchError: null,
       });
     } catch (err) {
+      let msg: string;
+      if (err instanceof Error) {
+        msg = err.message;
+      } else if (err && typeof err === "object" && typeof (err as Record<string, unknown>).message === "string") {
+        msg = String((err as Record<string, unknown>).message);
+      } else {
+        msg = String(err);
+      }
       set({
-        searching: false,
-        searchError: err instanceof Error ? err.message : String(err),
+        searchError: msg.replace(/^(?:Network|Api|Trade|Auth)\s+error:\s*/i, "").trim(),
       });
+    } finally {
+      set({ searching: false });
     }
   },
 
@@ -604,7 +628,15 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
         dirty: true,
       });
       if (autoRun) {
-        await get().runSearch(league);
+        // Guard against firing auto-relax bursts into a tight rate-limit window
+        const waitSecs = await getTradeRateLimitWait("trade2:search");
+        if (waitSecs > 4) {
+          set({
+            searchError: `Filters relaxed — Trade API busy, ready in ${waitSecs}s. Click Search to retry.`,
+          });
+        } else {
+          await get().runSearch(league);
+        }
       }
     } else {
       set({ lastRelaxResult: res });

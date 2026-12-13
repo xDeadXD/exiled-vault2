@@ -259,6 +259,9 @@ fn spawn_price_check_hotkey_flow(app: AppHandle) {
 }
 
 pub fn close_price_check_in_hud(app: &AppHandle, refocus_game: bool) -> AppResult<()> {
+    if let Some(trade) = app.try_state::<crate::trade::TradeService>() {
+        trade.cancel_active_search();
+    }
     let state = app.state::<OverlayRuntimeState>();
     {
         let mut guard = state

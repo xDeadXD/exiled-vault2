@@ -15,6 +15,7 @@ import {
   isTauriRuntime,
   listenTauriEvent,
 } from "@/lib/tauri";
+import { subscribeSaleModeStorage } from "@/lib/tradePrefs";
 import { CampaignGuideScreen } from "@/screens/CampaignGuideScreen";
 import { CharacterMappingScreen } from "@/screens/CharacterMappingScreen";
 import { ComplexQueryScreen } from "@/screens/ComplexQueryScreen";
@@ -240,9 +241,15 @@ export function App() {
       unlisteners.push(...fns);
     });
 
+    const unsubSaleMode = subscribeSaleModeStorage((mode) => {
+      usePriceCheckStore.getState().syncPreferredSaleMode(mode);
+      useComplexQueryStore.getState().syncPreferredSaleMode(mode);
+    });
+
     return () => {
       if (updateTimer !== null) window.clearTimeout(updateTimer);
       unsubDevLive?.();
+      unsubSaleMode();
       for (const unlisten of unlisteners) unlisten();
     };
   }, [hydrate, setSettingsDirect, setHudLayoutsDirect, setOverlayStatus]);
@@ -265,6 +272,7 @@ export function App() {
         }
         if (st.previewPriceCheckOpen) {
           e.preventDefault();
+          usePriceCheckStore.getState().cancelSearch();
           closePreviewPriceCheck();
           return;
         }
@@ -274,6 +282,7 @@ export function App() {
           return;
         }
         if (isTauriRuntime()) {
+          usePriceCheckStore.getState().cancelSearch();
           void dismissOverlayToGame("main");
         }
       } else if (!isTauriRuntime() && e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "b") {

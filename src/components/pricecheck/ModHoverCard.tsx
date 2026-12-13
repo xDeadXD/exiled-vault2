@@ -131,7 +131,11 @@ export function ModHoverCard({ anchor }: ModHoverCardProps) {
               Combined Query
             </span>
             <span className="rounded-[2px] border border-[#3E362A] bg-[#1C1813] px-1.5 py-0.5 text-[10px] font-medium text-[#C5BCB0] tabular-nums">
-              {combined.mode === "count" ? `Count ≥ ${combined.countMin}` : "Weighted Sum"}
+              {combined.pseudoStatId && combined.mode !== "count"
+                ? "Combined Total"
+                : combined.mode === "count"
+                  ? `Count ≥ ${combined.countMin}`
+                  : "Weighted Sum"}
             </span>
           </div>
 

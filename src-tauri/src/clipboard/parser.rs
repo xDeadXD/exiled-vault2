@@ -28,6 +28,22 @@ pub struct WeaponCombatStats {
     pub attacks_per_second: f64,
     pub crit_chance: Option<f64>,
     pub reload_time: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub physical_dps_q20: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_dps_q20: Option<f64>,
+    #[serde(default)]
+    pub q20_applied: bool,
+}
+
+impl WeaponCombatStats {
+    pub fn effective_physical_dps(&self) -> f64 {
+        self.physical_dps_q20.unwrap_or(self.physical_dps)
+    }
+
+    pub fn effective_total_dps(&self) -> f64 {
+        self.total_dps_q20.unwrap_or(self.total_dps)
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -39,6 +55,34 @@ pub struct DefenseStats {
     pub runic_ward: Option<f64>,
     pub block_chance: Option<f64>,
     pub spirit: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub armour_q20: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evasion_q20: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub energy_shield_q20: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runic_ward_q20: Option<f64>,
+    #[serde(default)]
+    pub q20_applied: bool,
+}
+
+impl DefenseStats {
+    pub fn effective_armour(&self) -> Option<f64> {
+        self.armour_q20.or(self.armour)
+    }
+
+    pub fn effective_evasion(&self) -> Option<f64> {
+        self.evasion_q20.or(self.evasion)
+    }
+
+    pub fn effective_energy_shield(&self) -> Option<f64> {
+        self.energy_shield_q20.or(self.energy_shield)
+    }
+
+    pub fn effective_runic_ward(&self) -> Option<f64> {
+        self.runic_ward_q20.or(self.runic_ward)
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -146,6 +190,8 @@ pub struct ParsedPoe2Item {
     pub corrupted: bool,
     pub twice_corrupted: bool,
     pub unidentified: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unidentified_tier: Option<u32>,
     pub mirrored: bool,
     pub limited_to: Option<u32>,
     pub radius: Option<String>,
@@ -229,6 +275,7 @@ pub fn parse_full_poe2_item(
         };
     }
 
+    let single_header_line = header_names.len() == 1;
     let (name, mut base_type) = match header_names.as_slice() {
         [] => ("Unknown Item".to_string(), String::new()),
         [single] => {
@@ -333,9 +380,22 @@ pub fn parse_full_poe2_item(
                 item.twice_corrupted = true;
                 continue;
             }
-            if line.eq_ignore_ascii_case("Unidentified") {
+            if let Some(tier_opt) = parse_unidentified_line(line) {
                 item.unidentified = true;
-                item.properties.push("Unidentified".to_string());
+                if let Some(t) = tier_opt {
+                    item.unidentified_tier = Some(t);
+                }
+                if !item.properties.iter().any(|p| p.eq_ignore_ascii_case(line)) {
+                    item.properties.push(line.to_string());
+                }
+                continue;
+            }
+            if let Some(tier_opt) = parse_unidentified_line(line) {
+                item.unidentified = true;
+                if let Some(t) = tier_opt {
+                    item.unidentified_tier = Some(t);
+                }
+                item.properties.push(line.to_string());
                 continue;
             }
             if line.eq_ignore_ascii_case("Mirrored") {
@@ -517,6 +577,11 @@ pub fn parse_full_poe2_item(
                     .or_else(|| line.strip_prefix("Limit:"))
                 {
                     item.limited_to = parse_leading_i32(rest).ok().map(|v| v.max(0) as u32);
+                } else if let Some(tier_opt) = parse_unidentified_line(line) {
+                    item.unidentified = true;
+                    if let Some(t) = tier_opt {
+                        item.unidentified_tier = Some(t);
+                    }
                 } else if let Some(rest) = line.strip_prefix("Radius:") {
                     item.radius = Some(
                         rest.replace("(augmented)", "")
@@ -557,6 +622,16 @@ pub fn parse_full_poe2_item(
             if line.eq_ignore_ascii_case("Twice Corrupted") {
                 item.corrupted = true;
                 item.twice_corrupted = true;
+                continue;
+            }
+            if let Some(tier_opt) = parse_unidentified_line(line) {
+                item.unidentified = true;
+                if let Some(t) = tier_opt {
+                    item.unidentified_tier = Some(t);
+                }
+                if !item.properties.iter().any(|p| p.eq_ignore_ascii_case(line)) {
+                    item.properties.push(line.to_string());
+                }
                 continue;
             }
             // Skip Ctrl+Alt+C helper reminder lines inside parentheses like "(Armour protects against...)"
@@ -636,7 +711,63 @@ pub fn parse_full_poe2_item(
         }
     }
 
-    // Finalize weapon combat math
+    // Normalize unidentified items before combat/defense/rich metadata finalization:
+    // - Unidentified non-Waystone items can carry a trailing `(Tier N)` on the header line
+    //   (e.g. `Sapphire Ring (Tier 5)`); strip it so `base_type` stays clean for Trade2.
+    // - Unidentified single-line Uniques (e.g. `Diamond`, `Heavy Belt`) keep `name` empty
+    //   until disambiguated via `TradeItemsIndex::uniques_for_base_type` or the Select Item picker.
+    if item.unidentified {
+        if single_header_line {
+            let raw_hdr = header_names[0].trim();
+            if !raw_hdr.to_ascii_lowercase().contains("waystone") {
+                let (clean_base, hdr_tier) = strip_trailing_item_tier(raw_hdr);
+                if let Some(t) = hdr_tier {
+                    if item.unidentified_tier.is_none() {
+                        item.unidentified_tier = Some(t);
+                    }
+                }
+                let final_base = if item.rarity.eq_ignore_ascii_case("Normal") {
+                    extract_normal_base_type(clean_base, resolver)
+                } else {
+                    clean_base.to_string()
+                };
+                item.base_type = final_base;
+
+                if let Some(rb) = resolver.and_then(|r| r.resolve_base(&item.base_type)) {
+                    if item.item_class.is_empty() && !rb.item_class.is_empty() {
+                        item.item_class = rb.item_class.clone();
+                    }
+                    trade_category = Some(rb.trade_category.clone());
+                    item.trade_category = trade_category.clone();
+                    if !item.rarity.eq_ignore_ascii_case("Unique") {
+                        item.category = rb.ui_category.clone();
+                    }
+                } else if trade_category.is_none() {
+                    trade_category = infer_trade_category(
+                        &item.item_class,
+                        &item.rarity,
+                        &item.name,
+                        &item.base_type,
+                    );
+                    item.trade_category = trade_category.clone();
+                }
+            }
+            if item.rarity.eq_ignore_ascii_case("Unique") {
+                item.name.clear();
+            }
+        } else if !item.base_type.to_ascii_lowercase().contains("waystone") {
+            let (clean_base, hdr_tier) = strip_trailing_item_tier(&item.base_type);
+            if let Some(t) = hdr_tier {
+                if item.unidentified_tier.is_none() {
+                    item.unidentified_tier = Some(t);
+                }
+                item.base_type = clean_base.to_string();
+            }
+        }
+    }
+
+    // Finalize weapon combat math (with PoE 2 multiplicative Q20 Physical DPS projection on
+    // uncorrupted, non-mirrored martial weapons with quality < 20%)
     let has_weapon_damage =
         !phys_ranges.is_empty() || !ele_ranges.is_empty() || !chaos_ranges.is_empty();
     if has_weapon_damage || aps.is_some() {
@@ -650,6 +781,16 @@ pub fn parse_full_poe2_item(
         let cdps = round2(avg_chaos * effective_aps);
         let total = round2(pdps + edps + cdps);
 
+        let cur_q = item.quality.unwrap_or(0).max(0);
+        let (physical_dps_q20, total_dps_q20, q20_applied) =
+            if is_weapon_q20_eligible(&item, pdps) {
+                let p20 = project_weapon_pdps_q20(pdps, cur_q);
+                let t20 = round2(p20 + edps + cdps);
+                (Some(p20), Some(t20), true)
+            } else {
+                (None, None, false)
+            };
+
         item.weapon_stats = Some(WeaponCombatStats {
             physical_dps: pdps,
             elemental_dps: edps,
@@ -658,10 +799,14 @@ pub fn parse_full_poe2_item(
             attacks_per_second: round2(effective_aps),
             crit_chance: crit_chance.map(round2),
             reload_time: reload_time.map(round2),
+            physical_dps_q20,
+            total_dps_q20,
+            q20_applied,
         });
     }
 
-    // Finalize defense stats
+    // Finalize defense stats (with PoE 2 multiplicative Q20 projection on uncorrupted,
+    // non-mirrored Armours/Shields/Bucklers/Foci with quality < 20%; Block & Spirit excluded)
     if defense.armour.is_some()
         || defense.evasion.is_some()
         || defense.energy_shield.is_some()
@@ -669,6 +814,29 @@ pub fn parse_full_poe2_item(
         || defense.block_chance.is_some()
         || defense.spirit.is_some()
     {
+        if is_armour_q20_eligible(&item, &defense) {
+            let cur_q = item.quality.unwrap_or(0).max(0);
+            defense.armour_q20 = defense
+                .armour
+                .filter(|v| *v > 0.0)
+                .map(|v| project_armour_q20(v, cur_q));
+            defense.evasion_q20 = defense
+                .evasion
+                .filter(|v| *v > 0.0)
+                .map(|v| project_armour_q20(v, cur_q));
+            defense.energy_shield_q20 = defense
+                .energy_shield
+                .filter(|v| *v > 0.0)
+                .map(|v| project_armour_q20(v, cur_q));
+            defense.runic_ward_q20 = defense
+                .runic_ward
+                .filter(|v| *v > 0.0)
+                .map(|v| project_armour_q20(v, cur_q));
+            defense.q20_applied = defense.armour_q20.is_some()
+                || defense.evasion_q20.is_some()
+                || defense.energy_shield_q20.is_some()
+                || defense.runic_ward_q20.is_some();
+        }
         item.defense_stats = Some(defense);
     }
 
@@ -703,6 +871,87 @@ pub fn parse_full_poe2_item(
     item.rich_meta = build_rich_metadata(&item);
 
     Ok(item)
+}
+
+fn project_armour_q20(current_val: f64, current_quality: i32) -> f64 {
+    let q = current_quality.max(0) as f64;
+    (current_val * (1.20 / (1.0 + q / 100.0))).round()
+}
+
+fn project_weapon_pdps_q20(current_pdps: f64, current_quality: i32) -> f64 {
+    let q = current_quality.max(0) as f64;
+    round2(current_pdps * (1.20 / (1.0 + q / 100.0)))
+}
+
+fn is_armour_q20_eligible(item: &ParsedPoe2Item, defense: &DefenseStats) -> bool {
+    if item.corrupted || item.twice_corrupted || item.mirrored || item.unidentified {
+        return false;
+    }
+    if item.quality.unwrap_or(0) >= 20 {
+        return false;
+    }
+    let has_scalable_defense = defense.armour.is_some_and(|v| v > 0.0)
+        || defense.evasion.is_some_and(|v| v > 0.0)
+        || defense.energy_shield.is_some_and(|v| v > 0.0)
+        || defense.runic_ward.is_some_and(|v| v > 0.0);
+    if !has_scalable_defense {
+        return false;
+    }
+    let tc = item
+        .trade_category
+        .as_deref()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if tc == "armour.quiver" {
+        return false;
+    }
+    if matches!(
+        tc.as_str(),
+        "armour.chest"
+            | "armour.helmet"
+            | "armour.gloves"
+            | "armour.boots"
+            | "armour.shield"
+            | "armour.buckler"
+            | "armour.focus"
+    ) {
+        return true;
+    }
+    let cls = item.item_class.to_ascii_lowercase();
+    !cls.contains("quiver")
+        && (cls.contains("body armour")
+            || cls.contains("helmet")
+            || cls.contains("glove")
+            || cls.contains("boot")
+            || cls.contains("shield")
+            || cls.contains("buckler")
+            || cls.contains("focus")
+            || cls.contains("foci"))
+}
+
+fn is_weapon_q20_eligible(item: &ParsedPoe2Item, pdps: f64) -> bool {
+    if item.corrupted || item.twice_corrupted || item.mirrored || item.unidentified {
+        return false;
+    }
+    if item.quality.unwrap_or(0) >= 20 || pdps <= 0.0 {
+        return false;
+    }
+    let tc = item
+        .trade_category
+        .as_deref()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if matches!(tc.as_str(), "weapon.wand" | "weapon.staff" | "weapon.sceptre") {
+        return false;
+    }
+    let cls = item.item_class.to_ascii_lowercase();
+    if cls.contains("wand")
+        || cls.contains("sceptre")
+        || (cls.contains("staves") && !cls.contains("quarter"))
+    {
+        return false;
+    }
+    tc.starts_with("weapon") || pdps > 0.0
 }
 
 fn build_rich_metadata(item: &ParsedPoe2Item) -> RichItemMetadata {
@@ -904,7 +1153,61 @@ fn is_property_section(section: &[&str]) -> bool {
             || line.starts_with("Attack Damage:")
             || line.starts_with("Experience:")
             || line.starts_with("Tier:")
+            || lower.starts_with("unidentified tier:")
     })
+}
+
+/// Parses PoE 2 `Unidentified`, `Unidentified (Tier N)`, `Unidentified Tier N`, or
+/// `Unidentified Tier: N` lines. Returns `Some(tier_opt)` when the line indicates an
+/// unidentified item, or `None` otherwise.
+fn parse_unidentified_line(line: &str) -> Option<Option<u32>> {
+    let trimmed = line.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower == "unidentified" {
+        return Some(None);
+    }
+    if let Some(rest) = lower.strip_prefix("unidentified tier:") {
+        let tier = parse_leading_i32(rest).ok().filter(|v| *v > 0).map(|v| v as u32);
+        return Some(tier);
+    }
+    if let Some(rest) = lower.strip_prefix("unidentified") {
+        let rest = rest.trim();
+        let inner = rest
+            .strip_prefix('(')
+            .and_then(|s| s.strip_suffix(')'))
+            .map(str::trim)
+            .unwrap_or(rest);
+        if let Some(after_tier) = inner.strip_prefix("tier") {
+            let num_part = after_tier.trim().trim_start_matches(':').trim();
+            if let Ok(n) = parse_leading_i32(num_part) {
+                if n > 0 {
+                    return Some(Some(n as u32));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Strips a trailing `(Tier N)` suffix from a non-Waystone base type name
+/// (e.g. `"Sapphire Ring (Tier 5)"` -> `("Sapphire Ring", Some(5))`).
+fn strip_trailing_item_tier(input: &str) -> (&str, Option<u32>) {
+    let trimmed = input.trim();
+    if let Some(open_idx) = trimmed.rfind('(') {
+        if trimmed.ends_with(')') && open_idx > 0 {
+            let inside = trimmed[open_idx + 1..trimmed.len() - 1].trim();
+            let lower = inside.to_ascii_lowercase();
+            if let Some(after_tier) = lower.strip_prefix("tier") {
+                let num_part = after_tier.trim().trim_start_matches(':').trim();
+                if let Ok(n) = parse_leading_i32(num_part) {
+                    if n > 0 {
+                        return (trimmed[..open_idx].trim(), Some(n as u32));
+                    }
+                }
+            }
+        }
+    }
+    (trimmed, None)
 }
 
 fn looks_like_unique_flavour(
@@ -1860,5 +2163,192 @@ Corrupted";
         assert!((relax_filter_min(-8.0, 0.10) - (-8.8)).abs() < 1e-6);
         assert_eq!(relax_filter_max(50.0, 0.10), 55.0);
         assert!((relax_filter_max(-8.0, 0.10) - (-7.2)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn projects_q20_for_armours_and_martial_weapons_with_strict_guards() {
+        // 1. 0% Quality uncorrupted ES chest: 500 ES -> 600 ES Q20 (raw preserved in properties & defense.energy_shield)
+        let chest_0 = parse_full_poe2_item(
+            "Item Class: Body Armours\nRarity: Rare\nAstral Shroud\nFlowing Raiment\n--------\nEnergy Shield: 500 (augmented)\n--------\nItem Level: 82",
+            None,
+        )
+        .unwrap();
+        let d0 = chest_0.defense_stats.as_ref().unwrap();
+        assert!(d0.q20_applied);
+        assert_eq!(d0.energy_shield, Some(500.0));
+        assert_eq!(d0.energy_shield_q20, Some(600.0));
+        assert_eq!(d0.effective_energy_shield(), Some(600.0));
+        assert!(chest_0.rich_meta.properties.iter().any(|p| p == "Energy Shield: 500 (augmented)"));
+
+        // 2. 10% Quality uncorrupted Armour/Evasion piece: 550 -> 600 Q20
+        let helm_10 = parse_full_poe2_item(
+            "Item Class: Helmets\nRarity: Rare\nIron Visage\nBarbute Helm\n--------\nQuality: +10% (augmented)\nArmour: 550 (augmented)\nEvasion Rating: 550 (augmented)\n--------\nItem Level: 81",
+            None,
+        )
+        .unwrap();
+        let d10 = helm_10.defense_stats.as_ref().unwrap();
+        assert!(d10.q20_applied);
+        assert_eq!(d10.armour, Some(550.0));
+        assert_eq!(d10.armour_q20, Some(600.0));
+        assert_eq!(d10.evasion, Some(550.0));
+        assert_eq!(d10.evasion_q20, Some(600.0));
+
+        // 3. 0% Quality Runic Ward armour: 448 AR / 126 Ward -> 538 AR / 151 Ward (Block & Spirit untouched)
+        let shield_0 = parse_full_poe2_item(
+            "Item Class: Shields\nRarity: Rare\nRunic Wall\nTower Shield\n--------\nBlock chance: 26%\nArmour: 448 (augmented)\nRunic Ward: 126 (augmented)\nSpirit: 40\n--------\nItem Level: 80",
+            None,
+        )
+        .unwrap();
+        let ds = shield_0.defense_stats.as_ref().unwrap();
+        assert!(ds.q20_applied);
+        assert_eq!(ds.armour_q20, Some(538.0));
+        assert_eq!(ds.runic_ward_q20, Some(151.0));
+        assert_eq!(ds.block_chance, Some(26.0));
+        assert_eq!(ds.spirit, Some(40.0));
+
+        // 4. 23% Exceptional Quality piece -> unchanged (never scaled down!)
+        let chest_23 = parse_full_poe2_item(
+            "Item Class: Body Armours\nRarity: Rare\nExceptional Vest\nFlowing Raiment\n--------\nQuality: +23% (augmented)\nEnergy Shield: 700 (augmented)\n--------\nItem Level: 84",
+            None,
+        )
+        .unwrap();
+        let d23 = chest_23.defense_stats.as_ref().unwrap();
+        assert!(!d23.q20_applied);
+        assert_eq!(d23.energy_shield_q20, None);
+        assert_eq!(d23.effective_energy_shield(), Some(700.0));
+
+        // 5. 0% Quality Corrupted / Twice Corrupted / Mirrored pieces -> unchanged (never scaled up!)
+        for tag in ["Corrupted", "Twice Corrupted", "Mirrored"] {
+            let item = parse_full_poe2_item(
+                &format!(
+                    "Item Class: Body Armours\nRarity: Rare\nLocked Plate\nFull Plate\n--------\nArmour: 500 (augmented)\n--------\nItem Level: 82\n--------\n{tag}"
+                ),
+                None,
+            )
+            .unwrap();
+            let d = item.defense_stats.as_ref().unwrap();
+            assert!(!d.q20_applied, "{tag} armour must NOT scale to Q20");
+            assert_eq!(d.armour_q20, None);
+            assert_eq!(d.effective_armour(), Some(500.0));
+        }
+
+        // 6. 0% Quality uncorrupted Bow (Phys + Ele): only Physical DPS scales ×1.20; eDPS untouched!
+        let bow_0 = parse_full_poe2_item(
+            "Item Class: Bows\nRarity: Rare\nStorm String\nWarmonger Bow\n--------\nPhysical Damage: 97-146 (augmented)\nElemental Damage: 3-90 (augmented)\nAttacks per Second: 1.20\n--------\nItem Level: 80",
+            None,
+        )
+        .unwrap();
+        let w0 = bow_0.weapon_stats.as_ref().unwrap();
+        assert!(w0.q20_applied);
+        assert_eq!(w0.physical_dps, 145.8);
+        assert_eq!(w0.elemental_dps, 55.8);
+        assert_eq!(w0.physical_dps_q20, Some(174.96));
+        assert_eq!(w0.total_dps_q20, Some(230.76));
+
+        // 7. 10% Quality uncorrupted Spear -> 550 pDPS -> 600 pDPS Q20
+        let spear_10 = parse_full_poe2_item(
+            "Item Class: Spears\nRarity: Rare\nKeen Lance\nAkoyan Spear\n--------\nQuality: +10% (augmented)\nPhysical Damage: 250-300 (augmented)\nAttacks per Second: 2.00\n--------\nItem Level: 82",
+            None,
+        )
+        .unwrap();
+        let w10 = spear_10.weapon_stats.as_ref().unwrap();
+        assert!(w10.q20_applied);
+        assert_eq!(w10.physical_dps, 550.0);
+        assert_eq!(w10.physical_dps_q20, Some(600.0));
+        assert_eq!(w10.total_dps_q20, Some(600.0));
+
+        // 8. 24% Exceptional Spear & 0% Corrupted Spear -> unchanged
+        let spear_24 = parse_full_poe2_item(
+            "Item Class: Spears\nRarity: Rare\nGilded Lance\nAkoyan Spear\n--------\nQuality: +24% (augmented)\nPhysical Damage: 250-300 (augmented)\nAttacks per Second: 2.00\n--------\nItem Level: 82",
+            None,
+        )
+        .unwrap();
+        assert!(!spear_24.weapon_stats.as_ref().unwrap().q20_applied);
+        assert_eq!(spear_24.weapon_stats.as_ref().unwrap().physical_dps_q20, None);
+
+        let spear_corr = parse_full_poe2_item(
+            "Item Class: Spears\nRarity: Rare\nVaal Lance\nAkoyan Spear\n--------\nPhysical Damage: 250-300 (augmented)\nAttacks per Second: 2.00\n--------\nItem Level: 82\n--------\nCorrupted",
+            None,
+        )
+        .unwrap();
+        assert!(!spear_corr.weapon_stats.as_ref().unwrap().q20_applied);
+        assert_eq!(spear_corr.weapon_stats.as_ref().unwrap().physical_dps_q20, None);
+    }
+
+    #[test]
+    fn parses_unidentified_unique_rare_tiered_and_skips_q20_projection() {
+        // 1. Unidentified Unique Diamond (1 header line -> base_type="Diamond", name="")
+        let unid_diamond = parse_full_poe2_item(
+            "Item Class: Jewels\nRarity: Unique\nDiamond\n--------\nItem Level: 80\n--------\nUnidentified",
+            None,
+        )
+        .expect("parse unidentified diamond");
+        assert!(unid_diamond.unidentified);
+        assert_eq!(unid_diamond.unidentified_tier, None);
+        assert_eq!(unid_diamond.rarity, "Unique");
+        assert_eq!(unid_diamond.base_type, "Diamond");
+        assert_eq!(unid_diamond.name, "");
+        assert_eq!(unid_diamond.item_level, Some(80));
+
+        // 2. Unidentified Unique Heavy Belt (1 header line + implicit mod)
+        let unid_belt = parse_full_poe2_item(
+            "Item Class: Belts\nRarity: Unique\nHeavy Belt\n--------\nRequires: Level 50\n--------\nItem Level: 82\n--------\n+26 to Strength (implicit)\n--------\nUnidentified",
+            None,
+        )
+        .expect("parse unidentified heavy belt");
+        assert!(unid_belt.unidentified);
+        assert_eq!(unid_belt.name, "");
+        assert_eq!(unid_belt.base_type, "Heavy Belt");
+        assert_eq!(unid_belt.mods.len(), 1);
+        assert_eq!(unid_belt.mods[0].group, "implicit");
+
+        // 3. Unidentified Tiered Rare forms: header `(Tier 5)`, `Unidentified (Tier 4)`, `Unidentified Tier: 3`
+        let tiered_hdr = parse_full_poe2_item(
+            "Item Class: Rings\nRarity: Rare\nSapphire Ring (Tier 5)\n--------\nItem Level: 81\n--------\n+25% to Cold Resistance (implicit)\n--------\nUnidentified",
+            None,
+        )
+        .expect("parse tiered header rare");
+        assert!(tiered_hdr.unidentified);
+        assert_eq!(tiered_hdr.base_type, "Sapphire Ring");
+        assert_eq!(tiered_hdr.unidentified_tier, Some(5));
+
+        let tiered_line = parse_full_poe2_item(
+            "Item Class: Belts\nRarity: Rare\nHeavy Belt\n--------\nItem Level: 80\n--------\nUnidentified (Tier 4)",
+            None,
+        )
+        .expect("parse unidentified (tier 4)");
+        assert!(tiered_line.unidentified);
+        assert_eq!(tiered_line.unidentified_tier, Some(4));
+
+        let tiered_prop = parse_full_poe2_item(
+            "Item Class: Spears\nRarity: Rare\nAkoyan Spear\n--------\nPhysical Damage: 250-300\nAttacks per Second: 2.00\nUnidentified Tier: 3\n--------\nItem Level: 80",
+            None,
+        )
+        .expect("parse unidentified tier property");
+        assert!(tiered_prop.unidentified);
+        assert_eq!(tiered_prop.unidentified_tier, Some(3));
+        // Q20 guard: unidentified martial weapon MUST NOT project Q20!
+        assert!(!tiered_prop.weapon_stats.as_ref().unwrap().q20_applied);
+        assert_eq!(tiered_prop.weapon_stats.as_ref().unwrap().physical_dps_q20, None);
+
+        // 4. Q20 guard on unidentified armour vs identified uncorrupted Unique armour
+        let unid_chest = parse_full_poe2_item(
+            "Item Class: Body Armours\nRarity: Unique\nFlowing Raiment\n--------\nEnergy Shield: 500\n--------\nItem Level: 82\n--------\nUnidentified",
+            None,
+        )
+        .expect("parse unidentified unique armour");
+        assert!(unid_chest.unidentified);
+        assert_eq!(unid_chest.name, "");
+        assert!(!unid_chest.defense_stats.as_ref().unwrap().q20_applied);
+        assert_eq!(unid_chest.defense_stats.as_ref().unwrap().energy_shield_q20, None);
+
+        let id_unique_chest = parse_full_poe2_item(
+            "Item Class: Body Armours\nRarity: Unique\nMorior Invictus\nGrand Regalia\n--------\nArmour: 500 (augmented)\n--------\nItem Level: 82",
+            None,
+        )
+        .expect("parse identified uncorrupted unique armour");
+        assert!(!id_unique_chest.unidentified);
+        assert!(id_unique_chest.defense_stats.as_ref().unwrap().q20_applied);
+        assert_eq!(id_unique_chest.defense_stats.as_ref().unwrap().armour_q20, Some(600.0));
     }
 }

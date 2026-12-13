@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowLeft,
   ArrowUp,
   Check,
   ChevronDown,
@@ -89,6 +90,8 @@ interface PropertyRowSpec {
   isInteger?: boolean;
   score5?: number;
   accentValue?: boolean;
+  q20Tag?: boolean;
+  tooltip?: string;
   section: "meta" | "sockets" | "combat";
 }
 
@@ -494,11 +497,16 @@ export function PriceCheckPopup({
   const couldValue = usePriceCheckStore((s) => s.couldValue);
   const waystoneDanger = usePriceCheckStore((s) => s.waystoneDanger);
   const quickValuation = usePriceCheckStore((s) => s.quickValuation);
+  const unidentifiedCandidates = usePriceCheckStore((s) => s.unidentifiedCandidates);
+  const selectedUnidentifiedUnique = usePriceCheckStore((s) => s.selectedUnidentifiedUnique);
+  const unidentifiedSearchAny = usePriceCheckStore((s) => s.unidentifiedSearchAny);
   const filters = usePriceCheckStore((s) => s.filters);
   const activePreset = usePriceCheckStore((s) => s.activePreset);
   const dirtyFilters = usePriceCheckStore((s) => s.dirtyFilters);
   const parsing = usePriceCheckStore((s) => s.parsing);
   const searching = usePriceCheckStore((s) => s.searching);
+  const searchStartedAtMs = usePriceCheckStore((s) => s.searchStartedAtMs);
+  const rateLimitUntilMs = usePriceCheckStore((s) => s.rateLimitUntilMs);
   const result = usePriceCheckStore((s) => s.result);
   const error = usePriceCheckStore((s) => s.error);
 
@@ -509,7 +517,38 @@ export function PriceCheckPopup({
   const toggleCombinedMod = usePriceCheckStore((s) => s.toggleCombinedMod);
   const updateCombinedMod = usePriceCheckStore((s) => s.updateCombinedMod);
   const applyPreset = usePriceCheckStore((s) => s.applyPreset);
+  const selectUnidentifiedUnique = usePriceCheckStore((s) => s.selectUnidentifiedUnique);
+  const searchAnyUnidentifiedUnique = usePriceCheckStore((s) => s.searchAnyUnidentifiedUnique);
+  const reopenUnidentifiedPicker = usePriceCheckStore((s) => s.reopenUnidentifiedPicker);
   const runSearch = usePriceCheckStore((s) => s.runSearch);
+  const cancelSearch = usePriceCheckStore((s) => s.cancelSearch);
+
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!searching && rateLimitUntilMs === null) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 250);
+    return () => window.clearInterval(id);
+  }, [searching, rateLimitUntilMs]);
+
+  useEffect(() => {
+    return () => {
+      usePriceCheckStore.getState().cancelSearch();
+    };
+  }, []);
+
+  const handleClose = () => {
+    cancelSearch();
+    onClose();
+  };
+
+  const showCancelButton = Boolean(
+    searching && searchStartedAtMs !== null && nowMs - searchStartedAtMs >= 2500,
+  );
+  const rateLimitRemainingSecs =
+    rateLimitUntilMs !== null ? Math.max(0, Math.ceil((rateLimitUntilMs - nowMs) / 1000)) : 0;
+  const hasRateLimitBanner = rateLimitUntilMs !== null;
 
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteDraft, setPasteDraft] = useState("");
@@ -576,6 +615,21 @@ export function PriceCheckPopup({
   const isGem = parsedItem?.rarity === "Gem";
   const isWaystone = Boolean(
     parsedItem && (parsedItem.tradeCategory === "map.waystone" || waystoneDanger?.isWaystone),
+  );
+  const showUnidentifiedPicker = Boolean(
+    parsedItem &&
+      parsedItem.rarity === "Unique" &&
+      parsedItem.unidentified &&
+      unidentifiedCandidates.length > 1 &&
+      !selectedUnidentifiedUnique &&
+      !unidentifiedSearchAny,
+  );
+  const canChangeUnidentifiedItem = Boolean(
+    parsedItem &&
+      parsedItem.rarity === "Unique" &&
+      parsedItem.unidentified &&
+      unidentifiedCandidates.length > 1 &&
+      (Boolean(selectedUnidentifiedUnique) || unidentifiedSearchAny),
   );
   const showScoringCol = !isUnique && !isWaystone && !isGem;
 
@@ -773,6 +827,25 @@ export function PriceCheckPopup({
       });
     }
 
+    if (
+      parsedItem.unidentified &&
+      parsedItem.unidentifiedTier !== null &&
+      parsedItem.unidentifiedTier !== undefined &&
+      parsedItem.unidentifiedTier > 0
+    ) {
+      rows.push({
+        key: "unid_tier",
+        label: "Unidentified Tier",
+        displayValue: `Tier ${parsedItem.unidentifiedTier}`,
+        minKey: "minUnidentifiedTier",
+        maxKey: "maxUnidentifiedTier",
+        defaultMin: parsedItem.unidentifiedTier,
+        isInteger: true,
+        accentValue: true,
+        section: "meta",
+      });
+    }
+
     const reqLvl = extractRequiresLevel(parsedItem);
     if (reqLvl !== null) {
       rows.push({
@@ -819,28 +892,52 @@ export function PriceCheckPopup({
     if (parsedItem.weaponStats) {
       const ws = parsedItem.weaponStats;
       if (ws.totalDps > 0) {
+        const q20Dps =
+          ws.q20Applied && ws.totalDpsQ20 !== null && ws.totalDpsQ20 !== undefined
+            ? ws.totalDpsQ20
+            : null;
+        const showQ20 = q20Dps !== null && Math.abs(q20Dps - ws.totalDps) >= 0.05;
+        const effectiveDps = showQ20 ? q20Dps! : ws.totalDps;
         rows.push({
           key: "dps",
           label: "DPS",
-          displayValue: ws.totalDps.toFixed(2),
+          displayValue: showQ20
+            ? `${ws.totalDps.toFixed(1)} → ${q20Dps!.toFixed(1)}`
+            : ws.totalDps.toFixed(2),
           minKey: "minDps",
           maxKey: "maxDps",
-          defaultMin: Number(ws.totalDps.toFixed(2)),
+          defaultMin: Number(effectiveDps.toFixed(2)),
           score5: propScores.dps,
           accentValue: true,
+          q20Tag: showQ20,
+          tooltip: showQ20
+            ? "Projected at 20% Quality (Physical Damage scaled) to match Path of Exile 2 Trade listings"
+            : undefined,
           section: "combat",
         });
       }
       if (ws.physicalDps > 0) {
+        const q20Pdps =
+          ws.q20Applied && ws.physicalDpsQ20 !== null && ws.physicalDpsQ20 !== undefined
+            ? ws.physicalDpsQ20
+            : null;
+        const showQ20 = q20Pdps !== null && Math.abs(q20Pdps - ws.physicalDps) >= 0.05;
+        const effectivePdps = showQ20 ? q20Pdps! : ws.physicalDps;
         rows.push({
           key: "pdps",
           label: "Physical DPS",
-          displayValue: ws.physicalDps.toFixed(2),
+          displayValue: showQ20
+            ? `${ws.physicalDps.toFixed(1)} → ${q20Pdps!.toFixed(1)}`
+            : ws.physicalDps.toFixed(2),
           minKey: "minPdps",
           maxKey: "maxPdps",
-          defaultMin: Number(ws.physicalDps.toFixed(2)),
+          defaultMin: Number(effectivePdps.toFixed(2)),
           score5: propScores.pdps,
           accentValue: true,
+          q20Tag: showQ20,
+          tooltip: showQ20
+            ? "Projected at 20% Quality to match Path of Exile 2 Trade listings"
+            : undefined,
           section: "combat",
         });
       }
@@ -887,58 +984,98 @@ export function PriceCheckPopup({
     if (parsedItem.defenseStats) {
       const d = parsedItem.defenseStats;
       if (d.armour) {
+        const rawAr = Math.round(d.armour);
+        const q20Ar =
+          d.q20Applied && d.armourQ20 !== null && d.armourQ20 !== undefined
+            ? Math.round(d.armourQ20)
+            : null;
+        const showQ20 = q20Ar !== null && q20Ar !== rawAr;
         rows.push({
           key: "ar",
           label: "Armour",
-          displayValue: String(Math.round(d.armour)),
+          displayValue: showQ20 ? `${rawAr} → ${q20Ar}` : String(rawAr),
           minKey: "minArmour",
           maxKey: "maxArmour",
-          defaultMin: Math.round(d.armour),
+          defaultMin: showQ20 ? q20Ar! : rawAr,
           isInteger: true,
           score5: propScores.ar,
           accentValue: true,
+          q20Tag: showQ20,
+          tooltip: showQ20
+            ? "Projected at 20% Quality to match Path of Exile 2 Trade listings"
+            : undefined,
           section: "combat",
         });
       }
       if (d.evasion) {
+        const rawEv = Math.round(d.evasion);
+        const q20Ev =
+          d.q20Applied && d.evasionQ20 !== null && d.evasionQ20 !== undefined
+            ? Math.round(d.evasionQ20)
+            : null;
+        const showQ20 = q20Ev !== null && q20Ev !== rawEv;
         rows.push({
           key: "ev",
           label: "Evasion Rating",
-          displayValue: String(Math.round(d.evasion)),
+          displayValue: showQ20 ? `${rawEv} → ${q20Ev}` : String(rawEv),
           minKey: "minEvasion",
           maxKey: "maxEvasion",
-          defaultMin: Math.round(d.evasion),
+          defaultMin: showQ20 ? q20Ev! : rawEv,
           isInteger: true,
           score5: propScores.ev,
           accentValue: true,
+          q20Tag: showQ20,
+          tooltip: showQ20
+            ? "Projected at 20% Quality to match Path of Exile 2 Trade listings"
+            : undefined,
           section: "combat",
         });
       }
       if (d.energyShield) {
+        const rawEs = Math.round(d.energyShield);
+        const q20Es =
+          d.q20Applied && d.energyShieldQ20 !== null && d.energyShieldQ20 !== undefined
+            ? Math.round(d.energyShieldQ20)
+            : null;
+        const showQ20 = q20Es !== null && q20Es !== rawEs;
         rows.push({
           key: "es",
           label: "Energy Shield",
-          displayValue: String(Math.round(d.energyShield)),
+          displayValue: showQ20 ? `${rawEs} → ${q20Es}` : String(rawEs),
           minKey: "minEnergyShield",
           maxKey: "maxEnergyShield",
-          defaultMin: Math.round(d.energyShield),
+          defaultMin: showQ20 ? q20Es! : rawEs,
           isInteger: true,
           score5: propScores.es,
           accentValue: true,
+          q20Tag: showQ20,
+          tooltip: showQ20
+            ? "Projected at 20% Quality to match Path of Exile 2 Trade listings"
+            : undefined,
           section: "combat",
         });
       }
       if (d.runicWard) {
+        const rawW = Math.round(d.runicWard);
+        const q20W =
+          d.q20Applied && d.runicWardQ20 !== null && d.runicWardQ20 !== undefined
+            ? Math.round(d.runicWardQ20)
+            : null;
+        const showQ20 = q20W !== null && q20W !== rawW;
         rows.push({
           key: "ward",
           label: "Runic Ward",
-          displayValue: String(Math.round(d.runicWard)),
+          displayValue: showQ20 ? `${rawW} → ${q20W}` : String(rawW),
           minKey: "minRunicWard",
           maxKey: "maxRunicWard",
-          defaultMin: Math.round(d.runicWard),
+          defaultMin: showQ20 ? q20W! : rawW,
           isInteger: true,
           score5: propScores.ward,
           accentValue: true,
+          q20Tag: showQ20,
+          tooltip: showQ20
+            ? "Projected at 20% Quality to match Path of Exile 2 Trade listings"
+            : undefined,
           section: "combat",
         });
       }
@@ -1050,6 +1187,19 @@ export function PriceCheckPopup({
     [combinedModRows],
   );
 
+  const eleResCombinedRow = useMemo(
+    () => crossElementCombinedRows.find((c) => c.id === "combined_ele_res") ?? null,
+    [crossElementCombinedRows],
+  );
+
+  const eleResMemberIndices = useMemo(() => {
+    const set = new Set<number>();
+    for (const mIdx of eleResCombinedRow?.memberModIndices ?? []) {
+      set.add(mIdx);
+    }
+    return set;
+  }, [eleResCombinedRow]);
+
   const mergedMemberIndices = useMemo(() => {
     const set = new Set<number>();
     for (const c of sameStatMergedRows) {
@@ -1070,10 +1220,34 @@ export function PriceCheckPopup({
 
   const isCraftingBaseView = activePreset === "crafting_base";
 
-  const visibleSameStatRows = useMemo(
-    () => (isCraftingBaseView ? sameStatMergedRows.filter((c) => c.enabled) : sameStatMergedRows),
-    [isCraftingBaseView, sameStatMergedRows],
-  );
+  const { visibleSameStatRows, hiddenSameStatRows } = useMemo(() => {
+    if (isCraftingBaseView) {
+      return {
+        visibleSameStatRows: sameStatMergedRows.filter((c) => c.enabled),
+        hiddenSameStatRows: [] as typeof sameStatMergedRows,
+      };
+    }
+    if (eleResMemberIndices.size === 0) {
+      return {
+        visibleSameStatRows: sameStatMergedRows,
+        hiddenSameStatRows: [] as typeof sameStatMergedRows,
+      };
+    }
+    const vis: typeof sameStatMergedRows = [];
+    const hid: typeof sameStatMergedRows = [];
+    for (const c of sameStatMergedRows) {
+      const coveredByEleRes =
+        c.memberModIndices.length > 0 &&
+        c.memberModIndices.every((mIdx) => eleResMemberIndices.has(mIdx));
+      if (coveredByEleRes && !c.enabled) {
+        hid.push(c);
+      } else {
+        vis.push(c);
+      }
+    }
+    return { visibleSameStatRows: vis, hiddenSameStatRows: hid };
+  }, [isCraftingBaseView, sameStatMergedRows, eleResMemberIndices]);
+
   const visibleCrossCombinedRows = useMemo(
     () =>
       isCraftingBaseView
@@ -1164,7 +1338,9 @@ export function PriceCheckPopup({
           if (primary.filter.enabled) visible.push(expRow);
           else hidden.push(expRow);
         } else {
-          if (mergedMemberIndices.has(modIndex) && !primary.filter.enabled) {
+          const coveredByCombinedOrEleRes =
+            mergedMemberIndices.has(modIndex) || eleResMemberIndices.has(modIndex);
+          if (coveredByCombinedOrEleRes && !primary.filter.enabled) {
             hidden.push(expRow);
           } else {
             visible.push(expRow);
@@ -1198,10 +1374,14 @@ export function PriceCheckPopup({
         } else {
           hidden.push(row);
         }
-      } else if (mod.group === "rune" || (mergedMemberIndices.has(modIndex) && !filter?.enabled)) {
-        hidden.push(row);
       } else {
-        visible.push(row);
+        const coveredByCombinedOrEleRes =
+          mergedMemberIndices.has(modIndex) || eleResMemberIndices.has(modIndex);
+        if (mod.group === "rune" || (coveredByCombinedOrEleRes && !filter?.enabled)) {
+          hidden.push(row);
+        } else {
+          visible.push(row);
+        }
       }
     }
 
@@ -1212,6 +1392,7 @@ export function PriceCheckPopup({
     scoreDetailByModIndex,
     dangerByModIndex,
     mergedMemberIndices,
+    eleResMemberIndices,
     isCraftingBaseView,
   ]);
 
@@ -1257,7 +1438,7 @@ export function PriceCheckPopup({
       }
     }
     useAppStore.getState().setActiveRoute("settings");
-    onClose();
+    handleClose();
   };
 
   const handleParseDraft = () => {
@@ -1297,7 +1478,13 @@ export function PriceCheckPopup({
   };
 
   const handleKeyDownInside = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && !pasteOpen && parsedItem && !searching) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      handleClose();
+      return;
+    }
+    if (e.key === "Enter" && !pasteOpen && parsedItem && !showUnidentifiedPicker) {
       const tag = (e.target as HTMLElement)?.tagName?.toLowerCase();
       if (tag === "input") {
         e.preventDefault();
@@ -1311,7 +1498,13 @@ export function PriceCheckPopup({
   );
 
   const nameplateSubtitle = useMemo(() => {
-    if (!parsedItem || !filters || !parsedItem.baseType || parsedItem.baseType === parsedItem.name) {
+    if (
+      !parsedItem ||
+      !filters ||
+      !parsedItem.name.trim() ||
+      !parsedItem.baseType ||
+      parsedItem.baseType === parsedItem.name
+    ) {
       return undefined;
     }
     const labelText = filters.matchBaseType
@@ -1397,9 +1590,19 @@ export function PriceCheckPopup({
           }`}
         >
           <span className="truncate">{prop.label}:</span>
-          <span className={prop.accentValue ? "text-[#8888FF]" : "text-[#C8C8C8]"}>
+          <span
+            className={`tabular-nums ${prop.accentValue ? "text-[#8888FF]" : "text-[#C8C8C8]"}`}
+          >
             {prop.displayValue}
           </span>
+          {prop.q20Tag && (
+            <span
+              title={prop.tooltip}
+              className="font-sans shrink-0 rounded-[2px] border border-[#6E5D42]/80 bg-[#241D12] px-1 py-[0.5px] text-[8.5px] font-semibold tracking-wide text-[#DFC38E] uppercase"
+            >
+              Q20
+            </span>
+          )}
         </button>
 
         {showScoringCol && (
@@ -1433,16 +1636,22 @@ export function PriceCheckPopup({
     );
   };
 
+  useEffect(() => {
+    if (showUnidentifiedPicker) {
+      dialogRef.current?.focus({ preventScroll: true });
+    }
+  }, [showUnidentifiedPicker]);
+
   const hasListingsPane = Boolean(result || (searching && !dirtyFilters));
   const viewportMaxH =
-    typeof window !== "undefined" ? Math.max(460, window.innerHeight - pos.top - 12) : 860;
+    typeof window !== "undefined" ? Math.max(320, window.innerHeight - pos.top - 12) : 860;
 
   return (
     <>
       <div
         aria-hidden="true"
         onMouseDown={(e) => {
-          if (e.target === e.currentTarget) onClose();
+          if (e.target === e.currentTarget) handleClose();
         }}
         className={`pointer-events-auto fixed inset-0 z-40 ${
           dimBackdrop ? "bg-[#080705]/65 backdrop-blur-[2px]" : "bg-transparent"
@@ -1454,6 +1663,7 @@ export function PriceCheckPopup({
         ref={dialogRef}
         role="dialog"
         aria-label="ExileVault II Price Check"
+        tabIndex={-1}
         onKeyDown={handleKeyDownInside}
         style={{
           left: `${pos.left}px`,
@@ -1462,7 +1672,7 @@ export function PriceCheckPopup({
           height: size.height !== null ? `${size.height}px` : undefined,
           maxHeight: `${viewportMaxH}px`,
         }}
-        className={`pointer-events-auto fixed z-50 flex max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-[3px] border border-[#443A2E] bg-[#0C0B09]/[0.97] text-[#EDE5D5] shadow-[0_22px_60px_rgba(0,0,0,0.95),0_0_0_1px_rgba(110,93,66,0.24)] ${
+        className={`pointer-events-auto fixed z-50 flex max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-[3px] border border-[#443A2E] bg-[#0C0B09]/[0.97] text-[#EDE5D5] shadow-[0_22px_60px_rgba(0,0,0,0.95),0_0_0_1px_rgba(110,93,66,0.24)] focus:outline-none ${
           interacting ? "select-none" : ""
         }`}
       >
@@ -1493,10 +1703,10 @@ export function PriceCheckPopup({
               <ClipboardPaste className="h-3 w-3" />
               <span>Paste</span>
             </button>
-            {!isExchangeCardMode && (
+            {!isExchangeCardMode && !showUnidentifiedPicker && (
               <button
                 type="button"
-                disabled={searching || !parsedItem}
+                disabled={!parsedItem}
                 onClick={() => void runSearch(league)}
                 title="Refresh live trade listings"
                 className="flex h-[20px] w-[20px] items-center justify-center rounded-[2px] text-[#8C8375] transition-colors hover:bg-[#1F1C18] hover:text-[#EDE5D5] disabled:opacity-40"
@@ -1506,7 +1716,7 @@ export function PriceCheckPopup({
             )}
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleClose}
               aria-label="Close Price Check"
               title="Close (Esc)"
               className="flex h-[20px] w-[20px] items-center justify-center rounded-[2px] text-[#8C8375] transition-colors hover:bg-[#2E1818] hover:text-[#F0A4A4]"
@@ -1591,19 +1801,137 @@ export function PriceCheckPopup({
         {/* Active Item Content */}
         {!parsing && parsedItem && filters && (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            {/* 2. Official 3-Part In-Game PoE 2 Nameplate */}
-            <div className="shrink-0 px-2.5 pt-2 pb-1.5">
-              <PoEItemNameplate
-                name={parsedItem.name}
-                baseType={parsedItem.baseType}
-                rarity={parsedItem.rarity}
-                tradeCategory={parsedItem.tradeCategory}
-                waystoneTier={parsedItem.waystoneStats?.tier ?? null}
-                subtitleNode={isExchangeCardMode ? undefined : nameplateSubtitle}
-              />
-            </div>
+            {showUnidentifiedPicker ? (
+              /* UNIDENTIFIED UNIQUE DISAMBIGUATION: ExileVault II "Select Item" 3-Column Art Picker */
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                <div className="shrink-0 border-b border-[#24201B] bg-[#110F0D] px-4 py-3 text-center">
+                  <div className="flex items-center justify-center gap-2.5">
+                    <span className="h-px w-8 bg-gradient-to-r from-transparent to-[#6E5D42]" />
+                    <h2 className="font-display text-[17px] font-semibold tracking-[0.04em] text-[#EDE5D5]">
+                      Select Item
+                    </h2>
+                    <span className="h-px w-8 bg-gradient-to-l from-transparent to-[#6E5D42]" />
+                  </div>
+                  <div className="mt-1 flex items-center justify-center gap-1.5 text-[11.5px] text-[#857C6E]">
+                    <span>Unidentified</span>
+                    <span className="font-poe text-[14.5px] text-[#AF6025]">
+                      {parsedItem.baseType}
+                    </span>
+                    <span className="text-[#5A5248]">·</span>
+                    <span className="tabular-nums">
+                      {unidentifiedCandidates.length} Uniques
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[10.5px] text-[#7D7568]">
+                    Pick the matching 2D artwork to price check unidentified listings on Trade.
+                  </p>
+                </div>
 
-            {/* FAST PATH: Currency Exchange Card */}
+                <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+                  <div className="grid grid-cols-3 gap-2">
+                    {unidentifiedCandidates.map((cand) => {
+                      const hasPrice = Boolean(cand.priceExalt && cand.priceExalt > 0);
+                      const useDiv = Boolean(
+                        hasPrice && cand.priceDivine && cand.priceDivine >= 1,
+                      );
+                      const priceLabel = hasPrice
+                        ? useDiv
+                          ? `~${formatCompactNumber(cand.priceDivine!)} div`
+                          : `~${formatCompactNumber(cand.priceExalt!)} ex`
+                        : null;
+
+                      return (
+                        <button
+                          key={`${cand.name}::${cand.baseType}`}
+                          type="button"
+                          onClick={() => void selectUnidentifiedUnique(league, cand)}
+                          className="group relative flex flex-col items-center gap-1.5 rounded-[3px] border border-[#2A251F] bg-[#161412] px-2.5 pt-3 pb-2.5 text-center transition-all hover:border-[#8C7653] hover:bg-[#1F1C18] hover:shadow-[0_0_16px_rgba(175,96,37,0.22),inset_0_1px_0_rgba(223,195,142,0.16)] focus:border-[#A48B62] focus:outline-none"
+                        >
+                          {priceLabel && (
+                            <span
+                              title="Cached market reference price"
+                              className={`absolute top-1.5 right-1.5 rounded-[2px] border px-1.5 py-[1px] text-[9.5px] font-semibold tabular-nums ${
+                                useDiv
+                                  ? "border-[#6E5D42]/85 bg-[#261E12] text-[#E6CB94]"
+                                  : "border-[#342E26] bg-[#1C1915] text-[#C5BCB0]"
+                              }`}
+                            >
+                              {priceLabel}
+                            </span>
+                          )}
+
+                          <div className="flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-[3px] border border-[#2C261E] bg-[#0D0C0A] transition-colors group-hover:border-[#6E5D42]/80">
+                            <AssetImage
+                              src={cand.iconUrl}
+                              alt={cand.name}
+                              width={44}
+                              height={44}
+                              loading="eager"
+                              className="h-[44px] w-[44px] object-contain drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)] transition-transform duration-150 group-hover:scale-105"
+                              fallback={<UniqueArtFallbackEmblem />}
+                            />
+                          </div>
+
+                          <div className="flex min-w-0 w-full flex-col items-center">
+                            <span className="line-clamp-2 text-[12px] font-medium leading-[1.2] text-[#F3EEE4] group-hover:text-[#FAF2E1]">
+                              {cand.name}
+                            </span>
+                            <span className="mt-0.5 w-full truncate text-[10.5px] text-[#857C6E]">
+                              {cand.baseType}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="shrink-0 border-t border-[#24201B] bg-[#110F0D] px-3 py-2">
+                  <button
+                    type="button"
+                    onClick={() => void searchAnyUnidentifiedUnique(league)}
+                    className="flex h-[30px] w-full items-center justify-center gap-1.5 rounded-[2px] border border-[#3B3328] bg-[#181512] text-[11.5px] font-medium text-[#C5BCB0] transition-colors hover:border-[#6E5D42] hover:bg-[#221D16] hover:text-[#EDE5D5]"
+                  >
+                    <span className="text-[#A48B62]">◇</span>
+                    <span>Search Any Unidentified {parsedItem.baseType}</span>
+                    <span className="text-[#A48B62]">◇</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                {/* 2. Official 3-Part In-Game PoE 2 Nameplate */}
+                <div className="shrink-0 px-2.5 pt-2 pb-1.5">
+                  <PoEItemNameplate
+                    name={parsedItem.name}
+                    baseType={parsedItem.baseType}
+                    rarity={parsedItem.rarity}
+                    tradeCategory={parsedItem.tradeCategory}
+                    waystoneTier={parsedItem.waystoneStats?.tier ?? null}
+                    subtitleNode={isExchangeCardMode ? undefined : nameplateSubtitle}
+                  />
+                </div>
+
+                {/* Compact "← Change Item" subbar whenever a Unique was picked (or "Search Any" was used) */}
+                {canChangeUnidentifiedItem && (
+                  <div className="mx-2.5 mb-1.5 flex shrink-0 items-center justify-between gap-2 rounded-[2px] border border-[#383024] bg-[#14120F] px-2 py-1 text-[10.5px]">
+                    <button
+                      type="button"
+                      onClick={reopenUnidentifiedPicker}
+                      className="inline-flex items-center gap-1 rounded-[2px] border border-[#5C4E3C] bg-[#1F1A13] px-2 py-0.5 font-medium text-[#DFC38E] transition-colors hover:border-[#8C7653] hover:bg-[#2A2217] hover:text-[#F5E6C4]"
+                    >
+                      <ArrowLeft className="h-3 w-3" />
+                      <span>Change Item</span>
+                    </button>
+                    <span className="truncate text-[#857C6E]">
+                      {unidentifiedSearchAny
+                        ? `Searching all unidentified Unique ${parsedItem.baseType}s`
+                        : `${unidentifiedCandidates.length} Uniques share ${parsedItem.baseType}`}
+                    </span>
+                  </div>
+                )}
+
+                {/* FAST PATH: Currency Exchange Card */}
             {isExchangeCardMode && quickValuation ? (
               <div className="min-h-0 flex-1 overflow-y-auto">
                 <CurrencyExchangeCard
@@ -1718,16 +2046,21 @@ export function PriceCheckPopup({
                         </div>
                       )}
 
-                      {/* Clean Borderless TIERING / SCORING / MIN / MAX Header */}
-                      <div
-                        className={`mt-1 grid ${gridColsClass} items-center gap-x-1.5 py-0.5 text-[9px] font-semibold tracking-wider text-[#7F7F7F] uppercase`}
-                      >
-                        <span className="text-center">Tiering</span>
-                        <span />
-                        {showScoringCol && <span className="pr-1 text-right">Scoring</span>}
-                        <span className="text-center">Min</span>
-                        <span className="text-center">Max</span>
-                      </div>
+                      {/* Clean Borderless TIERING / SCORING / MIN / MAX Header (only when combat/mod rows exist) */}
+                      {(combatRows.length > 0 ||
+                        visibleSameStatRows.length > 0 ||
+                        visibleCrossCombinedRows.length > 0 ||
+                        visibleModRows.length > 0) && (
+                        <div
+                          className={`mt-1 grid ${gridColsClass} items-center gap-x-1.5 py-0.5 text-[9px] font-semibold tracking-wider text-[#7F7F7F] uppercase`}
+                        >
+                          <span className="text-center">Tiering</span>
+                          <span />
+                          {showScoringCol && <span className="pr-1 text-right">Scoring</span>}
+                          <span className="text-center">Min</span>
+                          <span className="text-center">Max</span>
+                        </div>
+                      )}
 
                       {/* Weapon / Defense / Quality / Waystone / Gem Properties */}
                       {combatRows.map(renderPropertyRow)}
@@ -1794,16 +2127,22 @@ export function PriceCheckPopup({
                         </div>
                       ))}
 
-                      {/* Cross-Element Combined Rows (`SUM` / `CNT ≥K`) */}
+                      {/* Cross-Element Combined Rows (`Total Elemental Resistance`, `SUM` / `CNT ≥K`) */}
                       {visibleCrossCombinedRows.map((cf) => {
-                        const isCount = cf.mode === "count";
+                        const showModeToggle =
+                          cf.id !== "combined_ele_res" && cf.memberModIndices.length >= 2;
+                        const isCount = showModeToggle && cf.mode === "count";
                         return (
                           <div
                             key={cf.id}
                             className={`grid ${gridColsClass} items-center gap-x-1.5`}
                           >
                             <span
-                              title="Combined cross-element stat group"
+                              title={
+                                cf.id === "combined_ele_res"
+                                  ? "Total Elemental Resistance (matches any Fire, Cold, or Lightning resistance total)"
+                                  : "Combined cross-element stat group"
+                              }
                               className="flex items-center justify-center text-[#E5C98B]"
                             >
                               <Layers className="h-3 w-3" />
@@ -1830,22 +2169,24 @@ export function PriceCheckPopup({
                                 <span className="truncate font-medium">{cf.summaryText}</span>
                               </button>
 
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  updateCombinedMod(cf.id, {
-                                    mode: isCount ? "weight" : "count",
-                                    enabled: true,
-                                  })
-                                }
-                                className={`h-[21px] shrink-0 rounded-[2px] border px-1 text-[8.5px] font-semibold uppercase tabular-nums ${
-                                  isCount
-                                    ? "border-[#4A6A9C] bg-[#18253A] text-[#A8C4FF]"
-                                    : "border-[#6E5D42] bg-[#241D12] text-[#E8CF96]"
-                                }`}
-                              >
-                                {isCount ? `CNT≥${cf.countMin}` : "SUM"}
-                              </button>
+                              {showModeToggle && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateCombinedMod(cf.id, {
+                                      mode: isCount ? "weight" : "count",
+                                      enabled: true,
+                                    })
+                                  }
+                                  className={`h-[21px] shrink-0 rounded-[2px] border px-1 text-[8.5px] font-semibold uppercase tabular-nums ${
+                                    isCount
+                                      ? "border-[#4A6A9C] bg-[#18253A] text-[#A8C4FF]"
+                                      : "border-[#6E5D42] bg-[#241D12] text-[#E8CF96]"
+                                  }`}
+                                >
+                                  {isCount ? `CNT≥${cf.countMin}` : "SUM"}
+                                </button>
+                              )}
                             </div>
 
                             {showScoringCol && (
@@ -2046,8 +2387,8 @@ export function PriceCheckPopup({
                         },
                       )}
 
-                      {/* Collapsible Hidden Mods (Socketed Augments + Merged Duplicate Members) */}
-                      {hiddenModRows.length > 0 && (
+                      {/* Collapsible Hidden Mods (Socketed Augments, Individual Ele Res & Merged Members) */}
+                      {(hiddenSameStatRows.length > 0 || hiddenModRows.length > 0) && (
                         <div className="mt-1 flex flex-col gap-[2px]">
                           <div className={`grid ${gridColsClass} items-center gap-x-1.5`}>
                             <span />
@@ -2065,8 +2406,10 @@ export function PriceCheckPopup({
                                 <>
                                   <ChevronDown className="h-3 w-3" />
                                   <span>
-                                    Show {hiddenModRows.length} Hidden{" "}
-                                    {hiddenModRows.length === 1 ? "Mod" : "Mods"}
+                                    Show {hiddenSameStatRows.length + hiddenModRows.length} Hidden{" "}
+                                    {hiddenSameStatRows.length + hiddenModRows.length === 1
+                                      ? "Mod"
+                                      : "Mods"}
                                   </span>
                                 </>
                               )}
@@ -2075,6 +2418,67 @@ export function PriceCheckPopup({
 
                           {showHiddenMods && (
                             <div className="flex flex-col gap-[2px]">
+                              {hiddenSameStatRows.map((cf) => (
+                                <div
+                                  key={cf.id}
+                                  className={`grid ${gridColsClass} items-center gap-x-1.5 opacity-85`}
+                                >
+                                  <div className="flex items-center justify-center">
+                                    {cf.mergedTierLabel ? (
+                                      renderMergedTierTokens(cf.mergedTierLabel)
+                                    ) : (
+                                      <MergeBranchIcon />
+                                    )}
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleCombinedMod(cf.id)}
+                                    onMouseEnter={(e) =>
+                                      setHoverAnchor({
+                                        rect: toHoverRect(e.currentTarget),
+                                        combined: cf,
+                                        autoSelected: cf.enabled,
+                                      })
+                                    }
+                                    onMouseLeave={() => setHoverAnchor(null)}
+                                    className={`font-poe flex min-h-[22px] min-w-0 items-center justify-center gap-1.5 rounded-[2px] border px-2 py-[2px] text-center text-[14.5px] font-normal leading-[1.15] tracking-normal transition-colors focus:outline-none ${
+                                      cf.enabled
+                                        ? "border-[#4A539E] bg-[#161A30] text-[#9E9EFF]"
+                                        : "border-transparent bg-transparent text-[#8888FF] hover:bg-[#141622]"
+                                    }`}
+                                  >
+                                    <span
+                                      title="Merged same-stat rolls"
+                                      className="inline-flex shrink-0"
+                                    >
+                                      <MergeBranchIcon />
+                                    </span>
+                                    <span className="line-clamp-2">
+                                      {cf.mergedDisplayText || cf.summaryText}
+                                    </span>
+                                  </button>
+
+                                  {showScoringCol && (
+                                    <div className="flex items-center justify-end pr-1">
+                                      {renderScoreBreakdown(cf.mergedScoreBreakdown, cf.score5)}
+                                    </div>
+                                  )}
+
+                                  <InlineRangeInputs
+                                    active={cf.enabled}
+                                    minVal={cf.min}
+                                    maxVal={cf.max}
+                                    minPlaceholder={String(cf.totalValue)}
+                                    onChangeMin={(v) =>
+                                      updateCombinedMod(cf.id, { min: v, enabled: true })
+                                    }
+                                    onChangeMax={(v) =>
+                                      updateCombinedMod(cf.id, { max: v, enabled: true })
+                                    }
+                                  />
+                                </div>
+                              ))}
                               {hiddenModRows.map(
                                 ({
                                   rowKey,
@@ -2336,6 +2740,49 @@ export function PriceCheckPopup({
                             </div>
                           </div>
                         )}
+                        {(parsedItem.unidentified ||
+                          (filters.identified && filters.identified !== "any")) && (
+                          <div className={`grid ${gridColsClass} items-center gap-x-1.5`}>
+                            <span />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const cur = filters.identified ?? "any";
+                                const next: PriceCheckTriState =
+                                  cur === "no" ? "any" : cur === "any" ? "yes" : "no";
+                                updateFilters({ identified: next });
+                              }}
+                              title="Click to cycle Identified status (Unidentified / Any / Identified)"
+                              className={`font-poe flex h-[23px] items-center justify-center rounded-[2px] border text-[14.5px] font-normal tracking-normal transition-colors focus:outline-none ${
+                                filters.identified === "no"
+                                  ? "border-[#6E2D2D] bg-[#240D0D]/90 text-[#E06A6A]"
+                                  : filters.identified === "yes"
+                                    ? "border-[#4A4135] bg-[#1C1915] text-[#C8C8C8]"
+                                    : parsedItem.unidentified
+                                      ? "border-transparent bg-transparent text-[#E06A6A]/80 hover:bg-[#191212]"
+                                      : "border-transparent bg-transparent text-[#7F7F7F] hover:bg-[#161411]"
+                              }`}
+                            >
+                              {filters.identified === "yes" ? "Identified" : "Unidentified"}
+                            </button>
+                            {showScoringCol && <span />}
+                            <div className="col-span-2">
+                              <FlatSelect
+                                ariaLabel="Identified status filter"
+                                compact
+                                value={filters.identified ?? "any"}
+                                onChange={(val) =>
+                                  updateFilters({ identified: val as PriceCheckTriState })
+                                }
+                                options={[
+                                  { value: "no", label: "Unidentified" },
+                                  { value: "any", label: "Any" },
+                                  { value: "yes", label: "Identified" },
+                                ]}
+                              />
+                            </div>
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -2356,9 +2803,8 @@ export function PriceCheckPopup({
                         <button
                           key={p.id}
                           type="button"
-                          disabled={searching}
                           onClick={() => void applyPreset(league, p.id)}
-                          className={`inline-flex items-center gap-1.5 rounded-[2px] border px-2 py-0.5 transition-colors disabled:opacity-50 ${
+                          className={`inline-flex items-center gap-1.5 rounded-[2px] border px-2 py-0.5 transition-colors ${
                             active
                               ? "border-[#7E6A49] bg-[#282015] font-medium text-[#F4E7C9]"
                               : "border-transparent bg-transparent text-[#A39A8C] hover:border-[#3A332A] hover:bg-[#191714] hover:text-[#EDE5D5]"
@@ -2407,25 +2853,45 @@ export function PriceCheckPopup({
                   </div>
                 ) : (
                   <>
-                    {(displayError || result?.warning) && (
-                      <div className="mx-2.5 mt-1.5 flex shrink-0 items-start gap-1.5 rounded-[2px] border border-[#593E20] bg-[#241A10] px-2.5 py-1.5 text-[10.5px] text-[#D99B38]">
-                        <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
-                        <span className="leading-snug">{displayError || result?.warning}</span>
+                    {hasRateLimitBanner ? (
+                      <div className="mx-2.5 mt-1.5 flex shrink-0 items-center justify-between gap-2 rounded-[2px] border border-[#6E5228] bg-[#241A10] px-2.5 py-1.5 text-[11px] text-[#E6BA67]">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#D99B38]" />
+                          <span className="truncate tabular-nums">
+                            {rateLimitRemainingSecs > 0
+                              ? `Trade API busy — ready in ${rateLimitRemainingSecs}s`
+                              : "Trade API ready — retry search"}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void runSearch(league)}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[#7E6A49] bg-[#2B2216] px-2 py-0.5 text-[10.5px] font-semibold text-[#F4E7C9] transition-colors hover:border-[#B59763] hover:bg-[#3A2D1D]"
+                        >
+                          <RefreshCw className={`h-2.5 w-2.5 ${searching ? "animate-spin" : ""}`} />
+                          <span>Search</span>
+                        </button>
                       </div>
+                    ) : (
+                      (displayError || result?.warning) && (
+                        <div className="mx-2.5 mt-1.5 flex shrink-0 items-start gap-1.5 rounded-[2px] border border-[#593E20] bg-[#241A10] px-2.5 py-1.5 text-[10.5px] text-[#D99B38]">
+                          <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+                          <span className="leading-snug">{displayError || result?.warning}</span>
+                        </div>
+                      )
                     )}
 
                     {(!result || dirtyFilters) && (
-                      <div className="shrink-0 px-2.5 pt-1.5 pb-1.5">
+                      <div className="flex shrink-0 items-center gap-1.5 px-2.5 pt-1.5 pb-1.5">
                         <button
                           type="button"
-                          disabled={searching}
                           onClick={() => void runSearch(league)}
-                          className="flex h-[32px] w-full items-center justify-center gap-2 rounded-[2px] border border-[#7E6A49] bg-[#1B1712] text-[12px] font-semibold tracking-wide text-[#F3E6C8] transition-colors hover:border-[#B59763] hover:bg-[#272017] disabled:opacity-55"
+                          className="flex h-[32px] flex-1 items-center justify-center gap-2 rounded-[2px] border border-[#7E6A49] bg-[#1B1712] text-[12px] font-semibold tracking-wide text-[#F3E6C8] transition-colors hover:border-[#B59763] hover:bg-[#272017]"
                         >
                           {searching ? (
                             <>
                               <Loader2 className="h-3.5 w-3.5 animate-spin text-[#DFC38E]" />
-                              <span>Searching Trade2…</span>
+                              <span>Searching…</span>
                             </>
                           ) : (
                             <>
@@ -2435,6 +2901,15 @@ export function PriceCheckPopup({
                             </>
                           )}
                         </button>
+                        {showCancelButton && (
+                          <button
+                            type="button"
+                            onClick={cancelSearch}
+                            className="flex h-[32px] shrink-0 items-center justify-center rounded-[2px] border border-[#4A3B2E] bg-[#171310] px-2.5 text-[11px] font-medium text-[#C5BCB0] transition-colors hover:border-[#8C4D4D] hover:bg-[#281616] hover:text-[#F4B4B4]"
+                          >
+                            Cancel
+                          </button>
+                        )}
                       </div>
                     )}
                   </>
@@ -2523,10 +2998,9 @@ export function PriceCheckPopup({
 
                         <button
                           type="button"
-                          disabled={searching}
                           onClick={() => void runSearch(league)}
                           title="Refresh results"
-                          className="flex h-[20px] w-[20px] items-center justify-center rounded-[2px] text-[#9A9184] transition-colors hover:bg-[#1E1B17] hover:text-[#EDE5D5] disabled:opacity-40"
+                          className="flex h-[20px] w-[20px] items-center justify-center rounded-[2px] text-[#9A9184] transition-colors hover:bg-[#1E1B17] hover:text-[#EDE5D5]"
                         >
                           <RefreshCw className={`h-3 w-3 ${searching ? "animate-spin" : ""}`} />
                         </button>
@@ -2598,9 +3072,18 @@ export function PriceCheckPopup({
 
                       <div className="min-h-0 flex-1 divide-y divide-[#1B1917] overflow-y-auto">
                         {searching && !result ? (
-                          <div className="flex items-center justify-center gap-2 py-8 text-[11.5px] text-[#857C6E]">
+                          <div className="flex items-center justify-center gap-2.5 py-8 text-[11.5px] text-[#857C6E]">
                             <Loader2 className="h-3.5 w-3.5 animate-spin text-[#C2A677]" />
-                            <span>Fetching live listings…</span>
+                            <span>Searching…</span>
+                            {showCancelButton && (
+                              <button
+                                type="button"
+                                onClick={cancelSearch}
+                                className="rounded-[2px] border border-[#4A3B2E] bg-[#171310] px-2 py-0.5 text-[10.5px] font-medium text-[#C5BCB0] transition-colors hover:border-[#8C4D4D] hover:bg-[#281616] hover:text-[#F4B4B4]"
+                              >
+                                Cancel
+                              </button>
+                            )}
                           </div>
                         ) : result && result.listings.length === 0 ? (
                           <div className="px-4 py-6 text-center text-[11.5px] text-[#857C6E]">
@@ -2755,6 +3238,8 @@ export function PriceCheckPopup({
                 )}
               </>
             )}
+              </>
+            )}
           </div>
         )}
 
@@ -2766,15 +3251,22 @@ export function PriceCheckPopup({
             </div>
           )}
           <div className="relative flex h-[24px] items-center justify-between pr-4 pl-2.5">
-            {parsedItem && filters && !isExchangeCardMode ? (
+            {parsedItem && filters && !isExchangeCardMode && !showUnidentifiedPicker ? (
               <button
                 type="button"
                 onClick={() => {
                   const queryJson = buildPriceCheckTradeJson(parsedItem, filters, true);
+                  const displayName = parsedItem.name.trim()
+                    ? parsedItem.name
+                    : parsedItem.unidentified && parsedItem.baseType
+                      ? `Unidentified ${parsedItem.baseType}`
+                      : parsedItem.baseType;
                   const suggestedName =
-                    parsedItem.baseType && parsedItem.baseType !== parsedItem.name
+                    parsedItem.baseType &&
+                    parsedItem.name.trim() &&
+                    parsedItem.baseType !== parsedItem.name
                       ? `${parsedItem.name} (${parsedItem.baseType})`
-                      : parsedItem.name;
+                      : displayName;
                   if (isTauriRuntime()) {
                     void openComplexQueryWithJson(queryJson, suggestedName).finally(() => {
                       onClose();
@@ -3091,5 +3583,33 @@ function FlatSelect({
           document.body,
         )}
     </div>
+  );
+}
+
+function UniqueArtFallbackEmblem() {
+  return (
+    <svg
+      width="28"
+      height="28"
+      viewBox="0 0 28 28"
+      fill="none"
+      aria-hidden="true"
+      className="opacity-85"
+    >
+      <path
+        d="M14 2.5L24.5 14L14 25.5L3.5 14L14 2.5Z"
+        fill="#24150B"
+        stroke="#9E5322"
+        strokeWidth="1.4"
+      />
+      <path
+        d="M14 6.5L20.5 14L14 21.5L7.5 14L14 6.5Z"
+        fill="#351C0D"
+        stroke="#DFC38E"
+        strokeWidth="0.9"
+        strokeOpacity="0.65"
+      />
+      <path d="M14 10.5L17.5 14L14 17.5L10.5 14L14 10.5Z" fill="#AF6025" />
+    </svg>
   );
 }

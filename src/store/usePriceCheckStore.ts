@@ -1,12 +1,14 @@
 import { create } from "zustand";
 import { relaxFilterMax, relaxFilterMin } from "@/lib/clipboardParser";
 import {
+  cancelPriceCheckSearch,
   clearPriceCheckHistory,
   deletePriceCheckHistoryEntry,
   executePriceCheckSearch,
   listPriceCheckHistory,
   parsePriceCheckItem,
 } from "@/lib/priceCheck";
+import { loadSavedSaleMode, normalizeSaleMode, saveSaleMode } from "@/lib/tradePrefs";
 import type {
   CombinedModFilter,
   CouldValueSignal,
@@ -14,12 +16,17 @@ import type {
   PriceCheckFilterState,
   PriceCheckHistoryRecord,
   PriceCheckModFilter,
+  PriceCheckSaleMode,
   PriceCheckSearchResponse,
   QuickValuation,
+  UnidentifiedUniqueCandidate,
   WaystoneDangerReport,
 } from "@/types/app";
 
 export type PriceCheckPresetId = "exact_match" | "broad_10" | "crafting_base";
+
+let activeParseSeq = 0;
+let activeSearchSeq = 0;
 
 interface PriceCheckStoreState {
   rawText: string;
@@ -28,12 +35,18 @@ interface PriceCheckStoreState {
   waystoneDanger: WaystoneDangerReport | null;
   quickValuation: QuickValuation | null;
   iconUrl: string;
+  unidentifiedCandidates: UnidentifiedUniqueCandidate[];
+  selectedUnidentifiedUnique: string | null;
+  unidentifiedSearchAny: boolean;
   initialSuggestedFilters: PriceCheckFilterState | null;
   filters: PriceCheckFilterState | null;
+  preferredSaleMode: PriceCheckSaleMode;
   activePreset: PriceCheckPresetId | null;
   dirtyFilters: boolean;
   parsing: boolean;
   searching: boolean;
+  searchStartedAtMs: number | null;
+  rateLimitUntilMs: number | null;
   result: PriceCheckSearchResponse | null;
   error: string | null;
 
@@ -42,6 +55,9 @@ interface PriceCheckStoreState {
   historyError: string | null;
 
   resetSession: () => void;
+  cancelSearch: () => void;
+  clearRateLimit: () => void;
+  syncPreferredSaleMode: (mode: PriceCheckSaleMode) => void;
   parseAndCheck: (
     league: string,
     rawText?: string | null,
@@ -59,12 +75,47 @@ interface PriceCheckStoreState {
   relaxSingleMod: (index: number, pct?: number) => void;
   relaxAllFilters: (pct?: number) => void;
   applyPreset: (league: string, preset: PriceCheckPresetId) => Promise<void>;
+  selectUnidentifiedUnique: (
+    league: string,
+    candidate: UnidentifiedUniqueCandidate,
+  ) => Promise<void>;
+  searchAnyUnidentifiedUnique: (league: string) => Promise<void>;
+  reopenUnidentifiedPicker: () => void;
   runSearch: (league: string) => Promise<void>;
 
   loadHistory: (league?: string, search?: string) => Promise<void>;
   prependHistoryDirect: (record: PriceCheckHistoryRecord) => void;
   deleteHistory: (id: number) => Promise<void>;
   clearHistory: (league?: string) => Promise<void>;
+}
+
+function isCancelledError(err: unknown): boolean {
+  if (!err) return false;
+  if (err instanceof DOMException && err.name === "AbortError") return true;
+  if (err instanceof Error && err.name === "AbortError") return true;
+  if (typeof err === "object") {
+    const rec = err as Record<string, unknown>;
+    if (rec.code === "CANCELLED") return true;
+    if (typeof rec.message === "string" && rec.message.toLowerCase().includes("search cancelled")) {
+      return true;
+    }
+  }
+  if (typeof err === "string" && err.toLowerCase().includes("search cancelled")) return true;
+  return false;
+}
+
+function extractRateLimitRetrySecs(err: unknown): number | null {
+  if (!err || typeof err !== "object") return null;
+  const rec = err as Record<string, unknown>;
+  if (typeof rec.retryAfterSecs === "number" && Number.isFinite(rec.retryAfterSecs) && rec.retryAfterSecs > 0) {
+    return Math.ceil(rec.retryAfterSecs);
+  }
+  if (rec.code === "RATE_LIMITED") {
+    const msg = typeof rec.message === "string" ? rec.message : "";
+    const m = msg.match(/(\d+)\s*s/i);
+    return m ? Math.max(1, Number.parseInt(m[1], 10)) : 12;
+  }
+  return null;
 }
 
 function formatTauriError(err: unknown): string {
@@ -209,6 +260,8 @@ function clearNumericProperties(f: PriceCheckFilterState): PriceCheckFilterState
     maxWaystoneIir: null,
     minWaystonePackSize: null,
     maxWaystonePackSize: null,
+    minUnidentifiedTier: null,
+    maxUnidentifiedTier: null,
     fractured: "any",
     mods: f.mods.map((m) => ({ ...m, enabled: false })),
     combinedMods: cloneCombined(f.combinedMods).map((c) => ({ ...c, enabled: false })),
@@ -223,7 +276,7 @@ function applyScoredSelections(
   exactSockets: boolean,
 ): PriceCheckFilterState {
   const next = cloneFilters(base);
-  const { modIdxToFilterIdx } = buildModIndexMaps(item, base.mods);
+  const { modIdxToFilterIdx, modIdxToFracturedTwinIdx } = buildModIndexMaps(item, base.mods);
 
   for (const prop of signal.selectedProperties) {
     const val =
@@ -289,6 +342,8 @@ function applyScoredSelections(
       for (const mIdx of c.memberModIndices) {
         const fIdx = modIdxToFilterIdx.get(mIdx);
         if (fIdx !== undefined) coveredFilterIndices.add(fIdx);
+        const twinIdx = modIdxToFracturedTwinIdx.get(mIdx);
+        if (twinIdx !== undefined) coveredFilterIndices.add(twinIdx);
       }
     }
     return { ...c, min: minVal, max: null };
@@ -325,12 +380,18 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
   waystoneDanger: null,
   quickValuation: null,
   iconUrl: "",
+  unidentifiedCandidates: [],
+  selectedUnidentifiedUnique: null,
+  unidentifiedSearchAny: false,
   initialSuggestedFilters: null,
   filters: null,
+  preferredSaleMode: loadSavedSaleMode(),
   activePreset: "broad_10",
   dirtyFilters: false,
   parsing: false,
   searching: false,
+  searchStartedAtMs: null,
+  rateLimitUntilMs: null,
   result: null,
   error: null,
 
@@ -338,7 +399,10 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
   historyLoading: false,
   historyError: null,
 
-  resetSession: () =>
+  resetSession: () => {
+    activeParseSeq += 1;
+    activeSearchSeq += 1;
+    void cancelPriceCheckSearch();
     set({
       rawText: "",
       parsedItem: null,
@@ -346,20 +410,53 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
       waystoneDanger: null,
       quickValuation: null,
       iconUrl: "",
+      unidentifiedCandidates: [],
+      selectedUnidentifiedUnique: null,
+      unidentifiedSearchAny: false,
       initialSuggestedFilters: null,
       filters: null,
       activePreset: "broad_10",
       dirtyFilters: false,
       parsing: false,
       searching: false,
+      searchStartedAtMs: null,
+      rateLimitUntilMs: null,
       result: null,
       error: null,
-    }),
+    });
+  },
+
+  cancelSearch: () => {
+    activeSearchSeq += 1;
+    void cancelPriceCheckSearch();
+    set({
+      searching: false,
+      searchStartedAtMs: null,
+    });
+  },
+
+  clearRateLimit: () => set({ rateLimitUntilMs: null }),
+
+  syncPreferredSaleMode: (mode) => {
+    const clean = normalizeSaleMode(mode);
+    set((s) => ({
+      preferredSaleMode: clean,
+      filters: s.filters ? { ...s.filters, saleMode: clean } : s.filters,
+      initialSuggestedFilters: s.initialSuggestedFilters
+        ? { ...s.initialSuggestedFilters, saleMode: clean }
+        : s.initialSuggestedFilters,
+    }));
+  },
 
   parseAndCheck: async (league, rawText, allowAutoSearch = true) => {
+    const parseSeq = ++activeParseSeq;
+    activeSearchSeq += 1;
+    void cancelPriceCheckSearch();
     set({
       parsing: true,
       searching: false,
+      searchStartedAtMs: null,
+      rateLimitUntilMs: null,
       error: null,
       result: null,
       dirtyFilters: false,
@@ -367,7 +464,10 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
     });
     try {
       const quick = await parsePriceCheckItem(league, rawText);
+      if (parseSeq !== activeParseSeq) return;
+      const savedMode = get().preferredSaleMode;
       const suggested = cloneFilters(quick.suggestedFilters);
+      suggested.saleMode = savedMode;
       if (
         (!suggested.combinedMods || suggested.combinedMods.length === 0) &&
         quick.couldValue.combinedMods?.length
@@ -377,6 +477,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
           enabled: quick.autoSelectEnabled ? c.enabled : false,
         }));
       }
+      const candidates = quick.unidentifiedUniqueCandidates ?? [];
       set({
         rawText: quick.parsedItem.rawText,
         parsedItem: quick.parsedItem,
@@ -384,6 +485,9 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
         waystoneDanger: quick.waystoneDanger,
         quickValuation: quick.quickValuation,
         iconUrl: quick.iconUrl,
+        unidentifiedCandidates: candidates,
+        selectedUnidentifiedUnique: null,
+        unidentifiedSearchAny: false,
         initialSuggestedFilters: cloneFilters(suggested),
         filters: suggested,
         activePreset: quick.autoSelectEnabled ? "broad_10" : null,
@@ -392,32 +496,49 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
         error: null,
       });
 
-      if (allowAutoSearch && quick.shouldAutoSearch) {
+      if (allowAutoSearch && quick.shouldAutoSearch && parseSeq === activeParseSeq) {
         await get().runSearch(league);
       }
     } catch (err) {
+      if (parseSeq !== activeParseSeq) return;
       set({
         parsing: false,
         searching: false,
+        searchStartedAtMs: null,
         error: formatTauriError(err),
       });
     }
   },
 
-  updateFilters: (patch) =>
+  updateFilters: (patch) => {
+    if (patch.saleMode) {
+      const clean = normalizeSaleMode(patch.saleMode);
+      saveSaleMode(clean);
+      patch = { ...patch, saleMode: clean };
+    }
     set((s) => {
-      if (!s.filters) return s;
+      if (!s.filters) {
+        return patch.saleMode ? { preferredSaleMode: patch.saleMode } : s;
+      }
       return {
+        ...(patch.saleMode ? { preferredSaleMode: patch.saleMode } : {}),
         filters: { ...s.filters, ...patch },
         activePreset: null,
         dirtyFilters: true,
       };
-    }),
+    });
+  },
 
   updateFiltersAndSearch: async (league, patch) => {
+    if (patch.saleMode) {
+      const clean = normalizeSaleMode(patch.saleMode);
+      saveSaleMode(clean);
+      patch = { ...patch, saleMode: clean };
+    }
     const cur = get().filters;
     if (!cur) return;
     set({
+      ...(patch.saleMode ? { preferredSaleMode: patch.saleMode } : {}),
       filters: { ...cur, ...patch },
       dirtyFilters: true,
     });
@@ -476,11 +597,16 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
 
       let nextMods = s.filters.mods;
       if (turningOn) {
-        const { modIdxToFilterIdx } = buildModIndexMaps(s.parsedItem, s.filters.mods);
+        const { modIdxToFilterIdx, modIdxToFracturedTwinIdx } = buildModIndexMaps(
+          s.parsedItem,
+          s.filters.mods,
+        );
         const memberFilterIndices = new Set<number>();
         for (const mIdx of targetMembers) {
           const fIdx = modIdxToFilterIdx.get(mIdx);
           if (fIdx !== undefined) memberFilterIndices.add(fIdx);
+          const twinIdx = modIdxToFracturedTwinIdx.get(mIdx);
+          if (twinIdx !== undefined) memberFilterIndices.add(twinIdx);
         }
         nextMods = s.filters.mods.map((m, idx) =>
           memberFilterIndices.has(idx) ? { ...m, enabled: false } : m,
@@ -575,13 +701,13 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
     }),
 
   applyPreset: async (league, preset) => {
-    const { parsedItem, filters, initialSuggestedFilters, couldValue } = get();
+    const { parsedItem, filters, initialSuggestedFilters, couldValue, preferredSaleMode } = get();
     if (!parsedItem || !filters) return;
 
     const baseTemplate = initialSuggestedFilters
       ? cloneFilters(initialSuggestedFilters)
       : cloneFilters(filters);
-    baseTemplate.saleMode = filters.saleMode;
+    baseTemplate.saleMode = preferredSaleMode;
     baseTemplate.listedAge = filters.listedAge;
 
     if (preset === "exact_match") {
@@ -589,6 +715,10 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
       clean.matchBaseType = parsedItem.tradeCategory !== "map.waystone";
       clean.corrupted = parsedItem.corrupted ? "yes" : "no";
       clean.twiceCorrupted = parsedItem.twiceCorrupted ? "yes" : "any";
+      clean.identified = parsedItem.unidentified ? "no" : "any";
+      clean.minUnidentifiedTier = parsedItem.unidentified
+        ? (parsedItem.unidentifiedTier ?? null)
+        : null;
       if (parsedItem.itemLevel && parsedItem.rarity !== "Unique") {
         clean.minItemLevel = parsedItem.itemLevel;
       }
@@ -638,6 +768,10 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
       }
       clean.corrupted = parsedItem.corrupted ? "any" : "no";
       clean.twiceCorrupted = parsedItem.twiceCorrupted ? "yes" : "any";
+      clean.identified = parsedItem.unidentified ? "no" : "any";
+      clean.minUnidentifiedTier = parsedItem.unidentified
+        ? (parsedItem.unidentifiedTier ?? null)
+        : null;
       if (parsedItem.tradeCategory === "map.waystone" && parsedItem.waystoneStats?.tier) {
         clean.minWaystoneTier = parsedItem.waystoneStats.tier;
       }
@@ -729,6 +863,9 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
           corrupted: "no",
           twiceCorrupted: "any",
           fractured: hasFractured ? "yes" : "no",
+          identified: "any",
+          minUnidentifiedTier: null,
+          maxUnidentifiedTier: null,
           mods: nextMods,
         },
       });
@@ -736,10 +873,131 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
     }
   },
 
+  selectUnidentifiedUnique: async (league, candidate) => {
+    const { parsedItem, filters, preferredSaleMode, iconUrl } = get();
+    if (!parsedItem || !filters) return;
+
+    const nextItem: ParsedPoe2Item = {
+      ...parsedItem,
+      name: candidate.name,
+      tradeCategory: candidate.tradeCategory || parsedItem.tradeCategory,
+      richMeta: {
+        ...parsedItem.richMeta,
+        name: candidate.name,
+      },
+    };
+    const nextFilters: PriceCheckFilterState = {
+      ...cloneFilters(filters),
+      matchBaseType: true,
+      rarityFilter: null,
+      minItemLevel: null,
+      maxItemLevel: null,
+      identified: "no",
+      saleMode: preferredSaleMode,
+    };
+    const nextQuickVal: QuickValuation | null =
+      candidate.priceExalt && candidate.priceExalt > 0
+        ? {
+            source: "market",
+            unitExalt: candidate.priceExalt,
+            unitDivine: candidate.priceDivine ?? 0,
+            stackSize: 1,
+            stackExalt: candidate.priceExalt,
+            stackDivine: candidate.priceDivine ?? 0,
+            iconUrl: candidate.iconUrl,
+            category: "Uniques",
+            isExchangeFastPath: false,
+          }
+        : null;
+
+    set({
+      parsedItem: nextItem,
+      iconUrl: candidate.iconUrl || iconUrl,
+      quickValuation: nextQuickVal,
+      filters: nextFilters,
+      initialSuggestedFilters: cloneFilters(nextFilters),
+      selectedUnidentifiedUnique: candidate.name,
+      unidentifiedSearchAny: false,
+      activePreset: null,
+      dirtyFilters: false,
+      result: null,
+      error: null,
+    });
+    await get().runSearch(league);
+  },
+
+  searchAnyUnidentifiedUnique: async (league) => {
+    const { parsedItem, filters, preferredSaleMode } = get();
+    if (!parsedItem || !filters) return;
+
+    const nextItem: ParsedPoe2Item = {
+      ...parsedItem,
+      name: "",
+      richMeta: {
+        ...parsedItem.richMeta,
+        name: "",
+      },
+    };
+    const nextFilters: PriceCheckFilterState = {
+      ...cloneFilters(filters),
+      matchBaseType: true,
+      rarityFilter: "unique",
+      minItemLevel: null,
+      maxItemLevel: null,
+      identified: "no",
+      saleMode: preferredSaleMode,
+    };
+
+    set({
+      parsedItem: nextItem,
+      quickValuation: null,
+      filters: nextFilters,
+      initialSuggestedFilters: cloneFilters(nextFilters),
+      selectedUnidentifiedUnique: null,
+      unidentifiedSearchAny: true,
+      activePreset: null,
+      dirtyFilters: false,
+      result: null,
+      error: null,
+    });
+    await get().runSearch(league);
+  },
+
+  reopenUnidentifiedPicker: () => {
+    activeSearchSeq += 1;
+    void cancelPriceCheckSearch();
+    set((s) => {
+      if (!s.parsedItem) return s;
+      return {
+        parsedItem: {
+          ...s.parsedItem,
+          name: "",
+          richMeta: {
+            ...s.parsedItem.richMeta,
+            name: "",
+          },
+        },
+        quickValuation: null,
+        selectedUnidentifiedUnique: null,
+        unidentifiedSearchAny: false,
+        searching: false,
+        searchStartedAtMs: null,
+        result: null,
+        error: null,
+        dirtyFilters: false,
+      };
+    });
+  },
+
   runSearch: async (league) => {
     const { parsedItem, filters } = get();
     if (!parsedItem || !filters) return;
-    set({ searching: true, error: null });
+    const seq = ++activeSearchSeq;
+    set({
+      searching: true,
+      searchStartedAtMs: Date.now(),
+      error: null,
+    });
     try {
       const resp = await executePriceCheckSearch({
         league,
@@ -747,19 +1005,48 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
         filters,
         saveHistory: true,
       });
+      if (seq !== activeSearchSeq) return;
+
+      if (resp.rateLimited) {
+        const retrySecs = Math.max(1, Math.ceil(resp.retryAfterSecs ?? 10));
+        set((s) => ({
+          rateLimitUntilMs: Date.now() + retrySecs * 1000,
+          result: resp.listings.length > 0 ? resp : s.result,
+          dirtyFilters: true,
+          error: null,
+        }));
+        return;
+      }
+
       set((s) => ({
-        searching: false,
         result: resp,
+        rateLimitUntilMs: null,
         dirtyFilters: false,
         iconUrl: resp.resolvedIconUrl || s.iconUrl,
         error: null,
       }));
       void get().loadHistory(league);
     } catch (err) {
-      set({
-        searching: false,
-        error: formatTauriError(err),
-      });
+      if (seq !== activeSearchSeq || isCancelledError(err)) return;
+      const retrySecs = extractRateLimitRetrySecs(err);
+      if (retrySecs !== null) {
+        set({
+          rateLimitUntilMs: Date.now() + retrySecs * 1000,
+          dirtyFilters: true,
+          error: null,
+        });
+      } else {
+        set({
+          error: formatTauriError(err),
+        });
+      }
+    } finally {
+      if (seq === activeSearchSeq) {
+        set({
+          searching: false,
+          searchStartedAtMs: null,
+        });
+      }
     }
   },
 

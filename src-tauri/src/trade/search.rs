@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -17,6 +18,9 @@ use crate::trade::combined_mods::{
 
 /// Maximum listings fetched per live price check (2 fetch chunks × 10 = polite to GGG limits).
 const MAX_PRICE_CHECK_LISTINGS: usize = 20;
+/// Maximum rate-limit wait we silently absorb on an interactive Price Check before returning
+/// a clean player-facing countdown instead of holding `"Searching..."` open.
+const INTERACTIVE_MAX_RATE_LIMIT_WAIT: Duration = Duration::from_secs(4);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -107,6 +111,13 @@ pub struct PriceCheckFilterState {
     /// `"any" | "no" | "yes"` (emitted when present in trade2/data/filters misc_filters)
     #[serde(default = "default_any_tri_state")]
     pub fractured: String,
+    /// `"any" | "no" | "yes"` (`"yes"` -> `identified: "true"`, `"no"` -> `identified: "false"`)
+    #[serde(default = "default_any_tri_state")]
+    pub identified: String,
+    #[serde(default)]
+    pub min_unidentified_tier: Option<u32>,
+    #[serde(default)]
+    pub max_unidentified_tier: Option<u32>,
     /// `"available" | "securable" | "onlineleague" | "any"`
     pub sale_mode: String,
     /// Verified `trade_filters.filters.indexed.option`: `None | "1hour" | "1day" | "1week"`
@@ -165,6 +176,9 @@ impl Default for PriceCheckFilterState {
             corrupted: "any".to_string(),
             twice_corrupted: "any".to_string(),
             fractured: "any".to_string(),
+            identified: "any".to_string(),
+            min_unidentified_tier: None,
+            max_unidentified_tier: None,
             sale_mode: "available".to_string(),
             listed_age: None,
             mods: Vec::new(),
@@ -253,6 +267,10 @@ pub struct PriceCheckSearchResponse {
     pub resolved_icon_url: String,
     pub query_json: String,
     pub warning: Option<String>,
+    #[serde(default)]
+    pub rate_limited: bool,
+    #[serde(default)]
+    pub retry_after_secs: Option<u64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -270,8 +288,26 @@ struct TradeFetchApiResponse {
     result: Vec<Option<Value>>,
 }
 
+/// Resolved filter keys from live `GET /api/trade2/data/filters` (`misc_filters`).
+#[derive(Debug, Clone, Copy)]
+pub struct MiscFilterSchemaKeys<'a> {
+    pub fractured: Option<&'a str>,
+    pub identified: Option<&'a str>,
+    pub unidentified_tier: Option<&'a str>,
+}
+
+impl Default for MiscFilterSchemaKeys<'_> {
+    fn default() -> Self {
+        Self {
+            fractured: None,
+            identified: Some("identified"),
+            unidentified_tier: Some("unidentified_tier"),
+        }
+    }
+}
+
 /// Builds a live-verified PoE 2 `POST /api/trade2/search/poe2/{league}` JSON payload:
-/// - **Unique:** sends canonical `name` + `type`.
+/// - **Unique:** sends canonical `name` (when known/disambiguated) + `type`, or `type` + `rarity: "unique"` when unnamed.
 /// - **Rare / Normal:** NEVER sends `query.name`; sends `query.type` when `match_base_type` is true,
 ///   otherwise `type_filters.filters.category`.
 /// - **Magic:** NEVER sends `query.name`; sends ONLY clean `base_type` (never affixes!).
@@ -285,6 +321,21 @@ pub fn build_trade2_search_payload_inner(
     req: &PriceCheckSearchRequest,
     force_combined_count_mode: bool,
     fractured_filter_key: Option<&str>,
+) -> Value {
+    build_trade2_search_payload_with_schema(
+        req,
+        force_combined_count_mode,
+        MiscFilterSchemaKeys {
+            fractured: fractured_filter_key,
+            ..MiscFilterSchemaKeys::default()
+        },
+    )
+}
+
+pub fn build_trade2_search_payload_with_schema(
+    req: &PriceCheckSearchRequest,
+    force_combined_count_mode: bool,
+    misc_keys: MiscFilterSchemaKeys<'_>,
 ) -> Value {
     let item = &req.parsed_item;
     let f = &req.filters;
@@ -304,7 +355,7 @@ pub fn build_trade2_search_payload_inner(
         item.rarity.eq_ignore_ascii_case("Currency") || item.rarity.eq_ignore_ascii_case("Gem");
 
     if is_unique {
-        if !item.name.trim().is_empty() && !item.unidentified {
+        if !item.name.trim().is_empty() {
             query.insert("name".to_string(), json!(item.name.trim()));
         }
         if !item.base_type.trim().is_empty() {
@@ -324,11 +375,25 @@ pub fn build_trade2_search_payload_inner(
         query.insert("type".to_string(), json!(item.base_type.trim()));
     }
 
+    // Defensive mutual exclusion: never emit individual member mods that are covered by an
+    // enabled combined/merged row (prevents duplicate implicit/explicit over-constraining).
+    let covered_members: HashSet<usize> = f
+        .combined_mods
+        .iter()
+        .filter(|cf| cf.enabled && (!cf.stat_entries.is_empty() || cf.pseudo_stat_id.is_some()))
+        .flat_map(|cf| cf.member_mod_indices.iter().copied())
+        .collect();
+
     // Stat filters (`and` group)
     let mut stat_filters: Vec<Value> = Vec::new();
     for mf in &f.mods {
         if !mf.enabled {
             continue;
+        }
+        if let Some(src_idx) = mf.source_mod_index {
+            if covered_members.contains(&src_idx) {
+                continue;
+            }
         }
         let chosen_id = if mf.use_explicit_stat {
             mf.explicit_stat_id
@@ -357,35 +422,58 @@ pub fn build_trade2_search_payload_inner(
         stat_filters.push(Value::Object(entry));
     }
 
-    // Single-stat same-stat merges emit directly into stats[0] (`and`) to stay within anonymous limits
+    // Emit official `pseudo.pseudo_*` totals (and single-group same-stat merges) directly into
+    // `stats[0]` (`and`) so both logged-in and anonymous users get accurate Implicit + Explicit
+    // totals with zero complexity overhead; fall back to `weight`/`count` groups otherwise.
     let mut extra_groups: Vec<Value> = Vec::new();
     for cf in &f.combined_mods {
-        if !cf.enabled || cf.stat_entries.is_empty() {
+        if !cf.enabled || (cf.stat_entries.is_empty() && cf.pseudo_stat_id.is_none()) {
             continue;
         }
-        if cf.is_same_stat_merge {
-            if let Some(ref sid) = cf.single_stat_id {
-                let mut val_obj = serde_json::Map::new();
-                if let Some(min) = cf.min.filter(|v| v.is_finite()) {
-                    val_obj.insert("min".to_string(), json!(min));
-                }
-                if let Some(max) = cf.max.filter(|v| v.is_finite()) {
-                    val_obj.insert("max".to_string(), json!(max));
-                }
-                let mut entry = serde_json::Map::new();
-                entry.insert("id".to_string(), json!(sid));
-                if !val_obj.is_empty() {
-                    entry.insert("value".to_string(), Value::Object(val_obj));
-                }
-                entry.insert("disabled".to_string(), json!(false));
-                stat_filters.push(Value::Object(entry));
-                continue;
+        let direct_stat_id: Option<&str> = if let Some(pid) = cf
+            .pseudo_stat_id
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            // Official `pseudo.pseudo_*` stats work for BOTH logged-in and anonymous users in
+            // `stats[0]` (`and`) with zero complexity penalty — never downgrade `combined_ele_res`
+            // (or any non-count pseudo row) during an unauthenticated weight->count retry!
+            if cf.id == "combined_ele_res" || !cf.mode.eq_ignore_ascii_case("count") {
+                Some(pid)
+            } else {
+                None
             }
+        } else if cf.is_same_stat_merge {
+            cf.single_stat_id
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+        } else {
+            None
+        };
+
+        if let Some(sid) = direct_stat_id {
+            let mut val_obj = serde_json::Map::new();
+            if let Some(min) = cf.min.filter(|v| v.is_finite()) {
+                val_obj.insert("min".to_string(), json!(min));
+            }
+            if let Some(max) = cf.max.filter(|v| v.is_finite()) {
+                val_obj.insert("max".to_string(), json!(max));
+            }
+            let mut entry = serde_json::Map::new();
+            entry.insert("id".to_string(), json!(sid));
+            if !val_obj.is_empty() {
+                entry.insert("value".to_string(), Value::Object(val_obj));
+            }
+            entry.insert("disabled".to_string(), json!(false));
+            stat_filters.push(Value::Object(entry));
+            continue;
         }
-        extra_groups.push(build_trade2_combined_stat_group(
-            cf,
-            force_combined_count_mode,
-        ));
+        if !cf.stat_entries.is_empty() {
+            extra_groups.push(build_trade2_combined_stat_group(
+                cf,
+                force_combined_count_mode,
+            ));
+        }
     }
 
     let mut stats_groups: Vec<Value> = vec![json!({
@@ -408,6 +496,8 @@ pub fn build_trade2_search_payload_inner(
     }
     if let Some(rarity_opt) = f.rarity_filter.as_deref().filter(|s| !s.is_empty()) {
         type_f.insert("rarity".to_string(), json!({ "option": rarity_opt }));
+    } else if is_unique && item.name.trim().is_empty() {
+        type_f.insert("rarity".to_string(), json!({ "option": "unique" }));
     }
     insert_range_i32(&mut type_f, "ilvl", f.min_item_level, f.max_item_level);
     insert_range_i32(&mut type_f, "quality", f.min_quality, f.max_quality);
@@ -489,7 +579,7 @@ pub fn build_trade2_search_payload_inner(
         }
         _ => {}
     }
-    if let Some(frac_key) = fractured_filter_key {
+    if let Some(frac_key) = misc_keys.fractured {
         match f.fractured.as_str() {
             "yes" => {
                 misc_f.insert(frac_key.to_string(), json!({ "option": "true" }));
@@ -499,6 +589,25 @@ pub fn build_trade2_search_payload_inner(
             }
             _ => {}
         }
+    }
+    if let Some(id_key) = misc_keys.identified {
+        match f.identified.as_str() {
+            "yes" => {
+                misc_f.insert(id_key.to_string(), json!({ "option": "true" }));
+            }
+            "no" => {
+                misc_f.insert(id_key.to_string(), json!({ "option": "false" }));
+            }
+            _ => {}
+        }
+    }
+    if let Some(tier_key) = misc_keys.unidentified_tier {
+        insert_range_u32(
+            &mut misc_f,
+            tier_key,
+            f.min_unidentified_tier,
+            f.max_unidentified_tier,
+        );
     }
     if let Some(lvl) = f.min_gem_level.filter(|v| *v > 0) {
         misc_f.insert("gem_level".to_string(), json!({ "min": lvl }));
@@ -641,6 +750,7 @@ pub async fn run_live_trade2_search(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)]
 pub async fn run_live_trade2_search_with_schema(
     ggg_client: &GggHttpClient,
     limiter: &GggRateLimiter,
@@ -650,34 +760,161 @@ pub async fn run_live_trade2_search_with_schema(
     extra_currency_exalt: &HashMap<String, f64>,
     fractured_filter_key: Option<&str>,
 ) -> AppResult<PriceCheckSearchResponse> {
-    let mut payload = build_trade2_search_payload_inner(req, false, fractured_filter_key);
+    run_live_trade2_search_with_misc_schema(
+        ggg_client,
+        limiter,
+        cookie_header,
+        req,
+        rates,
+        extra_currency_exalt,
+        MiscFilterSchemaKeys {
+            fractured: fractured_filter_key,
+            ..MiscFilterSchemaKeys::default()
+        },
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn run_live_trade2_search_with_misc_schema(
+    ggg_client: &GggHttpClient,
+    limiter: &GggRateLimiter,
+    cookie_header: Option<&str>,
+    req: &PriceCheckSearchRequest,
+    rates: &CurrencyRates,
+    extra_currency_exalt: &HashMap<String, f64>,
+    misc_keys: MiscFilterSchemaKeys<'_>,
+) -> AppResult<PriceCheckSearchResponse> {
+    let has_active_weight_combined = req.filters.combined_mods.iter().any(|c| {
+        if !c.enabled || c.mode.eq_ignore_ascii_case("count") {
+            return false;
+        }
+        let uses_direct_stat = c
+            .pseudo_stat_id
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+            || (c.is_same_stat_merge
+                && c.single_stat_id
+                    .as_deref()
+                    .is_some_and(|s| !s.trim().is_empty()));
+        !uses_direct_stat && !c.stat_entries.is_empty()
+    });
+
+    // GGG Trade2 rejects `weight` groups for anonymous requests (code: 2). When unauthenticated,
+    // start directly in proportional `count` mode to avoid burning a rate-limited POST hit.
+    let start_in_count_mode = has_active_weight_combined && cookie_header.is_none();
+    let mut payload =
+        build_trade2_search_payload_with_schema(req, start_in_count_mode, misc_keys);
     let mut query_json = serde_json::to_string(&payload)?;
     let enc_league = encode_path_segment(&req.league);
     let search_url = format!("https://www.pathofexile.com/api/trade2/search/poe2/{enc_league}");
 
-    let has_active_weight_combined = req
-        .filters
-        .combined_mods
-        .iter()
-        .any(|c| c.enabled && !(c.is_same_stat_merge && c.single_stat_id.is_some()) && !c.mode.eq_ignore_ascii_case("count"));
+    let mut fallback_warning: Option<String> = if start_in_count_mode {
+        Some(
+            "Using Count match for combined stats — sign in to Path of Exile in Settings for Weighted Sum."
+                .to_string(),
+        )
+    } else {
+        None
+    };
 
-    let mut fallback_warning: Option<String> = None;
     let search_resp = match ggg_client
-        .post_json(limiter, "trade2:search", &search_url, cookie_header, &payload)
+        .post_json_interactive(
+            limiter,
+            "trade2:search",
+            &search_url,
+            cookie_header,
+            &payload,
+            INTERACTIVE_MAX_RATE_LIMIT_WAIT,
+        )
         .await
     {
         Ok(resp) => resp,
-        Err(err) if has_active_weight_combined && is_unauth_weight_rejection(&err.to_string()) => {
-            // Graceful single-retry fallback from Weighted Sum -> Count (>= K) when unauthenticated
-            payload = build_trade2_search_payload_inner(req, true, fractured_filter_key);
+        Err(AppError::RateLimitedRetry {
+            retry_after_secs,
+            message,
+        }) => {
+            let trade_url = build_trade2_query_url(&req.league, &query_json);
+            return Ok(PriceCheckSearchResponse {
+                league: req.league.clone(),
+                query_id: String::new(),
+                trade_url,
+                total_matches: 0,
+                fetched_count: 0,
+                stats: compute_price_stats(&[], rates.divine_to_exalt),
+                listings: Vec::new(),
+                resolved_icon_url: String::new(),
+                query_json,
+                warning: Some(message),
+                rate_limited: true,
+                retry_after_secs: Some(retry_after_secs),
+            });
+        }
+        Err(err)
+            if has_active_weight_combined
+                && !start_in_count_mode
+                && is_unauth_weight_rejection(&err.to_string()) =>
+        {
+            // Graceful single-retry fallback from Weighted Sum -> Count (>= K), only when
+            // rate-limit headroom allows an immediate retry.
+            let pending_wait = limiter.peek_wait_secs("trade2:search").await;
+            if pending_wait > INTERACTIVE_MAX_RATE_LIMIT_WAIT.as_secs() {
+                let trade_url = build_trade2_query_url(&req.league, &query_json);
+                return Ok(PriceCheckSearchResponse {
+                    league: req.league.clone(),
+                    query_id: String::new(),
+                    trade_url,
+                    total_matches: 0,
+                    fetched_count: 0,
+                    stats: compute_price_stats(&[], rates.divine_to_exalt),
+                    listings: Vec::new(),
+                    resolved_icon_url: String::new(),
+                    query_json,
+                    warning: Some(format!("Trade API busy — ready in {pending_wait}s")),
+                    rate_limited: true,
+                    retry_after_secs: Some(pending_wait),
+                });
+            }
+            payload = build_trade2_search_payload_with_schema(req, true, misc_keys);
             query_json = serde_json::to_string(&payload)?;
             fallback_warning = Some(
                 "Using Count match for combined stats — sign in to Path of Exile in Settings for Weighted Sum."
                     .to_string(),
             );
-            ggg_client
-                .post_json(limiter, "trade2:search", &search_url, cookie_header, &payload)
-                .await?
+            match ggg_client
+                .post_json_interactive(
+                    limiter,
+                    "trade2:search",
+                    &search_url,
+                    cookie_header,
+                    &payload,
+                    INTERACTIVE_MAX_RATE_LIMIT_WAIT,
+                )
+                .await
+            {
+                Ok(r) => r,
+                Err(AppError::RateLimitedRetry {
+                    retry_after_secs,
+                    message,
+                }) => {
+                    let trade_url = build_trade2_query_url(&req.league, &query_json);
+                    return Ok(PriceCheckSearchResponse {
+                        league: req.league.clone(),
+                        query_id: String::new(),
+                        trade_url,
+                        total_matches: 0,
+                        fetched_count: 0,
+                        stats: compute_price_stats(&[], rates.divine_to_exalt),
+                        listings: Vec::new(),
+                        resolved_icon_url: String::new(),
+                        query_json,
+                        warning: Some(message),
+                        rate_limited: true,
+                        retry_after_secs: Some(retry_after_secs),
+                    });
+                }
+                Err(e) => return Err(e),
+            }
         }
         Err(err) => {
             let msg = err.to_string();
@@ -712,6 +949,8 @@ pub async fn run_live_trade2_search_with_schema(
             resolved_icon_url: String::new(),
             query_json,
             warning: fallback_warning,
+            rate_limited: false,
+            retry_after_secs: None,
         });
     }
 
@@ -723,6 +962,8 @@ pub async fn run_live_trade2_search_with_schema(
 
     let mut listings = Vec::with_capacity(take_ids.len());
     let mut resolved_icon_url = String::new();
+    let mut fetch_rate_limited = false;
+    let mut fetch_retry_secs: Option<u64> = None;
 
     for chunk in take_ids.chunks(10) {
         let joined = chunk.join(",");
@@ -730,9 +971,40 @@ pub async fn run_live_trade2_search_with_schema(
             "https://www.pathofexile.com/api/trade2/fetch/{joined}?query={}&realm=poe2",
             search_parsed.id
         );
-        let fetch_resp = ggg_client
-            .get_text(limiter, "trade2:fetch", &fetch_url, cookie_header)
-            .await?;
+        let fetch_resp = match ggg_client
+            .get_text_interactive(
+                limiter,
+                "trade2:fetch",
+                &fetch_url,
+                cookie_header,
+                INTERACTIVE_MAX_RATE_LIMIT_WAIT,
+            )
+            .await
+        {
+            Ok(r) => r,
+            Err(AppError::RateLimitedRetry {
+                retry_after_secs,
+                message,
+            }) => {
+                fetch_retry_secs = Some(retry_after_secs);
+                if listings.is_empty() {
+                    fetch_rate_limited = true;
+                    fallback_warning = Some(message);
+                } else {
+                    fallback_warning = Some(format!(
+                        "Showing first {} listings ({message})",
+                        listings.len()
+                    ));
+                }
+                break;
+            }
+            Err(err) => {
+                if listings.is_empty() {
+                    return Err(err);
+                }
+                break;
+            }
+        };
 
         let parsed: TradeFetchApiResponse = serde_json::from_str(&fetch_resp.body)
             .map_err(|e| AppError::Network(format!("Invalid GGG trade2 fetch JSON: {e}")))?;
@@ -767,6 +1039,8 @@ pub async fn run_live_trade2_search_with_schema(
         resolved_icon_url,
         query_json,
         warning: fallback_warning,
+        rate_limited: fetch_rate_limited,
+        retry_after_secs: fetch_retry_secs,
     })
 }
 
@@ -1103,6 +1377,25 @@ fn build_rich_meta_from_trade_item(item: &Value, item_quality: Option<i32>) -> R
     if twice_corrupted && !props.iter().any(|p| p.eq_ignore_ascii_case("Twice Corrupted")) {
         props.push("Twice Corrupted".to_string());
     }
+    let identified = item
+        .get("identified")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    if !identified
+        && !props
+            .iter()
+            .any(|p| p.to_ascii_lowercase().starts_with("unidentified"))
+    {
+        if let Some(tier) = item
+            .get("unidentifiedTier")
+            .and_then(Value::as_u64)
+            .filter(|t| *t > 0)
+        {
+            props.push(format!("Unidentified (Tier {tier})"));
+        } else {
+            props.push("Unidentified".to_string());
+        }
+    }
 
     RichItemMetadata {
         item_class: String::new(),
@@ -1434,5 +1727,394 @@ mod tests {
         assert_eq!(stat_entry["id"], "explicit.stat_armour100");
         assert_eq!(stat_entry["disabled"], false);
         assert!(stat_entry.get("value").is_none());
+    }
+
+    #[test]
+    fn implicit_plus_explicit_pseudo_and_non_pseudo_payloads_never_overconstrain() {
+        use crate::trade::combined_mods::{
+            synthesize_combined_mods, PSEUDO_TOTAL_FIRE_RES, PSEUDO_TOTAL_LIFE,
+        };
+
+        // 1. Ruby Ring: Implicit +25% Fire Res + Explicit +35% Fire Res = 60%
+        // Must emit `pseudo.pseudo_total_fire_resistance` in `stats[0]`, NEVER `implicit.stat_* >= 60`,
+        // AND suppress member mod filters defensively even if left enabled.
+        let mut ring = parse_full_poe2_item(
+            "Item Class: Rings\nRarity: Rare\nEmber Band\nRuby Ring\n--------\nItem Level: 80\n--------\n+25% to Fire Resistance (implicit)\n--------\n+35% to Fire Resistance\n+60 to maximum Life",
+            None,
+        )
+        .unwrap();
+        ring.mods[0].stat_id = Some("implicit.stat_3372524247".to_string());
+        ring.mods[0].explicit_stat_id = Some("explicit.stat_3372524247".to_string());
+        ring.mods[1].stat_id = Some("explicit.stat_3372524247".to_string());
+        ring.mods[2].stat_id = Some("explicit.stat_3299347043".to_string());
+
+        let mut combined = synthesize_combined_mods(&ring, 0.10);
+        let fire_row = combined
+            .iter_mut()
+            .find(|c| c.is_same_stat_merge && c.pseudo_stat_id.as_deref() == Some(PSEUDO_TOTAL_FIRE_RES))
+            .expect("Ruby Ring should synthesize pseudo-backed Fire Res merge");
+        fire_row.enabled = true;
+        fire_row.min = Some(54.0);
+
+        let mut filters = PriceCheckFilterState {
+            match_base_type: false,
+            combined_mods: combined,
+            ..Default::default()
+        };
+        // Intentionally leave both member mods enabled to verify defensive mutual exclusion
+        filters.mods.push(PriceCheckModFilter {
+            stat_id: "implicit.stat_3372524247".to_string(),
+            explicit_stat_id: Some("explicit.stat_3372524247".to_string()),
+            use_explicit_stat: false,
+            enabled: true,
+            min: Some(25.0),
+            max: None,
+            source_mod_index: Some(0),
+            is_fractured_twin: false,
+        });
+        filters.mods.push(PriceCheckModFilter {
+            stat_id: "explicit.stat_3372524247".to_string(),
+            explicit_stat_id: None,
+            use_explicit_stat: false,
+            enabled: true,
+            min: Some(35.0),
+            max: None,
+            source_mod_index: Some(1),
+            is_fractured_twin: false,
+        });
+        filters.mods.push(PriceCheckModFilter {
+            stat_id: "explicit.stat_3299347043".to_string(),
+            explicit_stat_id: None,
+            use_explicit_stat: false,
+            enabled: true,
+            min: Some(54.0),
+            max: None,
+            source_mod_index: Some(2),
+            is_fractured_twin: false,
+        });
+
+        let ring_req = PriceCheckSearchRequest {
+            league: "Standard".to_string(),
+            parsed_item: ring,
+            filters,
+            save_history: false,
+        };
+        let ring_payload = build_trade2_search_payload(&ring_req);
+        let stats_arr = ring_payload["query"]["stats"].as_array().unwrap();
+        assert_eq!(stats_arr.len(), 1, "pseudo merge should stay in stats[0] with zero extra groups");
+        let and_filters = stats_arr[0]["filters"].as_array().unwrap();
+        assert_eq!(and_filters.len(), 2, "only Life + pseudo Fire Res (member implicit/explicit suppressed)");
+        assert!(and_filters.iter().any(|f| f["id"] == PSEUDO_TOTAL_FIRE_RES && f["value"]["min"] == 54.0));
+        assert!(
+            !and_filters.iter().any(|f| f["id"].as_str().unwrap_or("").starts_with("implicit.")),
+            "must NEVER emit implicit.stat_* >= combined total"
+        );
+        // Verify ?q= URL carries exact payload JSON
+        let q_json = serde_json::to_string(&ring_payload).unwrap();
+        let q_url = build_trade2_query_url("Standard", &q_json);
+        assert!(q_url.contains("pseudo.pseudo_total_fire_resistance"));
+
+        // 2. Belt with Implicit +30 Life + Explicit +90 Life -> pseudo_total_life
+        let mut belt = parse_full_poe2_item(
+            "Item Class: Belts\nRarity: Rare\nGale Clasp\nRawhide Belt\n--------\nItem Level: 80\n--------\n+30 to maximum Life (implicit)\n--------\n+90 to maximum Life",
+            None,
+        )
+        .unwrap();
+        belt.mods[0].stat_id = Some("implicit.stat_3299347043".to_string());
+        belt.mods[1].stat_id = Some("explicit.stat_3299347043".to_string());
+        let mut belt_combined = synthesize_combined_mods(&belt, 0.10);
+        belt_combined[0].enabled = true;
+        let belt_payload = build_trade2_search_payload(&PriceCheckSearchRequest {
+            league: "Standard".to_string(),
+            parsed_item: belt,
+            filters: PriceCheckFilterState {
+                match_base_type: false,
+                combined_mods: belt_combined,
+                ..Default::default()
+            },
+            save_history: false,
+        });
+        assert_eq!(belt_payload["query"]["stats"][0]["filters"][0]["id"], PSEUDO_TOTAL_LIFE);
+
+        // 3. Gold Ring (non-pseudo): Implicit 15% IIR + Explicit 25% IIR = 40%
+        // Must emit `weight` group in default mode, and proportional `count` in force_count mode,
+        // NEVER `implicit.stat_3917489142 >= 36` or `implicit.stat_3917489142 >= 18`.
+        let mut gold_ring = parse_full_poe2_item(
+            "Item Class: Rings\nRarity: Rare\nGilded Loop\nGold Ring\n--------\nItem Level: 80\n--------\n15% increased Rarity of Items found (implicit)\n--------\n25% increased Rarity of Items found",
+            None,
+        )
+        .unwrap();
+        gold_ring.mods[0].stat_id = Some("implicit.stat_3917489142".to_string());
+        gold_ring.mods[1].stat_id = Some("explicit.stat_3917489142".to_string());
+        let mut gold_combined = synthesize_combined_mods(&gold_ring, 0.10);
+        gold_combined[0].enabled = true;
+        gold_combined[0].min = Some(36.0);
+        let gold_req = PriceCheckSearchRequest {
+            league: "Standard".to_string(),
+            parsed_item: gold_ring,
+            filters: PriceCheckFilterState {
+                match_base_type: false,
+                combined_mods: gold_combined,
+                ..Default::default()
+            },
+            save_history: false,
+        };
+        let weight_payload = build_trade2_search_payload_inner(&gold_req, false, None);
+        assert_eq!(weight_payload["query"]["stats"][0]["filters"].as_array().unwrap().len(), 0);
+        assert_eq!(weight_payload["query"]["stats"][1]["type"], "weight");
+        assert_eq!(weight_payload["query"]["stats"][1]["value"]["min"], 36.0);
+
+        let count_payload = build_trade2_search_payload_inner(&gold_req, true, None);
+        assert_eq!(count_payload["query"]["stats"][1]["type"], "count");
+        let count_filters = count_payload["query"]["stats"][1]["filters"].as_array().unwrap();
+        let imp_min = count_filters
+            .iter()
+            .find(|f| f["id"] == "implicit.stat_3917489142")
+            .unwrap()["value"]["min"]
+            .as_f64()
+            .unwrap();
+        let exp_min = count_filters
+            .iter()
+            .find(|f| f["id"] == "explicit.stat_3917489142")
+            .unwrap()["value"]["min"]
+            .as_f64()
+            .unwrap();
+        assert!((13.0..=15.0).contains(&imp_min), "implicit min must stay <= 15 (got {imp_min})");
+        assert!((22.0..=25.0).contains(&exp_min), "explicit min must stay <= 25 (got {exp_min})");
+    }
+
+    #[test]
+    fn single_res_and_all_res_payloads_emit_singular_pseudo_total_elemental_resistance() {
+        use crate::trade::combined_mods::{
+            synthesize_combined_mods, PSEUDO_TOTAL_ALL_ELE_RES, PSEUDO_TOTAL_ELE_RES,
+        };
+
+        // 1. Single-res Boots (+38% Fire Resistance only): Exact Match (min=38) & Broad (min=34)
+        let mut boots = parse_full_poe2_item(
+            "Item Class: Boots\nRarity: Rare\nAsh Greaves\nFortress Sabatons\n--------\nItem Level: 82\n--------\n+38% to Fire Resistance",
+            None,
+        )
+        .unwrap();
+        boots.mods[0].stat_id = Some("explicit.stat_3372524247".to_string());
+
+        let mut combined = synthesize_combined_mods(&boots, 0.10);
+        let ele = combined
+            .iter_mut()
+            .find(|c| c.id == "combined_ele_res")
+            .expect("single-res boots combined_ele_res");
+        ele.enabled = true;
+        ele.min = Some(38.0); // Exact Match
+
+        let req_exact = PriceCheckSearchRequest {
+            league: "Conquerors of Wraeclast".to_string(),
+            parsed_item: boots.clone(),
+            filters: PriceCheckFilterState {
+                match_base_type: false,
+                combined_mods: combined.clone(),
+                mods: vec![PriceCheckModFilter {
+                    stat_id: "explicit.stat_3372524247".to_string(),
+                    explicit_stat_id: None,
+                    use_explicit_stat: false,
+                    enabled: false,
+                    min: Some(38.0),
+                    max: None,
+                    source_mod_index: Some(0),
+                    is_fractured_twin: false,
+                }],
+                ..Default::default()
+            },
+            save_history: false,
+        };
+
+        // Even under force_combined_count_mode = true (unauthenticated retry), pseudo_total_elemental_resistance
+        // MUST stay in stats[0] (`and`) and NEVER emit `pseudo_total_all_elemental_resistances`!
+        for force_count in [false, true] {
+            let payload = build_trade2_search_payload_inner(&req_exact, force_count, None);
+            let stats = payload["query"]["stats"].as_array().unwrap();
+            assert_eq!(stats.len(), 1);
+            let filters = stats[0]["filters"].as_array().unwrap();
+            assert_eq!(filters.len(), 1);
+            assert_eq!(filters[0]["id"], PSEUDO_TOTAL_ELE_RES);
+            assert_ne!(filters[0]["id"], PSEUDO_TOTAL_ALL_ELE_RES);
+            assert_eq!(filters[0]["value"]["min"], 38.0);
+        }
+
+        // 2. Single All-Res Ring (+15% to all Elemental Resistances = 45%)
+        let mut ring = parse_full_poe2_item(
+            "Item Class: Rings\nRarity: Rare\nPrism Loop\nPrismatic Ring\n--------\nItem Level: 82\n--------\n+15% to all Elemental Resistances",
+            None,
+        )
+        .unwrap();
+        ring.mods[0].stat_id = Some("explicit.stat_2901986750".to_string());
+        let mut ring_comb = synthesize_combined_mods(&ring, 0.10);
+        let ring_ele = ring_comb
+            .iter_mut()
+            .find(|c| c.id == "combined_ele_res")
+            .unwrap();
+        ring_ele.enabled = true;
+        ring_ele.min = Some(45.0);
+        let ring_payload = build_trade2_search_payload(&PriceCheckSearchRequest {
+            league: "Conquerors of Wraeclast".to_string(),
+            parsed_item: ring,
+            filters: PriceCheckFilterState {
+                match_base_type: false,
+                combined_mods: ring_comb,
+                ..Default::default()
+            },
+            save_history: false,
+        });
+        let ring_filter = &ring_payload["query"]["stats"][0]["filters"][0];
+        assert_eq!(ring_filter["id"], PSEUDO_TOTAL_ELE_RES);
+        assert_ne!(ring_filter["id"], PSEUDO_TOTAL_ALL_ELE_RES);
+        assert_eq!(ring_filter["value"]["min"], 45.0);
+
+        // 3. Manual override: unchecking Total Elemental Resistance & enabling single Fire Resistance
+        //    emits exact single-element `explicit.stat_3372524247` (never all_elemental_resistances)
+        let mut manual_comb = combined;
+        manual_comb[0].enabled = false;
+        let manual_payload = build_trade2_search_payload(&PriceCheckSearchRequest {
+            league: "Conquerors of Wraeclast".to_string(),
+            parsed_item: boots,
+            filters: PriceCheckFilterState {
+                match_base_type: false,
+                combined_mods: manual_comb,
+                mods: vec![PriceCheckModFilter {
+                    stat_id: "explicit.stat_3372524247".to_string(),
+                    explicit_stat_id: None,
+                    use_explicit_stat: false,
+                    enabled: true,
+                    min: Some(38.0),
+                    max: None,
+                    source_mod_index: Some(0),
+                    is_fractured_twin: false,
+                }],
+                ..Default::default()
+            },
+            save_history: false,
+        });
+        let manual_filters = manual_payload["query"]["stats"][0]["filters"].as_array().unwrap();
+        assert_eq!(manual_filters.len(), 1);
+        assert_eq!(manual_filters[0]["id"], "explicit.stat_3372524247");
+        assert_eq!(manual_filters[0]["value"]["min"], 38.0);
+    }
+
+    #[test]
+    fn unidentified_unique_and_rare_payloads_emit_identified_filter_and_query_url_parity() {
+        // 1. Disambiguated Unidentified Unique (From Nothing + Diamond) -> sends name + type + identified="false"
+        let mut unid_diamond = parse_full_poe2_item(
+            "Item Class: Jewels\nRarity: Unique\nDiamond\n--------\nItem Level: 80\n--------\nUnidentified",
+            None,
+        )
+        .unwrap();
+        unid_diamond.name = "From Nothing".to_string();
+
+        let disambig_req = PriceCheckSearchRequest {
+            league: "Conquerors of Wraeclast".to_string(),
+            parsed_item: unid_diamond,
+            filters: PriceCheckFilterState {
+                match_base_type: true,
+                identified: "no".to_string(),
+                ..Default::default()
+            },
+            save_history: false,
+        };
+        let p1 = build_trade2_search_payload_inner(&disambig_req, false, None);
+        assert_eq!(p1["query"]["name"], "From Nothing");
+        assert_eq!(p1["query"]["type"], "Diamond");
+        assert_eq!(p1["query"]["filters"]["misc_filters"]["filters"]["identified"]["option"], "false");
+        let q1_json = serde_json::to_string(&p1).unwrap();
+        let q1_url = build_trade2_query_url("Conquerors of Wraeclast", &q1_json);
+        assert!(q1_url.starts_with(
+            "https://www.pathofexile.com/trade2/search/poe2/Conquerors%20of%20Wraeclast?q="
+        ));
+        assert!(q1_url.contains("identified"));
+        assert!(q1_url.contains("From%20Nothing"));
+
+        // 2. "Search Any" unnamed Unidentified Unique -> omits query.name, emits rarity="unique" + identified="false"
+        let any_diamond = parse_full_poe2_item(
+            "Item Class: Jewels\nRarity: Unique\nDiamond\n--------\nItem Level: 80\n--------\nUnidentified",
+            None,
+        )
+        .unwrap();
+        let any_req = PriceCheckSearchRequest {
+            league: "Conquerors of Wraeclast".to_string(),
+            parsed_item: any_diamond,
+            filters: PriceCheckFilterState {
+                match_base_type: true,
+                identified: "no".to_string(),
+                ..Default::default()
+            },
+            save_history: false,
+        };
+        let p2 = build_trade2_search_payload_inner(&any_req, false, None);
+        assert!(p2["query"].get("name").is_none());
+        assert_eq!(p2["query"]["type"], "Diamond");
+        assert_eq!(p2["query"]["filters"]["type_filters"]["filters"]["rarity"]["option"], "unique");
+        assert_eq!(p2["query"]["filters"]["misc_filters"]["filters"]["identified"]["option"], "false");
+        let q2_url = build_trade2_query_url("Conquerors of Wraeclast", &serde_json::to_string(&p2).unwrap());
+        assert!(q2_url.contains("unique"));
+        assert!(q2_url.contains("identified"));
+
+        // 3. Unidentified Tier 5 Rare -> emits identified="false" + unidentified_tier min=5;
+        //    toggling to "yes" emits identified="true"; "any" omits identified.
+        let unid_ring = parse_full_poe2_item(
+            "Item Class: Rings\nRarity: Rare\nSapphire Ring (Tier 5)\n--------\nItem Level: 81\n--------\nUnidentified",
+            None,
+        )
+        .unwrap();
+        let p3 = build_trade2_search_payload_inner(
+            &PriceCheckSearchRequest {
+                league: "Conquerors of Wraeclast".to_string(),
+                parsed_item: unid_ring.clone(),
+                filters: PriceCheckFilterState {
+                    match_base_type: true,
+                    rarity_filter: Some("rare".to_string()),
+                    identified: "no".to_string(),
+                    min_unidentified_tier: Some(5),
+                    ..Default::default()
+                },
+                save_history: false,
+            },
+            false,
+            None,
+        );
+        assert!(p3["query"].get("name").is_none());
+        assert_eq!(p3["query"]["type"], "Sapphire Ring");
+        assert_eq!(p3["query"]["filters"]["misc_filters"]["filters"]["identified"]["option"], "false");
+        assert_eq!(p3["query"]["filters"]["misc_filters"]["filters"]["unidentified_tier"]["min"], 5);
+
+        let p_yes = build_trade2_search_payload_inner(
+            &PriceCheckSearchRequest {
+                league: "Conquerors of Wraeclast".to_string(),
+                parsed_item: unid_ring.clone(),
+                filters: PriceCheckFilterState {
+                    identified: "yes".to_string(),
+                    ..Default::default()
+                },
+                save_history: false,
+            },
+            false,
+            None,
+        );
+        assert_eq!(p_yes["query"]["filters"]["misc_filters"]["filters"]["identified"]["option"], "true");
+
+        let p_any = build_trade2_search_payload_inner(
+            &PriceCheckSearchRequest {
+                league: "Conquerors of Wraeclast".to_string(),
+                parsed_item: unid_ring,
+                filters: PriceCheckFilterState {
+                    identified: "any".to_string(),
+                    ..Default::default()
+                },
+                save_history: false,
+            },
+            false,
+            None,
+        );
+        assert!(p_any["query"]["filters"]
+            .get("misc_filters")
+            .and_then(|m| m.get("filters"))
+            .and_then(|f| f.get("identified"))
+            .is_none());
     }
 }

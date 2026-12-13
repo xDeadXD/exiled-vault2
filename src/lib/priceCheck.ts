@@ -8,6 +8,7 @@ import {
 import { applyCouldValueToFiltersTs, scoreItemDev } from "@/lib/modScorer";
 import { detectDangerousWaystoneModsLocal } from "@/lib/slice6";
 import { isTauriRuntime } from "@/lib/tauri";
+import { loadSavedSaleMode } from "@/lib/tradePrefs";
 import { useAppStore } from "@/store/useAppStore";
 import { categoryCacheKey, useEconomyStore } from "@/store/useEconomyStore";
 import type {
@@ -23,6 +24,7 @@ import type {
   QuickValuation,
   TradeListingRow,
   TradeStaticStatus,
+  UnidentifiedUniqueCandidate,
 } from "@/types/app";
 
 const DEV_HISTORY_KEY = "exilevault2.price_check_history.v1";
@@ -75,6 +77,32 @@ export async function executePriceCheckSearch(
     return tauriInvoke<PriceCheckSearchResponse>("price_check_search", { request });
   }
   return devExecuteLiveSearch(request);
+}
+
+export async function cancelPriceCheckSearch(): Promise<void> {
+  if (isTauriRuntime()) {
+    try {
+      await tauriInvoke<void>("price_check_cancel_search");
+    } catch {
+      // ignore cancel errors if no search is active
+    }
+    return;
+  }
+  if (activeDevSearchAbort) {
+    activeDevSearchAbort.abort();
+    activeDevSearchAbort = null;
+  }
+}
+
+export async function getTradeRateLimitWait(scope = "trade2:search"): Promise<number> {
+  if (isTauriRuntime()) {
+    try {
+      return await tauriInvoke<number>("trade_get_rate_limit_wait", { scope });
+    } catch {
+      return 0;
+    }
+  }
+  return 0;
 }
 
 export async function listPriceCheckHistory(
@@ -312,6 +340,56 @@ const BUILTIN_ARCHETYPE_FIXTURES: DevSampleFixture[] = [
       "15% increased Light Radius",
     ].join("\n"),
   },
+  {
+    id: "unidentified-diamond",
+    label: "Unidentified Diamond (Unique)",
+    rarity: "Unique",
+    rawText: [
+      "Item Class: Jewels",
+      "Rarity: Unique",
+      "Diamond",
+      "--------",
+      "Item Level: 80",
+      "--------",
+      "Unidentified",
+      "--------",
+      "Corrupted",
+    ].join("\n"),
+  },
+  {
+    id: "unidentified-heavy-belt",
+    label: "Unidentified Heavy Belt (Unique)",
+    rarity: "Unique",
+    rawText: [
+      "Item Class: Belts",
+      "Rarity: Unique",
+      "Heavy Belt",
+      "--------",
+      "Requires: Level 50",
+      "--------",
+      "Item Level: 82",
+      "--------",
+      "+26 to Strength (implicit)",
+      "--------",
+      "Unidentified",
+    ].join("\n"),
+  },
+  {
+    id: "unidentified-sapphire-ring-t5",
+    label: "Unidentified Sapphire Ring (Tier 5)",
+    rarity: "Rare",
+    rawText: [
+      "Item Class: Rings",
+      "Rarity: Rare",
+      "Sapphire Ring (Tier 5)",
+      "--------",
+      "Item Level: 81",
+      "--------",
+      "+25% to Cold Resistance (implicit)",
+      "--------",
+      "Unidentified",
+    ].join("\n"),
+  },
 ];
 
 let cachedDevSamples: DevSampleFixture[] | null = null;
@@ -390,6 +468,7 @@ interface DevStaticCache {
   statsByGroupSkel: Map<string, DevCompiledStat[]>;
   resolver: TsItemBaseResolver;
   uniquesByKey: Map<string, { name: string; baseType: string; tradeCategory: string }>;
+  uniquesByBase: Map<string, { name: string; baseType: string; tradeCategory: string }[]>;
 }
 
 let devStaticPromise: Promise<DevStaticCache> | null = null;
@@ -403,6 +482,11 @@ function ensureDevStaticCache(): Promise<DevStaticCache> {
       string,
       { name: string; baseType: string; tradeCategory: string }
     >();
+    const uniquesByBase = new Map<
+      string,
+      { name: string; baseType: string; tradeCategory: string }[]
+    >();
+    const seenUniquePairs = new Set<string>();
     let statCount = 0;
 
     try {
@@ -450,16 +534,20 @@ function ensureDevStaticCache(): Promise<DevStaticCache> {
             const low = base.toLowerCase();
             const tc = refineCategory(gid, base);
             if (e.flags?.unique && e.name) {
-              uniquesByKey.set(`${e.name.toLowerCase()}::${low}`, {
+              const pairKey = `${e.name.toLowerCase()}::${low}`;
+              const info = {
                 name: e.name,
                 baseType: base,
                 tradeCategory: tc,
-              });
-              uniquesByKey.set(e.name.toLowerCase(), {
-                name: e.name,
-                baseType: base,
-                tradeCategory: tc,
-              });
+              };
+              uniquesByKey.set(pairKey, info);
+              uniquesByKey.set(e.name.toLowerCase(), info);
+              if (!seenUniquePairs.has(pairKey)) {
+                seenUniquePairs.add(pairKey);
+                const arr = uniquesByBase.get(low) ?? [];
+                arr.push(info);
+                uniquesByBase.set(low, arr);
+              }
             } else if (!baseByLower.has(low)) {
               baseByLower.set(low, {
                 baseType: base,
@@ -473,6 +561,10 @@ function ensureDevStaticCache(): Promise<DevStaticCache> {
       }
     } catch {
       // Fall back gracefully if offline
+    }
+
+    for (const list of uniquesByBase.values()) {
+      list.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
     }
 
     const sortedBases = [...baseByLower.entries()].sort((a, b) => b[0].length - a[0].length);
@@ -510,9 +602,173 @@ function ensureDevStaticCache(): Promise<DevStaticCache> {
       statsByGroupSkel,
       resolver,
       uniquesByKey,
+      uniquesByBase,
     };
   })();
   return devStaticPromise;
+}
+
+const DEV_POE2DB_UNIQUE_ICON_FALLBACKS: Record<string, string> = {
+  "controlled metamorphosis": "https://cdn.poe2db.tw/image/Art/2DItems/Jewels/BreachJewel.webp",
+  "pale sovereign's demand": "https://cdn.poe2db.tw/image/Art/2DItems/Jewels/Uniques/ConquerorsDemand.webp",
+  "hinekora's will": "https://cdn.poe2db.tw/image/Art/2DItems/Amulets/Uniques/HinekorasFarsight.webp",
+};
+
+interface DevScoutUniqueRow {
+  name: string;
+  baseType: string;
+  iconUrl: string;
+  priceExalt: number;
+}
+
+const devScoutCategoryCache = new Map<string, { fetchedAt: number; items: DevScoutUniqueRow[] }>();
+
+function inferDevScoutCategory(tradeCategory: string | null | undefined, itemClass: string): string | null {
+  const tc = (tradeCategory ?? "").toLowerCase();
+  const cls = itemClass.toLowerCase();
+  if (tc === "jewel" || cls.includes("jewel")) return "jewel";
+  if (tc.startsWith("accessory") || cls.includes("ring") || cls.includes("amulet") || cls.includes("belt")) {
+    return "accessory";
+  }
+  if (
+    tc.startsWith("armour") ||
+    cls.includes("armour") ||
+    cls.includes("helmet") ||
+    cls.includes("boot") ||
+    cls.includes("glove") ||
+    cls.includes("shield") ||
+    cls.includes("buckler") ||
+    cls.includes("focus") ||
+    cls.includes("foci") ||
+    cls.includes("quiver")
+  ) {
+    return "armour";
+  }
+  if (tc.startsWith("weapon") || cls.includes("bow") || cls.includes("spear") || cls.includes("wand") || cls.includes("staff") || cls.includes("sceptre")) {
+    return "weapon";
+  }
+  if (tc.startsWith("flask") || cls.includes("flask") || cls.includes("charm")) return "flask";
+  if (tc.startsWith("map") || cls.includes("waystone") || cls.includes("tablet")) return "map";
+  if (tc.startsWith("sanctum") || cls.includes("relic")) return "sanctum";
+  return null;
+}
+
+async function fetchDevScoutCategoryFast(
+  league: string,
+  category: string | null,
+): Promise<DevScoutUniqueRow[]> {
+  if (!category) return [];
+  const cacheKey = `${league.toLowerCase()}::${category}`;
+  const hit = devScoutCategoryCache.get(cacheKey);
+  if (hit && Date.now() - hit.fetchedAt < 60 * 60 * 1000) {
+    return hit.items;
+  }
+  const ctrl = new AbortController();
+  const timer = window.setTimeout(() => ctrl.abort(), 2000);
+  try {
+    const encLeague = encodeURIComponent(league);
+    const resp = await fetch(
+      `/ev-proxy/poe2scout/poe2/Leagues/${encLeague}/Uniques/ByCategory?category=${encodeURIComponent(category)}&page=1&perPage=100&referenceCurrency=exalted`,
+      { signal: ctrl.signal },
+    );
+    if (!resp.ok) return [];
+    const data = (await resp.json()) as {
+      Items?: {
+        Name?: string;
+        Type?: string;
+        IconUrl?: string;
+        CurrentPrice?: number | null;
+      }[];
+      items?: {
+        name?: string;
+        type?: string;
+        iconUrl?: string;
+        currentPrice?: number | null;
+      }[];
+    };
+    const rawList = data.Items ?? data.items ?? [];
+    const items: DevScoutUniqueRow[] = [];
+    for (const raw of rawList) {
+      const rec = raw as Record<string, unknown>;
+      const name = String(rec.Name ?? rec.name ?? "").trim();
+      if (!name) continue;
+      const rawType = String(rec.Type ?? rec.type ?? "").trim();
+      const rawIcon = String(rec.IconUrl ?? rec.iconUrl ?? "").trim();
+      const rawPrice = rec.CurrentPrice ?? rec.currentPrice;
+      items.push({
+        name,
+        baseType: rawType,
+        iconUrl: rawIcon.replace("web.poecdn.com//gen/image/", "web.poecdn.com/gen/image/"),
+        priceExalt:
+          typeof rawPrice === "number" && Number.isFinite(rawPrice) && rawPrice > 0 ? rawPrice : 0,
+      });
+    }
+    devScoutCategoryCache.set(cacheKey, { fetchedAt: Date.now(), items });
+    return items;
+  } catch {
+    return [];
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+function normalizeLookupName(raw: string): string {
+  return raw.trim().replace(/[’‘`]/g, "'").toLowerCase();
+}
+
+async function hydrateDevUnidentifiedCandidates(
+  league: string,
+  parsed: ParsedPoe2Item,
+  rawCandidates: { name: string; baseType: string; tradeCategory: string }[],
+): Promise<UnidentifiedUniqueCandidate[]> {
+  if (rawCandidates.length === 0) return [];
+  const cat = inferDevScoutCategory(
+    parsed.tradeCategory || rawCandidates[0]?.tradeCategory,
+    parsed.itemClass,
+  );
+  const scoutRows = await fetchDevScoutCategoryFast(league, cat);
+  const econ = useEconomyStore.getState();
+  const d2e = econ.ratesByLeague[league]?.divineToExalt ?? null;
+  const validD2e = d2e && d2e > 0 ? d2e : null;
+
+  const byPair = new Map<string, DevScoutUniqueRow>();
+  const byName = new Map<string, DevScoutUniqueRow>();
+  for (const row of scoutRows) {
+    const nk = normalizeLookupName(row.name);
+    const bk = normalizeLookupName(row.baseType);
+    if (bk) byPair.set(`${nk}::${bk}`, row);
+    if (!byName.has(nk)) byName.set(nk, row);
+  }
+
+  const history = loadDevHistory();
+  const historyIconByName = new Map<string, string>();
+  for (const h of history) {
+    if (h.rarity === "Unique" && h.iconUrl) {
+      const hk = normalizeLookupName(h.itemName);
+      if (!historyIconByName.has(hk)) historyIconByName.set(hk, h.iconUrl);
+    }
+  }
+
+  return rawCandidates.map((c) => {
+    const nk = normalizeLookupName(c.name);
+    const bk = normalizeLookupName(c.baseType);
+    const scoutHit = byPair.get(`${nk}::${bk}`) ?? byName.get(nk);
+    const iconUrl =
+      scoutHit?.iconUrl ||
+      historyIconByName.get(nk) ||
+      DEV_POE2DB_UNIQUE_ICON_FALLBACKS[nk] ||
+      "";
+    const priceExalt = scoutHit && scoutHit.priceExalt > 0 ? scoutHit.priceExalt : null;
+    const priceDivine = priceExalt !== null && validD2e ? priceExalt / validD2e : null;
+    return {
+      name: c.name,
+      baseType: c.baseType,
+      tradeCategory: c.tradeCategory,
+      iconUrl,
+      priceExalt,
+      priceDivine,
+    };
+  });
 }
 
 async function devQuickParseAndValue(
@@ -525,14 +781,32 @@ async function devQuickParseAndValue(
     throw new Error("Could not detect a Path of Exile 2 item in clipboard text.");
   }
 
+  let unidentifiedUniqueCandidates: UnidentifiedUniqueCandidate[] = [];
   if (parsed.rarity === "Unique") {
-    const hit =
-      cache.uniquesByKey.get(`${parsed.name.toLowerCase()}::${parsed.baseType.toLowerCase()}`) ??
-      cache.uniquesByKey.get(parsed.name.toLowerCase());
-    if (hit) {
-      parsed.name = hit.name;
-      parsed.baseType = hit.baseType;
-      parsed.tradeCategory = hit.tradeCategory;
+    if (parsed.unidentified && !parsed.name.trim()) {
+      const rawCandidates = cache.uniquesByBase.get(parsed.baseType.trim().toLowerCase()) ?? [];
+      unidentifiedUniqueCandidates = await hydrateDevUnidentifiedCandidates(
+        league,
+        parsed,
+        rawCandidates,
+      );
+      if (unidentifiedUniqueCandidates.length === 1) {
+        const only = unidentifiedUniqueCandidates[0];
+        parsed.name = only.name;
+        if (!parsed.tradeCategory && only.tradeCategory) {
+          parsed.tradeCategory = only.tradeCategory;
+        }
+        parsed.richMeta.name = only.name;
+      }
+    } else {
+      const hit =
+        cache.uniquesByKey.get(`${parsed.name.toLowerCase()}::${parsed.baseType.toLowerCase()}`) ??
+        cache.uniquesByKey.get(parsed.name.toLowerCase());
+      if (hit) {
+        parsed.name = hit.name;
+        parsed.baseType = hit.baseType;
+        parsed.tradeCategory = hit.tradeCategory;
+      }
     }
   } else if (parsed.rarity === "Normal") {
     const stripped = parsed.baseType.replace(/^(?:exceptional|superior)\s+/i, "").trim();
@@ -556,7 +830,13 @@ async function devQuickParseAndValue(
     ? applyCouldValueToFiltersTs(parsed, couldValue, baseFilters, 0.1)
     : baseFilters;
   const waystoneDanger = detectDangerousWaystoneModsLocal(parsed);
-  const shouldAutoSearch = !(quickValuation?.isExchangeFastPath ?? false);
+  const awaitingUniqueDisambiguation =
+    parsed.rarity === "Unique" &&
+    parsed.unidentified &&
+    !parsed.name.trim() &&
+    unidentifiedUniqueCandidates.length > 1;
+  const shouldAutoSearch =
+    !awaitingUniqueDisambiguation && !(quickValuation?.isExchangeFastPath ?? false);
 
   return {
     league,
@@ -568,7 +848,10 @@ async function devQuickParseAndValue(
     quickValuation,
     shouldAutoSearch,
     staticDataReady: cache.status.statsLoaded,
-    iconUrl: quickValuation?.iconUrl ?? "",
+    iconUrl:
+      quickValuation?.iconUrl ||
+      (unidentifiedUniqueCandidates.length === 1 ? unidentifiedUniqueCandidates[0].iconUrl : ""),
+    unidentifiedUniqueCandidates,
   };
 }
 
@@ -701,6 +984,90 @@ function matchDevStat(
   return null;
 }
 
+function classifyLocalStatDomain(skel: string): "weapon_only" | "armour_only" | "category_default" {
+  const s = skel.trim();
+  if (
+    s === "#% increased attack speed" ||
+    s === "# to accuracy rating" ||
+    s === "#% increased accuracy rating" ||
+    s === "#% increased physical damage" ||
+    s === "#% to critical hit chance" ||
+    s === "#% increased critical hit chance" ||
+    (s.startsWith("adds # to # ") &&
+      s.endsWith(" damage") &&
+      !s.includes("to attacks") &&
+      !s.includes("to spells"))
+  ) {
+    return "weapon_only";
+  }
+  if (
+    s === "# to armour" ||
+    s === "#% increased armour" ||
+    s === "# to evasion rating" ||
+    s === "#% increased evasion rating" ||
+    s === "# to maximum energy shield" ||
+    s === "#% increased energy shield" ||
+    s === "#% increased maximum energy shield" ||
+    s === "#% increased block chance" ||
+    s === "# to block chance" ||
+    s === "# to ward" ||
+    s === "#% increased ward" ||
+    s === "# to runic ward" ||
+    s === "#% increased runic ward" ||
+    s.startsWith("#% increased armour,") ||
+    s.startsWith("#% increased armour and ") ||
+    s.startsWith("#% increased evasion and ")
+  ) {
+    return "armour_only";
+  }
+  return "category_default";
+}
+
+function preferredScopesForStat(skel: string, tc: string): string[] {
+  const domain = classifyLocalStatDomain(skel);
+  const isWeapon = tc.startsWith("weapon");
+  const isArmour = tc.startsWith("armour") && tc !== "armour.quiver";
+  if (domain === "weapon_only") {
+    return isWeapon
+      ? ["Local", "Weapons", "Default", "Global"]
+      : tc.startsWith("accessory") || tc === "armour.quiver"
+        ? ["Default", "Global", "Jewellery", "Local"]
+        : tc === "jewel"
+          ? ["Jewel", "Default", "Global", "Local"]
+          : tc === "flask.charm"
+            ? ["Charm", "Default", "Global", "Local"]
+            : tc.startsWith("flask")
+              ? ["Flask", "Default", "Global", "Local"]
+              : ["Default", "Global", "Armour", "Local"];
+  }
+  if (domain === "armour_only") {
+    return isArmour
+      ? ["Local", "Armour", "Default", "Global"]
+      : tc.startsWith("accessory") || tc === "armour.quiver"
+        ? ["Default", "Global", "Jewellery", "Local"]
+        : tc === "jewel"
+          ? ["Jewel", "Default", "Global", "Local"]
+          : isWeapon
+            ? ["Default", "Global", "Weapons", "Local"]
+            : ["Default", "Global", "Local"];
+  }
+  return isWeapon
+    ? ["Local", "Weapons", "Default", "Global"]
+    : isArmour
+      ? ["Local", "Armour", "Default", "Global"]
+      : tc.startsWith("accessory") || tc === "armour.quiver"
+        ? ["Jewellery", "Global", "Default", "Local"]
+        : tc === "jewel"
+          ? ["Jewel", "Default", "Global"]
+          : tc === "flask.charm"
+            ? ["Charm", "Default", "Flask"]
+            : tc.startsWith("flask")
+              ? ["Flask", "Default"]
+              : tc === "map.tablet"
+                ? ["Tablets", "Default", "Gold Piles"]
+                : ["Global", "Default", "Gold Piles", "Local"];
+}
+
 function lookupDevCandidate(
   map: Map<string, DevCompiledStat[]>,
   group: string,
@@ -723,21 +1090,7 @@ function lookupDevCandidate(
   const maxLit = Math.max(...valid.map((s) => s.literalNumbers.length));
   const top = valid.filter((s) => s.literalNumbers.length === maxLit);
   if (top.length === 1) return top[0];
-  const order = tc.startsWith("weapon")
-    ? ["Local", "Weapons", "Default", "Global"]
-    : tc.startsWith("armour") && tc !== "armour.quiver"
-      ? ["Local", "Armour", "Default", "Global"]
-      : tc.startsWith("accessory") || tc === "armour.quiver"
-        ? ["Jewellery", "Global", "Default", "Local"]
-        : tc === "jewel"
-          ? ["Jewel", "Default", "Global"]
-          : tc === "flask.charm"
-            ? ["Charm", "Default", "Flask"]
-            : tc.startsWith("flask")
-              ? ["Flask", "Default"]
-              : tc === "map.tablet"
-                ? ["Tablets", "Default", "Gold Piles"]
-                : ["Global", "Default", "Gold Piles", "Local"];
+  const order = preferredScopesForStat(skel, tc);
   for (const sc of order) {
     const hit = top.find((s) => s.scope === sc);
     if (hit) return hit;
@@ -852,8 +1205,20 @@ function buildDevSuggestedFilters(item: ParsedPoe2Item): PriceCheckFilterState {
 
   return {
     matchBaseType:
-      isUnique || isGem || isJewel || item.rarity === "Currency" || item.rarity === "Normal",
-    rarityFilter: item.rarity === "Rare" && !isWaystone ? "rare" : null,
+      isUnique ||
+      isGem ||
+      isJewel ||
+      item.rarity === "Currency" ||
+      item.rarity === "Normal" ||
+      (item.unidentified && !isWaystone),
+    rarityFilter:
+      isUnique && item.unidentified && !item.name.trim()
+        ? "unique"
+        : item.rarity === "Rare" && !isWaystone
+          ? "rare"
+          : item.rarity === "Magic" && item.unidentified && !isWaystone
+            ? "magic"
+            : null,
     minItemLevel: null,
     minQuality: null,
     minDps: null,
@@ -875,135 +1240,273 @@ function buildDevSuggestedFilters(item: ParsedPoe2Item): PriceCheckFilterState {
     corrupted: item.twiceCorrupted ? "yes" : item.corrupted ? "any" : "no",
     twiceCorrupted: item.twiceCorrupted ? "yes" : "any",
     fractured: "any",
-    saleMode: "available",
+    identified: item.unidentified ? "no" : "any",
+    minUnidentifiedTier: item.unidentified ? (item.unidentifiedTier ?? null) : null,
+    maxUnidentifiedTier: null,
+    saleMode: loadSavedSaleMode(),
     mods,
   };
+}
+
+let activeDevSearchAbort: AbortController | null = null;
+const DEV_SEARCH_TIMEOUT_MS = 12_000;
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  controller: AbortController,
+): Promise<Response> {
+  const timer = window.setTimeout(() => controller.abort(), DEV_SEARCH_TIMEOUT_MS);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    window.clearTimeout(timer);
+  }
 }
 
 async function devExecuteLiveSearch(
   req: PriceCheckSearchRequest,
 ): Promise<PriceCheckSearchResponse> {
-  const payload = buildDevSearchPayload(req);
-  const queryJson = JSON.stringify(payload);
-  const encLeague = encodeURIComponent(req.league);
+  if (activeDevSearchAbort) {
+    activeDevSearchAbort.abort();
+  }
+  const controller = new AbortController();
+  activeDevSearchAbort = controller;
 
-  const searchResp = await fetch(`/ev-proxy/poe2-trade/api/trade2/search/poe2/${encLeague}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: queryJson,
+  const hasActiveWeightCombined = (req.filters.combinedMods ?? []).some((c) => {
+    if (!c.enabled || c.mode === "count") return false;
+    const usesDirect =
+      Boolean(c.pseudoStatId?.trim()) || (Boolean(c.isSameStatMerge) && Boolean(c.singleStatId?.trim()));
+    return !usesDirect && c.statEntries.length > 0;
   });
 
-  if (!searchResp.ok) {
-    const txt = await searchResp.text();
-    let msg = `Trade2 search failed (HTTP ${searchResp.status})`;
-    try {
-      const errJson = JSON.parse(txt) as { error?: { message?: string } };
-      if (errJson?.error?.message) msg = errJson.error.message;
-    } catch {
-      // ignore
-    }
-    throw new Error(msg);
-  }
+  // Dev preview proxy is anonymous — start directly in proportional count mode for non-pseudo weight groups
+  let payload = buildDevSearchPayload(req, hasActiveWeightCombined);
+  let queryJson = JSON.stringify(payload);
+  let warning: string | null = hasActiveWeightCombined
+    ? "Using Count match for combined stats — sign in to Path of Exile in Settings for Weighted Sum."
+    : null;
+  const encLeague = encodeURIComponent(req.league);
 
-  const searchData = (await searchResp.json()) as {
-    id: string;
-    result?: string[];
-    total?: number;
-  };
-  const qUrl = `https://www.pathofexile.com/trade2/search/poe2/${encLeague}?q=${encodeURIComponent(queryJson)}`;
-  const tradeUrl =
-    qUrl.length <= 1900
-      ? qUrl
-      : `https://www.pathofexile.com/trade2/search/poe2/${encLeague}/${searchData.id}`;
-  const ids = (searchData.result ?? []).slice(0, 15);
-  await ensureDevCurrencyRatesLoaded(req.league);
-  const econ = useEconomyStore.getState();
-  const rates = econ.ratesByLeague[req.league] ?? {
-    primary: "divine",
-    secondary: "chaos",
-    divineToExalt: null,
-    divineToChaos: null,
-    divineToAnnul: null,
-  };
-  const extraExaltMap = buildDevCurrencyExaltMap(req.league, rates);
-
-  const listings: TradeListingRow[] = [];
-  let resolvedIconUrl = "";
-
-  for (let i = 0; i < ids.length; i += 10) {
-    const chunk = ids.slice(i, i + 10).join(",");
-    const fetchResp = await fetch(
-      `/ev-proxy/poe2-trade/api/trade2/fetch/${chunk}?query=${encodeURIComponent(searchData.id)}&realm=poe2`,
+  try {
+    let searchResp = await fetchWithTimeout(
+      `/ev-proxy/poe2-trade/api/trade2/search/poe2/${encLeague}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: queryJson,
+      },
+      controller,
     );
-    if (!fetchResp.ok) break;
-    const fetchJson = (await fetchResp.json()) as { result?: (Record<string, unknown> | null)[] };
-    for (const entry of fetchJson.result ?? []) {
-      if (!entry) continue;
-      const row = parseDevListing(entry, rates, extraExaltMap);
-      if (row) {
-        if (!resolvedIconUrl && row.iconUrl) resolvedIconUrl = row.iconUrl;
-        listings.push(row);
+
+    if (searchResp.status === 429) {
+      const retryHdr = Number.parseInt(searchResp.headers.get("retry-after") ?? "", 10);
+      const retrySecs = Number.isFinite(retryHdr) && retryHdr > 0 ? retryHdr : 15;
+      const qUrl = `https://www.pathofexile.com/trade2/search/poe2/${encLeague}?q=${encodeURIComponent(queryJson)}`;
+      return {
+        league: req.league,
+        queryId: "",
+        tradeUrl: qUrl,
+        totalMatches: 0,
+        fetchedCount: 0,
+        stats: computeDevStats([], null),
+        listings: [],
+        resolvedIconUrl: "",
+        queryJson,
+        warning: `Trade API busy — ready in ${retrySecs}s`,
+        rateLimited: true,
+        retryAfterSecs: retrySecs,
+      };
+    }
+
+    if (!searchResp.ok) {
+      const txt = await searchResp.text();
+      let msg = `Trade2 search failed (HTTP ${searchResp.status})`;
+      try {
+        const errJson = JSON.parse(txt) as { error?: { message?: string } };
+        if (errJson?.error?.message) msg = errJson.error.message;
+      } catch {
+        // ignore
+      }
+      if (hasActiveWeightCombined && msg.toLowerCase().includes("too complex")) {
+        payload = buildDevSearchPayload(req, true);
+        queryJson = JSON.stringify(payload);
+        warning =
+          "Using Count match for combined stats — sign in to Path of Exile in Settings for Weighted Sum.";
+        searchResp = await fetchWithTimeout(
+          `/ev-proxy/poe2-trade/api/trade2/search/poe2/${encLeague}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: queryJson,
+          },
+          controller,
+        );
+      }
+      if (!searchResp.ok) {
+        throw new Error(msg);
       }
     }
-  }
 
-  const exPrices = listings
-    .map((l) => l.valueExalt)
-    .filter((v): v is number => v !== null && Number.isFinite(v) && v > 0);
-  const stats = computeDevStats(exPrices, rates.divineToExalt);
-
-  if (req.saveHistory) {
-    const existing = loadDevHistory();
-    const enriched = JSON.stringify({ ...req.parsedItem.richMeta, rawText: req.parsedItem.rawText });
-    const nextRec: PriceCheckHistoryRecord = {
-      id: Date.now(),
-      league: req.league,
-      itemName: req.parsedItem.name,
-      baseType: req.parsedItem.baseType,
-      rarity: req.parsedItem.rarity,
-      iconUrl: resolvedIconUrl,
-      itemLevel: req.parsedItem.itemLevel,
-      minExalt: stats.minExalt,
-      medianExalt: stats.medianExalt,
-      meanExalt: stats.meanExalt,
-      medianDivine: stats.medianDivine,
-      listingCount: searchData.total ?? 0,
-      tradeUrl,
-      parsedItemJson: enriched,
-      queryJson,
-      checkedAt: Math.floor(Date.now() / 1000),
+    const searchData = (await searchResp.json()) as {
+      id: string;
+      result?: string[];
+      total?: number;
     };
-    saveDevHistory([nextRec, ...existing].slice(0, 200));
-  }
+    const qUrl = `https://www.pathofexile.com/trade2/search/poe2/${encLeague}?q=${encodeURIComponent(queryJson)}`;
+    const tradeUrl =
+      qUrl.length <= 1900
+        ? qUrl
+        : `https://www.pathofexile.com/trade2/search/poe2/${encLeague}/${searchData.id}`;
+    const ids = (searchData.result ?? []).slice(0, 15);
+    await ensureDevCurrencyRatesLoaded(req.league);
+    const econ = useEconomyStore.getState();
+    const rates = econ.ratesByLeague[req.league] ?? {
+      primary: "divine",
+      secondary: "chaos",
+      divineToExalt: null,
+      divineToChaos: null,
+      divineToAnnul: null,
+    };
+    const extraExaltMap = buildDevCurrencyExaltMap(req.league, rates);
 
-  return {
-    league: req.league,
-    queryId: searchData.id,
-    tradeUrl,
-    totalMatches: searchData.total ?? 0,
-    fetchedCount: listings.length,
-    stats,
-    listings,
-    resolvedIconUrl,
-    queryJson,
-    warning: null,
-  };
+    const listings: TradeListingRow[] = [];
+    let resolvedIconUrl = "";
+    let fetchRateLimited = false;
+    let fetchRetrySecs: number | null = null;
+
+    for (let i = 0; i < ids.length; i += 10) {
+      const chunk = ids.slice(i, i + 10).join(",");
+      const fetchResp = await fetchWithTimeout(
+        `/ev-proxy/poe2-trade/api/trade2/fetch/${chunk}?query=${encodeURIComponent(searchData.id)}&realm=poe2`,
+        {},
+        controller,
+      );
+      if (fetchResp.status === 429) {
+        const retryHdr = Number.parseInt(fetchResp.headers.get("retry-after") ?? "", 10);
+        const retrySecs = Number.isFinite(retryHdr) && retryHdr > 0 ? retryHdr : 15;
+        fetchRetrySecs = retrySecs;
+        if (listings.length === 0) {
+          fetchRateLimited = true;
+          warning = `Trade API busy — ready in ${retrySecs}s`;
+        } else {
+          warning = `Showing first ${listings.length} listings (Trade API busy — ready in ${retrySecs}s)`;
+        }
+        break;
+      }
+      if (!fetchResp.ok) break;
+      const fetchJson = (await fetchResp.json()) as { result?: (Record<string, unknown> | null)[] };
+      for (const entry of fetchJson.result ?? []) {
+        if (!entry) continue;
+        const row = parseDevListing(entry, rates, extraExaltMap);
+        if (row) {
+          if (!resolvedIconUrl && row.iconUrl) resolvedIconUrl = row.iconUrl;
+          listings.push(row);
+        }
+      }
+    }
+
+    const exPrices = listings
+      .map((l) => l.valueExalt)
+      .filter((v): v is number => v !== null && Number.isFinite(v) && v > 0);
+    const stats = computeDevStats(exPrices, rates.divineToExalt);
+
+    if (req.saveHistory && !fetchRateLimited) {
+      const existing = loadDevHistory();
+      const enriched = JSON.stringify({ ...req.parsedItem.richMeta, rawText: req.parsedItem.rawText });
+      const historyName =
+        req.parsedItem.name.trim() ||
+        (req.parsedItem.unidentified && req.parsedItem.baseType.trim()
+          ? `Unidentified ${req.parsedItem.baseType.trim()}`
+          : req.parsedItem.baseType);
+      const nextRec: PriceCheckHistoryRecord = {
+        id: Date.now(),
+        league: req.league,
+        itemName: historyName,
+        baseType: req.parsedItem.baseType,
+        rarity: req.parsedItem.rarity,
+        iconUrl: resolvedIconUrl,
+        itemLevel: req.parsedItem.itemLevel,
+        minExalt: stats.minExalt,
+        medianExalt: stats.medianExalt,
+        meanExalt: stats.meanExalt,
+        medianDivine: stats.medianDivine,
+        listingCount: searchData.total ?? 0,
+        tradeUrl,
+        parsedItemJson: enriched,
+        queryJson,
+        checkedAt: Math.floor(Date.now() / 1000),
+      };
+      saveDevHistory([nextRec, ...existing].slice(0, 200));
+    }
+
+    return {
+      league: req.league,
+      queryId: searchData.id,
+      tradeUrl,
+      totalMatches: searchData.total ?? 0,
+      fetchedCount: listings.length,
+      stats,
+      listings,
+      resolvedIconUrl,
+      queryJson,
+      warning,
+      rateLimited: fetchRateLimited,
+      retryAfterSecs: fetchRetrySecs,
+    };
+  } finally {
+    if (activeDevSearchAbort === controller) {
+      activeDevSearchAbort = null;
+    }
+  }
+}
+
+function proportionalMemberCountMin(
+  memberRoll: number,
+  cfMin: number | null,
+  rawTotal: number,
+): number | null {
+  if (!Number.isFinite(memberRoll) || memberRoll <= 0) return null;
+  const ratio =
+    cfMin !== null && Number.isFinite(cfMin) && cfMin > 0 && rawTotal > 0
+      ? Math.max(0.1, Math.min(1, cfMin / rawTotal))
+      : 0.9;
+  const scaled = Math.floor(memberRoll * ratio);
+  const clamped = Math.min(scaled, Math.floor(memberRoll));
+  return clamped >= 1 ? clamped : 1;
 }
 
 function buildCombinedTradeGroup(
   cf: NonNullable<PriceCheckFilterState["combinedMods"]>[number],
   disabledOverride?: boolean,
+  forceCountMode = false,
 ): Record<string, unknown> {
   const disabled = disabledOverride ?? !cf.enabled;
-  if (cf.mode === "count") {
+  const seen = new Set<string>();
+  const uniqueEntries = cf.statEntries.filter((e) => {
+    const id = e.id.trim();
+    if (!id || seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+
+  if (forceCountMode || cf.mode === "count") {
     return {
       type: "count",
       value: { min: Math.max(1, cf.countMin) },
-      filters: cf.statEntries.map((entry) => ({
-        id: entry.id,
-        ...(cf.perStatMin && cf.perStatMin > 0 ? { value: { min: cf.perStatMin } } : {}),
-        disabled: false,
-      })),
+      filters: uniqueEntries.map((entry) => {
+        const entryMin =
+          typeof entry.memberValue === "number" && Number.isFinite(entry.memberValue)
+            ? proportionalMemberCountMin(entry.memberValue, cf.min, cf.totalValue)
+            : cf.perStatMin && cf.perStatMin > 0
+              ? cf.perStatMin
+              : null;
+        return {
+          id: entry.id,
+          ...(entryMin !== null ? { value: { min: entryMin } } : {}),
+          disabled: false,
+        };
+      }),
       disabled,
     };
   }
@@ -1013,7 +1516,7 @@ function buildCombinedTradeGroup(
   return {
     type: "weight",
     ...(Object.keys(val).length > 0 ? { value: val } : {}),
-    filters: cf.statEntries.map((entry) => ({
+    filters: uniqueEntries.map((entry) => ({
       id: entry.id,
       value: { weight: entry.weight },
       disabled: false,
@@ -1035,24 +1538,54 @@ export function buildPriceCheckTradeJson(
   });
   if (includeDisabledMods) {
     const query = payload.query as Record<string, unknown>;
-    const allStatFilters = filters.mods.map((m) => {
+    const coveredMembers = new Set<number>();
+    for (const c of filters.combinedMods ?? []) {
+      if (c.enabled && (c.statEntries.length > 0 || c.pseudoStatId)) {
+        for (const idx of c.memberModIndices) coveredMembers.add(idx);
+      }
+    }
+    const allStatFilters: Record<string, unknown>[] = filters.mods.map((m) => {
       const id = m.useExplicitStat && m.explicitStatId ? m.explicitStatId : m.statId;
       const val: Record<string, number> = {};
       if (m.min !== null && Number.isFinite(m.min)) val.min = m.min;
       if (m.max !== null && Number.isFinite(m.max)) val.max = m.max;
+      const effectivelyEnabled =
+        m.enabled && !(typeof m.sourceModIndex === "number" && coveredMembers.has(m.sourceModIndex));
       return Object.keys(val).length > 0
-        ? { id, value: val, disabled: !m.enabled }
-        : { id, disabled: !m.enabled };
+        ? { id, value: val, disabled: !effectivelyEnabled }
+        : { id, disabled: !effectivelyEnabled };
     });
-    const combinedGroups = (filters.combinedMods ?? [])
-      .filter((c) => c.statEntries.length > 0)
-      .map((c) => buildCombinedTradeGroup(c, !c.enabled));
+    const combinedGroups: Record<string, unknown>[] = [];
+    for (const c of filters.combinedMods ?? []) {
+      if (c.statEntries.length === 0 && !c.pseudoStatId) continue;
+      const directId =
+        c.pseudoStatId && c.mode !== "count"
+          ? c.pseudoStatId
+          : c.isSameStatMerge && c.singleStatId
+            ? c.singleStatId
+            : null;
+      if (directId) {
+        const val: Record<string, number> = {};
+        if (c.min !== null && Number.isFinite(c.min)) val.min = c.min;
+        if (c.max !== null && Number.isFinite(c.max)) val.max = c.max;
+        allStatFilters.push(
+          Object.keys(val).length > 0
+            ? { id: directId, value: val, disabled: !c.enabled }
+            : { id: directId, disabled: !c.enabled },
+        );
+      } else if (c.statEntries.length > 0) {
+        combinedGroups.push(buildCombinedTradeGroup(c, !c.enabled));
+      }
+    }
     query.stats = [{ type: "and", filters: allStatFilters }, ...combinedGroups];
   }
   return JSON.stringify(payload);
 }
 
-function buildDevSearchPayload(req: PriceCheckSearchRequest): Record<string, unknown> {
+function buildDevSearchPayload(
+  req: PriceCheckSearchRequest,
+  forceCountMode = false,
+): Record<string, unknown> {
   const item = req.parsedItem;
   const f = req.filters;
   const query: Record<string, unknown> = {
@@ -1062,16 +1595,26 @@ function buildDevSearchPayload(req: PriceCheckSearchRequest): Record<string, unk
   const isCurrOrGem = item.rarity === "Currency" || item.rarity === "Gem";
 
   if (isUnique) {
-    if (item.name && !item.unidentified) query.name = item.name;
-    if (item.baseType) query.type = item.baseType;
+    if (item.name.trim()) query.name = item.name.trim();
+    if (item.baseType.trim()) query.type = item.baseType.trim();
   } else if (isCurrOrGem) {
     query.type = item.baseType || item.name;
   } else if (f.matchBaseType && item.baseType) {
     query.type = item.baseType;
   }
 
+  const coveredMembers = new Set<number>();
+  for (const c of f.combinedMods ?? []) {
+    if (c.enabled && (c.statEntries.length > 0 || c.pseudoStatId)) {
+      for (const idx of c.memberModIndices) coveredMembers.add(idx);
+    }
+  }
+
   const statFilters: Record<string, unknown>[] = f.mods
-    .filter((m) => m.enabled)
+    .filter(
+      (m) =>
+        m.enabled && !(typeof m.sourceModIndex === "number" && coveredMembers.has(m.sourceModIndex)),
+    )
     .map((m) => {
       const id = m.useExplicitStat && m.explicitStatId ? m.explicitStatId : m.statId;
       const val: Record<string, number> = {};
@@ -1081,18 +1624,24 @@ function buildDevSearchPayload(req: PriceCheckSearchRequest): Record<string, unk
     });
   const combinedGroups: Record<string, unknown>[] = [];
   for (const c of f.combinedMods ?? []) {
-    if (!c.enabled || c.statEntries.length === 0) continue;
-    if (c.isSameStatMerge && c.singleStatId) {
+    if (!c.enabled || (c.statEntries.length === 0 && !c.pseudoStatId)) continue;
+    const directId =
+      c.pseudoStatId && !forceCountMode && c.mode !== "count"
+        ? c.pseudoStatId
+        : c.isSameStatMerge && c.singleStatId
+          ? c.singleStatId
+          : null;
+    if (directId) {
       const val: Record<string, number> = {};
       if (c.min !== null && Number.isFinite(c.min)) val.min = c.min;
       if (c.max !== null && Number.isFinite(c.max)) val.max = c.max;
       statFilters.push(
         Object.keys(val).length > 0
-          ? { id: c.singleStatId, value: val, disabled: false }
-          : { id: c.singleStatId, disabled: false },
+          ? { id: directId, value: val, disabled: false }
+          : { id: directId, disabled: false },
       );
-    } else {
-      combinedGroups.push(buildCombinedTradeGroup(c, false));
+    } else if (c.statEntries.length > 0) {
+      combinedGroups.push(buildCombinedTradeGroup(c, false, forceCountMode));
     }
   }
   query.stats = [{ type: "and", filters: statFilters }, ...combinedGroups];
@@ -1102,7 +1651,11 @@ function buildDevSearchPayload(req: PriceCheckSearchRequest): Record<string, unk
   if (!isUnique && !isCurrOrGem && !f.matchBaseType && item.tradeCategory) {
     typeF.category = { option: item.tradeCategory };
   }
-  if (f.rarityFilter) typeF.rarity = { option: f.rarityFilter };
+  if (f.rarityFilter) {
+    typeF.rarity = { option: f.rarityFilter };
+  } else if (isUnique && !item.name.trim()) {
+    typeF.rarity = { option: "unique" };
+  }
   if (f.minItemLevel || f.maxItemLevel) {
     typeF.ilvl = {
       ...(f.minItemLevel ? { min: f.minItemLevel } : {}),
@@ -1176,6 +1729,14 @@ function buildDevSearchPayload(req: PriceCheckSearchRequest): Record<string, unk
   if (f.corrupted === "no") miscF.corrupted = { option: "false" };
   if (f.twiceCorrupted === "yes") miscF.twice_corrupted = { option: "true" };
   if (f.twiceCorrupted === "no") miscF.twice_corrupted = { option: "false" };
+  if (f.identified === "yes") miscF.identified = { option: "true" };
+  if (f.identified === "no") miscF.identified = { option: "false" };
+  if (f.minUnidentifiedTier || f.maxUnidentifiedTier) {
+    miscF.unidentified_tier = {
+      ...(f.minUnidentifiedTier ? { min: f.minUnidentifiedTier } : {}),
+      ...(f.maxUnidentifiedTier ? { max: f.maxUnidentifiedTier } : {}),
+    };
+  }
   if (f.minGemLevel) miscF.gem_level = { min: f.minGemLevel };
   if (f.minGemSockets) miscF.gem_sockets = { min: f.minGemSockets };
   if (Object.keys(miscF).length > 0) filters.misc_filters = { disabled: false, filters: miscF };
@@ -1380,6 +1941,10 @@ function buildDevRichItemJson(item: Record<string, unknown>, itemQuality: number
   const props = formatDevKvArray(item.properties, true);
   if (item.twiceCorrupted && !props.some((p) => p.toLowerCase() === "twice corrupted")) {
     props.push("Twice Corrupted");
+  }
+  if (item.identified === false && !props.some((p) => p.toLowerCase().startsWith("unidentified"))) {
+    const tier = typeof item.unidentifiedTier === "number" && item.unidentifiedTier > 0 ? item.unidentifiedTier : null;
+    props.push(tier ? `Unidentified (Tier ${tier})` : "Unidentified");
   }
   const buckets = {
     enchant: [] as string[],

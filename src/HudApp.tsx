@@ -29,10 +29,13 @@ import {
   setHudInteractiveRects,
   setHudPointerDragging,
 } from "@/lib/tauri";
+import { subscribeSaleModeStorage } from "@/lib/tradePrefs";
 import { useAppStore } from "@/store/useAppStore";
 import { useCampaignStore } from "@/store/useCampaignStore";
+import { useComplexQueryStore } from "@/store/useComplexQueryStore";
 import { useEconomyStore } from "@/store/useEconomyStore";
 import { useMappingStore } from "@/store/useMappingStore";
+import { usePriceCheckStore } from "@/store/usePriceCheckStore";
 import { useTradeCompanionStore } from "@/store/useTradeCompanionStore";
 import type {
   AppSettings,
@@ -141,6 +144,7 @@ export function HudApp() {
         setPriceCheckNonce((n) => n + 1);
       }),
       listenTauriEvent<void>("price-check-closed", () => {
+        usePriceCheckStore.getState().cancelSearch();
         setPriceCheckAnchor(null);
       }),
       listenTauriEvent<PriceCheckToastPayload>("price-check-toast", (payload) => {
@@ -191,7 +195,13 @@ export function HudApp() {
       unlisteners.push(...fns);
     });
 
+    const unsubSaleMode = subscribeSaleModeStorage((mode) => {
+      usePriceCheckStore.getState().syncPreferredSaleMode(mode);
+      useComplexQueryStore.getState().syncPreferredSaleMode(mode);
+    });
+
     return () => {
+      unsubSaleMode();
       for (const unlisten of unlisteners) unlisten();
     };
   }, [hydrate, setSettingsDirect, setHudLayoutsDirect, setOverlayStatus]);
@@ -201,6 +211,7 @@ export function HudApp() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
+        usePriceCheckStore.getState().cancelSearch();
         setPriceCheckAnchor(null);
         setPurchaseCapture(null);
         void dismissOverlayToGame("hud");

@@ -68,6 +68,49 @@ impl GggRateLimiter {
         self.acquire_scoped("default").await;
     }
 
+    /// Returns the remaining wait duration (rounded up to whole seconds, `0` when ready)
+    /// for a named rate-limit scope without consuming or mutating quota state.
+    pub async fn peek_wait_secs(&self, scope: &str) -> u64 {
+        let inner = self.state.lock().await;
+        let Some(bucket_scope) = inner.scopes.get(scope) else {
+            return 0;
+        };
+        let wait = compute_required_wait(bucket_scope, Instant::now());
+        ceil_duration_secs(wait)
+    }
+
+    /// Acquires permission for an interactive request on a named scope only if the required
+    /// rate-limit wait is `<= max_wait`. When a longer cooldown is active, immediately returns
+    /// `Err(retry_after_secs)` WITHOUT mutating `next_allowed_at` or blocking the caller.
+    pub async fn try_acquire_scoped(&self, scope: &str, max_wait: Duration) -> Result<(), u64> {
+        let sleep_for = {
+            let mut inner = self.state.lock().await;
+            let min_spacing = inner.min_spacing;
+            let bucket_scope = inner
+                .scopes
+                .entry(scope.to_string())
+                .or_insert_with(ScopeState::new);
+
+            let now = Instant::now();
+            let wait = compute_required_wait(bucket_scope, now);
+            if wait > max_wait {
+                return Err(ceil_duration_secs(wait).max(1));
+            }
+            let scheduled = now + wait;
+            bucket_scope.next_allowed_at = scheduled + min_spacing;
+            wait
+        };
+
+        if !sleep_for.is_zero() {
+            debug!(
+                "GggRateLimiter[{}] interactive wait {:?} before pathofexile.com request",
+                scope, sleep_for
+            );
+            tokio::time::sleep(sleep_for).await;
+        }
+        Ok(())
+    }
+
     /// Acquires permission to send a single request on a named `pathofexile.com` endpoint scope
     /// (e.g. `"trade2:search"`, `"trade2:fetch"`, `"trade2:history"`, `"web:profile"`),
     /// sleeping politely if any dynamic rule window is close to saturation or penalized.
@@ -81,34 +124,7 @@ impl GggRateLimiter {
                 .or_insert_with(ScopeState::new);
 
             let now = Instant::now();
-            let mut target = bucket_scope.next_allowed_at;
-
-            for bucket in bucket_scope.rules.values() {
-                let elapsed = now.saturating_duration_since(bucket.updated_at);
-                for win in &bucket.windows {
-                    if win.active_penalty_secs > 0 {
-                        let penalty_end =
-                            bucket.updated_at + Duration::from_secs(win.active_penalty_secs + 1);
-                        if penalty_end > target {
-                            target = penalty_end;
-                        }
-                    }
-                    // Keep a 1-hit safety margin whenever max_hits >= 2
-                    let threshold = win.max_hits.saturating_sub(1).max(1);
-                    if win.current_hits >= threshold
-                        && elapsed < Duration::from_secs(win.period_secs)
-                    {
-                        let reset_at = bucket.updated_at
-                            + Duration::from_secs(win.period_secs)
-                            + Duration::from_millis(150);
-                        if reset_at > target {
-                            target = reset_at;
-                        }
-                    }
-                }
-            }
-
-            let wait = target.saturating_duration_since(now);
+            let wait = compute_required_wait(bucket_scope, now);
             let scheduled = now + wait;
             bucket_scope.next_allowed_at = scheduled + min_spacing;
             wait
@@ -245,6 +261,45 @@ pub fn parse_retry_after(headers: &HeaderMap) -> Option<u64> {
         .and_then(|s| s.trim().parse::<u64>().ok())
 }
 
+fn compute_required_wait(bucket_scope: &ScopeState, now: Instant) -> Duration {
+    let mut target = bucket_scope.next_allowed_at;
+
+    for bucket in bucket_scope.rules.values() {
+        let elapsed = now.saturating_duration_since(bucket.updated_at);
+        for win in &bucket.windows {
+            if win.active_penalty_secs > 0 {
+                let penalty_end =
+                    bucket.updated_at + Duration::from_secs(win.active_penalty_secs + 1);
+                if penalty_end > target {
+                    target = penalty_end;
+                }
+            }
+            // Keep a 1-hit safety margin whenever max_hits >= 2
+            let threshold = win.max_hits.saturating_sub(1).max(1);
+            if win.current_hits >= threshold && elapsed < Duration::from_secs(win.period_secs) {
+                let reset_at = bucket.updated_at
+                    + Duration::from_secs(win.period_secs)
+                    + Duration::from_millis(150);
+                if reset_at > target {
+                    target = reset_at;
+                }
+            }
+        }
+    }
+
+    target.saturating_duration_since(now)
+}
+
+fn ceil_duration_secs(d: Duration) -> u64 {
+    if d.is_zero() {
+        0
+    } else if d.subsec_nanos() > 0 {
+        d.as_secs().saturating_add(1)
+    } else {
+        d.as_secs()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,5 +346,44 @@ mod tests {
         let parsed = parse_ggg_rate_limit_headers(&headers);
         assert!(parsed.is_empty());
         assert_eq!(parse_retry_after(&headers), None);
+    }
+
+    #[tokio::test]
+    async fn try_acquire_scoped_fast_fails_without_sleeping_or_mutating_when_wait_exceeds_budget() {
+        let limiter = GggRateLimiter::new(Duration::from_millis(50));
+        let mut headers = HeaderMap::new();
+        headers.insert("x-rate-limit-rules", HeaderValue::from_static("Ip"));
+        headers.insert("x-rate-limit-ip", HeaderValue::from_static("5:10:60,15:60:300"));
+        headers.insert("x-rate-limit-ip-state", HeaderValue::from_static("1:10:0,14:60:0"));
+        limiter.update_from_headers_scoped("trade2:search", &headers).await;
+
+        let t0 = Instant::now();
+        let res = limiter
+            .try_acquire_scoped("trade2:search", Duration::from_secs(4))
+            .await;
+        let elapsed = t0.elapsed();
+
+        let retry_secs = res.expect_err("saturated 60s window must fast-fail");
+        assert!((55..=62).contains(&retry_secs), "got {retry_secs}");
+        assert!(elapsed < Duration::from_millis(200), "must not sleep (elapsed {:?})", elapsed);
+
+        // Verify peek_wait_secs reports the same cooldown without mutation
+        let peek = limiter.peek_wait_secs("trade2:search").await;
+        assert!((55..=62).contains(&peek), "peek got {peek}");
+    }
+
+    #[tokio::test]
+    async fn try_acquire_scoped_succeeds_for_short_wait_and_zero_wait() {
+        let limiter = GggRateLimiter::new(Duration::from_millis(20));
+        assert_eq!(limiter.peek_wait_secs("trade2:fetch").await, 0);
+        assert!(limiter
+            .try_acquire_scoped("trade2:fetch", Duration::from_secs(4))
+            .await
+            .is_ok());
+        // Second call within 20ms min spacing is well within 4s budget and succeeds promptly
+        assert!(limiter
+            .try_acquire_scoped("trade2:fetch", Duration::from_secs(4))
+            .await
+            .is_ok());
     }
 }

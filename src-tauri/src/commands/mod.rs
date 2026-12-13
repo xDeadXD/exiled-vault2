@@ -236,6 +236,9 @@ pub fn dismiss_overlay_to_game(
     };
 
     if was_hud_interactive {
+        if let Some(trade) = app.try_state::<crate::trade::TradeService>() {
+            trade.cancel_active_search();
+        }
         sync_hud_interactivity(&app)?;
         let _ = app.emit("hud-edit-mode-changed", false);
         let _ = app.emit("price-check-closed", ());

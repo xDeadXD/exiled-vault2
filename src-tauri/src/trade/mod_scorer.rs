@@ -3,7 +3,9 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use crate::clipboard::{relax_filter_min, ParsedItemMod, ParsedPoe2Item};
-use crate::trade::combined_mods::{synthesize_combined_mods, CombinedModFilter};
+use crate::trade::combined_mods::{
+    synthesize_combined_mods_with_known_stats, CombinedModFilter,
+};
 use crate::trade::search::PriceCheckFilterState;
 use crate::trade::QuickValuation;
 
@@ -153,9 +155,20 @@ pub fn classify_poe2_slot(item: &ParsedPoe2Item) -> Poe2ItemSlot {
 /// Evaluates a parsed PoE 2 item deterministically and returns a transparent `CouldValueSignal`
 /// with slot-aware modifier weights, anti-redundancy aggregate property selections, and top 2–4
 /// auto-selected filter indices.
+#[allow(dead_code)]
 pub fn score_and_select_item(
     item: &ParsedPoe2Item,
     quick_val: Option<&QuickValuation>,
+) -> CouldValueSignal {
+    score_and_select_item_with_known_stats(item, quick_val, None)
+}
+
+/// Same as `score_and_select_item`, verifying official `pseudo` stat availability against the
+/// live-synced `trade2/data/stats` ID set when provided.
+pub fn score_and_select_item_with_known_stats(
+    item: &ParsedPoe2Item,
+    quick_val: Option<&QuickValuation>,
+    known_stat_ids: Option<&HashSet<String>>,
 ) -> CouldValueSignal {
     let slot = classify_poe2_slot(item);
 
@@ -191,7 +204,8 @@ pub fn score_and_select_item(
     ) = select_aggregate_properties(item, slot);
 
     // 2. Synthesize Same-Stat Merged (`⟑`) + Cross-Element Combined Complex-Query rows
-    let mut combined_mods = synthesize_combined_mods(item, 0.10);
+    let mut combined_mods =
+        synthesize_combined_mods_with_known_stats(item, 0.10, known_stat_ids);
 
     // 3. Score every modifier with PoE 2 slot-aware rules (supporting BOTH Ctrl+Alt+C and plain Ctrl+C!)
     let mut mod_scores: Vec<ModScoreDetail> = Vec::with_capacity(item.mods.len());
@@ -221,6 +235,13 @@ pub fn score_and_select_item(
     }
 
     // 3B. Calibrate Same-Stat Merged (`⟑`) rows & transparent `3.8 + 5.0` score breakdowns
+    let ele_res_covered: HashSet<usize> = combined_mods
+        .iter()
+        .find(|cf| cf.id == "combined_ele_res")
+        .map(|cf| cf.member_mod_indices.iter().copied().collect())
+        .unwrap_or_default();
+
+    let mut max_ele_merge_w = 0.0_f64;
     for cf in &mut combined_mods {
         if cf.is_same_stat_merge {
             let members: Vec<&ModScoreDetail> = cf
@@ -253,10 +274,39 @@ pub fn score_and_select_item(
                 if parts.len() >= 2 {
                     cf.merged_score_breakdown = Some(parts.join(" + "));
                 }
+                if !ele_res_covered.is_empty()
+                    && !cf.member_mod_indices.is_empty()
+                    && cf
+                        .member_mod_indices
+                        .iter()
+                        .all(|m_idx| ele_res_covered.contains(m_idx))
+                {
+                    max_ele_merge_w = max_ele_merge_w.max(final_w);
+                }
             }
         } else {
             cf.score_5 = weight_to_score_5(cf.weight_score);
         }
+    }
+
+    // Calibrate `combined_ele_res` with member tier/roll/fractured weight & single-element merge
+    // weight so strong single-res or implicit+explicit Fire Res items auto-select `Total Elemental
+    // Resistance` while low rolls stay unchecked under the zero-junk rule.
+    if let Some(ele_cf) = combined_mods.iter_mut().find(|cf| cf.id == "combined_ele_res") {
+        let max_member_w = ele_cf
+            .member_mod_indices
+            .iter()
+            .filter_map(|&m_idx| mod_scores.get(m_idx))
+            .filter(|d| !d.is_dead_mod && !d.is_redundant_with_aggregate)
+            .map(|d| d.weight)
+            .fold(0.0_f64, f64::max);
+        let final_w = ele_cf
+            .weight_score
+            .max(max_member_w)
+            .max(max_ele_merge_w)
+            .clamp(0.0, 100.0);
+        ele_cf.weight_score = final_w;
+        ele_cf.score_5 = weight_to_score_5(final_w);
     }
 
     // 4. Precision Zero-Junk Selection Budget:
@@ -273,13 +323,18 @@ pub fn score_and_select_item(
     let mut covered_by_combined: HashSet<usize> = HashSet::new();
     let mut selected_combined_count = 0usize;
 
-    // Sort combined candidates by weight_score descending, preferring the most specific valuable groups
+    // Sort combined candidates by weight_score descending, preferring `combined_ele_res` over
+    // single-element resistance merges when both cover elemental resistances.
     let mut combined_order: Vec<usize> = (0..combined_mods.len()).collect();
     combined_order.sort_by(|&a, &b| {
         combined_mods[b]
             .weight_score
             .partial_cmp(&combined_mods[a].weight_score)
             .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| {
+                (combined_mods[b].id == "combined_ele_res")
+                    .cmp(&(combined_mods[a].id == "combined_ele_res"))
+            })
             .then_with(|| {
                 combined_mods[b]
                     .member_mod_indices
@@ -293,10 +348,22 @@ pub fn score_and_select_item(
             break;
         }
         let cf = &combined_mods[c_idx];
+        // Tuck single-element resistance same-stat merges (e.g. Ruby Ring Imp+Exp Fire Res) under
+        // Hidden Mods whenever `Total Elemental Resistance` covers them.
+        if cf.is_same_stat_merge
+            && !ele_res_covered.is_empty()
+            && !cf.member_mod_indices.is_empty()
+            && cf
+                .member_mod_indices
+                .iter()
+                .all(|m_idx| ele_res_covered.contains(m_idx))
+        {
+            continue;
+        }
         if cf.weight_score < MIN_VALUABLE_COMBINED_WEIGHT {
             continue;
         }
-        // Avoid overlapping two combined groups covering the same attack damage member rows
+        // Avoid overlapping two combined groups covering the same member rows
         if cf
             .member_mod_indices
             .iter()
@@ -327,6 +394,7 @@ pub fn score_and_select_item(
             !d.is_dead_mod
                 && !d.is_redundant_with_aggregate
                 && !covered_by_combined.contains(&d.mod_index)
+                && !ele_res_covered.contains(&d.mod_index)
                 && d.weight >= MIN_VALUABLE_MOD_WEIGHT
                 && !matches!(item.mods[d.mod_index].group.as_str(), "rune" | "enchant" | "skill")
         })
@@ -763,17 +831,19 @@ fn select_aggregate_properties(
     let mut suppress_local_armour_def = false;
     let mut bonus = 0.0;
 
-    // Attack Weapons -> score DPS / APS / Crit transparently and prefer pDPS / eDPS / DPS / high APS
+    // Attack Weapons -> score DPS / APS / Crit transparently using Q20-normalized pDPS/Total DPS
     if slot == Poe2ItemSlot::AttackWeapon {
         if let Some(ref ws) = item.weapon_stats {
-            if ws.physical_dps >= 250.0 {
-                prop_scores.insert("pdps".to_string(), (((ws.physical_dps / 620.0) * 5.0).clamp(2.2, 5.0) * 10.0).round() / 10.0);
+            let eff_pdps = ws.effective_physical_dps();
+            let eff_total = ws.effective_total_dps();
+            if eff_pdps >= 250.0 {
+                prop_scores.insert("pdps".to_string(), (((eff_pdps / 620.0) * 5.0).clamp(2.2, 5.0) * 10.0).round() / 10.0);
             }
             if ws.elemental_dps >= 250.0 {
                 prop_scores.insert("edps".to_string(), (((ws.elemental_dps / 620.0) * 5.0).clamp(2.2, 5.0) * 10.0).round() / 10.0);
             }
-            if ws.total_dps >= 300.0 {
-                prop_scores.insert("dps".to_string(), (((ws.total_dps / 680.0) * 5.0).clamp(2.4, 5.0) * 10.0).round() / 10.0);
+            if eff_total >= 300.0 {
+                prop_scores.insert("dps".to_string(), (((eff_total / 680.0) * 5.0).clamp(2.4, 5.0) * 10.0).round() / 10.0);
             }
             if ws.attacks_per_second >= 1.9 {
                 let aps_s = if ws.attacks_per_second >= 2.5 { 5.0 } else if ws.attacks_per_second >= 2.2 { 4.5 } else if ws.attacks_per_second >= 2.0 { 3.9 } else { 3.2 };
@@ -785,22 +855,22 @@ fn select_aggregate_properties(
                     prop_scores.insert("crit".to_string(), cs);
                 }
             }
-            if ws.physical_dps >= 250.0 && ws.physical_dps >= ws.total_dps * 0.65 {
+            if eff_pdps >= 250.0 && eff_pdps >= eff_total * 0.65 {
                 props.push(AutoSelectPropertySuggestion {
                     key: "pdps".to_string(),
                     label: "Physical DPS".to_string(),
-                    min_value: ws.physical_dps,
-                    reason: format!("{:.0} pDPS", ws.physical_dps),
+                    min_value: eff_pdps,
+                    reason: format!("{:.0} pDPS", eff_pdps),
                 });
                 suppress_local_weapon_dmg = true;
-                bonus += if ws.physical_dps >= 600.0 {
+                bonus += if eff_pdps >= 600.0 {
                     38.0
-                } else if ws.physical_dps >= 420.0 {
+                } else if eff_pdps >= 420.0 {
                     26.0
                 } else {
                     15.0
                 };
-            } else if ws.elemental_dps >= 250.0 && ws.elemental_dps >= ws.total_dps * 0.65 {
+            } else if ws.elemental_dps >= 250.0 && ws.elemental_dps >= eff_total * 0.65 {
                 props.push(AutoSelectPropertySuggestion {
                     key: "edps".to_string(),
                     label: "Elemental DPS".to_string(),
@@ -815,17 +885,17 @@ fn select_aggregate_properties(
                 } else {
                     14.0
                 };
-            } else if ws.total_dps >= 300.0 {
+            } else if eff_total >= 300.0 {
                 props.push(AutoSelectPropertySuggestion {
                     key: "dps".to_string(),
                     label: "Total DPS".to_string(),
-                    min_value: ws.total_dps,
-                    reason: format!("{:.0} Total DPS", ws.total_dps),
+                    min_value: eff_total,
+                    reason: format!("{:.0} Total DPS", eff_total),
                 });
                 suppress_local_weapon_dmg = true;
-                bonus += if ws.total_dps >= 650.0 {
+                bonus += if eff_total >= 650.0 {
                     36.0
-                } else if ws.total_dps >= 450.0 {
+                } else if eff_total >= 450.0 {
                     24.0
                 } else {
                     14.0
@@ -842,7 +912,7 @@ fn select_aggregate_properties(
         }
     }
 
-    // Armour / Shields / Foci -> prefer aggregate defense filter over redundant local flat/% defense mods
+    // Armour / Shields / Foci -> prefer aggregate Q20-normalized defense filter over redundant local mods
     if matches!(
         slot,
         Poe2ItemSlot::BodyArmour
@@ -862,12 +932,12 @@ fn select_aggregate_properties(
             };
 
             let mut best_def: Option<(&str, &str, f64, f64)> = None;
-            if let Some(es) = d.energy_shield {
+            if let Some(es) = d.effective_energy_shield() {
                 if es >= es_thresh {
                     best_def = Some(("es", "Energy Shield", es, es / es_thresh));
                 }
             }
-            if let Some(ward) = d.runic_ward {
+            if let Some(ward) = d.effective_runic_ward() {
                 if ward >= ward_thresh {
                     let ratio = ward / ward_thresh;
                     if best_def.map(|b| ratio > b.3).unwrap_or(true) {
@@ -875,7 +945,7 @@ fn select_aggregate_properties(
                     }
                 }
             }
-            if let Some(ev) = d.evasion {
+            if let Some(ev) = d.effective_evasion() {
                 if ev >= ev_thresh {
                     let ratio = ev / ev_thresh;
                     if best_def.map(|b| ratio > b.3).unwrap_or(true) {
@@ -883,7 +953,7 @@ fn select_aggregate_properties(
                     }
                 }
             }
-            if let Some(ar) = d.armour {
+            if let Some(ar) = d.effective_armour() {
                 if ar >= ar_thresh {
                     let ratio = ar / ar_thresh;
                     if best_def.map(|b| ratio > b.3).unwrap_or(true) {
@@ -2085,5 +2155,109 @@ Adds 20 to 36 Cold Damage to Attacks
                 );
             }
         }
+    }
+
+    #[test]
+    fn total_ele_res_scoring_auto_selects_single_res_keeps_chaos_visible_and_preserves_fractured() {
+        // 1. Single-res Boots (+38% Fire Res + 30% MS) -> auto-selects `combined_ele_res` (NOT raw Fire Res)
+        let boots_raw = "\
+Item Class: Boots
+Rarity: Rare
+Flame Stride
+Fortress Sabatons
+--------
+Armour: 240
+--------
+Item Level: 82
+--------
+30% increased Movement Speed
++38% to Fire Resistance
++65 to maximum Life";
+        let mut boots = parse_full_poe2_item(boots_raw, None).unwrap();
+        attach_fake_stat_ids(&mut boots);
+        let boots_sig = score_and_select_item(&boots, None);
+        let ele_cf = boots_sig
+            .combined_mods
+            .iter()
+            .find(|c| c.id == "combined_ele_res")
+            .expect("combined_ele_res must exist for single Fire Res");
+        assert!(ele_cf.enabled, "T1 +38% Fire Res must auto-select Total Elemental Resistance");
+        assert_eq!(
+            ele_cf.pseudo_stat_id.as_deref(),
+            Some("pseudo.pseudo_total_elemental_resistance")
+        );
+        assert!(
+            !boots_sig.selected_mod_indices.contains(&1),
+            "Individual Fire Resistance must not auto-select alongside Total Elemental Resistance"
+        );
+        assert!(boots_sig.selected_mod_indices.contains(&0), "30% MS stays selected");
+
+        // 2. Multi-res + Chaos Res + Ruby Ring Implicit+Explicit Fire Res:
+        //    `combined_ele_res` wins over single-element Fire merge AND Chaos Res stays selected visibly!
+        let ruby_raw = "\
+Item Class: Rings
+Rarity: Rare
+Blight Coil
+Ruby Ring
+--------
+Item Level: 82
+--------
++25% to Fire Resistance (implicit)
+--------
++35% to Fire Resistance
++25% to Chaos Resistance";
+        let mut ruby = parse_full_poe2_item(ruby_raw, None).unwrap();
+        ruby.mods[0].stat_id = Some("implicit.stat_3372524247".to_string());
+        ruby.mods[0].explicit_stat_id = Some("explicit.stat_3372524247".to_string());
+        ruby.mods[1].stat_id = Some("explicit.stat_3372524247".to_string());
+        ruby.mods[2].stat_id = Some("explicit.stat_2923486259".to_string());
+        let ruby_sig = score_and_select_item(&ruby, None);
+        let ruby_ele = ruby_sig
+            .combined_mods
+            .iter()
+            .find(|c| c.id == "combined_ele_res")
+            .expect("combined_ele_res on Ruby Ring");
+        assert!(ruby_ele.enabled, "Total Elemental Resistance (+60%) must win on Ruby Ring");
+        assert!(
+            ruby_sig
+                .combined_mods
+                .iter()
+                .filter(|c| c.is_same_stat_merge)
+                .all(|c| !c.enabled),
+            "Single-element Fire merge must stay tucked under Hidden Mods when Total Ele Res is present"
+        );
+        assert!(
+            ruby_sig.selected_mod_indices.contains(&2),
+            "Chaos Resistance must remain its own independent visible & selected mod"
+        );
+
+        // 3. Fractured Fire Resistance item retains fractured group & stat IDs for Crafting Base
+        let frac_raw = "\
+Item Class: Boots
+Rarity: Rare
+Shattered Treads
+Fortress Sabatons
+--------
+Item Level: 82
+--------
++38% to Fire Resistance (fractured)
++65 to maximum Life";
+        let mut frac = parse_full_poe2_item(frac_raw, None).unwrap();
+        frac.mods[0].stat_id = Some("fractured.stat_3372524247".to_string());
+        frac.mods[0].explicit_stat_id = Some("explicit.stat_3372524247".to_string());
+        frac.mods[1].stat_id = Some("explicit.stat_3299347043".to_string());
+        assert_eq!(frac.mods[0].group, "fractured");
+        let frac_sig = score_and_select_item(&frac, None);
+        let frac_ele = frac_sig
+            .combined_mods
+            .iter()
+            .find(|c| c.id == "combined_ele_res")
+            .expect("combined_ele_res on fractured Fire Res boots");
+        assert!(frac_ele.enabled);
+        assert_eq!(frac.mods[0].stat_id.as_deref(), Some("fractured.stat_3372524247"));
+        assert_eq!(
+            frac.mods[0].explicit_stat_id.as_deref(),
+            Some("explicit.stat_3372524247")
+        );
     }
 }

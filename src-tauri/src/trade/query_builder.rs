@@ -835,8 +835,16 @@ pub async fn run_complex_trade2_search(
     let search_url = format!("https://www.pathofexile.com/api/trade2/search/poe2/{enc_league}");
     let has_weighted = req.query.has_active_weight_group();
 
+    let interactive_wait = std::time::Duration::from_secs(4);
     let search_resp = match ggg_client
-        .post_json(limiter, "trade2:search", &search_url, cookie_header, &payload)
+        .post_json_interactive(
+            limiter,
+            "trade2:search",
+            &search_url,
+            cookie_header,
+            &payload,
+            interactive_wait,
+        )
         .await
     {
         Ok(resp) => resp,
@@ -897,9 +905,20 @@ pub async fn run_complex_trade2_search(
             "https://www.pathofexile.com/api/trade2/fetch/{joined}?query={}&realm=poe2",
             search_parsed.id
         );
-        let fetch_resp = ggg_client
-            .get_text(limiter, "trade2:fetch", &fetch_url, cookie_header)
-            .await?;
+        let fetch_resp = match ggg_client
+            .get_text_interactive(
+                limiter,
+                "trade2:fetch",
+                &fetch_url,
+                cookie_header,
+                interactive_wait,
+            )
+            .await
+        {
+            Ok(resp) => resp,
+            Err(AppError::RateLimitedRetry { .. }) if !listings.is_empty() => break,
+            Err(err) => return Err(err),
+        };
 
         let parsed: TradeFetchApiResponse = serde_json::from_str(&fetch_resp.body)
             .map_err(|e| AppError::Network(format!("Invalid GGG trade2 fetch JSON: {e}")))?;

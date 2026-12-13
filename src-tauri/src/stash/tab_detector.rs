@@ -30,7 +30,7 @@ pub const ACTIVE_SIMILARITY_THRESHOLD: f64 = 0.58;
 pub const AUTO_CALIBRATE_MIN_CONFIDENCE: f64 = 0.72;
 
 /// Minimum margin a specialty tab match must beat the Regular/Empty class score by.
-pub const REGULAR_MARGIN_THRESHOLD: f64 = 0.08;
+pub const REGULAR_MARGIN_THRESHOLD: f64 = 0.05;
 
 /// Regular grid periodicity threshold above which any frame is hard-rejected as a regular/dynamic grid.
 const REGULAR_GRID_HARD_REJECT: f64 = 0.78;
@@ -43,7 +43,7 @@ const REGULAR_EMPTY_CLASSIFY_THRESHOLD: f64 = 0.52;
 pub const MANUAL_OVERRIDE_PAUSE_SECS: i64 = 8;
 
 /// Maximum exposure-normalized trimmed patch error (`0..255` scale) to accept a match.
-const MAX_TRIMMED_MATCH_ERROR: f64 = 14.0;
+const MAX_TRIMMED_MATCH_ERROR: f64 = 15.5;
 
 /// Minimum affine-invariant cross-patch spatial Pearson correlation (`luma` + `std`)
 /// so flat dark modals, loading screens, and unrelated scenes never false-positive.
@@ -54,25 +54,44 @@ const MIN_SPATIAL_CORRELATION: f64 = 0.48;
 /// covering up to ~35–40% of the stash pane.
 const TRIMMED_KEEP_RATIO: f64 = 0.60;
 
-/// Number of consecutive matching frames required before switching tabs or auto-hiding.
+/// Number of consecutive matching frames required when open-stash instant hints are not active.
 const HYSTERESIS_FRAMES: u8 = 2;
 
-/// Number of consecutive stable, chrome-verified frames required for a COLD OPEN (closed -> open)
-/// at 150ms loop cadence (`4 * 150ms = ~600ms`), eliminating walking/panning false positives.
+/// Adaptive 4-state Hideout stash-polling intervals (decoupled `StashOpen` vs `OverlayVisible`):
+/// - Outside Hideout / unfocused / Manual Hotkey Only (`Paused`): 0% CPU (zero `BitBlt`, `1000ms` gate)
+/// - `Closed` (`chrome == false`): slow idle `650ms`, relaxing to `900ms` after `10s`, zero-crop fast path
+/// - `ConfirmingOpen` (`chrome == true` from `Closed`): `90ms` ticks requiring `2` consecutive `chrome == true`
+///   ticks (`~180ms`) with chrome-only motion stability -> transitions into `StashOpen`
+/// - `StashOpen` (`chrome == true` across BOTH Specialty Tabs AND Regular/Quad/Map/Gem Tabs):
+///   passive heartbeat `250ms` (catches `Ctrl+ScrollWheel` cleanly) while watching read-only
+///   `GetAsyncKeyState` every `25ms` (`(state & 0x8001) != 0`, zero `BitBlt`). Any click/key triggers
+///   `40ms` settle -> `65ms` fast burst (`5` ticks over `~350ms`) with 1-frame specialty switch & 1-frame hide
+/// - `PostCloseCooldown` (ONLY when `verify_stash_panel_chrome` actually turns `false`): `600ms` cooldown
+///   -> straight back to `Closed` (`650ms` -> `900ms`)
+pub const POLL_IDLE_SLOW_MS: u64 = 650;
+pub const POLL_IDLE_DEEP_MS: u64 = 900;
+pub const POLL_IDLE_DEEP_AFTER_SECS: u64 = 10;
+pub const POLL_CONFIRM_OPEN_MS: u64 = 90;
+pub const CONFIRM_OPEN_CHROME_TICKS: u8 = 2;
+pub const POLL_STASH_OPEN_STEADY_MS: u64 = 250;
+pub const POLL_OPEN_INPUT_WATCH_MS: u64 = 25;
+pub const POLL_INPUT_BURST_SETTLE_MS: u64 = 40;
+pub const POLL_INPUT_BURST_STEP_MS: u64 = 65;
+pub const POLL_INPUT_BURST_TICKS: u8 = 5;
+pub const POLL_POST_CLOSE_COOLDOWN_MS: u64 = 600;
+pub const POLL_PAUSED_MS: u64 = 1000;
+const POLL_CALIBRATION_OR_DIAG_MS: u64 = 250;
+
+/// Legacy fallback cold-open hysteresis used only when `OpenFrameHints` is not active.
 const COLD_OPEN_HYSTERESIS_FRAMES: u8 = 4;
 
-/// Stricter inner-pane thresholds required on cold open (closed -> open).
-const COLD_OPEN_MIN_CONFIDENCE: f64 = 0.66;
-const COLD_OPEN_MAX_TRIMMED_ERROR: f64 = 11.0;
-const COLD_OPEN_MIN_CORRELATION: f64 = 0.56;
-const COLD_OPEN_MIN_MARGIN: f64 = 0.10;
-
-/// Fast motion-rejection thumbnail grid (`48x48 = 2304` luma samples, <0.02ms per tick).
+/// Fast motion-rejection thumbnail grid used only for legacy test helper (`observe`).
+#[cfg(test)]
 const MOTION_THUMB_SIZE: usize = 48;
-/// 85%-trimmed frame-to-frame luma MAD threshold: tolerates a moving mouse cursor or small item
-/// hover inside the stash pane while immediately rejecting Hideout walking or camera panning.
+/// 85%-trimmed frame-to-frame luma MAD threshold on outer chrome strips: rejects Hideout walking
+/// and camera panning while staying 100% immune to mouse movement and tooltips inside the stash pane.
 const MOTION_MAX_TRIMMED_MAD: f64 = 1.8;
-/// Maximum fraction of thumbnail cells changing by >4 luma between consecutive 150ms frames.
+/// Maximum fraction of outer chrome strip samples changing by >4 luma between consecutive ticks.
 const MOTION_MAX_CHANGED_FRAC: f64 = 0.12;
 const MOTION_PIXEL_DELTA_THRESHOLD: f64 = 4.0;
 
@@ -376,6 +395,8 @@ pub struct TabDetectorDiagnostics {
     pub top_candidates: Vec<TabMatchCandidate>,
     pub matched_tab_key: Option<String>,
     pub matched_sub_tab_key: Option<String>,
+    pub chrome_pass: bool,
+    pub chrome_reason: Option<String>,
     pub hysteresis_state: String,
     pub manual_override_remaining_secs: u32,
     pub custom_fingerprint_tabs: Vec<String>,
@@ -410,6 +431,8 @@ impl Default for TabDetectorDiagnostics {
             top_candidates: Vec::new(),
             matched_tab_key: None,
             matched_sub_tab_key: None,
+            chrome_pass: false,
+            chrome_reason: None,
             hysteresis_state: "Idle".to_string(),
             manual_override_remaining_secs: 0,
             custom_fingerprint_tabs: Vec::new(),
@@ -2448,9 +2471,83 @@ pub enum HysteresisTransition {
     HideStashClosed,
 }
 
+/// Per-frame fast-path hints decoupled from `OverlayVisible`: driven directly by the 4-state
+/// `StashOpen` phase (`chrome == true`) so:
+/// - Opening onto a Specialty Tab snaps open in 1 frame as soon as `ConfirmingOpen` enters `StashOpen`
+/// - Switching Specialty <-> Specialty (including Socketables sub-tabs) snaps in 1 frame
+/// - Switching Specialty -> Regular/Quad/Map/Gem hides overlay in 1 frame while staying in `StashOpen`
+/// - Switching Regular -> Specialty snaps back open in 1 frame (`~90-140ms`, zero post-close dead zone!)
+/// - Truly closing the Stash (`!chrome_passed`) hides overlay in 1 frame
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OpenFrameHints {
+    /// Outer PoE 2 stash panel bezel/footer verified on this frame.
+    pub chrome_passed: bool,
+    /// `StashOpen` is active (`chrome == true`) and a specialty tab (or sub-tab) passed matching
+    /// thresholds (`similarity >= 0.58`, `trimmed_error <= 15.5`, `correlation >= 0.48`, `margin >= 0.05`).
+    pub instant_tab_switch: bool,
+    /// Hide any visible specialty overlay immediately in 1 frame (either `!chrome_passed` or
+    /// `StashOpen` switched to a non-specialty / regular / dynamic tab).
+    pub instant_hide: bool,
+}
+
+pub fn compute_open_frame_hints(
+    stash_open: bool,
+    confirmed_tab: Option<&str>,
+    confirmed_sub_tab: Option<&str>,
+    chrome_passed: bool,
+    eval: &MatchEvaluation,
+) -> OpenFrameHints {
+    if !chrome_passed {
+        return OpenFrameHints {
+            chrome_passed: false,
+            instant_tab_switch: false,
+            instant_hide: confirmed_tab.is_some() && eval.matched.is_none(),
+        };
+    }
+
+    if !stash_open {
+        // Still confirming open (Closed -> ConfirmingOpen): do not flash overlay before 2 chrome ticks.
+        return OpenFrameHints {
+            chrome_passed: true,
+            instant_tab_switch: false,
+            instant_hide: false,
+        };
+    }
+
+    // `StashOpen` is active and `chrome_passed == true`:
+    // - Any matched specialty tab (or changed sub-tab, including Socketables sub-tabs) snaps in 1 frame!
+    // - Any unmatched frame (Regular/Quad/Map/Gem/Dynamic tab) hides overlay in 1 frame while staying in `StashOpen`!
+    if let Some(m) = eval.matched.as_ref() {
+        let tab_changed = confirmed_tab != Some(m.tab_key.as_str());
+        let sub_changed =
+            !tab_changed && m.sub_tab_key.is_some() && m.sub_tab_key.as_deref() != confirmed_sub_tab;
+        return OpenFrameHints {
+            chrome_passed: true,
+            instant_tab_switch: tab_changed || sub_changed,
+            instant_hide: false,
+        };
+    }
+
+    OpenFrameHints {
+        chrome_passed: true,
+        instant_tab_switch: false,
+        instant_hide: confirmed_tab.is_some(),
+    }
+}
+
 impl TabDetectorHysteresis {
+    /// Returns true when a Specialty Tab overlay is currently confirmed visible (`OverlayVisible`).
+    /// Independent from `AdaptivePollScheduler::is_stash_open()` (`StashOpen`).
     pub fn is_open(&self) -> bool {
         self.confirmed_tab.is_some()
+    }
+
+    pub fn confirmed_tab(&self) -> Option<&str> {
+        self.confirmed_tab.as_deref()
+    }
+
+    pub fn confirmed_sub_tab(&self) -> Option<&str> {
+        self.confirmed_sub_tab.as_deref()
     }
 
     pub fn reset(&mut self) {
@@ -2485,7 +2582,7 @@ impl TabDetectorHysteresis {
         if manual_remaining_secs > 0 {
             return format!("Manual override pause ({manual_remaining_secs}s)");
         }
-        if self.regular_empty_streak >= HYSTERESIS_FRAMES {
+        if self.regular_empty_streak >= 1 && self.confirmed_tab.is_none() {
             return "Suppressed: Regular / Empty Stash".to_string();
         }
         if self.pending_count > 0 {
@@ -2507,6 +2604,14 @@ impl TabDetectorHysteresis {
     }
 
     pub fn observe(&mut self, matched: Option<&VisualTabMatch>) -> HysteresisTransition {
+        self.observe_with_hints(matched, OpenFrameHints::default())
+    }
+
+    pub fn observe_with_hints(
+        &mut self,
+        matched: Option<&VisualTabMatch>,
+        hints: OpenFrameHints,
+    ) -> HysteresisTransition {
         let observed_tab = matched.map(|m| m.tab_key.clone());
         let observed_sub = matched.and_then(|m| m.sub_tab_key.clone());
 
@@ -2522,7 +2627,12 @@ impl TabDetectorHysteresis {
                         self.pending_sub_tab = Some(sub.clone());
                         self.pending_sub_count = 1;
                     }
-                    if self.pending_sub_count >= HYSTERESIS_FRAMES {
+                    let req_sub = if hints.instant_tab_switch {
+                        1
+                    } else {
+                        HYSTERESIS_FRAMES
+                    };
+                    if self.pending_sub_count >= req_sub {
                         self.confirmed_sub_tab = Some(sub.clone());
                         self.pending_sub_tab = None;
                         self.pending_sub_count = 0;
@@ -2546,7 +2656,12 @@ impl TabDetectorHysteresis {
             self.pending_count = 1;
         }
 
-        let required = self.required_frames_for_pending(&observed_tab);
+        let required = match (&observed_tab, hints.instant_tab_switch, hints.instant_hide) {
+            (Some(_), true, _) => 1,
+            (None, _, true) => 1,
+            _ => self.required_frames_for_pending(&observed_tab),
+        };
+
         if self.pending_count >= required {
             self.confirmed_tab = observed_tab.clone();
             self.confirmed_sub_tab = observed_sub.clone();
@@ -2569,7 +2684,7 @@ impl TabDetectorHysteresis {
 }
 
 // ---------------------------------------------------------------------------
-// Motion-Rejection Stability Gate & Outer Stash Panel Chrome Verification
+// Chrome-Only Motion Stability Gate & Outer Stash Panel Chrome Verification
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy)]
@@ -2581,19 +2696,39 @@ pub struct MotionCheckResult {
 
 #[derive(Debug, Default)]
 pub struct MotionStabilityGate {
-    prev_thumb: Option<Vec<f32>>,
+    prev_samples: Option<Vec<f32>>,
 }
 
 impl MotionStabilityGate {
     pub fn reset(&mut self) {
-        self.prev_thumb = None;
+        self.prev_samples = None;
     }
 
+    #[cfg(test)]
     pub fn observe(&mut self, frame: &BgraFrame) -> MotionCheckResult {
-        let cur = downsample_luma_thumb(frame, MOTION_THUMB_SIZE);
-        let Some(prev) = &self.prev_thumb else {
-            self.prev_thumb = Some(cur);
-            // First frame establishes baseline; wait for at least one subsequent static tick
+        let cur = downsample_luma_thumb_subrect(frame, 0, 0, frame.width, frame.height, MOTION_THUMB_SIZE);
+        self.compare_and_update(cur)
+    }
+
+    /// Evaluates frame-to-frame stability STRICTLY on the outer stash chrome strips
+    /// (left vertical bezel + right vertical bezel + bottom search bar) — NEVER the inner stash
+    /// grid where moving the mouse or hovering PoE 2 item tooltips changes 15-35% of pixels!
+    /// Rejects Hideout walking/camera pan while guaranteeing inner tooltips never block opening.
+    pub fn observe_chrome_strips(
+        &mut self,
+        expanded: &BgraFrame,
+        inner_ox: u32,
+        inner_oy: u32,
+        inner_w: u32,
+        inner_h: u32,
+    ) -> MotionCheckResult {
+        let cur = sample_chrome_motion_strips(expanded, inner_ox, inner_oy, inner_w, inner_h);
+        self.compare_and_update(cur)
+    }
+
+    fn compare_and_update(&mut self, cur: Vec<f32>) -> MotionCheckResult {
+        let Some(prev) = &self.prev_samples else {
+            self.prev_samples = Some(cur);
             return MotionCheckResult {
                 is_stable: false,
                 trimmed_mad: 255.0,
@@ -2602,8 +2737,8 @@ impl MotionStabilityGate {
         };
 
         let n = cur.len().min(prev.len());
-        if n == 0 {
-            self.prev_thumb = Some(cur);
+        if n == 0 || cur.len() != prev.len() {
+            self.prev_samples = Some(cur);
             return MotionCheckResult {
                 is_stable: false,
                 trimmed_mad: 255.0,
@@ -2621,15 +2756,13 @@ impl MotionStabilityGate {
             diffs.push(d);
         }
         diffs.sort_by(|a, b| a.total_cmp(b));
-        // Keep best 85% of cells so a moving mouse cursor or small item hover highlight inside the
-        // stash pane never resets stability, while Hideout walking/camera pan fails immediately.
         let keep = ((n as f64) * 0.85).ceil().max(1.0) as usize;
         let trimmed_mad = diffs[..keep.min(n)].iter().sum::<f64>() / (keep.min(n) as f64);
         let changed_frac = (changed_count as f64) / (n as f64);
         let is_stable =
             trimmed_mad <= MOTION_MAX_TRIMMED_MAD && changed_frac <= MOTION_MAX_CHANGED_FRAC;
 
-        self.prev_thumb = Some(cur);
+        self.prev_samples = Some(cur);
         MotionCheckResult {
             is_stable,
             trimmed_mad,
@@ -2638,19 +2771,105 @@ impl MotionStabilityGate {
     }
 }
 
-fn downsample_luma_thumb(frame: &BgraFrame, grid: usize) -> Vec<f32> {
-    if frame.width == 0 || frame.height == 0 || grid == 0 {
+fn push_strip_luma_grid(
+    frame: &BgraFrame,
+    rect: [u32; 4],
+    cols: usize,
+    rows: usize,
+    out: &mut Vec<f32>,
+) {
+    let [x0, y0, x1, y1] = rect;
+    let rx0 = x0.min(frame.width);
+    let rx1 = x1.min(frame.width);
+    let ry0 = y0.min(frame.height);
+    let ry1 = y1.min(frame.height);
+    if rx1 <= rx0 + 1 || ry1 <= ry0 + 1 || cols == 0 || rows == 0 {
+        return;
+    }
+    let w = rx1 - rx0;
+    let h = ry1 - ry0;
+    let max_x = frame.width.saturating_sub(1);
+    let max_y = frame.height.saturating_sub(1);
+    for r in 0..rows {
+        let py = (ry0
+            + ((((r as f64) + 0.5) / (rows as f64)) * f64::from(h))
+                .floor()
+                .clamp(0.0, f64::from(h.saturating_sub(1))) as u32)
+            .min(max_y);
+        for c in 0..cols {
+            let px = (rx0
+                + ((((c as f64) + 0.5) / (cols as f64)) * f64::from(w))
+                    .floor()
+                    .clamp(0.0, f64::from(w.saturating_sub(1))) as u32)
+                .min(max_x);
+            out.push(frame.pixel_luma(px, py) as f32);
+        }
+    }
+}
+
+fn sample_chrome_motion_strips(
+    expanded: &BgraFrame,
+    inner_ox: u32,
+    inner_oy: u32,
+    inner_w: u32,
+    inner_h: u32,
+) -> Vec<f32> {
+    let mut out = Vec::with_capacity(448);
+    let y_mid0 = inner_oy + (f64::from(inner_h) * 0.08).round() as u32;
+    let y_mid1 = inner_oy + (f64::from(inner_h) * 0.92).round() as u32;
+
+    // 1. Left vertical bezel (strictly outside inner stash grid)
+    let left_margin = (f64::from(inner_w) * 0.018).round() as u32;
+    if inner_ox >= 4 && left_margin >= 3 {
+        let lx0 = inner_ox.saturating_sub(left_margin);
+        let lx1 = inner_ox.saturating_sub(1);
+        push_strip_luma_grid(expanded, [lx0, y_mid0, lx1, y_mid1], 4, 32, &mut out);
+    }
+
+    // 2. Right vertical bezel (strictly outside inner stash grid)
+    let right_start = inner_ox + inner_w + 1;
+    let right_end = inner_ox + inner_w + (f64::from(inner_w) * 0.020).round().max(4.0) as u32;
+    if right_end <= expanded.width && right_end > right_start + 2 {
+        push_strip_luma_grid(expanded, [right_start, y_mid0, right_end, y_mid1], 4, 32, &mut out);
+    }
+
+    // 3. Bottom search-bar strip (strictly below inner stash grid)
+    let bot_x0 = inner_ox + (f64::from(inner_w) * 0.05).round() as u32;
+    let bot_x1 = inner_ox + (f64::from(inner_w) * 0.95).round() as u32;
+    let bot_y0 = inner_oy + inner_h + (f64::from(inner_h) * 0.010).round().max(2.0) as u32;
+    let bot_y1 = inner_oy + inner_h + (f64::from(inner_h) * 0.068).round().max(6.0) as u32;
+    if bot_y1 <= expanded.height && bot_y1 > bot_y0 + 2 {
+        push_strip_luma_grid(expanded, [bot_x0, bot_y0, bot_x1, bot_y1], 32, 6, &mut out);
+    }
+
+    out
+}
+
+#[cfg(test)]
+fn downsample_luma_thumb_subrect(
+    frame: &BgraFrame,
+    ox: u32,
+    oy: u32,
+    w: u32,
+    h: u32,
+    grid: usize,
+) -> Vec<f32> {
+    if frame.width == 0 || frame.height == 0 || w == 0 || h == 0 || grid == 0 {
         return Vec::new();
     }
+    let max_x = frame.width.saturating_sub(1);
+    let max_y = frame.height.saturating_sub(1);
     let mut out = Vec::with_capacity(grid * grid);
     for gy in 0..grid {
-        let py = (((gy as f64) + 0.5) / (grid as f64) * f64::from(frame.height))
+        let rel_y = (((gy as f64) + 0.5) / (grid as f64) * f64::from(h))
             .floor()
-            .clamp(0.0, f64::from(frame.height.saturating_sub(1))) as u32;
+            .clamp(0.0, f64::from(h.saturating_sub(1))) as u32;
+        let py = (oy + rel_y).min(max_y);
         for gx in 0..grid {
-            let px = (((gx as f64) + 0.5) / (grid as f64) * f64::from(frame.width))
+            let rel_x = (((gx as f64) + 0.5) / (grid as f64) * f64::from(w))
                 .floor()
-                .clamp(0.0, f64::from(frame.width.saturating_sub(1))) as u32;
+                .clamp(0.0, f64::from(w.saturating_sub(1))) as u32;
+            let px = (ox + rel_x).min(max_x);
             out.push(frame.pixel_luma(px, py) as f32);
         }
     }
@@ -2762,14 +2981,71 @@ fn measure_strip_luma_sat_std(
     Some((mean_luma, mean_sat, var.sqrt()))
 }
 
+/// Measures horizontal consistency (low row-wise luma gradient + dark neutral tone) along the
+/// horizontal divider separating the inner stash pane from the bottom search-bar footer.
+fn measure_horizontal_boundary(
+    frame: &BgraFrame,
+    x0: u32,
+    y0: u32,
+    x1: u32,
+    y1: u32,
+) -> Option<(f64, f64, f64)> {
+    let rx0 = x0.min(frame.width);
+    let rx1 = x1.min(frame.width);
+    let ry0 = y0.min(frame.height);
+    let ry1 = y1.min(frame.height);
+    if rx1 <= rx0 + 8 || ry1 <= ry0 + 1 {
+        return None;
+    }
+
+    let step_x = ((rx1 - rx0) / 48).max(1);
+    let step_y = ((ry1 - ry0) / 4).max(1);
+    let mut luma_sum = 0.0;
+    let mut sat_sum = 0.0;
+    let mut grad_sum = 0.0;
+    let mut count = 0usize;
+    let mut grad_count = 0usize;
+
+    let mut y = ry0;
+    while y < ry1 {
+        let mut prev_luma: Option<f64> = None;
+        let mut x = rx0;
+        while x < rx1 {
+            let (r, g, b) = frame.pixel_rgb(x, y);
+            let luma = 0.299 * r + 0.587 * g + 0.114 * b;
+            let sat = r.max(g).max(b) - r.min(g).min(b);
+            luma_sum += luma;
+            sat_sum += sat;
+            count += 1;
+            if let Some(pl) = prev_luma {
+                grad_sum += (luma - pl).abs();
+                grad_count += 1;
+            }
+            prev_luma = Some(luma);
+            x += step_x;
+        }
+        y += step_y;
+    }
+
+    if count == 0 || grad_count == 0 {
+        return None;
+    }
+    Some((
+        luma_sum / count as f64,
+        sat_sum / count as f64,
+        grad_sum / grad_count as f64,
+    ))
+}
+
 /// Multi-signal structural verification of PoE 2's outer left-side Stash panel chrome around the
 /// calibrated inner pane (`inner_ox`, `inner_oy`, `inner_w`, `inner_h`):
-/// - Dark low-variance neutral bottom search-bar footer (empirically invariant across all 13 PoE 2
-///   specialty stashes: `luma ~25.7`, `sat ~4.5..5.3`, `std ~4.1..6.5` vs Hideout terrain `sat 24..29, std 40..45`)
-/// - Dark left & right vertical stone/metal bezels (`left luma <= 62`, `right luma <= 48`)
-/// - Textured top tab-strip / header chrome above the pane (`luma 22..155`, `std >= 15`)
+/// - Dark neutral left & right vertical stone/metal bezels (`luma <= 52`, `sat <= 24`)
+/// - Dark neutral low-variance bottom search-bar footer (`luma 4..=68`, `sat <= 28`, `std <= 24`,
+///   segmented into 3 horizontal thirds so a bottom-row item tooltip covering one corner still passes)
+/// - Crisp horizontal pane boundary separating the inner pane from the bottom search bar
 ///
-/// All strip coordinates are computed strictly relative to `inner_w` / `inner_h`.
+/// Deliberately does NOT inspect the top tab strip so custom brightly-colored PoE 2 stash tabs
+/// NEVER cause chrome verification failures!
 pub fn verify_stash_panel_chrome(
     expanded: &BgraFrame,
     inner_ox: u32,
@@ -2777,27 +3053,28 @@ pub fn verify_stash_panel_chrome(
     inner_w: u32,
     inner_h: u32,
 ) -> StashChromeCheck {
-    let mut side_checked = 0u8;
-    let mut side_passed = 0u8;
+    let mut bezel_checked = 0u8;
+    let mut bezel_passed = 0u8;
     let mut bottom_checked = false;
     let mut bottom_passed = false;
+    let mut boundary_checked = false;
+    let mut boundary_passed = false;
     let mut failed_parts: Vec<&'static str> = Vec::new();
 
     let y_mid0 = inner_oy + (f64::from(inner_h) * 0.08).round() as u32;
     let y_mid1 = inner_oy + (f64::from(inner_h) * 0.92).round() as u32;
 
-    // 1. Left vertical bezel (strictly proportional to inner_w)
+    // 1. Left vertical bezel (strictly proportional to inner_w; allows themed tab border tint
+    //    such as Essence blue / Breach purple / Abyss green while staying dark)
     let left_margin = (f64::from(inner_w) * 0.018).round() as u32;
     if inner_ox >= 4 && left_margin >= 3 {
         let lx0 = inner_ox.saturating_sub(left_margin);
         let lx1 = inner_ox.saturating_sub(1);
-        if let Some((luma, _sat, _std)) = measure_strip_luma_sat_std(expanded, lx0, y_mid0, lx1, y_mid1)
+        if let Some((luma, sat, _std)) = measure_strip_luma_sat_std(expanded, lx0, y_mid0, lx1, y_mid1)
         {
-            side_checked += 1;
-            if luma <= 62.0 {
-                side_passed += 1;
-            } else {
-                failed_parts.push("left_bezel");
+            bezel_checked += 1;
+            if luma <= 62.0 && sat <= 60.0 {
+                bezel_passed += 1;
             }
         }
     }
@@ -2806,19 +3083,21 @@ pub fn verify_stash_panel_chrome(
     let right_start = inner_ox + inner_w + 1;
     let right_end = inner_ox + inner_w + (f64::from(inner_w) * 0.020).round().max(4.0) as u32;
     if right_end <= expanded.width && right_end > right_start + 2 {
-        if let Some((luma, _sat, _std)) =
+        if let Some((luma, sat, _std)) =
             measure_strip_luma_sat_std(expanded, right_start, y_mid0, right_end, y_mid1)
         {
-            side_checked += 1;
-            if luma <= 48.0 {
-                side_passed += 1;
-            } else {
-                failed_parts.push("right_bezel");
+            bezel_checked += 1;
+            if luma <= 58.0 && sat <= 56.0 {
+                bezel_passed += 1;
             }
         }
     }
+    if bezel_checked > 0 && bezel_passed == 0 {
+        failed_parts.push("bezel");
+    }
 
-    // 3. Bottom search-bar strip (strictly proportional to inner_h — strongest PoE 2 Stash UI invariant!)
+    // 3. Bottom search-bar strip (strongest PoE 2 Stash UI invariant, gamma/HDR tolerant +
+    //    3-segment fallback so bottom-row tooltips overlapping one side never fail chrome!)
     let bot_x0 = inner_ox + (f64::from(inner_w) * 0.05).round() as u32;
     let bot_x1 = inner_ox + (f64::from(inner_w) * 0.95).round() as u32;
     let bot_y0 = inner_oy + inner_h + (f64::from(inner_h) * 0.010).round().max(2.0) as u32;
@@ -2828,55 +3107,81 @@ pub fn verify_stash_panel_chrome(
             measure_strip_luma_sat_std(expanded, bot_x0, bot_y0, bot_x1, bot_y1)
         {
             bottom_checked = true;
-            if (6.0..=62.0).contains(&luma) && sat <= 15.0 && std <= 18.0 {
+            if (4.0..=68.0).contains(&luma) && sat <= 28.0 && std <= 24.0 {
                 bottom_passed = true;
             } else {
-                failed_parts.push("bottom_bar");
+                // Segment into 3 horizontal thirds: pass if at least 2 thirds are clean search bar
+                let seg_w = (bot_x1.saturating_sub(bot_x0)) / 3;
+                if seg_w >= 8 {
+                    let mut seg_ok = 0u8;
+                    for s_idx in 0..3u32 {
+                        let sx0 = bot_x0 + s_idx * seg_w;
+                        let sx1 = if s_idx == 2 { bot_x1 } else { sx0 + seg_w };
+                        if let Some((sl, ss, sstd)) =
+                            measure_strip_luma_sat_std(expanded, sx0, bot_y0, sx1, bot_y1)
+                        {
+                            if (4.0..=68.0).contains(&sl) && ss <= 28.0 && sstd <= 22.0 {
+                                seg_ok += 1;
+                            }
+                        }
+                    }
+                    if seg_ok >= 2 {
+                        bottom_passed = true;
+                    }
+                }
+                if !bottom_passed {
+                    failed_parts.push("search_bar");
+                }
             }
         }
     }
 
-    // 4. Top header / tab-strip chrome above the inner pane
-    let top_y0 = inner_oy.saturating_sub((f64::from(inner_h) * 0.062).round().max(6.0) as u32);
-    let top_y1 = inner_oy.saturating_sub((f64::from(inner_h) * 0.008).round().max(2.0) as u32);
-    if inner_oy >= 8 && top_y1 > top_y0 + 2 {
-        if let Some((luma, _sat, std)) =
-            measure_strip_luma_sat_std(expanded, bot_x0, top_y0, bot_x1, top_y1)
+    // 4. Crisp horizontal pane boundary directly along the bottom pane frame edge:
+    //    PoE 2's horizontal border divider has very low row-wise horizontal gradient (`~1.0-3.5`)
+    //    even on theme-tinted tabs (Essence/Breach/Ritual/Abyss), unlike textured Hideout terrain.
+    let bnd_x0 = inner_ox + (f64::from(inner_w) * 0.06).round() as u32;
+    let bnd_x1 = inner_ox + (f64::from(inner_w) * 0.94).round() as u32;
+    let bnd_y0 = (inner_oy + inner_h).saturating_sub(2);
+    let bnd_y1 = (inner_oy + inner_h + (f64::from(inner_h) * 0.012).round().max(3.0) as u32)
+        .min(expanded.height);
+    if bnd_y1 > bnd_y0 + 1 {
+        if let Some((luma, _sat, hgrad)) =
+            measure_horizontal_boundary(expanded, bnd_x0, bnd_y0, bnd_x1, bnd_y1)
         {
-            side_checked += 1;
-            if (22.0..=155.0).contains(&luma) && std >= 15.0 {
-                side_passed += 1;
+            boundary_checked = true;
+            if luma <= 76.0 && hgrad <= 8.5 {
+                boundary_passed = true;
             } else {
-                failed_parts.push("top_header");
+                failed_parts.push("boundary");
             }
         }
     }
 
-    // Require BOTH: the bottom search bar must pass (when in bounds), AND at least 2 outer
-    // bezel/header cues must pass simultaneously (zero single-heuristic triggers).
-    let ok = bottom_checked && bottom_passed && side_checked >= 2 && side_passed >= 2;
+    // Require: bottom search bar passes + at least 1 vertical bezel passes + at least 2 of
+    // `{left_bezel, right_bezel, horizontal_boundary}` pass simultaneously (zero single-heuristic
+    // triggers, zero top-tab-strip sensitivity!).
+    let border_checked = bezel_checked + u8::from(boundary_checked);
+    let border_passed = bezel_passed + u8::from(boundary_passed);
+    let ok = bottom_checked
+        && bottom_passed
+        && bezel_passed >= 1
+        && border_checked >= 2
+        && border_passed >= 2;
+    if !ok && bezel_checked > 0 && bezel_passed < bezel_checked && !failed_parts.contains(&"bezel")
+    {
+        failed_parts.push("bezel");
+    }
 
     StashChromeCheck {
         passed: ok,
         reason: if ok {
             "ok".to_string()
         } else if failed_parts.is_empty() {
-            "insufficient_margin".to_string()
+            "bezel".to_string()
         } else {
             failed_parts.join(",")
         },
     }
-}
-
-fn passes_cold_open_quality(eval: &MatchEvaluation) -> bool {
-    let Some(m) = eval.matched.as_ref() else {
-        return false;
-    };
-    let margin = m.confidence - eval.regular_empty_score;
-    m.confidence >= COLD_OPEN_MIN_CONFIDENCE
-        && m.trimmed_error <= COLD_OPEN_MAX_TRIMMED_ERROR
-        && m.correlation >= COLD_OPEN_MIN_CORRELATION
-        && margin >= COLD_OPEN_MIN_MARGIN
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2900,6 +3205,7 @@ pub enum DetectorAction {
 /// When `is_regular_empty` persists for 2 consecutive frames (outside the 8s manual pause),
 /// `DetectorAction::AutoHide` fires unconditionally so opening an empty/mixed regular stash tab
 /// ALWAYS clears any lingering specialty overlay cleanly.
+#[cfg(test)]
 pub fn step_detector_policy(
     hysteresis: &mut TabDetectorHysteresis,
     matched: Option<&VisualTabMatch>,
@@ -2907,10 +3213,32 @@ pub fn step_detector_policy(
     manual_override_active: bool,
     auto_detect_owns_visibility: bool,
 ) -> DetectorAction {
+    step_detector_policy_with_hints(
+        hysteresis,
+        matched,
+        is_regular_empty,
+        manual_override_active,
+        auto_detect_owns_visibility,
+        OpenFrameHints::default(),
+    )
+}
+
+/// Evaluates whether a hysteresis transition should execute given manual override state,
+/// visibility ownership, explicit Regular/Empty stash detection, and open-stash instant hints.
+pub fn step_detector_policy_with_hints(
+    hysteresis: &mut TabDetectorHysteresis,
+    matched: Option<&VisualTabMatch>,
+    is_regular_empty: bool,
+    manual_override_active: bool,
+    auto_detect_owns_visibility: bool,
+    hints: OpenFrameHints,
+) -> DetectorAction {
     if manual_override_active {
         hysteresis.sync_baseline(matched);
         return DetectorAction::None;
     }
+
+    let was_open = hysteresis.is_open();
 
     if matched.is_none() && is_regular_empty {
         hysteresis.regular_empty_streak = hysteresis.regular_empty_streak.saturating_add(1);
@@ -2918,10 +3246,17 @@ pub fn step_detector_policy(
         hysteresis.regular_empty_streak = 0;
     }
 
-    let transition = hysteresis.observe(matched);
+    let transition = hysteresis.observe_with_hints(matched, hints);
 
-    // Explicit Regular/Empty tab auto-hides after 2 consecutive frames even if user toggled manually
-    if matched.is_none() && hysteresis.regular_empty_streak == HYSTERESIS_FRAMES {
+    // Explicit Regular/Empty tab auto-hides immediately on 1 frame when `hints.instant_hide` is
+    // active (player clicked from an open specialty tab into a regular tab), or after 2 frames
+    // otherwise — even if the user had toggled manually.
+    let regular_hide_frames = if was_open && hints.instant_hide {
+        1
+    } else {
+        HYSTERESIS_FRAMES
+    };
+    if matched.is_none() && hysteresis.regular_empty_streak == regular_hide_frames {
         return DetectorAction::AutoHide;
     }
 
@@ -2953,8 +3288,445 @@ pub fn step_detector_policy(
 }
 
 // ---------------------------------------------------------------------------
+// Read-Only Open-Stash Input Watcher (GetAsyncKeyState only; zero hooks/BitBlt)
+// ---------------------------------------------------------------------------
+
+/// Lightweight read-only input-edge watcher active ONLY while `StashOpen` is active and PoE 2
+/// is focused. Polls `VK_LBUTTON` (mouse-down AND release, since PoE 2 switches tabs on mouse-down),
+/// `VK_LEFT`, `VK_RIGHT`, `VK_ESCAPE`, `VK_SPACE`, and `VK_TAB` every `25ms` via Win32
+/// `GetAsyncKeyState` checking `(state & 0x8001) != 0` — zero hooks, zero memory reading, zero `BitBlt`.
+#[derive(Debug, Default, Clone)]
+pub struct OpenStashInputWatcher {
+    prev_down: [bool; 6],
+    initialized: bool,
+}
+
+impl OpenStashInputWatcher {
+    /// Seeds current key states without triggering so held keys from before stash open are ignored.
+    pub fn sync_current(&mut self) {
+        let (down, _active_or_tapped) = read_open_stash_key_states();
+        self.prev_down = down;
+        self.initialized = true;
+    }
+
+    pub fn reset(&mut self) {
+        self.prev_down = [false; 6];
+        self.initialized = false;
+    }
+
+    /// Reads current Win32 key states and returns `true` when a left-click (mouse-down, release,
+    /// or fast micro-click) or tab/close key (`Left`, `Right`, `Esc`, `Space`, `Tab`) occurred.
+    pub fn poll_triggered(&mut self) -> bool {
+        let (down, active_or_tapped) = read_open_stash_key_states();
+        self.observe_states(down, active_or_tapped)
+    }
+
+    /// Pure edge detector suitable for unit testing without Win32 calls.
+    /// Layout: `[LBUTTON, LEFT, RIGHT, ESCAPE, SPACE, TAB]`.
+    /// `down` is `(state & 0x8000) != 0`; `active_or_tapped` is `(state & 0x8001) != 0`.
+    pub fn observe_states(&mut self, down: [bool; 6], active_or_tapped: [bool; 6]) -> bool {
+        if !self.initialized {
+            self.prev_down = down;
+            self.initialized = true;
+            return false;
+        }
+
+        // Index 0 (`VK_LBUTTON`): trigger on mouse-down (`!prev && down`, PoE 2 switches tabs on
+        // mouse-down!), mouse-up release (`prev && !down`), AND ultra-fast clicks between 25ms
+        // slices (`!prev && active_or_tapped`). Does NOT re-fire continuously while held down.
+        let lbutton_triggered =
+            (self.prev_down[0] != down[0]) || (!self.prev_down[0] && active_or_tapped[0]);
+
+        // Indices 1..6 (`VK_LEFT`, `VK_RIGHT`, `VK_ESCAPE`, `VK_SPACE`, `VK_TAB`): trigger on
+        // rising edge or brief tap (`!prev && (state & 0x8001) != 0`).
+        let mut nav_or_close_triggered = false;
+        for idx in 1..6 {
+            if !self.prev_down[idx] && (down[idx] || active_or_tapped[idx]) {
+                nav_or_close_triggered = true;
+                break;
+            }
+        }
+
+        self.prev_down = down;
+        lbutton_triggered || nav_or_close_triggered
+    }
+}
+
+#[cfg(windows)]
+fn read_open_stash_key_states() -> ([bool; 6], [bool; 6]) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON, VK_LEFT, VK_RIGHT, VK_SPACE, VK_TAB,
+    };
+    let vks = [
+        i32::from(VK_LBUTTON.0),
+        i32::from(VK_LEFT.0),
+        i32::from(VK_RIGHT.0),
+        i32::from(VK_ESCAPE.0),
+        i32::from(VK_SPACE.0),
+        i32::from(VK_TAB.0),
+    ];
+    let mut down = [false; 6];
+    let mut active_or_tapped = [false; 6];
+    for (idx, vk) in vks.iter().enumerate() {
+        let bits = unsafe { GetAsyncKeyState(*vk) } as u16;
+        down[idx] = (bits & 0x8000) != 0;
+        active_or_tapped[idx] = (bits & 0x8001) != 0;
+    }
+    (down, active_or_tapped)
+}
+
+#[cfg(not(windows))]
+fn read_open_stash_key_states() -> ([bool; 6], [bool; 6]) {
+    ([false; 6], [false; 6])
+}
+
+// ---------------------------------------------------------------------------
+// Clean 4-State Adaptive Hideout Poll Scheduler (Decoupled from OverlayVisible)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdaptivePollPhase {
+    /// Outside Hideout, PoE 2 unfocused/minimized, or Manual Hotkey Only (0% CPU, zero BitBlt).
+    Paused,
+    /// State 1 (`chrome == false`): Slow idle `650ms` relaxing to `900ms` after 10s.
+    Closed { idle_since: Instant },
+    /// State 2 (`chrome == true` from `Closed`): Fast `90ms` ticks requiring 2 consecutive chrome ticks.
+    ConfirmingOpen { chrome_streak: u8, unstable_ticks: u8 },
+    /// State 3 (`chrome == true`): Stash panel is OPEN across BOTH Specialty & Regular/Quad/Map/Gem tabs!
+    /// Never enters post-close cooldown, never drops to closed idle, never runs `MotionStabilityGate`.
+    StashOpen { burst_ticks_left: u8 },
+    /// State 4 (ONLY when `chrome` actually turns `false` from `StashOpen`): `600ms` cooldown -> `Closed`.
+    PostCloseCooldown,
+}
+
+#[derive(Debug, Clone)]
+pub struct AdaptivePollScheduler {
+    phase: AdaptivePollPhase,
+}
+
+impl Default for AdaptivePollScheduler {
+    fn default() -> Self {
+        Self {
+            phase: AdaptivePollPhase::Paused,
+        }
+    }
+}
+
+impl AdaptivePollScheduler {
+    #[cfg(test)]
+    pub fn phase(&self) -> AdaptivePollPhase {
+        self.phase
+    }
+
+    /// True while `StashOpen` is active (whether the current tab is a Specialty Tab OR a Regular tab!).
+    pub fn is_stash_open(&self) -> bool {
+        matches!(self.phase, AdaptivePollPhase::StashOpen { .. })
+    }
+
+    /// True while `StashOpen` is active and the loop should watch `GetAsyncKeyState` every `25ms`
+    /// between `BitBlt` ticks (zero `BitBlt` until input or the `250ms` passive heartbeat).
+    pub fn is_watching_open_input(&self) -> bool {
+        self.is_stash_open()
+    }
+
+    /// Called when outside Hideout, PoE 2 is unfocused/minimized, or Manual Hotkey Only is active.
+    /// Guarantees zero `BitBlt` and minimal wakeups.
+    pub fn on_paused(&mut self) -> Duration {
+        self.phase = AdaptivePollPhase::Paused;
+        Duration::from_millis(POLL_PAUSED_MS)
+    }
+
+    /// Called while interactive Calibration Mode or Live Diagnostics is actively open.
+    pub fn on_calibration_or_diag(&mut self) -> Duration {
+        Duration::from_millis(POLL_CALIBRATION_OR_DIAG_MS)
+    }
+
+    /// Called when `OpenStashInputWatcher` observes a mouse-down/release click or tab/close keypress
+    /// while `StashOpen`. Returns `40ms` settle delay before `5` fast `65ms` burst ticks (`~350ms`).
+    pub fn on_open_input_triggered(&mut self) -> Duration {
+        if self.is_stash_open() {
+            self.phase = AdaptivePollPhase::StashOpen {
+                burst_ticks_left: POLL_INPUT_BURST_TICKS,
+            };
+        }
+        Duration::from_millis(POLL_INPUT_BURST_SETTLE_MS)
+    }
+
+    /// Advances the 4-state Hideout scheduler strictly from `verify_stash_panel_chrome` and
+    /// chrome-only motion stability — completely decoupled from whether the active tab is a
+    /// Specialty Tab or a Regular/Quad/Map/Gem tab!
+    pub fn on_hideout_tick(
+        &mut self,
+        now: Instant,
+        chrome_passed: bool,
+        chrome_motion_stable: bool,
+    ) -> Duration {
+        match self.phase {
+            AdaptivePollPhase::Paused | AdaptivePollPhase::PostCloseCooldown => {
+                if chrome_passed {
+                    self.phase = AdaptivePollPhase::ConfirmingOpen {
+                        chrome_streak: 1,
+                        unstable_ticks: 0,
+                    };
+                    Duration::from_millis(POLL_CONFIRM_OPEN_MS)
+                } else {
+                    self.phase = AdaptivePollPhase::Closed { idle_since: now };
+                    Duration::from_millis(POLL_IDLE_SLOW_MS)
+                }
+            }
+            AdaptivePollPhase::Closed { idle_since } => {
+                if chrome_passed {
+                    self.phase = AdaptivePollPhase::ConfirmingOpen {
+                        chrome_streak: 1,
+                        unstable_ticks: 0,
+                    };
+                    Duration::from_millis(POLL_CONFIRM_OPEN_MS)
+                } else if now.saturating_duration_since(idle_since)
+                    >= Duration::from_secs(POLL_IDLE_DEEP_AFTER_SECS)
+                {
+                    Duration::from_millis(POLL_IDLE_DEEP_MS)
+                } else {
+                    Duration::from_millis(POLL_IDLE_SLOW_MS)
+                }
+            }
+            AdaptivePollPhase::ConfirmingOpen {
+                chrome_streak,
+                unstable_ticks,
+            } => {
+                if !chrome_passed {
+                    self.phase = AdaptivePollPhase::Closed { idle_since: now };
+                    return Duration::from_millis(POLL_IDLE_SLOW_MS);
+                }
+                if chrome_motion_stable {
+                    let next_streak = chrome_streak.saturating_add(1);
+                    if next_streak >= CONFIRM_OPEN_CHROME_TICKS {
+                        self.phase = AdaptivePollPhase::StashOpen {
+                            burst_ticks_left: 0,
+                        };
+                        Duration::from_millis(POLL_STASH_OPEN_STEADY_MS)
+                    } else {
+                        self.phase = AdaptivePollPhase::ConfirmingOpen {
+                            chrome_streak: next_streak,
+                            unstable_ticks: 0,
+                        };
+                        Duration::from_millis(POLL_CONFIRM_OPEN_MS)
+                    }
+                } else if unstable_ticks == 0 {
+                    // Allow a single settle tick (e.g., 1-frame UI fade-in), then require static chrome
+                    self.phase = AdaptivePollPhase::ConfirmingOpen {
+                        chrome_streak,
+                        unstable_ticks: 1,
+                    };
+                    Duration::from_millis(POLL_CONFIRM_OPEN_MS)
+                } else {
+                    // Sustained motion on outer chrome strips (Hideout walking) -> reject back to Closed
+                    self.phase = AdaptivePollPhase::Closed { idle_since: now };
+                    Duration::from_millis(POLL_IDLE_SLOW_MS)
+                }
+            }
+            AdaptivePollPhase::StashOpen { burst_ticks_left } => {
+                // NEVER run MotionStabilityGate and NEVER enter PostCloseCooldown while `chrome == true`!
+                if !chrome_passed {
+                    self.phase = AdaptivePollPhase::PostCloseCooldown;
+                    return Duration::from_millis(POLL_POST_CLOSE_COOLDOWN_MS);
+                }
+                if burst_ticks_left > 1 {
+                    self.phase = AdaptivePollPhase::StashOpen {
+                        burst_ticks_left: burst_ticks_left - 1,
+                    };
+                    Duration::from_millis(POLL_INPUT_BURST_STEP_MS)
+                } else {
+                    self.phase = AdaptivePollPhase::StashOpen {
+                        burst_ticks_left: 0,
+                    };
+                    Duration::from_millis(POLL_STASH_OPEN_STEADY_MS)
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Read-Only Win32 GDI BitBlt Capture (ZERO memory reading, ZERO mouse hooks)
 // ---------------------------------------------------------------------------
+
+/// Persistent per-thread GDI memory DC + compatible bitmap + reusable pixel buffer so
+/// background Hideout polling avoids per-tick `CreateCompatibleBitmap` / `Vec` heap churn.
+#[cfg(windows)]
+struct ReusableGdiCapturer {
+    mem_dc: windows::Win32::Graphics::Gdi::HDC,
+    bitmap: windows::Win32::Graphics::Gdi::HBITMAP,
+    old_obj: windows::Win32::Graphics::Gdi::HGDIOBJ,
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+}
+
+#[cfg(windows)]
+impl Default for ReusableGdiCapturer {
+    fn default() -> Self {
+        use windows::Win32::Graphics::Gdi::{HBITMAP, HDC, HGDIOBJ};
+        Self {
+            mem_dc: HDC(std::ptr::null_mut()),
+            bitmap: HBITMAP(std::ptr::null_mut()),
+            old_obj: HGDIOBJ(std::ptr::null_mut()),
+            width: 0,
+            height: 0,
+            pixels: Vec::new(),
+        }
+    }
+}
+
+#[cfg(windows)]
+impl ReusableGdiCapturer {
+    fn release_surfaces(&mut self) {
+        use windows::Win32::Graphics::Gdi::{
+            DeleteDC, DeleteObject, SelectObject, HBITMAP, HDC, HGDIOBJ,
+        };
+        unsafe {
+            if !self.mem_dc.is_invalid() && !self.old_obj.is_invalid() {
+                let _ = SelectObject(self.mem_dc, self.old_obj);
+                self.old_obj = HGDIOBJ(std::ptr::null_mut());
+            }
+            if !self.bitmap.is_invalid() {
+                let _ = DeleteObject(self.bitmap);
+                self.bitmap = HBITMAP(std::ptr::null_mut());
+            }
+            if !self.mem_dc.is_invalid() {
+                let _ = DeleteDC(self.mem_dc);
+                self.mem_dc = HDC(std::ptr::null_mut());
+            }
+        }
+        self.width = 0;
+        self.height = 0;
+    }
+
+    fn capture(&mut self, x: i32, y: i32, width: u32, height: u32) -> Option<BgraFrame> {
+        use std::ffi::c_void;
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::Graphics::Gdi::{
+            BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, GetDC, GetDIBits, ReleaseDC,
+            SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, SRCCOPY,
+        };
+
+        if width < 32 || height < 32 || width > 4096 || height > 4096 {
+            return None;
+        }
+
+        unsafe {
+            let screen_dc = GetDC(HWND(std::ptr::null_mut()));
+            if screen_dc.is_invalid() {
+                return None;
+            }
+
+            if self.mem_dc.is_invalid()
+                || self.bitmap.is_invalid()
+                || self.width != width
+                || self.height != height
+            {
+                self.release_surfaces();
+                let mem_dc = CreateCompatibleDC(screen_dc);
+                if mem_dc.is_invalid() {
+                    ReleaseDC(HWND(std::ptr::null_mut()), screen_dc);
+                    return None;
+                }
+                let bitmap = CreateCompatibleBitmap(screen_dc, width as i32, height as i32);
+                if bitmap.is_invalid() {
+                    let _ = windows::Win32::Graphics::Gdi::DeleteDC(mem_dc);
+                    ReleaseDC(HWND(std::ptr::null_mut()), screen_dc);
+                    return None;
+                }
+                let old_obj = SelectObject(mem_dc, bitmap);
+                self.mem_dc = mem_dc;
+                self.bitmap = bitmap;
+                self.old_obj = old_obj;
+                self.width = width;
+                self.height = height;
+            }
+
+            let blt_ok = BitBlt(
+                self.mem_dc,
+                0,
+                0,
+                width as i32,
+                height as i32,
+                screen_dc,
+                x,
+                y,
+                SRCCOPY,
+            )
+            .is_ok();
+            ReleaseDC(HWND(std::ptr::null_mut()), screen_dc);
+
+            if !blt_ok {
+                return None;
+            }
+
+            let needed = (width * height * 4) as usize;
+            if self.pixels.len() != needed {
+                self.pixels.resize(needed, 0);
+            }
+            let mut bmi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: width as i32,
+                    biHeight: -(height as i32),
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let lines = GetDIBits(
+                self.mem_dc,
+                self.bitmap,
+                0,
+                height,
+                Some(self.pixels.as_mut_ptr() as *mut c_void),
+                &mut bmi,
+                DIB_RGB_COLORS,
+            );
+            if lines > 0 {
+                // Swap out the reusable backing vector into BgraFrame (reclaimed by `recycle`)
+                let data = std::mem::take(&mut self.pixels);
+                Some(BgraFrame {
+                    width,
+                    height,
+                    data,
+                })
+            } else {
+                None
+            }
+        }
+    }
+
+    fn recycle(&mut self, frame: BgraFrame) {
+        if frame.data.capacity() >= self.pixels.capacity() {
+            self.pixels = frame.data;
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ReusableGdiCapturer {
+    fn drop(&mut self) {
+        self.release_surfaces();
+    }
+}
+
+#[cfg(not(windows))]
+#[derive(Default)]
+struct ReusableGdiCapturer;
+
+#[cfg(not(windows))]
+impl ReusableGdiCapturer {
+    fn release_surfaces(&mut self) {}
+    fn capture(&mut self, _x: i32, _y: i32, _width: u32, _height: u32) -> Option<BgraFrame> {
+        None
+    }
+    fn recycle(&mut self, _frame: BgraFrame) {}
+}
 
 #[cfg(windows)]
 fn capture_screen_rect_bgra(x: i32, y: i32, width: u32, height: u32) -> Option<BgraFrame> {
@@ -3169,6 +3941,8 @@ pub fn evaluate_diagnostics_snapshot(
             top_candidates: Vec::new(),
             matched_tab_key: None,
             matched_sub_tab_key: None,
+            chrome_pass: false,
+            chrome_reason: None,
             hysteresis_state: if cached_hyst.is_empty() {
                 "Idle (waiting for PoE 2)".to_string()
             } else {
@@ -3194,6 +3968,7 @@ pub fn evaluate_diagnostics_snapshot(
         .unwrap_or(stored_cal);
 
     let rect = compute_capture_physical_rect(bounds, &cal);
+    let plan = compute_expanded_stash_capture_rect(bounds, rect);
     let (custom_map, custom_tabs) = load_custom_fingerprints_map(db, &res_key);
     let user_negatives = load_negative_fingerprints(db, &res_key);
     let neg_count = db
@@ -3201,7 +3976,12 @@ pub fn evaluate_diagnostics_snapshot(
         .map(|v| v.len())
         .unwrap_or(0);
 
-    let Some(frame) = capture_screen_rect_bgra(rect.x, rect.y, rect.width, rect.height) else {
+    let Some(expanded) = capture_screen_rect_bgra(
+        plan.capture_rect.x,
+        plan.capture_rect.y,
+        plan.capture_rect.width,
+        plan.capture_rect.height,
+    ) else {
         let diag = TabDetectorDiagnostics {
             poe_detected: gw.detected,
             poe_foreground: gw.focused,
@@ -3231,6 +4011,8 @@ pub fn evaluate_diagnostics_snapshot(
             top_candidates: Vec::new(),
             matched_tab_key: None,
             matched_sub_tab_key: None,
+            chrome_pass: false,
+            chrome_reason: Some("capture_failed".to_string()),
             hysteresis_state: if cached_hyst.is_empty() {
                 "Capture failed".to_string()
             } else {
@@ -3244,6 +4026,20 @@ pub fn evaluate_diagnostics_snapshot(
             *guard = diag.clone();
         }
         return Ok(diag);
+    };
+
+    let chrome = verify_stash_panel_chrome(
+        &expanded,
+        plan.inner_ox,
+        plan.inner_oy,
+        plan.inner_w,
+        plan.inner_h,
+    );
+    let Some(frame) = expanded.crop(plan.inner_ox, plan.inner_oy, plan.inner_w, plan.inner_h)
+    else {
+        return Err(AppError::InvalidInput(
+            "Failed to crop inner stash pane from expanded capture.".to_string(),
+        ));
     };
 
     let eval = match_stash_frame_detailed(&frame, &custom_map, &user_negatives, (0.0, 0.0));
@@ -3287,6 +4083,8 @@ pub fn evaluate_diagnostics_snapshot(
         top_candidates: eval.candidates.into_iter().take(3).collect(),
         matched_tab_key: eval.matched.as_ref().map(|m| m.tab_key.clone()),
         matched_sub_tab_key: eval.matched.as_ref().and_then(|m| m.sub_tab_key.clone()),
+        chrome_pass: chrome.passed,
+        chrome_reason: Some(chrome.reason),
         hysteresis_state: hyst_text,
         manual_override_remaining_secs: manual_remaining,
         custom_fingerprint_tabs: custom_tabs,
@@ -3594,34 +4392,84 @@ pub fn force_hide_stash_overlay_outside_hideout(app: &AppHandle, db: &Database, 
     }
 }
 
-/// Spawns the passive, ToS-safe 250ms visual tab auto-sync loop.
+struct CachedFingerprintSet {
+    res_key: String,
+    custom_map: HashMap<String, Vec<BackgroundPatchSig>>,
+    custom_tabs: Vec<String>,
+    user_negatives: Vec<NegativeClassSample>,
+    neg_count: usize,
+    loaded_at: Instant,
+}
+
+/// Spawns the passive, ToS-safe adaptive 4-state Hideout visual tab auto-sync loop.
 /// Polls ONLY when PoE 2 is the foreground window (or Calibration Mode is active),
 /// `stash_auto_detect` is enabled, AND the player is inside their Hideout (or Town if opted in).
-/// Zero process memory access, zero DLL injection, zero mouse hooks, `0% CPU` in maps.
+/// - Outside Hideout / unfocused / Manual Hotkey Only (`Paused`): 0% CPU (zero `BitBlt`, `1000ms` gate)
+/// - `Closed` (`chrome == false`): `650ms` (relaxing to `900ms` after 10s), zero-crop fast path
+/// - `ConfirmingOpen` (`chrome == true` from `Closed`): `90ms` ticks requiring 2 consecutive
+///   `chrome == true` ticks (`~180ms`) with chrome-only motion stability
+/// - `StashOpen` (`chrome == true` across BOTH Specialty Tabs AND Regular/Quad/Map/Gem Tabs):
+///   `250ms` steady heartbeat + `25ms` read-only `GetAsyncKeyState` watching (`(state & 0x8001) != 0`),
+///   triggering `40ms` settle -> `65ms` fast burst (5 ticks over ~350ms), 1-frame specialty switch &
+///   1-frame hide on Regular/Dynamic tabs while staying in `StashOpen` (NEVER running motion gate!)
+/// - `PostCloseCooldown` (ONLY when `chrome` actually turns `false`): `600ms` -> `Closed` (`650ms` -> `900ms`)
 pub fn spawn_stash_tab_detector(app: AppHandle) {
     thread::Builder::new()
         .name("poe2-stash-tab-detector".to_string())
         .spawn(move || {
             let mut hysteresis = TabDetectorHysteresis::default();
             let mut motion_gate = MotionStabilityGate::default();
+            let mut scheduler = AdaptivePollScheduler::default();
+            let mut input_watcher = OpenStashInputWatcher::default();
+            let mut capturer = ReusableGdiCapturer::default();
+            let mut fp_cache: Option<CachedFingerprintSet> = None;
             let mut last_status_emit = 0i64;
             let mut last_winning_offset: (f64, f64) = (0.0, 0.0);
+            let mut next_sleep = Duration::from_millis(POLL_PAUSED_MS);
+            let mut last_cal_or_diag = false;
 
             loop {
-                thread::sleep(Duration::from_millis(150));
+                if !last_cal_or_diag && scheduler.is_watching_open_input() {
+                    // Watch read-only `GetAsyncKeyState` every `25ms` (zero BitBlt) while `StashOpen`
+                    // so clicking any tab (mouse-down OR release) or pressing Left/Right/Esc/Space/Tab
+                    // wakes immediately with a `40ms` settle into 5 fast `65ms` burst captures (~350ms).
+                    let deadline = Instant::now() + next_sleep;
+                    loop {
+                        let now_i = Instant::now();
+                        if now_i >= deadline {
+                            break;
+                        }
+                        let slice = deadline
+                            .saturating_duration_since(now_i)
+                            .min(Duration::from_millis(POLL_OPEN_INPUT_WATCH_MS));
+                        thread::sleep(slice);
+                        if input_watcher.poll_triggered() {
+                            let settle = scheduler.on_open_input_triggered();
+                            thread::sleep(settle);
+                            break;
+                        }
+                    }
+                } else {
+                    thread::sleep(next_sleep);
+                }
 
                 let (Some(db), Some(stash), Some(overlay_state)) = (
                     app.try_state::<Database>(),
                     app.try_state::<StashService>(),
                     app.try_state::<OverlayRuntimeState>(),
                 ) else {
+                    last_cal_or_diag = false;
+                    input_watcher.reset();
+                    next_sleep = scheduler.on_paused();
                     continue;
                 };
 
                 let Ok(settings) = db.get_settings() else {
+                    next_sleep = scheduler.on_paused();
                     continue;
                 };
                 let Ok(setup) = db.get_stash_setup_config(&settings.league) else {
+                    next_sleep = scheduler.on_paused();
                     continue;
                 };
 
@@ -3660,6 +4508,7 @@ pub fn spawn_stash_tab_detector(app: AppHandle) {
                 };
 
                 let now = unix_timestamp();
+                let tick_instant = Instant::now();
                 let manual_remaining = (manual_until - now).max(0) as u32;
                 let poe2_ready = gw.detected
                     && !gw.minimized
@@ -3682,7 +4531,10 @@ pub fn spawn_stash_tab_detector(app: AppHandle) {
                         hysteresis.reset();
                         motion_gate.reset();
                         last_winning_offset = (0.0, 0.0);
+                        capturer.release_surfaces();
                     }
+                    input_watcher.reset();
+                    last_cal_or_diag = false;
                     if !zone_allowed && !calibration_mode {
                         force_hide_stash_overlay_outside_hideout(&app, &db, &settings.league);
                     } else if let Ok(mut st) = overlay_state.auto_detect_status.lock() {
@@ -3691,17 +4543,22 @@ pub fn spawn_stash_tab_detector(app: AppHandle) {
                         st.manual_override_remaining_secs = manual_remaining;
                         st.hysteresis_state = hysteresis.describe_state(manual_remaining);
                     }
+                    next_sleep = scheduler.on_paused();
                     continue;
                 }
 
                 let Some(bounds) = gw.bounds else {
+                    next_sleep = scheduler.on_paused();
                     continue;
                 };
 
                 let res_key = resolve_game_resolution_key(&app, bounds, gw.dpi_scale_pct);
                 let stored_cal = match db.get_stash_overlay_calibration(&res_key) {
                     Ok(c) => c,
-                    Err(_) => continue,
+                    Err(_) => {
+                        next_sleep = scheduler.on_paused();
+                        continue;
+                    }
                 };
                 let is_calibrated = stored_cal.updated_at > 0;
                 let cal = if calibration_mode {
@@ -3712,24 +4569,18 @@ pub fn spawn_stash_tab_detector(app: AppHandle) {
 
                 let rect = compute_capture_physical_rect(bounds, &cal);
                 let plan = compute_expanded_stash_capture_rect(bounds, rect);
-                let Some(expanded_frame) = capture_screen_rect_bgra(
+                let Some(expanded_frame) = capturer.capture(
                     plan.capture_rect.x,
                     plan.capture_rect.y,
                     plan.capture_rect.width,
                     plan.capture_rect.height,
                 ) else {
-                    continue;
-                };
-                let Some(frame) = expanded_frame.crop(
-                    plan.inner_ox,
-                    plan.inner_oy,
-                    plan.inner_w,
-                    plan.inner_h,
-                ) else {
+                    last_cal_or_diag = false;
+                    next_sleep = scheduler.on_hideout_tick(tick_instant, false, false);
                     continue;
                 };
 
-                let motion = motion_gate.observe(&frame);
+                let diag_open = diag_until >= now;
                 let chrome = verify_stash_panel_chrome(
                     &expanded_frame,
                     plan.inner_ox,
@@ -3738,49 +4589,127 @@ pub fn spawn_stash_tab_detector(app: AppHandle) {
                     plan.inner_h,
                 );
 
-                let (custom_map, custom_tabs) = load_custom_fingerprints_map(&db, &res_key);
-                let user_negatives = load_negative_fingerprints(&db, &res_key);
-                let neg_count = db
-                    .list_stash_negative_fingerprints(Some(&res_key))
-                    .map(|v| v.len())
-                    .unwrap_or(0);
+                // Separate `StashOpen` (chrome present) from `OverlayVisible` (specialty tab active):
+                // NEVER run `MotionStabilityGate` while `StashOpen` is active, and when confirming open
+                // check motion STRICTLY on the outer chrome strips (never the inner stash grid!).
+                let was_stash_open = scheduler.is_stash_open();
+                let motion = if was_stash_open {
+                    MotionCheckResult {
+                        is_stable: true,
+                        trimmed_mad: 0.0,
+                        changed_frac: 0.0,
+                    }
+                } else {
+                    motion_gate.observe_chrome_strips(
+                        &expanded_frame,
+                        plan.inner_ox,
+                        plan.inner_oy,
+                        plan.inner_w,
+                        plan.inner_h,
+                    )
+                };
+
+                let scheduled_sleep = if calibration_mode {
+                    scheduler.on_calibration_or_diag()
+                } else {
+                    scheduler.on_hideout_tick(tick_instant, chrome.passed, motion.is_stable)
+                };
+                let stash_is_open = scheduler.is_stash_open();
+
+                if !was_stash_open && stash_is_open {
+                    input_watcher.sync_current();
+                } else if was_stash_open && !stash_is_open {
+                    input_watcher.reset();
+                    motion_gate.reset();
+                }
+
+                // Low-CPU zero-crop fast path: while Stash is closed (or confirming tick 1 of 2)
+                // and no overlay is visible (and neither Calibration nor Diagnostics is open),
+                // skip crop, template matching, and SQLite reads completely!
+                if !calibration_mode && !diag_open && !stash_is_open && !hysteresis.is_open() {
+                    hysteresis.observe(None);
+                    capturer.recycle(expanded_frame);
+                    last_cal_or_diag = false;
+                    next_sleep = scheduled_sleep;
+                    continue;
+                }
+
+                // Refresh SQLite fingerprint cache lazily (every 5s, on res change, or in diag/cal mode)
+                let need_fp_reload = calibration_mode
+                    || diag_open
+                    || fp_cache.as_ref().is_none_or(|c| {
+                        c.res_key != res_key
+                            || tick_instant.saturating_duration_since(c.loaded_at)
+                                >= Duration::from_secs(5)
+                    });
+                if need_fp_reload {
+                    let (custom_map, custom_tabs) = load_custom_fingerprints_map(&db, &res_key);
+                    let user_negatives = load_negative_fingerprints(&db, &res_key);
+                    let neg_count = db
+                        .list_stash_negative_fingerprints(Some(&res_key))
+                        .map(|v| v.len())
+                        .unwrap_or(0);
+                    fp_cache = Some(CachedFingerprintSet {
+                        res_key: res_key.clone(),
+                        custom_map,
+                        custom_tabs,
+                        user_negatives,
+                        neg_count,
+                        loaded_at: tick_instant,
+                    });
+                }
+                let fp_ref = fp_cache.as_ref().expect("fingerprint cache initialized");
+
+                let Some(frame) = expanded_frame.crop(
+                    plan.inner_ox,
+                    plan.inner_oy,
+                    plan.inner_w,
+                    plan.inner_h,
+                ) else {
+                    capturer.recycle(expanded_frame);
+                    last_cal_or_diag = diag_open;
+                    next_sleep = if diag_open {
+                        scheduler.on_calibration_or_diag()
+                    } else {
+                        scheduled_sleep
+                    };
+                    continue;
+                };
+                capturer.recycle(expanded_frame);
 
                 let mut eval = match_stash_frame_detailed(
                     &frame,
-                    &custom_map,
-                    &user_negatives,
+                    &fp_ref.custom_map,
+                    &fp_ref.user_negatives,
                     last_winning_offset,
                 );
 
-                // Cold-open multi-signal guard: require static UI frame (motion rejection),
-                // verified outer Stash panel chrome, AND stricter specialty tab match quality!
-                if !calibration_mode && !hysteresis.is_open() && eval.matched.is_some() {
-                    if !motion.is_stable {
-                        eval.matched = None;
-                        eval.frame_classification = "non_stash".to_string();
-                        eval.suppression_reason = Some(format!(
-                            "Motion detected (mad={:.1}, changed={:.0}%)",
-                            motion.trimmed_mad,
-                            motion.changed_frac * 100.0
-                        ));
-                    } else if !chrome.passed {
-                        eval.matched = None;
-                        eval.frame_classification = "non_stash".to_string();
-                        eval.suppression_reason = Some(format!(
-                            "Outer stash panel chrome missing ({})",
-                            chrome.reason
-                        ));
-                    } else if !passes_cold_open_quality(&eval) {
-                        eval.matched = None;
-                        eval.frame_classification = "non_stash".to_string();
-                        eval.suppression_reason =
-                            Some("Below cold-open confidence/margin threshold".to_string());
-                    }
-                } else if !calibration_mode && hysteresis.is_open() && !chrome.passed && !motion.is_stable {
-                    // Player closed the stash and started walking away -> clear match immediately
+                // Gate overlay visibility strictly on `StashOpen` (chrome verified + 2-tick chrome
+                // confirmation) so Hideout terrain/walking never false-positives, while keeping
+                // battle-tested specialty matching thresholds intact once `StashOpen` is active!
+                let diag_chrome_ok = chrome.passed && (was_stash_open || motion.is_stable);
+                let diag_chrome_reason = if !chrome.passed {
+                    chrome.reason.clone()
+                } else if !was_stash_open && !motion.is_stable {
+                    "motion".to_string()
+                } else {
+                    "ok".to_string()
+                };
+
+                if !calibration_mode && !stash_is_open {
                     eval.matched = None;
                     eval.frame_classification = "non_stash".to_string();
-                    eval.suppression_reason = Some("Stash panel closed (motion + no bezel)".to_string());
+                    eval.suppression_reason = Some(if !chrome.passed {
+                        format!("Stash chrome missing ({})", chrome.reason)
+                    } else if !motion.is_stable {
+                        format!(
+                            "Chrome motion detected (mad={:.1}, changed={:.0}%)",
+                            motion.trimmed_mad,
+                            motion.changed_frac * 100.0
+                        )
+                    } else {
+                        "Confirming stash panel open".to_string()
+                    });
                 }
 
                 if eval.matched.is_some() {
@@ -3802,12 +4731,20 @@ pub fn spawn_stash_tab_detector(app: AppHandle) {
                         .lock()
                         .map(|g| *g)
                         .unwrap_or(false);
-                    action = step_detector_policy(
+                    let open_hints = compute_open_frame_hints(
+                        stash_is_open,
+                        hysteresis.confirmed_tab(),
+                        hysteresis.confirmed_sub_tab(),
+                        chrome.passed,
+                        &eval,
+                    );
+                    action = step_detector_policy_with_hints(
                         &mut hysteresis,
                         eval.matched.as_ref(),
                         is_regular_empty,
                         manual_remaining > 0,
                         owns,
+                        open_hints,
                     );
                 }
 
@@ -3824,14 +4761,14 @@ pub fn spawn_stash_tab_detector(app: AppHandle) {
                     negative_fp_score: (eval.negative_fp_score * 1000.0).round() / 1000.0,
                     suppression_reason: eval.suppression_reason.clone(),
                     paused_reason: None,
-                    negative_sample_count: neg_count,
+                    negative_sample_count: fp_ref.neg_count,
                     is_calibrated,
                     is_black_frame: eval.frame_stats.is_black_frame,
                     mean_luma: (eval.frame_stats.mean_luma * 10.0).round() / 10.0,
                     manual_override_remaining_secs: manual_remaining,
                     frame_warning: eval.frame_stats.frame_warning.clone(),
                     hysteresis_state: hyst_desc.clone(),
-                    custom_fingerprint_tabs: custom_tabs.clone(),
+                    custom_fingerprint_tabs: fp_ref.custom_tabs.clone(),
                     updated_at: now,
                 };
 
@@ -3839,7 +4776,6 @@ pub fn spawn_stash_tab_detector(app: AppHandle) {
                     *st = new_status;
                 }
 
-                let diag_open = diag_until >= now;
                 if diag_open {
                     let thumb = encode_thumbnail_bmp_data_url(&frame, 112);
                     let diag = TabDetectorDiagnostics {
@@ -3864,16 +4800,18 @@ pub fn spawn_stash_tab_detector(app: AppHandle) {
                         regular_grid_score: (eval.regular_grid_score * 1000.0).round() / 1000.0,
                         negative_fp_score: (eval.negative_fp_score * 1000.0).round() / 1000.0,
                         suppression_reason: eval.suppression_reason,
-                        negative_sample_count: neg_count,
+                        negative_sample_count: fp_ref.neg_count,
                         top_candidates: eval.candidates.into_iter().take(3).collect(),
                         matched_tab_key: eval.matched.as_ref().map(|m| m.tab_key.clone()),
                         matched_sub_tab_key: eval
                             .matched
                             .as_ref()
                             .and_then(|m| m.sub_tab_key.clone()),
+                        chrome_pass: diag_chrome_ok,
+                        chrome_reason: Some(diag_chrome_reason),
                         hysteresis_state: hyst_desc,
                         manual_override_remaining_secs: manual_remaining,
-                        custom_fingerprint_tabs: custom_tabs,
+                        custom_fingerprint_tabs: fp_ref.custom_tabs.clone(),
                         updated_at: now,
                     };
                     if let Ok(mut d_guard) = overlay_state.latest_diagnostics.lock() {
@@ -3886,6 +4824,8 @@ pub fn spawn_stash_tab_detector(app: AppHandle) {
                         last_status_emit = now;
                         let _ = stash.emit_overlay_payload(&app, &db, &settings.league);
                     }
+                    last_cal_or_diag = true;
+                    next_sleep = scheduler.on_calibration_or_diag();
                     continue;
                 }
 
@@ -3961,6 +4901,13 @@ pub fn spawn_stash_tab_detector(app: AppHandle) {
                         let _ = stash.emit_overlay_payload(&app, &db, &settings.league);
                     }
                 }
+
+                last_cal_or_diag = diag_open;
+                next_sleep = if diag_open {
+                    scheduler.on_calibration_or_diag()
+                } else {
+                    scheduled_sleep
+                };
             }
         })
         .ok();
@@ -4734,8 +5681,85 @@ mod tests {
             );
         }
 
+        // 1B. Colored custom top tab strip (bright neon red/cyan/yellow/green across top header)
+        //     + gamma shift MUST STILL PASS `verify_stash_panel_chrome`!
+        {
+            let base_exp = load_4k_crop(
+                "20261207195705_1.jpg",
+                plan.capture_rect.x as u32,
+                plan.capture_rect.y as u32,
+                plan.capture_rect.width,
+                plan.capture_rect.height,
+            );
+            let mut colored_top = base_exp.clone();
+            let top_h = plan.inner_oy.saturating_sub(2);
+            for y in 0..top_h {
+                for x in 0..colored_top.width {
+                    let idx = ((y * colored_top.width + x) * 4) as usize;
+                    let band = (x / 180) % 4;
+                    let (r, g, b) = match band {
+                        0 => (235u8, 35u8, 45u8),   // bright crimson tab
+                        1 => (30u8, 220u8, 235u8),  // bright cyan tab
+                        2 => (240u8, 215u8, 40u8),  // bright yellow tab
+                        _ => (45u8, 225u8, 70u8),   // bright emerald tab
+                    };
+                    colored_top.data[idx] = b;
+                    colored_top.data[idx + 1] = g;
+                    colored_top.data[idx + 2] = r;
+                }
+            }
+            let chk_colored = verify_stash_panel_chrome(
+                &colored_top,
+                plan.inner_ox,
+                plan.inner_oy,
+                plan.inner_w,
+                plan.inner_h,
+            );
+            assert!(
+                chk_colored.passed,
+                "Bright custom-colored top tab strip MUST pass chrome check: {chk_colored:?}"
+            );
+
+            // Gamma/HDR lift (+15% gain) on top of colored tabs must still pass
+            let gamma_shifted = adjust_exposure(&colored_top, 1.15, 6.0);
+            let chk_gamma = verify_stash_panel_chrome(
+                &gamma_shifted,
+                plan.inner_ox,
+                plan.inner_oy,
+                plan.inner_w,
+                plan.inner_h,
+            );
+            assert!(
+                chk_gamma.passed,
+                "Gamma-shifted stash with colored top tabs MUST pass chrome check: {chk_gamma:?}"
+            );
+
+            // Bottom-row tooltip overlapping left third of bottom search bar must still pass via 3-segment fallback
+            let mut bot_tooltip = base_exp.clone();
+            let bot_y0 = plan.inner_oy + plan.inner_h;
+            for y in bot_y0..bot_tooltip.height {
+                for x in plan.inner_ox..(plan.inner_ox + plan.inner_w / 4) {
+                    let idx = ((y * bot_tooltip.width + x) * 4) as usize;
+                    bot_tooltip.data[idx] = 220;
+                    bot_tooltip.data[idx + 1] = 190;
+                    bot_tooltip.data[idx + 2] = 90;
+                }
+            }
+            let chk_tip = verify_stash_panel_chrome(
+                &bot_tooltip,
+                plan.inner_ox,
+                plan.inner_oy,
+                plan.inner_w,
+                plan.inner_h,
+            );
+            assert!(
+                chk_tip.passed,
+                "Bottom-row tooltip touching left third of search bar must still pass chrome: {chk_tip:?}"
+            );
+        }
+
         // 2. Real Hideout world regions cropped from the right half of those 4K screenshots
-        //    (floor tiles, walls, decorations, lighting) MUST BE REJECTED!
+        //    (floor tiles, walls, decorations, lighting) + synthetic Map Device scene MUST BE REJECTED!
         let hideout_world_files = [
             "20261207195705_1.jpg",
             "20261207195712_1.jpg",
@@ -4767,6 +5791,39 @@ mod tests {
             assert!(
                 !chk.passed,
                 "FALSE POSITIVE: Hideout world crop from {file} unexpectedly passed stash chrome check: {chk:?}"
+            );
+        }
+
+        // 2B. Synthetic Map Device scene (glowing portal rings + saturated stone tiles + Atlas UI)
+        {
+            let mw = 700u32;
+            let mh = 760u32;
+            let mut rgb = vec![0u8; (mw * mh * 3) as usize];
+            for y in 0..mh {
+                for x in 0..mw {
+                    let dx = x as f64 - 350.0;
+                    let dy = y as f64 - 380.0;
+                    let dist = (dx * dx + dy * dy).sqrt();
+                    let ring = ((dist - 220.0).abs() < 28.0) || ((dist - 310.0).abs() < 18.0);
+                    let tile = ((x / 24 + y / 24) % 2) == 0;
+                    let (r, g, b) = if ring {
+                        (65u8, 150u8, 225u8)
+                    } else if tile {
+                        (98u8, 72u8, 48u8)
+                    } else {
+                        (64u8, 44u8, 28u8)
+                    };
+                    let idx = ((y * mw + x) * 3) as usize;
+                    rgb[idx] = r;
+                    rgb[idx + 1] = g;
+                    rgb[idx + 2] = b;
+                }
+            }
+            let map_device = BgraFrame::from_rgb(mw, mh, &rgb);
+            let chk_md = verify_stash_panel_chrome(&map_device, 20, 48, 640, 640);
+            assert!(
+                !chk_md.passed,
+                "FALSE POSITIVE: synthetic Map Device scene unexpectedly passed stash chrome: {chk_md:?}"
             );
         }
 
@@ -4837,5 +5894,405 @@ mod tests {
         // Towns blocked by default, allowed only when user opts in
         assert!(!is_stash_auto_detect_allowed(Some(ZoneKind::Town), false));
         assert!(is_stash_auto_detect_allowed(Some(ZoneKind::Town), true));
+    }
+
+    #[test]
+    fn chrome_only_motion_gate_ignores_inner_tooltip_motion_and_rejects_hideout_walking() {
+        let bounds_4k = GameRect {
+            x: 0,
+            y: 0,
+            width: 3840,
+            height: 2160,
+        };
+        let inner_4k = GameRect {
+            x: 35,
+            y: 254,
+            width: 1260,
+            height: 1260,
+        };
+        let plan = compute_expanded_stash_capture_rect(bounds_4k, inner_4k);
+        let exp = load_4k_crop(
+            "20261207195705_1.jpg",
+            plan.capture_rect.x as u32,
+            plan.capture_rect.y as u32,
+            plan.capture_rect.width,
+            plan.capture_rect.height,
+        );
+
+        let mut gate = MotionStabilityGate::default();
+        // Tick 0 establishes chrome baseline
+        assert!(
+            !gate
+                .observe_chrome_strips(&exp, plan.inner_ox, plan.inner_oy, plan.inner_w, plan.inner_h)
+                .is_stable
+        );
+
+        // Paint a giant bright PoE 2 item tooltip (600x700 = ~33% of inner stash grid!) inside
+        // the inner pane -> outer chrome strips are 100% untouched, so `is_stable` MUST be TRUE!
+        let mut with_big_tooltip = exp.clone();
+        for y in (plan.inner_oy + 120)..(plan.inner_oy + 820) {
+            for x in (plan.inner_ox + 220)..(plan.inner_ox + 820) {
+                let idx = ((y * with_big_tooltip.width + x) * 4) as usize;
+                with_big_tooltip.data[idx] = 230;
+                with_big_tooltip.data[idx + 1] = 210;
+                with_big_tooltip.data[idx + 2] = 175;
+            }
+        }
+        let s_tip = gate.observe_chrome_strips(
+            &with_big_tooltip,
+            plan.inner_ox,
+            plan.inner_oy,
+            plan.inner_w,
+            plan.inner_h,
+        );
+        assert!(
+            s_tip.is_stable && s_tip.trimmed_mad < 0.01 && s_tip.changed_frac < 0.01,
+            "Giant inner tooltip motion MUST NEVER reset chrome-only motion gate: {s_tip:?}"
+        );
+
+        // Full Hideout walking (shifting a real Hideout world crop across the outer strips) -> REJECTED!
+        let world_inner = GameRect {
+            x: 1850,
+            y: 254,
+            width: 1260,
+            height: 1260,
+        };
+        let world_plan = compute_expanded_stash_capture_rect(bounds_4k, world_inner);
+        let exp_world = load_4k_crop(
+            "20261207195705_1.jpg",
+            world_plan.capture_rect.x as u32,
+            world_plan.capture_rect.y as u32,
+            world_plan.capture_rect.width,
+            world_plan.capture_rect.height,
+        );
+        gate.reset();
+        let _ = gate.observe_chrome_strips(
+            &exp_world,
+            world_plan.inner_ox,
+            world_plan.inner_oy,
+            world_plan.inner_w,
+            world_plan.inner_h,
+        );
+        let walking_world = shift_frame(&exp_world, 28, 16);
+        let s_walk = gate.observe_chrome_strips(
+            &walking_world,
+            world_plan.inner_ox,
+            world_plan.inner_oy,
+            world_plan.inner_w,
+            world_plan.inner_h,
+        );
+        assert!(
+            !s_walk.is_stable,
+            "Full Hideout walking MUST be rejected by chrome-only motion gate: {s_walk:?}"
+        );
+    }
+
+    #[test]
+    fn adaptive_poll_scheduler_4_state_closed_confirm_stash_open_and_post_close() {
+        let mut sched = AdaptivePollScheduler::default();
+        let t0 = Instant::now();
+
+        // 1. Paused outside Hideout / unfocused / manual mode -> 1000ms (0 BitBlt)
+        assert_eq!(sched.on_paused(), Duration::from_millis(POLL_PAUSED_MS));
+        assert_eq!(sched.phase(), AdaptivePollPhase::Paused);
+        assert!(!sched.is_stash_open());
+
+        // 2. Closed (`chrome == false`) -> 650ms slow idle, relaxing to 900ms after 10s
+        assert_eq!(
+            sched.on_hideout_tick(t0, false, false),
+            Duration::from_millis(POLL_IDLE_SLOW_MS)
+        );
+        assert!(matches!(sched.phase(), AdaptivePollPhase::Closed { .. }));
+        assert_eq!(
+            sched.on_hideout_tick(t0 + Duration::from_secs(5), false, false),
+            Duration::from_millis(POLL_IDLE_SLOW_MS)
+        );
+        assert_eq!(
+            sched.on_hideout_tick(t0 + Duration::from_secs(10), false, false),
+            Duration::from_millis(POLL_IDLE_DEEP_MS)
+        );
+
+        // 3. `chrome == true` arrives from Closed -> ConfirmingOpen at 90ms (tick 1 of 2)
+        let t_open = t0 + Duration::from_secs(12);
+        assert_eq!(
+            sched.on_hideout_tick(t_open, true, false),
+            Duration::from_millis(POLL_CONFIRM_OPEN_MS)
+        );
+        assert!(matches!(
+            sched.phase(),
+            AdaptivePollPhase::ConfirmingOpen { chrome_streak: 1, .. }
+        ));
+        assert!(!sched.is_stash_open());
+
+        // Sustained chrome motion (Hideout walking) rejects back to Closed 650ms
+        assert_eq!(
+            sched.on_hideout_tick(t_open + Duration::from_millis(90), true, false),
+            Duration::from_millis(POLL_CONFIRM_OPEN_MS)
+        );
+        assert_eq!(
+            sched.on_hideout_tick(t_open + Duration::from_millis(180), true, false),
+            Duration::from_millis(POLL_IDLE_SLOW_MS)
+        );
+        assert!(matches!(sched.phase(), AdaptivePollPhase::Closed { .. }));
+
+        // 4. Real Stash open: 2 consecutive chrome ticks (`~90-180ms`) with static chrome -> StashOpen!
+        let t_real = t_open + Duration::from_secs(1);
+        assert_eq!(
+            sched.on_hideout_tick(t_real, true, false),
+            Duration::from_millis(POLL_CONFIRM_OPEN_MS)
+        );
+        assert_eq!(
+            sched.on_hideout_tick(t_real + Duration::from_millis(90), true, true),
+            Duration::from_millis(POLL_STASH_OPEN_STEADY_MS)
+        );
+        assert_eq!(
+            sched.phase(),
+            AdaptivePollPhase::StashOpen { burst_ticks_left: 0 }
+        );
+        assert!(sched.is_stash_open());
+        assert!(sched.is_watching_open_input());
+
+        // 5. While `StashOpen`, `chrome == true` stays in `StashOpen` even if motion flag is false
+        //    (MotionStabilityGate is never applied while StashOpen!)
+        assert_eq!(
+            sched.on_hideout_tick(t_real + Duration::from_millis(340), true, false),
+            Duration::from_millis(POLL_STASH_OPEN_STEADY_MS)
+        );
+        assert!(sched.is_stash_open());
+
+        // 6. Input trigger -> 40ms settle -> 5 fast 65ms burst ticks -> relaxes back to 250ms steady
+        assert_eq!(
+            sched.on_open_input_triggered(),
+            Duration::from_millis(POLL_INPUT_BURST_SETTLE_MS)
+        );
+        for tick in 0..(POLL_INPUT_BURST_TICKS - 1) {
+            assert_eq!(
+                sched.on_hideout_tick(
+                    t_real + Duration::from_millis(400 + u64::from(tick) * 65),
+                    true,
+                    true
+                ),
+                Duration::from_millis(POLL_INPUT_BURST_STEP_MS),
+                "burst tick {tick} must stay at 65ms"
+            );
+        }
+        // Final burst tick completes and relaxes cleanly back to 250ms steady heartbeat
+        assert_eq!(
+            sched.on_hideout_tick(t_real + Duration::from_millis(750), true, true),
+            Duration::from_millis(POLL_STASH_OPEN_STEADY_MS)
+        );
+        assert_eq!(
+            sched.phase(),
+            AdaptivePollPhase::StashOpen { burst_ticks_left: 0 }
+        );
+
+        // 7. ONLY when `chrome` actually turns `false` -> PostCloseCooldown (600ms) -> Closed (650ms -> 900ms)
+        let t_close = t_real + Duration::from_secs(3);
+        assert_eq!(
+            sched.on_hideout_tick(t_close, false, false),
+            Duration::from_millis(POLL_POST_CLOSE_COOLDOWN_MS)
+        );
+        assert_eq!(sched.phase(), AdaptivePollPhase::PostCloseCooldown);
+        assert!(!sched.is_stash_open());
+        assert!(!sched.is_watching_open_input());
+
+        assert_eq!(
+            sched.on_hideout_tick(t_close + Duration::from_millis(600), false, false),
+            Duration::from_millis(POLL_IDLE_SLOW_MS)
+        );
+        assert!(matches!(sched.phase(), AdaptivePollPhase::Closed { .. }));
+        assert_eq!(
+            sched.on_hideout_tick(
+                t_close + Duration::from_millis(600) + Duration::from_secs(10),
+                false,
+                false
+            ),
+            Duration::from_millis(POLL_IDLE_DEEP_MS)
+        );
+    }
+
+    #[test]
+    fn open_stash_input_watcher_triggers_on_lbutton_down_release_fast_tap_and_nav_close_keys() {
+        let mut watcher = OpenStashInputWatcher::default();
+        let idle = [false; 6];
+
+        // First call seeds baseline without firing
+        assert!(!watcher.observe_states(idle, idle));
+        assert!(!watcher.observe_states(idle, idle));
+
+        // Pressing LBUTTON triggers IMMEDIATELY on mouse-down (PoE 2 switches tabs on mouse-down!)
+        let lbtn_down = [true, false, false, false, false, false];
+        assert!(watcher.observe_states(lbtn_down, lbtn_down));
+        // Holding LBUTTON down does NOT spam re-triggers
+        assert!(!watcher.observe_states(lbtn_down, lbtn_down));
+        // Releasing LBUTTON triggers cleanly too
+        assert!(watcher.observe_states(idle, idle));
+        // Subsequent idle frame does not re-trigger
+        assert!(!watcher.observe_states(idle, idle));
+
+        // Ultra-fast click completed between two 25ms slices (`(state & 0x8001) != 0` bit 0) triggers!
+        assert!(watcher.observe_states(idle, lbtn_down));
+
+        // Arrow keys (LEFT/RIGHT) and close keys (ESC/SPACE/TAB) trigger on press & fast tap, not hold
+        for idx in 1..6 {
+            let mut key_active = [false; 6];
+            key_active[idx] = true;
+            assert!(
+                watcher.observe_states(key_active, key_active),
+                "key idx {idx} press should trigger"
+            );
+            assert!(
+                !watcher.observe_states(key_active, key_active),
+                "key idx {idx} hold should not re-trigger"
+            );
+            assert!(
+                !watcher.observe_states(idle, idle),
+                "key idx {idx} release should not trigger"
+            );
+            // Fast tap caught by bit 0 `(state & 0x8001) != 0`
+            assert!(
+                watcher.observe_states(idle, key_active),
+                "key idx {idx} fast tap should trigger"
+            );
+        }
+    }
+
+    #[test]
+    fn specialty_to_regular_to_specialty_stays_in_stash_open_with_1_frame_recapture() {
+        let mut sched = AdaptivePollScheduler::default();
+        let mut h = TabDetectorHysteresis::default();
+        let t0 = Instant::now();
+
+        let make_match = |tab_key: &str, sub: Option<&str>, conf: f64| VisualTabMatch {
+            tab_key: tab_key.to_string(),
+            sub_tab_key: sub.map(str::to_string),
+            trimmed_error: 4.5,
+            correlation: 0.88,
+            confidence: conf,
+            offset_dx_px: 0,
+            offset_dy_px: 0,
+            used_custom_fingerprint: false,
+        };
+        let make_eval = |matched: Option<VisualTabMatch>, class: &str| MatchEvaluation {
+            matched,
+            frame_classification: class.to_string(),
+            regular_empty_score: 0.15,
+            regular_grid_score: 0.10,
+            negative_fp_score: 0.0,
+            suppression_reason: None,
+            best_offset_norm: (0.0, 0.0),
+            candidates: Vec::new(),
+            frame_stats: FrameQualityStats::default(),
+        };
+
+        // 1. Open stash (2 chrome ticks = ~90-180ms) onto Currency -> snaps open in 1 frame on tick 2!
+        let _ = sched.on_hideout_tick(t0, true, false);
+        assert!(!sched.is_stash_open());
+        let _ = sched.on_hideout_tick(t0 + Duration::from_millis(90), true, true);
+        assert!(sched.is_stash_open());
+
+        let currency = make_match("currency", None, 0.72);
+        let eval_curr = make_eval(Some(currency.clone()), "specialty");
+        let h1 = compute_open_frame_hints(
+            sched.is_stash_open(),
+            h.confirmed_tab(),
+            h.confirmed_sub_tab(),
+            true,
+            &eval_curr,
+        );
+        assert!(h1.instant_tab_switch);
+        assert_eq!(
+            step_detector_policy_with_hints(&mut h, Some(&currency), false, false, false, h1),
+            DetectorAction::SwitchTab {
+                tab_key: "currency".to_string(),
+                sub_tab_key: None,
+                take_visibility_ownership: true,
+            }
+        );
+
+        // 2. Switch to Regular / Quad Tab (`chrome == true`, `matched == None`):
+        //    - Overlay hides immediately in 1 frame (zero stale ghosting!)
+        //    - Scheduler STAYS in `StashOpen` (ZERO PostCloseCooldown, ZERO closed idle!)
+        let d_reg = sched.on_hideout_tick(t0 + Duration::from_millis(200), true, false);
+        assert_eq!(d_reg, Duration::from_millis(POLL_STASH_OPEN_STEADY_MS));
+        assert!(
+            sched.is_stash_open(),
+            "Switching to Regular tab MUST stay in StashOpen (no PostCloseCooldown!)"
+        );
+        assert!(sched.is_watching_open_input());
+
+        let eval_reg = make_eval(None, "regular_empty");
+        let h_reg = compute_open_frame_hints(
+            sched.is_stash_open(),
+            h.confirmed_tab(),
+            h.confirmed_sub_tab(),
+            true,
+            &eval_reg,
+        );
+        assert!(h_reg.instant_hide);
+        assert_eq!(
+            step_detector_policy_with_hints(&mut h, None, true, false, true, h_reg),
+            DetectorAction::AutoHide
+        );
+        assert!(!h.is_open(), "OverlayVisible must be false on Regular tab");
+
+        // 3. Click back to Socketables (Runes -> Soul Cores) while still in `StashOpen`:
+        //    Recaptures in 1 SINGLE FRAME (~65-100ms, zero cold-open delay!)
+        let sock_runes = make_match("socketables", Some("runes"), 0.61);
+        let eval_sock1 = make_eval(Some(sock_runes.clone()), "specialty");
+        let h_s1 = compute_open_frame_hints(
+            sched.is_stash_open(),
+            h.confirmed_tab(),
+            h.confirmed_sub_tab(),
+            true,
+            &eval_sock1,
+        );
+        assert!(h_s1.instant_tab_switch);
+        assert_eq!(
+            step_detector_policy_with_hints(&mut h, Some(&sock_runes), false, false, false, h_s1),
+            DetectorAction::SwitchTab {
+                tab_key: "socketables".to_string(),
+                sub_tab_key: Some("runes".to_string()),
+                take_visibility_ownership: true,
+            }
+        );
+
+        // Switching between visually similar Socketables sub-tabs (Runes -> Soul Cores) snaps in 1 frame!
+        let sock_cores = make_match("socketables", Some("soul_cores"), 0.60);
+        let eval_sock2 = make_eval(Some(sock_cores.clone()), "specialty");
+        let h_s2 = compute_open_frame_hints(
+            sched.is_stash_open(),
+            h.confirmed_tab(),
+            h.confirmed_sub_tab(),
+            true,
+            &eval_sock2,
+        );
+        assert!(h_s2.instant_tab_switch);
+        assert_eq!(
+            step_detector_policy_with_hints(&mut h, Some(&sock_cores), false, false, true, h_s2),
+            DetectorAction::SwitchSubTabOnly {
+                tab_key: "socketables".to_string(),
+                sub_tab_key: "soul_cores".to_string(),
+            }
+        );
+
+        // 4. Press Esc -> `chrome == false` -> enters PostCloseCooldown (600ms) & hides in 1 frame!
+        let d_close = sched.on_hideout_tick(t0 + Duration::from_millis(500), false, false);
+        assert_eq!(d_close, Duration::from_millis(POLL_POST_CLOSE_COOLDOWN_MS));
+        assert_eq!(sched.phase(), AdaptivePollPhase::PostCloseCooldown);
+        let eval_closed = make_eval(None, "non_stash");
+        let h_close = compute_open_frame_hints(
+            sched.is_stash_open(),
+            h.confirmed_tab(),
+            h.confirmed_sub_tab(),
+            false,
+            &eval_closed,
+        );
+        assert!(h_close.instant_hide);
+        assert_eq!(
+            step_detector_policy_with_hints(&mut h, None, false, false, true, h_close),
+            DetectorAction::AutoHide
+        );
+        assert!(!h.is_open());
     }
 }

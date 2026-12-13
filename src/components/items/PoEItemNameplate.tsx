@@ -217,8 +217,9 @@ export function PoEItemNameplate({
 }: PoEItemNameplateProps) {
   const themeKey = resolveNameplateTheme(rarity, tradeCategory, baseType);
   const p = NAMEPLATE_PALETTES[themeKey];
+  const titleText = name.trim() || baseType?.trim() || "Unknown Item";
   const hasSubtitle = Boolean(
-    subtitleNode || (baseType && baseType.trim() !== "" && baseType !== name),
+    subtitleNode || (baseType && baseType.trim() !== "" && baseType.trim() !== titleText),
   );
   const isTwoLine = hasSubtitle;
 
@@ -305,14 +306,14 @@ export function PoEItemNameplate({
               compact ? "text-[16px]" : "text-[21px]"
             }`}
           >
-            {name}
+            {titleText}
           </div>
 
           {subtitleNode ? (
             <div className="mt-0.5 max-w-full">{subtitleNode}</div>
           ) : (
             baseType &&
-            baseType !== name && (
+            baseType.trim() !== titleText && (
               <div
                 style={{
                   color: p.subtitleColor,
@@ -444,14 +445,14 @@ export function PoEItemNameplate({
             compact ? "text-[16px]" : "text-[21px]"
           }`}
         >
-          {name}
+          {titleText}
         </div>
 
         {subtitleNode ? (
           <div className="mt-0.5 max-w-full">{subtitleNode}</div>
         ) : (
           baseType &&
-          baseType !== name && (
+          baseType.trim() !== titleText && (
             <div
               style={{
                 color: p.subtitleColor,

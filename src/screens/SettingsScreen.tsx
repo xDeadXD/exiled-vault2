@@ -1935,7 +1935,7 @@ export function SettingsScreen() {
                 ) : updateInfo ? (
                   <GainBadge variant="gain">Up to Date (v{updateInfo.currentVersion})</GainBadge>
                 ) : (
-                  <GainBadge variant="neutral">v1.1.1</GainBadge>
+                  <GainBadge variant="neutral">v1.1.2</GainBadge>
                 )}
               </div>
               <div className="mt-0.5 text-[11px] text-[#857C6E]">

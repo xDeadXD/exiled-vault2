@@ -76,9 +76,10 @@ export function parseFullPoe2ClipboardText(
     rarity = low.includes("currency") ? "Currency" : low.includes("gem") ? "Gem" : "Normal";
   }
 
+  const singleHeaderLine = headerNames.length === 1;
   const name = headerNames[0]?.trim() || "Unknown Item";
   let baseType = headerNames[1]?.trim() || name;
-  if (headerNames.length === 1 && rarity === "Magic") {
+  if (singleHeaderLine && rarity === "Magic") {
     baseType = extractMagicBase(name, resolver);
   }
 
@@ -121,6 +122,7 @@ export function parseFullPoe2ClipboardText(
     corrupted: false,
     twiceCorrupted: false,
     unidentified: false,
+    unidentifiedTier: null,
     mirrored: false,
     limitedTo: null,
     radius: null,
@@ -200,9 +202,11 @@ export function parseFullPoe2ClipboardText(
         item.twiceCorrupted = true;
         continue;
       }
-      if (low === "unidentified") {
+      const unid = parseUnidentifiedLine(line);
+      if (unid !== null) {
         item.unidentified = true;
-        item.properties.push("Unidentified");
+        if (unid.tier !== null) item.unidentifiedTier = unid.tier;
+        item.properties.push(line);
         continue;
       }
       if (low === "mirrored") {
@@ -372,6 +376,10 @@ export function parseFullPoe2ClipboardText(
         } else if (line.startsWith("Limited to:") || line.startsWith("Limit:")) {
           const n = parseIntLeading(line.split(":")[1] ?? "");
           if (n !== null) item.limitedTo = Math.max(0, n);
+        } else if (parseUnidentifiedLine(line) !== null) {
+          const unid = parseUnidentifiedLine(line)!;
+          item.unidentified = true;
+          if (unid.tier !== null) item.unidentifiedTier = unid.tier;
         } else if (line.startsWith("Radius:")) {
           item.radius = line
             .slice("Radius:".length)
@@ -417,6 +425,15 @@ export function parseFullPoe2ClipboardText(
         item.mirrored = true;
         continue;
       }
+      const unidModLine = parseUnidentifiedLine(line);
+      if (unidModLine !== null) {
+        item.unidentified = true;
+        if (unidModLine.tier !== null) item.unidentifiedTier = unidModLine.tier;
+        if (!item.properties.some((p) => p.toLowerCase() === low)) {
+          item.properties.push(line);
+        }
+        continue;
+      }
       if (line.startsWith("(") && line.endsWith(")") && line.length > 24) {
         continue;
       }
@@ -457,6 +474,41 @@ export function parseFullPoe2ClipboardText(
     if (hadExplicit) seenExplicit = true;
   }
 
+  if (item.unidentified) {
+    if (singleHeaderLine) {
+      const rawHdr = (headerNames[0] ?? "").trim();
+      if (!rawHdr.toLowerCase().includes("waystone")) {
+        const { base: cleanBase, tier: hdrTier } = stripTrailingItemTier(rawHdr);
+        if (hdrTier !== null && item.unidentifiedTier === null) {
+          item.unidentifiedTier = hdrTier;
+        }
+        item.baseType =
+          item.rarity === "Normal"
+            ? cleanBase.replace(/^(?:exceptional|superior)\s+/i, "").trim()
+            : cleanBase;
+        const resolvedUnid = resolver?.resolveBase(item.baseType) ?? null;
+        if (resolvedUnid) {
+          if (!item.itemClass && resolvedUnid.itemClass) item.itemClass = resolvedUnid.itemClass;
+          tradeCategory = resolvedUnid.tradeCategory;
+          item.tradeCategory = tradeCategory;
+          if (item.rarity !== "Unique") item.category = resolvedUnid.uiCategory;
+        } else if (!tradeCategory) {
+          tradeCategory = inferTradeCategory(item.itemClass, item.rarity, item.name, item.baseType);
+          item.tradeCategory = tradeCategory;
+        }
+      }
+      if (item.rarity === "Unique") {
+        item.name = "";
+      }
+    } else if (!item.baseType.toLowerCase().includes("waystone")) {
+      const { base: cleanBase, tier: hdrTier } = stripTrailingItemTier(item.baseType);
+      if (hdrTier !== null) {
+        if (item.unidentifiedTier === null) item.unidentifiedTier = hdrTier;
+        item.baseType = cleanBase;
+      }
+    }
+  }
+
   if (physRanges.length > 0 || eleRanges.length > 0 || chaosRanges.length > 0 || aps !== null) {
     const effAps = aps ?? 1.0;
     const avg = (arr: [number, number][]) =>
@@ -464,14 +516,41 @@ export function parseFullPoe2ClipboardText(
     const pdps = round2(avg(physRanges) * effAps);
     const edps = round2(avg(eleRanges) * effAps);
     const cdps = round2(avg(chaosRanges) * effAps);
+    const totalDps = round2(pdps + edps + cdps);
+    const curQ = Math.max(0, item.quality ?? 0);
+    const tcLow = (item.tradeCategory ?? "").toLowerCase();
+    const clsLow = item.itemClass.toLowerCase();
+    const isCasterWep =
+      tcLow === "weapon.wand" ||
+      tcLow === "weapon.staff" ||
+      tcLow === "weapon.sceptre" ||
+      clsLow.includes("wand") ||
+      clsLow.includes("sceptre") ||
+      (clsLow.includes("staves") && !clsLow.includes("quarter"));
+    const weaponQ20Eligible =
+      !item.corrupted &&
+      !item.twiceCorrupted &&
+      !item.mirrored &&
+      !item.unidentified &&
+      curQ < 20 &&
+      pdps > 0 &&
+      !isCasterWep;
+    const physicalDpsQ20 = weaponQ20Eligible
+      ? round2(pdps * (1.2 / (1 + curQ / 100)))
+      : null;
+    const totalDpsQ20 =
+      physicalDpsQ20 !== null ? round2(physicalDpsQ20 + edps + cdps) : null;
     const ws: WeaponCombatStats = {
       physicalDps: pdps,
       elementalDps: edps,
       chaosDps: cdps,
-      totalDps: round2(pdps + edps + cdps),
+      totalDps,
       attacksPerSecond: round2(effAps),
       critChance: critChance !== null ? round2(critChance) : null,
       reloadTime: reloadTime !== null ? round2(reloadTime) : null,
+      ...(weaponQ20Eligible
+        ? { physicalDpsQ20, totalDpsQ20, q20Applied: true }
+        : { q20Applied: false }),
     };
     item.weaponStats = ws;
   }
@@ -484,6 +563,56 @@ export function parseFullPoe2ClipboardText(
     defense.blockChance !== null ||
     defense.spirit !== null
   ) {
+    const curQ = Math.max(0, item.quality ?? 0);
+    const tcLow = (item.tradeCategory ?? "").toLowerCase();
+    const clsLow = item.itemClass.toLowerCase();
+    const isArmourSlot =
+      tcLow !== "armour.quiver" &&
+      ([
+        "armour.chest",
+        "armour.helmet",
+        "armour.gloves",
+        "armour.boots",
+        "armour.shield",
+        "armour.buckler",
+        "armour.focus",
+      ].includes(tcLow) ||
+        (!clsLow.includes("quiver") &&
+          (clsLow.includes("body armour") ||
+            clsLow.includes("helmet") ||
+            clsLow.includes("glove") ||
+            clsLow.includes("boot") ||
+            clsLow.includes("shield") ||
+            clsLow.includes("buckler") ||
+            clsLow.includes("focus") ||
+            clsLow.includes("foci"))));
+    const armourQ20Eligible =
+      !item.corrupted &&
+      !item.twiceCorrupted &&
+      !item.mirrored &&
+      !item.unidentified &&
+      curQ < 20 &&
+      isArmourSlot;
+    if (armourQ20Eligible) {
+      const scale = 1.2 / (1 + curQ / 100);
+      const proj = (v: number | null) => (v !== null && v > 0 ? Math.round(v * scale) : null);
+      const armourQ20 = proj(defense.armour);
+      const evasionQ20 = proj(defense.evasion);
+      const energyShieldQ20 = proj(defense.energyShield);
+      const runicWardQ20 = proj(defense.runicWard);
+      const applied =
+        armourQ20 !== null ||
+        evasionQ20 !== null ||
+        energyShieldQ20 !== null ||
+        runicWardQ20 !== null;
+      if (applied) {
+        defense.armourQ20 = armourQ20;
+        defense.evasionQ20 = evasionQ20;
+        defense.energyShieldQ20 = energyShieldQ20;
+        defense.runicWardQ20 = runicWardQ20;
+        defense.q20Applied = true;
+      }
+    }
     item.defenseStats = defense;
   }
 
@@ -624,10 +753,38 @@ function isInstructionalSection(section: string[]): boolean {
 
 function isPropertySection(section: string[]): boolean {
   return section.every((l) =>
-    /^(Stack Size:|Quality:|Quality \(|Sockets:|Item Level:|Area Level:|Level:|Gem Sockets:|Support Gem Sockets:|Armour:|Evasion Rating:|Energy Shield:|Runic Ward:|Physical Damage:|Elemental Damage:|Fire Damage:|Cold Damage:|Lightning Damage:|Chaos Damage:|Critical Hit Chance:|Attacks per Second:|Reload Time:|Weapon Range:|Block chance:|Spirit:|Charm Slots:|Waystone Tier:|Waystone Drop Chance:|Revives Available:|Waystone Revives:|Item Rarity:|Monster Pack Size:|Magic Monsters:|Rare Monsters:|Remaining Uses:|Maps in Range:|Limited to:|Limit:|Radius:|Lasts |Consumes |Currently has |Recovers |Cost:|Mana Cost:|Reservation:|Cast Time:|Cooldown Time:|Attack Speed:|Attack Damage:|Experience:|Tier:)/i.test(
+    /^(Stack Size:|Quality:|Quality \(|Sockets:|Item Level:|Area Level:|Level:|Gem Sockets:|Support Gem Sockets:|Armour:|Evasion Rating:|Energy Shield:|Runic Ward:|Physical Damage:|Elemental Damage:|Fire Damage:|Cold Damage:|Lightning Damage:|Chaos Damage:|Critical Hit Chance:|Attacks per Second:|Reload Time:|Weapon Range:|Block chance:|Spirit:|Charm Slots:|Waystone Tier:|Waystone Drop Chance:|Revives Available:|Waystone Revives:|Item Rarity:|Monster Pack Size:|Magic Monsters:|Rare Monsters:|Remaining Uses:|Maps in Range:|Limited to:|Limit:|Radius:|Lasts |Consumes |Currently has |Recovers |Cost:|Mana Cost:|Reservation:|Cast Time:|Cooldown Time:|Attack Speed:|Attack Damage:|Experience:|Tier:|Unidentified Tier:)/i.test(
       l,
     ),
   );
+}
+
+function parseUnidentifiedLine(line: string): { tier: number | null } | null {
+  const trimmed = line.trim();
+  const low = trimmed.toLowerCase();
+  if (low === "unidentified") return { tier: null };
+  if (low.startsWith("unidentified tier:")) {
+    const n = parseIntLeading(trimmed.slice("unidentified tier:".length));
+    return { tier: n !== null && n > 0 ? n : null };
+  }
+  const tierMatch = trimmed.match(/^unidentified\s*(?:\(\s*tier\s*:?\s*(\d+)\s*\)|tier\s*:?\s*(\d+))$/i);
+  if (tierMatch) {
+    const n = Number.parseInt(tierMatch[1] ?? tierMatch[2] ?? "", 10);
+    return { tier: Number.isFinite(n) && n > 0 ? n : null };
+  }
+  return null;
+}
+
+function stripTrailingItemTier(input: string): { base: string; tier: number | null } {
+  const trimmed = input.trim();
+  const m = trimmed.match(/^(.*?)\s*\(\s*tier\s*:?\s*(\d+)\s*\)$/i);
+  if (m && m[1].trim()) {
+    const n = Number.parseInt(m[2], 10);
+    if (Number.isFinite(n) && n > 0) {
+      return { base: m[1].trim(), tier: n };
+    }
+  }
+  return { base: trimmed, tier: null };
 }
 
 function looksLikeFlavour(rarity: string, seenExplicit: boolean, section: string[]): boolean {

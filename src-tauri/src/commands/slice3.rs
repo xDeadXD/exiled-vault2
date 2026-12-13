@@ -73,6 +73,25 @@ pub async fn price_check_search(
 }
 
 #[tauri::command]
+pub fn price_check_cancel_search(trade: State<'_, TradeService>) -> AppResult<()> {
+    trade.cancel_active_search();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn trade_get_rate_limit_wait(
+    limiter: State<'_, GggRateLimiter>,
+    scope: Option<String>,
+) -> AppResult<u64> {
+    let target = scope
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("trade2:search");
+    Ok(limiter.peek_wait_secs(target).await)
+}
+
+#[tauri::command]
 pub fn price_check_list_history(
     db: State<'_, Database>,
     league: Option<String>,

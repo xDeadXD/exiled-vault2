@@ -1,5 +1,6 @@
 import { extractNumbers, relaxFilterMax, relaxFilterMin } from "@/lib/clipboardParser";
 import { isTauriRuntime } from "@/lib/tauri";
+import { loadSavedSaleMode } from "@/lib/tradePrefs";
 import { categoryCacheKey, useEconomyStore } from "@/store/useEconomyStore";
 import type {
   AutoRelaxChange,
@@ -38,7 +39,7 @@ async function tauriInvoke<T>(command: string, args?: Record<string, unknown>): 
 
 export function createEmptyComplexQuery(): ComplexQueryDocument {
   return {
-    status: "available",
+    status: loadSavedSaleMode(),
     name: null,
     typeName: null,
     term: null,

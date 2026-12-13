@@ -718,6 +718,8 @@ export interface TabDetectorDiagnostics {
   topCandidates: TabMatchCandidate[];
   matchedTabKey: string | null;
   matchedSubTabKey: string | null;
+  chromePass?: boolean;
+  chromeReason?: string | null;
   hysteresisState: string;
   manualOverrideRemainingSecs: number;
   customFingerprintTabs: string[];
@@ -789,6 +791,9 @@ export interface WeaponCombatStats {
   attacksPerSecond: number;
   critChance: number | null;
   reloadTime: number | null;
+  physicalDpsQ20?: number | null;
+  totalDpsQ20?: number | null;
+  q20Applied?: boolean;
 }
 
 export interface DefenseStats {
@@ -798,6 +803,11 @@ export interface DefenseStats {
   runicWard: number | null;
   blockChance: number | null;
   spirit: number | null;
+  armourQ20?: number | null;
+  evasionQ20?: number | null;
+  energyShieldQ20?: number | null;
+  runicWardQ20?: number | null;
+  q20Applied?: boolean;
 }
 
 export interface WaystoneStats {
@@ -872,6 +882,7 @@ export interface ParsedPoe2Item {
   corrupted: boolean;
   twiceCorrupted: boolean;
   unidentified: boolean;
+  unidentifiedTier?: number | null;
   mirrored: boolean;
   limitedTo: number | null;
   radius: string | null;
@@ -923,6 +934,7 @@ export interface CombinedStatEntry {
   id: string;
   weight: number;
   label: string;
+  memberValue?: number | null;
 }
 
 export interface CombinedModFilter {
@@ -947,6 +959,7 @@ export interface CombinedModFilter {
   score5?: number;
   mergedDisplayText?: string | null;
   singleStatId?: string | null;
+  pseudoStatId?: string | null;
 }
 
 export interface PriceCheckModFilter {
@@ -1010,6 +1023,9 @@ export interface PriceCheckFilterState {
   corrupted: PriceCheckTriState;
   twiceCorrupted: PriceCheckTriState;
   fractured?: PriceCheckTriState;
+  identified?: PriceCheckTriState;
+  minUnidentifiedTier?: number | null;
+  maxUnidentifiedTier?: number | null;
   saleMode: PriceCheckSaleMode;
   listedAge?: PriceCheckListedAge | null;
   mods: PriceCheckModFilter[];
@@ -1071,6 +1087,15 @@ export interface WaystoneDangerReport {
   matches: WaystoneModDangerMatch[];
 }
 
+export interface UnidentifiedUniqueCandidate {
+  name: string;
+  baseType: string;
+  tradeCategory: string;
+  iconUrl: string;
+  priceExalt?: number | null;
+  priceDivine?: number | null;
+}
+
 export interface QuickPriceCheckResult {
   league: string;
   parsedItem: ParsedPoe2Item;
@@ -1082,6 +1107,7 @@ export interface QuickPriceCheckResult {
   shouldAutoSearch: boolean;
   staticDataReady: boolean;
   iconUrl: string;
+  unidentifiedUniqueCandidates?: UnidentifiedUniqueCandidate[];
 }
 
 export interface PriceCheckSearchRequest {
@@ -1143,6 +1169,8 @@ export interface PriceCheckSearchResponse {
   resolvedIconUrl: string;
   queryJson: string;
   warning: string | null;
+  rateLimited?: boolean;
+  retryAfterSecs?: number | null;
 }
 
 export interface PriceCheckHistoryRecord {

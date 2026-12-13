@@ -180,7 +180,7 @@ export function PoEItemTooltip({
     return () => window.removeEventListener("scroll", close, true);
   }, [open]);
 
-  const displayName = meta?.name || name;
+  const displayName = meta?.name || name || meta?.baseType || baseType || "Unknown Item";
   const displayBase =
     meta?.baseType && meta.baseType !== displayName
       ? meta.baseType
