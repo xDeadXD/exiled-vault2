@@ -136,6 +136,12 @@ export default defineConfig({
     // Dev-only read-only proxy so standalone Vite browser QA sees 100% live poe.ninja
     // data and real poe2db/poecdn artwork without CORS errors (Tauri desktop uses Rust).
     proxy: {
+      "/ev-proxy/ninja-assets": {
+        target: "https://assets.poe.ninja",
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/ev-proxy\/ninja-assets/, ""),
+        headers: { "User-Agent": DEV_UA },
+      },
       "/ev-proxy/poe-ninja": {
         target: "https://poe.ninja",
         changeOrigin: true,

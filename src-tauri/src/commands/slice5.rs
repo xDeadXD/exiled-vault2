@@ -7,6 +7,7 @@ use crate::client_log::{ClientLogService, ClientLogStatus, ImportTodayResult};
 use crate::db::{unix_timestamp, Database, TradeWhisperFilter, TradeWhisperRecord};
 use crate::error::AppResult;
 use crate::mapping::{MappingDashboardPayload, MappingService};
+use crate::state::OverlayRuntimeState;
 use crate::trade_companion::{TradeActionCopyResult, TradeCompanionService, TradeWhisperAction};
 
 #[derive(Debug, Clone, Serialize)]
@@ -107,9 +108,16 @@ pub fn client_log_test_custom_regex(pattern: String, sample: Option<String>) -> 
 pub fn mapping_get_dashboard(
     db: State<'_, Database>,
     mapping: State<'_, MappingService>,
+    overlay_state: State<'_, OverlayRuntimeState>,
     league: String,
     session_id: Option<i64>,
 ) -> AppResult<MappingDashboardPayload> {
+    let (poe2_running, poe2_focused) = overlay_state
+        .game_window
+        .lock()
+        .map(|gw| (gw.detected, gw.focused && !gw.minimized))
+        .unwrap_or((false, false));
+    let _ = mapping.sync_activity_tick(&db, &league, poe2_running, poe2_focused, unix_timestamp());
     mapping.get_dashboard(&db, &league, session_id)
 }
 

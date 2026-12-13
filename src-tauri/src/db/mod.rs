@@ -191,6 +191,8 @@ pub struct AppSettings {
     pub act_tracker_hud_mode: String,
     #[serde(default = "default_hud_visibility_mode")]
     pub wealth_hud_mode: String,
+    #[serde(default = "default_hud_visibility_mode")]
+    pub trade_whispers_hud_mode: String,
     #[serde(default)]
     pub stash_auto_detect_in_towns: bool,
     #[serde(default = "default_chat_macros_enabled")]
@@ -224,6 +226,7 @@ impl Default for AppSettings {
             obs_cooldown_secs: default_obs_cooldown_secs(),
             act_tracker_hud_mode: default_hud_visibility_mode(),
             wealth_hud_mode: default_hud_visibility_mode(),
+            trade_whispers_hud_mode: default_hud_visibility_mode(),
             stash_auto_detect_in_towns: false,
             chat_macros_enabled: true,
             dnd_message: String::new(),
@@ -467,6 +470,9 @@ impl Database {
         if let Some(v) = map.get("wealth_hud_mode") {
             settings.wealth_hud_mode = normalize_hud_mode(v);
         }
+        if let Some(v) = map.get("trade_whispers_hud_mode") {
+            settings.trade_whispers_hud_mode = normalize_hud_mode(v);
+        }
         if let Some(v) = map.get("stash_auto_detect_in_towns") {
             settings.stash_auto_detect_in_towns = v == "true" || v == "1";
         }
@@ -505,6 +511,8 @@ impl Database {
         normalized.obs_cooldown_secs = normalized.obs_cooldown_secs.clamp(5, 300);
         normalized.act_tracker_hud_mode = normalize_hud_mode(&normalized.act_tracker_hud_mode);
         normalized.wealth_hud_mode = normalize_hud_mode(&normalized.wealth_hud_mode);
+        normalized.trade_whispers_hud_mode =
+            normalize_hud_mode(&normalized.trade_whispers_hud_mode);
         normalized.dnd_message = normalized
             .dnd_message
             .chars()
@@ -526,7 +534,7 @@ impl Database {
         let custom_regexes_json = serde_json::to_string(&normalized.custom_whisper_regexes)?;
         let now = unix_timestamp();
 
-        let entries: [(&str, String); 23] = [
+        let entries: [(&str, String); 24] = [
             ("client_txt_path", normalized.client_txt_path.clone()),
             ("league", normalized.league.clone()),
             ("hotkeys", hotkeys_json),
@@ -563,6 +571,10 @@ impl Database {
                 normalized.act_tracker_hud_mode.clone(),
             ),
             ("wealth_hud_mode", normalized.wealth_hud_mode.clone()),
+            (
+                "trade_whispers_hud_mode",
+                normalized.trade_whispers_hud_mode.clone(),
+            ),
             (
                 "stash_auto_detect_in_towns",
                 normalized.stash_auto_detect_in_towns.to_string(),
@@ -931,8 +943,8 @@ mod tests {
         let mut conn = Connection::open_in_memory().expect("in-memory sqlite");
         let v1 = migrations::run_migrations(&mut conn).expect("first migration");
         let v2 = migrations::run_migrations(&mut conn).expect("second migration");
-        assert_eq!(v1, 10);
-        assert_eq!(v2, 10);
+        assert_eq!(v1, 11);
+        assert_eq!(v2, 11);
     }
 
     #[test]
@@ -966,12 +978,14 @@ mod tests {
             obs_host: "127.0.0.1".to_string(),
             obs_port: 4455,
             obs_cooldown_secs: 2, // should clamp to 5
+            trade_whispers_hud_mode: "always".to_string(),
             ..AppSettings::default()
         };
 
         let saved = db.save_settings(&updated).expect("save settings");
         assert_eq!(saved.hud_opacity, 30);
         assert_eq!(saved.obs_cooldown_secs, 5);
+        assert_eq!(saved.trade_whispers_hud_mode, "always");
 
         let loaded = db.get_settings().expect("reload settings");
         assert_eq!(loaded, saved);
@@ -994,12 +1008,29 @@ mod tests {
         };
         db.save_hud_layout(&custom).expect("save custom layout");
 
+        let custom_trade = HudWidgetLayout {
+            widget_id: "trade_whispers".to_string(),
+            x: 840.0,
+            y: 120.0,
+            width: Some(320.0),
+            height: None,
+            visible: false,
+            collapsed: false,
+        };
+        db.save_hud_layout(&custom_trade)
+            .expect("save custom trade_whispers layout");
+
         let reloaded = db.get_hud_layouts().expect("reload layouts");
         let act = reloaded
             .iter()
             .find(|w| w.widget_id == "act_tracker")
             .expect("act_tracker exists");
         assert_eq!(act, &custom);
+        let trade = reloaded
+            .iter()
+            .find(|w| w.widget_id == "trade_whispers")
+            .expect("trade_whispers exists");
+        assert_eq!(trade, &custom_trade);
 
         let reset = db.reset_hud_layouts().expect("reset layouts");
         let act_reset = reset
@@ -1009,6 +1040,13 @@ mod tests {
         assert_eq!(act_reset.x, 68.0);
         assert!(act_reset.visible);
         assert!(!act_reset.collapsed);
+        let trade_reset = reset
+            .iter()
+            .find(|w| w.widget_id == "trade_whispers")
+            .expect("trade_whispers after reset");
+        assert_eq!(trade_reset.x, 928.0);
+        assert!(trade_reset.visible);
+        assert!(!trade_reset.collapsed);
     }
 
     #[test]

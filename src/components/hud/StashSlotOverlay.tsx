@@ -444,14 +444,14 @@ export function StashSlotOverlay({
     setCapturingFingerprint(true);
     setFingerprintFeedback(null);
     try {
-      const res = await captureLiveTabFingerprint(league, activeTabObj.tabKey, {
+      await captureLiveTabFingerprint(league, activeTabObj.tabKey, {
         ...draft,
         resolutionKey: payload.resolutionKey,
         defaultGridSize: gridSize,
       });
       setFingerprintFeedback({
         kind: "ok",
-        text: `Captured live fingerprint for ${activeTabObj.tabName} (${res.patchCount} patches, luma ${res.meanLuma.toFixed(1)}).`,
+        text: `Saved visual calibration sample for ${activeTabObj.tabName}.`,
       });
     } catch (err) {
       setFingerprintFeedback({
@@ -632,7 +632,7 @@ export function StashSlotOverlay({
               <button
                 type="button"
                 onClick={() => onToggleAutoDetect(!autoDetect.enabled)}
-                title="Toggle passive read-only visual tab Auto-Sync"
+                title="Switch between Auto-detect in Hideout and Manual Hotkey Only"
                 className={`inline-flex items-center gap-1 rounded-[2px] border px-1.5 py-0.5 text-[10px] font-medium ${
                   autoDetect.enabled
                     ? "border-[#294D33] bg-[#1A3020] text-[#74DF84]"
@@ -640,7 +640,7 @@ export function StashSlotOverlay({
                 }`}
               >
                 <Eye className="h-3 w-3" />
-                <span>{autoDetect.enabled ? "Auto-Sync" : "Manual"}</span>
+                <span>{autoDetect.enabled ? "Auto-detect" : "Manual Hotkey"}</span>
               </button>
             ) : (
               autoDetect.enabled &&

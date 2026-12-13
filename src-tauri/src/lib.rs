@@ -82,16 +82,65 @@ fn show_and_focus_main_window(app: &AppHandle) {
     }
 }
 
+fn reopen_hud_widget_from_tray(app_handle: &AppHandle, widget_id: &str) {
+    if let Some(db) = app_handle.try_state::<Database>() {
+        if let Ok(mut settings) = db.get_settings() {
+            let mut settings_changed = false;
+            if !settings.hud_enabled {
+                settings.hud_enabled = true;
+                settings_changed = true;
+            }
+            if widget_id == "act_tracker" && settings.act_tracker_hud_mode == "hidden" {
+                settings.act_tracker_hud_mode = "auto".to_string();
+                settings_changed = true;
+            }
+            if widget_id == "session_profit" && settings.wealth_hud_mode == "hidden" {
+                settings.wealth_hud_mode = "auto".to_string();
+                settings_changed = true;
+            }
+            if widget_id == "trade_whispers" && settings.trade_whispers_hud_mode == "hidden" {
+                settings.trade_whispers_hud_mode = "auto".to_string();
+                settings_changed = true;
+            }
+            if settings_changed {
+                if let Ok(saved) = db.save_settings(&settings) {
+                    let _ = app_handle.emit("settings-updated", &saved);
+                }
+            }
+        }
+        if let Ok(layouts) = db.get_hud_layouts() {
+            if let Some(mut target) = layouts.into_iter().find(|w| w.widget_id == widget_id) {
+                target.visible = true;
+                target.collapsed = false;
+                if db.save_hud_layout(&target).is_ok() {
+                    if let Ok(all) = db.get_hud_layouts() {
+                        let _ = app_handle.emit("hud-layouts-updated", &all);
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn setup_system_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let open_item = MenuItemBuilder::with_id("tray_open", "Open ExileVault II").build(app)?;
     let toggle_hud_item =
         MenuItemBuilder::with_id("tray_toggle_hud", "Toggle HUD Overlay").build(app)?;
+    let show_act_hud_item =
+        MenuItemBuilder::with_id("tray_show_act_hud", "Show Act Tracker HUD").build(app)?;
+    let show_wealth_hud_item =
+        MenuItemBuilder::with_id("tray_show_wealth_hud", "Show Currency/h HUD").build(app)?;
+    let show_trade_hud_item =
+        MenuItemBuilder::with_id("tray_show_trade_hud", "Show Trade Whispers HUD").build(app)?;
     let settings_item = MenuItemBuilder::with_id("tray_settings", "Settings").build(app)?;
     let quit_item = MenuItemBuilder::with_id("tray_quit", "Quit ExileVault II").build(app)?;
 
     let menu = MenuBuilder::new(app)
         .item(&open_item)
         .item(&toggle_hud_item)
+        .item(&show_act_hud_item)
+        .item(&show_wealth_hud_item)
+        .item(&show_trade_hud_item)
         .item(&settings_item)
         .separator()
         .item(&quit_item)
@@ -119,6 +168,15 @@ fn setup_system_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>>
                         }
                     }
                 }
+            }
+            "tray_show_act_hud" => {
+                reopen_hud_widget_from_tray(app_handle, "act_tracker");
+            }
+            "tray_show_wealth_hud" => {
+                reopen_hud_widget_from_tray(app_handle, "session_profit");
+            }
+            "tray_show_trade_hud" => {
+                reopen_hud_widget_from_tray(app_handle, "trade_whispers");
             }
             "tray_settings" => {
                 show_and_focus_main_window(app_handle);
@@ -287,6 +345,7 @@ pub fn run() {
                 .spawn_watcher(app.handle().clone());
             spawn_stash_zone_subscriber(app.handle().clone(), stash_log_rx);
             MappingService::spawn_subscriber(app.handle().clone(), mapping_log_rx);
+            MappingService::spawn_session_ticker(app.handle().clone());
             CampaignService::spawn_subscriber(app.handle().clone(), campaign_log_rx);
             TradeCompanionService::spawn_subscriber(app.handle().clone(), companion_log_rx);
             app.state::<ObsService>()
@@ -349,6 +408,9 @@ pub fn run() {
             commands::save_hud_layout,
             commands::reset_hud_layouts,
             commands::set_hud_edit_mode,
+            commands::hud_set_interactive_rects,
+            commands::hud_set_pointer_dragging,
+            commands::hud_refocus_game,
             commands::open_price_check_drawer,
             commands::close_price_check_drawer,
             commands::dismiss_overlay_to_game,

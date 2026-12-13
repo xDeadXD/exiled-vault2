@@ -408,13 +408,21 @@ export function App() {
           hotkeyEditLabel={settings.hotkeys.toggleHudEdit}
           actTrackerHudMode={settings.actTrackerHudMode}
           wealthHudMode={settings.wealthHudMode}
+          tradeWhispersHudMode={settings.tradeWhispersHudMode}
+          campaignData={campaignState.data}
           activeActName={activeAct?.name ?? "Act 1"}
           activeZone={activeZone}
           isLiveZone={Boolean(activeZone && activeZone.id === campaignState.liveZoneId)}
+          liveZoneId={campaignState.liveZoneId}
+          stickyZoneId={campaignState.stickyZoneId}
+          inTownZoneId={campaignState.inTownZoneId}
+          inTownZoneName={campaignState.inTownZoneName}
           completedStepIds={campaignState.completedStepIds}
           sessionDelta={stashSessionDelta}
           mappingDashboard={mappingDashboard}
           activeWhispers={activeWhispers}
+          onSelectCampaignZone={(zoneId) => useCampaignStore.getState().selectZone(zoneId)}
+          onToggleCampaignStep={(stepId) => useCampaignStore.getState().toggleStep(stepId)}
           onWhisperAction={async (w, action) => {
             await runWhisperAction(w, action);
           }}

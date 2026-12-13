@@ -1,4 +1,4 @@
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
@@ -30,6 +30,17 @@ pub struct PriceCheckAnchorPayload {
     pub physical_y: i32,
     pub raw_clipboard_text: Option<String>,
     pub source: String, // "hotkey" | "manual" | "history"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HudInteractiveRect {
+    pub widget_id: String,
+    /// Physical pixels relative to the HUD window top-left origin.
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -66,6 +77,12 @@ pub struct OverlayRuntimeState {
     pub is_quitting: AtomicBool,
     /// Dynamic PoE 2 foreground-only shortcuts currently registered (`F5` / `F6`).
     pub active_foreground_hotkeys: Mutex<Vec<String>>,
+    /// Live physical-pixel bounding rects of visible interactive HUD widgets (Act Tracker, Currency/h, Whispers).
+    pub hud_interactive_rects: Mutex<Vec<HudInteractiveRect>>,
+    /// True while the user is actively pointer-dragging a HUD widget.
+    pub hud_pointer_dragging: AtomicBool,
+    /// True while the cursor is currently hovering an interactive HUD widget rect.
+    pub hud_cursor_over_widget: AtomicBool,
 }
 
 impl Default for OverlayRuntimeState {
@@ -88,6 +105,9 @@ impl Default for OverlayRuntimeState {
             game_window: Mutex::new(GameWindowState::default()),
             is_quitting: AtomicBool::new(false),
             active_foreground_hotkeys: Mutex::new(Vec::new()),
+            hud_interactive_rects: Mutex::new(Vec::new()),
+            hud_pointer_dragging: AtomicBool::new(false),
+            hud_cursor_over_widget: AtomicBool::new(false),
         }
     }
 }
@@ -170,7 +190,11 @@ pub fn sync_hud_interactivity(app: &AppHandle) -> AppResult<bool> {
         .lock()
         .map_err(|e| AppError::StateLock(e.to_string()))?;
 
-    let interactive = edit_mode || price_check_open || stash_calibration || purchase_capture;
+    let modal_interactive =
+        edit_mode || price_check_open || stash_calibration || purchase_capture;
+    let widget_interactive = state.hud_pointer_dragging.load(Ordering::SeqCst)
+        || state.hud_cursor_over_widget.load(Ordering::SeqCst);
+    let interactive = modal_interactive || widget_interactive;
     if let Some(hud) = app.get_webview_window("hud") {
         hud.set_ignore_cursor_events(!interactive)
             .map_err(|e| AppError::Window(e.to_string()))?;

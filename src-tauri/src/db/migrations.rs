@@ -549,6 +549,39 @@ const MIGRATIONS: &[Migration] = &[
             );
         "#,
     },
+    Migration {
+        version: 11,
+        name: "mapping_active_timer_and_ghost_run_cleanup",
+        sql: r#"
+            DELETE FROM map_runs
+            WHERE LOWER(TRIM(map_name)) IN (
+                '(null)', 'null', '(unknown)', 'unknown', 'none', '(none)',
+                'empty', '(empty)', 'atlas', 'worldmap', 'world map', 'cruel', ''
+            )
+            OR LOWER(TRIM(map_name)) GLOB 'act [0-9]'
+            OR LOWER(TRIM(map_name)) GLOB 'act [0-9][0-9]'
+            OR LOWER(TRIM(map_name)) GLOB 'interlude [0-9]'
+            OR (ended_at IS NOT NULL AND duration_secs < 2 AND hideout_secs = 0 AND deaths = 0);
+
+            ALTER TABLE mapping_sessions
+                ADD COLUMN active_elapsed_secs INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE mapping_sessions
+                ADD COLUMN last_active_at INTEGER;
+
+            UPDATE mapping_sessions
+            SET active_elapsed_secs = COALESCE((
+                SELECT SUM(MAX(duration_secs, 0) + MAX(hideout_secs, 0))
+                FROM map_runs
+                WHERE map_runs.session_id = mapping_sessions.id
+                  AND map_runs.zone_kind IN ('map', 'pinnacle')
+            ), 0),
+                last_active_at = COALESCE((
+                SELECT MAX(COALESCE(ended_at, started_at))
+                FROM map_runs
+                WHERE map_runs.session_id = mapping_sessions.id
+            ), ended_at, started_at);
+        "#,
+    },
 ];
 
 pub fn run_migrations(conn: &mut Connection) -> AppResult<i64> {
@@ -620,8 +653,8 @@ mod tests {
         )
         .unwrap();
 
-        let latest = run_migrations(&mut conn).expect("upgrade v8 -> v10");
-        assert_eq!(latest, 10);
+        let latest = run_migrations(&mut conn).expect("upgrade v8 -> v11");
+        assert_eq!(latest, 11);
 
         let cal_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM stash_overlay_calibrations", [], |r| r.get(0))
@@ -635,5 +668,62 @@ mod tests {
         assert_eq!(cal_count, 0, "migration v9 must clear stale pre-v2.0 calibrations");
         assert_eq!(fp_count, 0, "migration v9 must clear stale pre-v2.0 fingerprints");
         assert_eq!(preset_count, 0, "migration v10 waystone_regex_presets table must exist");
+    }
+
+    #[test]
+    fn migration_v11_cleans_ghost_runs_and_backfills_active_elapsed_secs() {
+        let mut conn = Connection::open_in_memory().expect("open memory sqlite");
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, applied_at INTEGER NOT NULL);",
+        )
+        .unwrap();
+        for m in MIGRATIONS.iter().filter(|m| m.version <= 10) {
+            let tx = conn.transaction().unwrap();
+            tx.execute_batch(m.sql).unwrap();
+            tx.execute(
+                "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, 100)",
+                rusqlite::params![m.version, m.name],
+            )
+            .unwrap();
+            tx.commit().unwrap();
+        }
+
+        // Seed a session started 42 hours ago with ghost (null)/Atlas/Act 5 rows + 1 real Cenotes run
+        conn.execute(
+            "INSERT INTO mapping_sessions (id, league, character_name, started_at, ended_at, active) VALUES (1, 'Conquerors of Wraeclast', 'xDead', 1000, NULL, 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO map_runs (session_id, league, character_name, map_name, area_code, area_level, zone_kind, started_at, ended_at, duration_secs, hideout_secs, deaths) VALUES
+             (1, 'Conquerors of Wraeclast', 'xDead', '(null)', 'MapCenotes', 79, 'map', 1100, 1100, 0, 0, 0),
+             (1, 'Conquerors of Wraeclast', 'xDead', 'Atlas', '', 0, 'campaign', 1110, 1120, 10, 0, 0),
+             (1, 'Conquerors of Wraeclast', 'xDead', 'Act 5', '', 0, 'campaign', 1125, 1130, 5, 0, 0),
+             (1, 'Conquerors of Wraeclast', 'xDead', 'Sanctuary', 'MapSanctuary', 79, 'map', 1200, 1500, 300, 60, 0)",
+            [],
+        )
+        .unwrap();
+
+        let latest = run_migrations(&mut conn).expect("upgrade v10 -> v11");
+        assert_eq!(latest, 11);
+
+        let remaining: Vec<String> = conn
+            .prepare("SELECT map_name FROM map_runs")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(remaining, vec!["Sanctuary".to_string()]);
+
+        let (active_secs, last_active): (i64, Option<i64>) = conn
+            .query_row(
+                "SELECT active_elapsed_secs, last_active_at FROM mapping_sessions WHERE id = 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(active_secs, 360);
+        assert_eq!(last_active, Some(1500));
     }
 }

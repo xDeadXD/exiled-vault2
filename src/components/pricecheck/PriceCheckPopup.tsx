@@ -36,6 +36,7 @@ import {
   copyTextToClipboard,
   loadDevSampleFixtures,
   openTradeUrlExternal,
+  syncTradeStaticData,
   type DevSampleFixture,
 } from "@/lib/priceCheck";
 import { isTauriRuntime } from "@/lib/tauri";
@@ -345,12 +346,26 @@ function getModButtonStyle(
   const { matched, enabled, coveredCross, isDeadly, isCaution, forceExplicitView } = opts;
 
   if (mod.group === "rune") {
+    if (!matched) {
+      return mod.isBonded
+        ? "cursor-default border-transparent bg-transparent text-[#B8DAF2]/80"
+        : "cursor-default border-transparent bg-transparent text-[#C8C8C8]/80";
+    }
+    if (enabled) {
+      return "border-[#5280A6] bg-[#14202C] text-[#CBE6FA]";
+    }
     return mod.isBonded
-      ? "cursor-default border-transparent bg-transparent text-[#B8DAF2]"
-      : "cursor-default border-transparent bg-transparent text-[#C8C8C8]";
+      ? "border-transparent bg-transparent text-[#B8DAF2] hover:bg-[#141C24]"
+      : "border-transparent bg-transparent text-[#C8C8C8] hover:bg-[#1A1815]";
   }
   if (mod.group === "skill") {
-    return "cursor-default border-transparent bg-transparent text-[#7F7F7F]";
+    if (!matched) {
+      return "cursor-default border-transparent bg-transparent text-[#7F7F7F]";
+    }
+    if (enabled) {
+      return "border-[#5280A6] bg-[#14202C] text-[#CBE6FA]";
+    }
+    return "border-transparent bg-transparent text-[#B5C4D4] hover:bg-[#141C24]";
   }
   if (isDeadly) {
     return enabled
@@ -591,6 +606,7 @@ export function PriceCheckPopup({
     };
   });
   const [interacting, setInteracting] = useState(false);
+  const [refreshingTradeData, setRefreshingTradeData] = useState(false);
 
   // Reload saved size when toggling between Equipment & Currency Exchange modes
   useEffect(() => {
@@ -1252,6 +1268,24 @@ export function PriceCheckPopup({
     void parseAndCheck(league, pasteDraft, true);
   };
 
+  const unmatchedModCount = useMemo(() => {
+    if (!parsedItem) return 0;
+    return parsedItem.mods.filter((m) => !m.statId).length;
+  }, [parsedItem]);
+
+  const handleRefreshTradeDataAndReparse = async () => {
+    if (refreshingTradeData) return;
+    setRefreshingTradeData(true);
+    try {
+      await syncTradeStaticData(true);
+      if (parsedItem?.rawText) {
+        await parseAndCheck(league, parsedItem.rawText, false);
+      }
+    } finally {
+      setRefreshingTradeData(false);
+    }
+  };
+
   const handleCopyWhisper = (row: TradeListingRow) => {
     if (!row.whisper) return;
     void copyTextToClipboard(row.whisper).then(() => {
@@ -1903,6 +1937,11 @@ export function PriceCheckPopup({
                                 <button
                                   type="button"
                                   disabled={!matched}
+                                  title={
+                                    !matched
+                                      ? "Not searchable on Path of Exile 2 Trade"
+                                      : undefined
+                                  }
                                   onClick={() => {
                                     if (filterIdx !== null && filter) {
                                       updateModFilter(filterIdx, { enabled: !filter.enabled });
@@ -2071,9 +2110,16 @@ export function PriceCheckPopup({
 
                                       <button
                                         type="button"
-                                        disabled={!matched || isRune}
+                                        disabled={!matched}
+                                        title={
+                                          !matched
+                                            ? "Not searchable on Path of Exile 2 Trade"
+                                            : isRune
+                                              ? "Click to include this socketed rune/augment modifier in your Trade search"
+                                              : undefined
+                                        }
                                         onClick={() => {
-                                          if (!isRune && filterIdx !== null && filter) {
+                                          if (filterIdx !== null && filter) {
                                             updateModFilter(filterIdx, { enabled: !filter.enabled });
                                           }
                                         }}
@@ -2107,7 +2153,7 @@ export function PriceCheckPopup({
                                       </div>
                                     )}
 
-                                    {!isRune && matched && filter && filterIdx !== null ? (
+                                    {matched && filter && filterIdx !== null ? (
                                       <InlineRangeInputs
                                         active={enabled}
                                         minVal={filter.min}
@@ -2124,7 +2170,10 @@ export function PriceCheckPopup({
                                         }
                                       />
                                     ) : (
-                                      <div className="col-span-2 text-center text-[9.5px] text-[#5A6A76]">
+                                      <div
+                                        title="Not searchable on Path of Exile 2 Trade"
+                                        className="col-span-2 text-center text-[9.5px] text-[#5A6A76]"
+                                      >
                                         {isRune ? "Socketed" : "—"}
                                       </div>
                                     )}
@@ -2133,6 +2182,26 @@ export function PriceCheckPopup({
                               })}
                             </div>
                           )}
+                        </div>
+                      )}
+
+                      {/* Discreet Refresh Trade Data strip when unmatched modifiers exist */}
+                      {unmatchedModCount > 0 && (
+                        <div className="mt-1.5 flex items-center justify-between gap-2 rounded-[3px] border border-[#3B3328]/80 bg-[#14120F] px-2.5 py-1 text-[10.5px] text-[#A49B8D]">
+                          <span>
+                            {unmatchedModCount} {unmatchedModCount === 1 ? "modifier is" : "modifiers are"} not searchable on Trade yet.
+                          </span>
+                          <button
+                            type="button"
+                            disabled={refreshingTradeData}
+                            onClick={() => void handleRefreshTradeDataAndReparse()}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[#5C4E3C] bg-[#1F1C18] px-2 py-0.5 text-[10px] font-medium text-[#DFC38E] transition-colors hover:border-[#8C7653] hover:text-[#F5E6C4] disabled:opacity-50"
+                          >
+                            <RefreshCw
+                              className={`h-2.5 w-2.5 ${refreshingTradeData ? "animate-spin" : ""}`}
+                            />
+                            <span>{refreshingTradeData ? "Refreshing..." : "Refresh Trade Data"}</span>
+                          </button>
                         </div>
                       )}
 

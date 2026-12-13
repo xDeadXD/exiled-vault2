@@ -32,6 +32,10 @@ const DEFAULT_CAMPAIGN_STATE: CampaignStatePayload = {
   selectedActId: INITIAL_ACT?.id ?? "act-1",
   selectedZoneId: INITIAL_ZONE?.id ?? "the-grelwood",
   liveZoneId: null,
+  stickyActId: null,
+  stickyZoneId: null,
+  inTownZoneId: null,
+  inTownZoneName: null,
   lastAutoAdvancedZone: null,
   lastAutoAdvancedAt: null,
   visitedZoneIds: [],
@@ -67,13 +71,24 @@ interface CampaignStoreState {
   clearError: () => void;
 }
 
+const PERMANENT_ONLY_STORAGE_KEY = "exilevault2.campaign.permanent_only.v2";
+
+function loadDefaultPermanentOnly(): boolean {
+  try {
+    const saved = window.localStorage.getItem(PERMANENT_ONLY_STORAGE_KEY);
+    return saved === "false" ? false : true;
+  } catch {
+    return true;
+  }
+}
+
 export const useCampaignStore = create<CampaignStoreState>((set, get) => ({
   state: DEFAULT_CAMPAIGN_STATE,
   loading: false,
   error: null,
 
   campaignOnly: true,
-  permanentUpgradesOnly: false,
+  permanentUpgradesOnly: loadDefaultPermanentOnly(),
   hideOptional: false,
   rewardFilter: "all",
 
@@ -170,7 +185,17 @@ export const useCampaignStore = create<CampaignStoreState>((set, get) => ({
   },
 
   setCampaignOnly: (campaignOnly) => set({ campaignOnly }),
-  setPermanentUpgradesOnly: (permanentUpgradesOnly) => set({ permanentUpgradesOnly }),
+  setPermanentUpgradesOnly: (permanentUpgradesOnly) => {
+    try {
+      window.localStorage.setItem(
+        PERMANENT_ONLY_STORAGE_KEY,
+        permanentUpgradesOnly ? "true" : "false",
+      );
+    } catch {
+      // ignore
+    }
+    set({ permanentUpgradesOnly });
+  },
   setHideOptional: (hideOptional) => set({ hideOptional }),
   setRewardFilter: (rewardFilter) => set({ rewardFilter }),
   clearError: () => set({ error: null }),

@@ -521,6 +521,87 @@ fn parse_area_generated(payload: &str, timestamp: i64) -> Option<ClientLogEvent>
     })
 }
 
+/// Returns true when a `[SCENE] Set Source [...]` or zone entry string is a non-zone UI overlay,
+/// loading sentinel, or world-map/atlas tab rather than an actual playable PoE 2 instance.
+/// Uses strict exact/anchored checks so real zone names containing substrings like "act"
+/// (e.g., "Sanctuary", "Fractured Lake") are NEVER accidentally filtered out.
+pub fn is_ignored_scene_name(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "(null)"
+            | "null"
+            | "(unknown)"
+            | "unknown"
+            | "(none)"
+            | "none"
+            | "(empty)"
+            | "empty"
+            | "atlas"
+            | "worldmap"
+            | "world map"
+            | "login"
+            | "character_select"
+            | "characterselect"
+            | "selectcharacter"
+            | "loading"
+            | "title"
+            | "cruel"
+            | "endgame"
+    ) {
+        return true;
+    }
+    if lower.starts_with("menu") {
+        return true;
+    }
+
+    // Strict anchored check for World Map act selector UI tabs ("Act 1".."Act 6", "Interlude 1"..)
+    static UI_ACT_TAB_RE: OnceLock<Regex> = OnceLock::new();
+    let ui_act_re = UI_ACT_TAB_RE.get_or_init(|| {
+        Regex::new(r"^(?:act|interlude)\s+\d+$").expect("valid ui act tab regex")
+    });
+    ui_act_re.is_match(&lower)
+}
+
+/// Converts a raw PoE 2 area code (e.g., `"MapSwampTower"` or `"Endgame_VaalCity"`) into
+/// a clean human-readable fallback name when a display name is unavailable.
+pub fn humanize_area_code(area_code: &str) -> String {
+    let trimmed = area_code.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let stripped = trimmed
+        .strip_prefix("MapUberBoss_")
+        .or_else(|| trimmed.strip_prefix("MapBoss_"))
+        .or_else(|| trimmed.strip_prefix("Map"))
+        .or_else(|| trimmed.strip_prefix("Endgame_"))
+        .or_else(|| trimmed.strip_prefix("Atlas_"))
+        .unwrap_or(trimmed);
+
+    let mut out = String::with_capacity(stripped.len() + 8);
+    let mut prev_is_lower = false;
+    for ch in stripped.chars() {
+        if ch == '_' || ch == '-' {
+            if !out.ends_with(' ') && !out.is_empty() {
+                out.push(' ');
+            }
+            prev_is_lower = false;
+        } else if ch.is_ascii_uppercase() && prev_is_lower {
+            out.push(' ');
+            out.push(ch);
+            prev_is_lower = false;
+        } else {
+            out.push(ch);
+            prev_is_lower = ch.is_ascii_lowercase();
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn parse_scene_set_source(payload: &str, timestamp: i64) -> Option<ClientLogEvent> {
     static SCENE_RE: OnceLock<Regex> = OnceLock::new();
     let re = SCENE_RE.get_or_init(|| {
@@ -530,20 +611,8 @@ fn parse_scene_set_source(payload: &str, timestamp: i64) -> Option<ClientLogEven
 
     let caps = re.captures(payload)?;
     let raw_scene = caps.get(1)?.as_str().trim();
-    let lower = raw_scene.to_ascii_lowercase();
 
-    // Skip non-zone UI/menu/loading scenes
-    if raw_scene.is_empty()
-        || lower == "login"
-        || lower == "character_select"
-        || lower == "characterselect"
-        || lower == "selectcharacter"
-        || lower == "loading"
-        || lower == "none"
-        || lower == "empty"
-        || lower == "title"
-        || lower.starts_with("menu")
-    {
+    if is_ignored_scene_name(raw_scene) {
         return None;
     }
 
@@ -560,7 +629,7 @@ fn parse_system_event(sys_msg: &str, timestamp: i64) -> Option<ClientLogEvent> {
     // ZoneEntered: `You have entered <Zone>.`
     if let Some(rest) = trimmed.strip_prefix("You have entered ") {
         let zone = rest.trim_end_matches('.').trim();
-        if !zone.is_empty() {
+        if !is_ignored_scene_name(zone) {
             return Some(ClientLogEvent::ZoneEntered {
                 zone_name: zone.to_string(),
                 from_scene_fallback: false,
@@ -1179,5 +1248,64 @@ mod tests {
         assert_eq!(hydrated.current_area_code.as_deref(), Some("G1_4"));
         assert_eq!(hydrated.current_area_level, Some(4));
         assert_eq!(hydrated.zone_kind, Some(ZoneKind::Campaign));
+    }
+
+    #[test]
+    fn ignores_null_unknown_atlas_and_act_ui_scenes_without_blocking_real_zones() {
+        for ignored in [
+            "(null)",
+            "null",
+            "(unknown)",
+            "unknown",
+            "none",
+            "(none)",
+            "Atlas",
+            "Act 1",
+            "Act 5",
+            "Act 6",
+            "Interlude 1",
+            "Cruel",
+            "login",
+            "loading",
+            "menu_main",
+        ] {
+            let line = format!(
+                "2026/12/13 15:46:52 45942203 775ae813 [INFO Client 4616] [SCENE] Set Source [{ignored}]"
+            );
+            assert!(
+                parse_client_log_line(&line, &[]).is_none(),
+                "scene '{ignored}' must be ignored"
+            );
+        }
+
+        // Real zones whose names contain substrings like "act" or "atlas" MUST still parse!
+        for valid in [
+            "Sanctuary",
+            "Fractured Lake",
+            "The Patriarch Halls",
+            "The Catalyst",
+            "Cenotes",
+            "Labyrinth Hideout",
+        ] {
+            let line = format!(
+                "2026/12/13 15:46:52 45942218 775ae813 [INFO Client 4616] [SCENE] Set Source [{valid}]"
+            );
+            let ev = parse_client_log_line(&line, &[])
+                .unwrap_or_else(|| panic!("real zone '{valid}' must NOT be ignored"));
+            assert!(matches!(
+                ev,
+                ClientLogEvent::ZoneEntered {
+                    ref zone_name,
+                    from_scene_fallback: true,
+                    ..
+                } if zone_name == valid
+            ));
+        }
+
+        assert_eq!(humanize_area_code("MapSwampTower"), "Swamp Tower");
+        assert_eq!(
+            humanize_area_code("MapMothersoul_Male_Quest"),
+            "Mothersoul Male Quest"
+        );
     }
 }

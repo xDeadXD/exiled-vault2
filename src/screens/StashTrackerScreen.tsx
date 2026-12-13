@@ -768,28 +768,42 @@ export function StashTrackerScreen() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Passive Visual Auto-Sync Toggle */}
-            <label
-              title="Automatically detects your open PoE 2 specialty tab via passive read-only screen capture and hides when the stash closes."
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-2.5 py-1 text-[11px] text-[#C5BCB0] hover:border-[#4A4033]"
+            {/* Auto-detect in Hideout vs Manual Hotkey Only Selector */}
+            <div
+              role="group"
+              aria-label="Stash Overlay Mode"
+              className="inline-flex items-center overflow-hidden rounded-[3px] border border-[#2A251F] bg-[#110F0D] text-[11px]"
             >
-              <Radar
-                className={`h-3.5 w-3.5 ${
-                  setup.stashAutoDetect ? "text-[#74DF84]" : "text-[#857C6E]"
-                }`}
-              />
-              <span>Auto-Sync with Open Stash Tab</span>
-              <input
-                type="checkbox"
-                checked={setup.stashAutoDetect}
-                onChange={(e) =>
-                  void setOverlayDisplayOptions(settings.league, {
-                    autoDetect: e.target.checked,
-                  })
+              <button
+                type="button"
+                onClick={() =>
+                  void setOverlayDisplayOptions(settings.league, { autoDetect: true })
                 }
-                className="ml-0.5 h-3.5 w-3.5 accent-[#8C7653]"
-              />
-            </label>
+                title="Automatically detects your open PoE 2 specialty stash panel in Hideout and hides when closed."
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 transition-colors ${
+                  setup.stashAutoDetect
+                    ? "bg-[#1A3020] font-medium text-[#74DF84]"
+                    : "text-[#857C6E] hover:text-[#EDE5D5]"
+                }`}
+              >
+                <Radar className="h-3.5 w-3.5" />
+                <span>Auto-detect in Hideout</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void setOverlayDisplayOptions(settings.league, { autoDetect: false })
+                }
+                title={`Manual Hotkey Only (${settings.hotkeys.toggleStashOverlay}) — zero passive screen checks`}
+                className={`border-l border-[#2A251F] px-2.5 py-1 transition-colors ${
+                  !setup.stashAutoDetect
+                    ? "bg-[#3E362A] font-medium text-[#EDE5D5]"
+                    : "text-[#857C6E] hover:text-[#EDE5D5]"
+                }`}
+              >
+                Manual Hotkey Only
+              </button>
+            </div>
 
             {settings.developerMode && (
               <button

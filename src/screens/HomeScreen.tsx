@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bookmark, Gem, RefreshCw, Shield, Store } from "lucide-react";
+import { Bookmark, Eye, EyeOff, Gem, RefreshCw, Shield, Store } from "lucide-react";
 import { AssetImage } from "@/components/ui/AssetImage";
 import { CurrencyGlyph } from "@/components/ui/CurrencyPill";
 import { GainBadge } from "@/components/ui/GainBadge";
@@ -110,6 +110,9 @@ function MarketWatchRow({
 
 export function HomeScreen() {
   const settings = useAppStore((s) => s.settings);
+  const updateSettings = useAppStore((s) => s.updateSettings);
+  const hudLayouts = useAppStore((s) => s.hudLayouts);
+  const updateHudLayout = useAppStore((s) => s.updateHudLayout);
   const setActiveRoute = useAppStore((s) => s.setActiveRoute);
   const gameWindow = useAppStore((s) => s.overlayStatus.gameWindow);
 
@@ -148,11 +151,17 @@ export function HomeScreen() {
     void hydrateMapping(settings.league);
   }, [settings.league, loadStashLeague, loadMerchantAll, hydrateMapping]);
 
+  const isSessionPaused = Boolean(mappingDash?.liveState.sessionPaused ?? true);
+  const pauseLabel =
+    mappingDash?.liveState.sessionPauseReason === "idle" ? "Paused · Idle" : "Paused · Offline";
+  const isSessionTicking = Boolean(mappingDash?.selectedSession?.active && !isSessionPaused);
+
   useEffect(() => {
-    if (!mappingDash?.selectedSession?.active) return;
+    if (!isSessionTicking) return;
+    setNowSec(Math.floor(Date.now() / 1000));
     const id = setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 1000);
     return () => clearInterval(id);
-  }, [mappingDash?.selectedSession?.active]);
+  }, [isSessionTicking]);
 
   const hasClientLog = settings.clientTxtPath.trim().length > 0;
   const charProfile = mappingDash?.characterProfile ?? null;
@@ -167,11 +176,18 @@ export function HomeScreen() {
       stashSessionDelta?.latestSnapshotId,
   );
 
-  const sessionElapsed = mappingDash?.selectedSession
-    ? mappingDash.selectedSession.active
-      ? Math.max(0, nowSec - mappingDash.selectedSession.startedAt)
-      : mappingSummary?.sessionElapsedSecs ?? 0
-    : stashSessionDelta?.elapsedSecs ?? 0;
+  const sessionElapsed = (() => {
+    const sess = mappingDash?.selectedSession;
+    if (!sess) return stashSessionDelta?.elapsedSecs ?? 0;
+    if (!sess.active) return mappingSummary?.sessionElapsedSecs ?? sess.activeElapsedSecs ?? 0;
+    const base =
+      liveState?.activeSessionElapsedSecs ??
+      sess.activeElapsedSecs ??
+      mappingSummary?.sessionElapsedSecs ??
+      0;
+    if (isSessionPaused || !liveState?.snapshotGeneratedAt) return base;
+    return base + Math.max(0, nowSec - liveState.snapshotGeneratedAt);
+  })();
 
   const effectiveCurrencyHr =
     mappingSummary?.currencyExaltPerHour ??
@@ -188,6 +204,30 @@ export function HomeScreen() {
   const openItemInEconomy = (row: EconomyItemRow) => {
     setSelectedCategory(row.category || "currency");
     setActiveRoute("economy");
+  };
+
+  const wealthHudLayout = hudLayouts.find((w) => w.widgetId === "session_profit");
+  const wealthHudOpen =
+    (wealthHudLayout?.visible ?? true) && settings.wealthHudMode !== "hidden";
+
+  const handleToggleWealthHud = async () => {
+    const nextVisible = !wealthHudOpen;
+    if (nextVisible && settings.wealthHudMode === "hidden") {
+      await updateSettings({ wealthHudMode: "auto" });
+    }
+    await updateHudLayout(
+      wealthHudLayout
+        ? { ...wealthHudLayout, visible: nextVisible }
+        : {
+            widgetId: "session_profit",
+            x: 68,
+            y: 56,
+            width: 296,
+            height: null,
+            visible: nextVisible,
+            collapsed: false,
+          },
+    );
   };
 
   const favorites = homeWatch?.favorites ?? [];
@@ -344,6 +384,27 @@ export function HomeScreen() {
           </div>
 
           <div className="hidden items-center gap-2 md:flex">
+            <button
+              type="button"
+              onClick={() => void handleToggleWealthHud()}
+              title={
+                wealthHudOpen
+                  ? "Hide Currency/h HUD card (tracking stays active)"
+                  : "Reopen Currency/h HUD card"
+              }
+              className={`inline-flex items-center gap-1.5 rounded-[3px] border px-2.5 py-1 text-[11.5px] backdrop-blur-[2px] transition-colors ${
+                wealthHudOpen
+                  ? "border-[#362F26] bg-[#110F0D]/90 text-[#C5BCB0] hover:border-[#6E5D42] hover:text-[#EDE5D5]"
+                  : "border-[#593E20] bg-[#241A10]/90 text-[#D99B38] hover:border-[#8C7653]"
+              }`}
+            >
+              {wealthHudOpen ? (
+                <Eye className="h-3 w-3 text-[#74DF84]" />
+              ) : (
+                <EyeOff className="h-3 w-3" />
+              )}
+              <span>{wealthHudOpen ? "Currency/h HUD" : "Reopen Currency/h HUD"}</span>
+            </button>
             <span className="rounded-[3px] border border-[#362F26] bg-[#110F0D]/90 px-2.5 py-1 text-[11.5px] text-[#C5BCB0] backdrop-blur-[2px]">
               {settings.league}
             </span>
@@ -371,6 +432,9 @@ export function HomeScreen() {
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <h2 className="text-[14px] font-semibold text-[#EDE5D5]">Session Summary</h2>
+              {mappingDash?.selectedSession?.active && isSessionPaused && (
+                <GainBadge variant="warn">{pauseLabel}</GainBadge>
+              )}
               {liveState && liveState.locationKind !== "idle" && liveState.currentZoneName && (
                 <GainBadge
                   variant={

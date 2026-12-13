@@ -1,3 +1,5 @@
+import { CAMPAIGN_REWARD_ICON_URLS } from "@/lib/campaignIcons";
+import { POE2_ACT_MAP_BACKGROUNDS } from "@/lib/classArt";
 import { isTauriRuntime } from "@/lib/tauri";
 
 /**
@@ -163,9 +165,16 @@ export const PREFETCH_CORE_ASSET_URLS: string[] = [
   POE2_HERO_ART.bannerGemling,
   POE2_CLASS_CRESTS.mercenary,
   ...Object.values(POE2_WORLDMAP_ASSETS),
+  ...Object.values(POE2_ACT_MAP_BACKGROUNDS),
+  ...CAMPAIGN_REWARD_ICON_URLS,
 ];
 
-const ALLOWED_HOSTS = new Set(["cdn.poe2db.tw", "web.poecdn.com", "poe.ninja"]);
+const ALLOWED_HOSTS = new Set([
+  "cdn.poe2db.tw",
+  "web.poecdn.com",
+  "poe.ninja",
+  "assets.poe.ninja",
+]);
 
 /**
  * Normalizes a raw PoE 2 asset URL and routes it through the hardened Rust `evasset`
@@ -205,6 +214,7 @@ export function resolveAssetUrl(rawUrl: string | null | undefined): string | nul
     if (host === "cdn.poe2db.tw") return `/ev-proxy/poe2db${pathAndQuery}`;
     if (host === "web.poecdn.com") return `/ev-proxy/poecdn${pathAndQuery}`;
     if (host === "poe.ninja") return `/ev-proxy/poe-ninja${pathAndQuery}`;
+    if (host === "assets.poe.ninja") return `/ev-proxy/ninja-assets${pathAndQuery}`;
   }
 
   return canonical;

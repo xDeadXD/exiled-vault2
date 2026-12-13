@@ -670,6 +670,17 @@ mod tests {
         let annul_rate = rates.divine_to_annul.expect("derived annul rate");
         assert!((annul_rate - (1.0 / 0.5312)).abs() < 1e-4);
 
+        assert_eq!(
+            resolve_icon_url(
+                "https://assets.poe.ninja/poe2/items/stackablecurrency/currencymodvalues.webp"
+            ),
+            "https://assets.poe.ninja/poe2/items/stackablecurrency/currencymodvalues.webp"
+        );
+        assert_eq!(
+            resolve_icon_url("/gen/image/mir.png"),
+            "https://web.poecdn.com/gen/image/mir.png"
+        );
+
         // Vaal item excluded from Currency
         assert_eq!(currency_rows.len(), 3);
         assert_eq!(currency_rows[0].id, "mirror");

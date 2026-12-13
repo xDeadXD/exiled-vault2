@@ -213,14 +213,18 @@ export const POE2_ASCENDANCIES: AscendancyArtDef[] = [
   }
 ];
 
-/** Verified remote `cdn.poe2db.tw` atmospheric Act map backgrounds (no local PoE image assets). */
+/**
+ * Verified (HTTP 200) distinct, subtitle-free high-resolution official GGG PoE 2
+ * environment artwork for Acts 1–6 (`web.poecdn.com/public/news/`; 1837px–4354px wide,
+ * < 1.6 MB each, zero local PoE art files, cached via `evasset://localhost`).
+ */
 export const POE2_ACT_MAP_BACKGROUNDS: Record<string, string> = {
-  "act-1": "https://cdn.poe2db.tw/image/0.3.0/Eye_of_the_Storm.webp",
-  "act-2": "https://cdn.poe2db.tw/image/0.3.0/Temporal_Sandstorm.webp",
-  "act-3": "https://cdn.poe2db.tw/image/0.3.0/Estazuntis_Vault.webp",
-  "act-4": "https://cdn.poe2db.tw/image/0.3.0/Eye_of_the_Storm.webp",
-  "act-5": "https://cdn.poe2db.tw/image/0.3.0/Estazuntis_Vault.webp",
-  "act-6": "https://cdn.poe2db.tw/image/0.3.0/Temporal_Sandstorm.webp"
+  "act-1": "https://web.poecdn.com/public/news/2021-04-29/MaxBedulenko(3).jpg",
+  "act-2": "https://web.poecdn.com/public/news/2021-04-29/RomanKupriianov(2).jpg",
+  "act-3": "https://web.poecdn.com/public/news/2025-05-28/Bruce2.jpg",
+  "act-4": "https://web.poecdn.com/public/news/2025-05-28/Nick1.jpg",
+  "act-5": "https://web.poecdn.com/public/news/2025-05-28/Patrick1.jpg",
+  "act-6": "https://web.poecdn.com/public/news/2025-05-28/Bruce1.jpg",
 };
 
 const BASE_BY_ID = new Map(POE2_BASE_CLASSES.map((c) => [c.id, c]));

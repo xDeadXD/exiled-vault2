@@ -26,9 +26,15 @@ pub struct CampaignStep {
     #[serde(default)]
     pub optional: Option<bool>,
     #[serde(default)]
+    pub permanent: Option<bool>,
+    #[serde(default)]
     pub reward_label: Option<String>,
     #[serde(default)]
     pub reward_category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reward_icon_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reward_icon_url: Option<String>,
     #[serde(default)]
     pub target_zone_id: Option<String>,
     #[serde(default)]
@@ -104,6 +110,10 @@ pub struct CampaignStatePayload {
     pub selected_act_id: String,
     pub selected_zone_id: String,
     pub live_zone_id: Option<String>,
+    pub sticky_act_id: Option<String>,
+    pub sticky_zone_id: Option<String>,
+    pub in_town_zone_id: Option<String>,
+    pub in_town_zone_name: Option<String>,
     pub last_auto_advanced_zone: Option<String>,
     pub last_auto_advanced_at: Option<i64>,
     pub visited_zone_ids: Vec<String>,
@@ -116,6 +126,10 @@ struct CampaignRuntimeState {
     selected_act_id: Option<String>,
     selected_zone_id: Option<String>,
     live_zone_id: Option<String>,
+    sticky_act_id: Option<String>,
+    sticky_zone_id: Option<String>,
+    in_town_zone_id: Option<String>,
+    in_town_zone_name: Option<String>,
     last_auto_advanced_zone: Option<String>,
     last_auto_advanced_at: Option<i64>,
     visited_zone_ids: HashSet<String>,
@@ -217,13 +231,26 @@ impl CampaignService {
             return Ok(false);
         };
 
+        let is_town = find_zone_by_id(&data, &matched_zone_id)
+            .and_then(|z| z.is_town)
+            .unwrap_or(false);
+
         let mut rt = self
             .runtime
             .lock()
             .map_err(|e| AppError::StateLock(e.to_string()))?;
-        rt.selected_act_id = Some(matched_act_id);
+        rt.selected_act_id = Some(matched_act_id.clone());
         rt.selected_zone_id = Some(matched_zone_id.clone());
         rt.live_zone_id = Some(matched_zone_id.clone());
+        if is_town {
+            rt.in_town_zone_id = Some(matched_zone_id.clone());
+            rt.in_town_zone_name = Some(matched_zone_name.clone());
+        } else {
+            rt.sticky_act_id = Some(matched_act_id);
+            rt.sticky_zone_id = Some(matched_zone_id.clone());
+            rt.in_town_zone_id = None;
+            rt.in_town_zone_name = None;
+        }
         rt.last_auto_advanced_zone = Some(matched_zone_name);
         rt.last_auto_advanced_at = Some(timestamp);
         rt.visited_zone_ids.insert(matched_zone_id);
@@ -324,6 +351,23 @@ impl CampaignService {
         let mut visited: Vec<String> = rt.visited_zone_ids.iter().cloned().collect();
         visited.sort();
 
+        let valid_sticky_zone = rt
+            .sticky_zone_id
+            .as_deref()
+            .filter(|zid| find_zone_by_id(&data, zid).is_some())
+            .map(str::to_string);
+        let valid_sticky_act = valid_sticky_zone
+            .as_deref()
+            .and_then(|_| rt.sticky_act_id.clone());
+        let valid_in_town_id = rt
+            .in_town_zone_id
+            .as_deref()
+            .filter(|zid| find_zone_by_id(&data, zid).is_some())
+            .map(str::to_string);
+        let valid_in_town_name = valid_in_town_id
+            .as_deref()
+            .and_then(|_| rt.in_town_zone_name.clone());
+
         Ok(CampaignStatePayload {
             route_id,
             routes,
@@ -331,6 +375,10 @@ impl CampaignService {
             selected_act_id,
             selected_zone_id,
             live_zone_id: rt.live_zone_id.clone(),
+            sticky_act_id: valid_sticky_act,
+            sticky_zone_id: valid_sticky_zone,
+            in_town_zone_id: valid_in_town_id,
+            in_town_zone_name: valid_in_town_name,
             last_auto_advanced_zone: rt.last_auto_advanced_zone.clone(),
             last_auto_advanced_at: rt.last_auto_advanced_at,
             visited_zone_ids: visited,
@@ -530,25 +578,61 @@ impl CampaignService {
         matched_zone_name: String,
         timestamp: i64,
     ) -> AppResult<bool> {
-        let prev_zone_id = {
+        let is_town = find_zone_by_id(data, &matched_zone_id)
+            .and_then(|z| z.is_town)
+            .unwrap_or(false);
+
+        let prev_candidates = {
             let mut rt = self
                 .runtime
                 .lock()
                 .map_err(|e| AppError::StateLock(e.to_string()))?;
-            let prev = rt.selected_zone_id.clone();
-            rt.selected_act_id = Some(matched_act_id);
-            rt.selected_zone_id = Some(matched_zone_id.clone());
+            let prev_selected = rt.selected_zone_id.clone();
+            let prev_sticky = rt.sticky_zone_id.clone();
+
             rt.live_zone_id = Some(matched_zone_id.clone());
-            rt.last_auto_advanced_zone = Some(matched_zone_name);
+            rt.last_auto_advanced_zone = Some(matched_zone_name.clone());
             rt.last_auto_advanced_at = Some(timestamp);
             rt.visited_zone_ids.insert(matched_zone_id.clone());
-            prev
+
+            if is_town {
+                let same_act_as_sticky = rt.sticky_act_id.as_deref()
+                    == Some(matched_act_id.as_str())
+                    && rt.sticky_zone_id.is_some();
+                rt.in_town_zone_id = Some(matched_zone_id.clone());
+                rt.in_town_zone_name = Some(matched_zone_name);
+                if same_act_as_sticky {
+                    // Keep the active progression zone sticky while briefly visiting town in the same act
+                    if let (Some(sa), Some(sz)) =
+                        (rt.sticky_act_id.clone(), rt.sticky_zone_id.clone())
+                    {
+                        rt.selected_act_id = Some(sa);
+                        rt.selected_zone_id = Some(sz);
+                    }
+                } else {
+                    // First zone entered or entered a new Act's town hub
+                    rt.selected_act_id = Some(matched_act_id);
+                    rt.selected_zone_id = Some(matched_zone_id.clone());
+                    rt.sticky_act_id = None;
+                    rt.sticky_zone_id = None;
+                }
+            } else {
+                // Entering a campaign progression zone locks sticky tracking onto it and resumes live mode
+                rt.sticky_act_id = Some(matched_act_id.clone());
+                rt.sticky_zone_id = Some(matched_zone_id.clone());
+                rt.selected_act_id = Some(matched_act_id);
+                rt.selected_zone_id = Some(matched_zone_id.clone());
+                rt.in_town_zone_id = None;
+                rt.in_town_zone_name = None;
+            }
+            (prev_selected, prev_sticky)
         };
 
         // Auto-complete explicit "Go to <This Zone>" navigation step on the previous zone
         // (never auto-checks boss kills or side quests since PoE 2 doesn't log boss kills!)
-        if let Some(prev_id) = prev_zone_id {
-            if prev_id != matched_zone_id {
+        let mut checked_prev = HashSet::new();
+        for prev_id in [prev_candidates.0, prev_candidates.1].into_iter().flatten() {
+            if prev_id != matched_zone_id && checked_prev.insert(prev_id.clone()) {
                 if let Some(prev_zone) = find_zone_by_id(data, &prev_id) {
                     for step in &prev_zone.steps {
                         if step.target_zone_id.as_deref() == Some(matched_zone_id.as_str()) {
@@ -650,16 +734,26 @@ impl CampaignService {
         match route_id {
             ROUTE_SPEEDRUN => {
                 data.preset_name = "Speedrun (Required + Upgrades)".to_string();
-                // Keep required steps + permanent upgrade steps; hide pure gem/rune/fluff optionals
+                // Keep required steps + permanent upgrades, crafting benches, and runeforging unlocks;
+                // hide pure gem/throwaway-rune/fluff optionals
                 for act in &mut data.acts {
                     for zone in &mut act.zones {
                         zone.steps.retain(|st| {
-                            if !st.optional.unwrap_or(false) {
+                            if !st.optional.unwrap_or(false) || st.permanent == Some(true) {
                                 return true;
                             }
                             matches!(
                                 st.reward_category.as_deref(),
-                                Some("passive" | "spirit" | "resistance" | "stat" | "charm" | "ascendancy")
+                                Some(
+                                    "passive"
+                                        | "spirit"
+                                        | "resistance"
+                                        | "life"
+                                        | "stat"
+                                        | "charm"
+                                        | "ascendancy"
+                                        | "bench"
+                                )
                             )
                         });
                     }
@@ -909,14 +1003,21 @@ mod tests {
         assert_eq!(data.acts[4].id, "act-5");
         assert_eq!(data.acts[5].id, "act-6");
 
-        // Every connectedTo edge must point to an existing zone inside the same act
+        // Every connectedTo edge must point to an existing zone inside the same act AND be symmetric
         for act in &data.acts {
-            let ids: HashSet<&str> = act.zones.iter().map(|z| z.id.as_str()).collect();
+            let zone_map: HashMap<&str, &CampaignZone> =
+                act.zones.iter().map(|z| (z.id.as_str(), z)).collect();
             for zone in &act.zones {
                 for target in &zone.connected_to {
+                    let target_zone = zone_map.get(target.as_str()).unwrap_or_else(|| {
+                        panic!(
+                            "Act '{}' zone '{}' references missing connectedTo '{}'",
+                            act.id, zone.id, target
+                        )
+                    });
                     assert!(
-                        ids.contains(target.as_str()),
-                        "Act '{}' zone '{}' references missing connectedTo '{}'",
+                        target_zone.connected_to.iter().any(|back| back == &zone.id),
+                        "Act '{}' edge '{}' -> '{}' is not symmetric",
                         act.id,
                         zone.id,
                         target
@@ -924,6 +1025,89 @@ mod tests {
                 }
             }
         }
+
+        // Verify PoE 2 1.0 Act 5 & Act 6 permanent upgrades + Acts 1-4 benches & runeforging
+        let act5 = &data.acts[4];
+        let slums = act5.zones.iter().find(|z| z.id == "slums-of-theopolis").unwrap();
+        assert!(!slums.has_waypoint, "Slums of Theopolis has no waypoint in 1.0");
+        let cisterns = act5.zones.iter().find(|z| z.id == "the-cisterns").unwrap();
+        assert!(!cisterns.connected_to.contains(&"den-of-pleasure".to_string()));
+        assert!(cisterns.steps.iter().any(|s| s.reward_category.as_deref() == Some("life") && s.permanent == Some(true)));
+        let arena = act5.zones.iter().find(|z| z.id == "the-grand-arena").unwrap();
+        assert!(arena.steps.iter().any(|s| s.text.contains("Dear Veronica") && s.reward_category.as_deref() == Some("passive")));
+        let estate = act5.zones.iter().find(|z| z.id == "estate-of-the-high-templar").unwrap();
+        assert!(!estate.steps.iter().any(|s| s.text.contains("Dear Veronica")));
+        let crypt = act5.zones.iter().find(|z| z.id == "blighted-crypt").unwrap();
+        assert!(crypt.steps.iter().any(|s| s.reward_category.as_deref() == Some("spirit") && s.permanent == Some(true)));
+        let undercroft = act5.zones.iter().find(|z| z.id == "the-undercroft").unwrap();
+        assert_eq!(undercroft.is_side_area, Some(false));
+        let den = act5.zones.iter().find(|z| z.id == "den-of-pleasure").unwrap();
+        assert!(den.connected_to.contains(&"fallen-estates".to_string()));
+        assert!(den.connected_to.contains(&"the-undercroft".to_string()));
+        assert!(den.steps.iter().any(|s| s.reward_category.as_deref() == Some("passive") && s.permanent == Some(true)));
+
+        let act6 = &data.acts[5];
+        let oriana = act6.zones.iter().find(|z| z.id == "orianas-dream").unwrap();
+        assert!(oriana.steps.iter().any(|s| s.reward_category.as_deref() == Some("passive") && s.permanent == Some(true)));
+        let nexus = act6.zones.iter().find(|z| z.id == "nexus-of-nightmare").unwrap();
+        assert!(nexus.steps.iter().any(|s| s.reward_category.as_deref() == Some("passive") && s.permanent == Some(true)));
+
+        // Verify Acts 1-4 benches and permanent runeforging exist
+        let all_steps: Vec<&CampaignStep> = data
+            .acts
+            .iter()
+            .flat_map(|a| a.zones.iter().flat_map(|z| z.steps.iter()))
+            .collect();
+        assert!(all_steps.iter().any(|s| s.id == "a1-ce-bench" && s.reward_category.as_deref() == Some("bench")));
+        assert!(all_steps.iter().any(|s| s.id == "a1-ov-1" && s.reward_category.as_deref() == Some("bench")));
+        assert!(all_steps.iter().any(|s| s.id == "a3-dc-1" && s.reward_category.as_deref() == Some("bench")));
+        assert!(all_steps.iter().any(|s| s.id == "a3-ib-rune" && s.reward_category.as_deref() == Some("rune") && s.permanent == Some(true)));
+    }
+
+    #[test]
+    fn sticky_zone_preserves_progression_on_same_act_town_portal_and_resumes_live() {
+        let db = Database::open_in_memory().expect("open db");
+        let tmp = std::env::temp_dir().join(format!("ev_routes_sticky_{}", std::process::id()));
+        let svc = CampaignService::new_for_test(tmp.clone()).expect("campaign service");
+
+        // Enter Act 5 progression zone: The Cisterns
+        assert!(svc
+            .on_area_generated(&db, "G5_3_1", 1_760_001_000)
+            .expect("cisterns"));
+        let st1 = svc.get_state(&db).unwrap();
+        assert_eq!(st1.selected_zone_id, "the-cisterns");
+        assert_eq!(st1.sticky_zone_id.as_deref(), Some("the-cisterns"));
+        assert_eq!(st1.in_town_zone_id, None);
+
+        // Portal back to Act 5 town hub (The Hideaway) -> stays locked on The Cisterns + shows In Town pill!
+        assert!(svc
+            .on_area_generated(&db, "G5_town", 1_760_001_050)
+            .expect("hideaway"));
+        let st2 = svc.get_state(&db).unwrap();
+        assert_eq!(st2.selected_zone_id, "the-cisterns");
+        assert_eq!(st2.sticky_zone_id.as_deref(), Some("the-cisterns"));
+        assert_eq!(st2.live_zone_id.as_deref(), Some("the-hideaway"));
+        assert_eq!(st2.in_town_zone_id.as_deref(), Some("the-hideaway"));
+        assert_eq!(st2.in_town_zone_name.as_deref(), Some("The Hideaway"));
+
+        // Manual step forward to preview Plaza of Patrons preserves sticky zone
+        let st3 = svc
+            .select_zone(&db, None, Some("plaza-of-patrons"))
+            .expect("manual preview");
+        assert_eq!(st3.selected_zone_id, "plaza-of-patrons");
+        assert_eq!(st3.sticky_zone_id.as_deref(), Some("the-cisterns"));
+
+        // Entering the next progression zone (Plaza of Patrons) updates sticky & clears In Town + completes nav step!
+        assert!(svc
+            .on_area_generated(&db, "G5_5", 1_760_001_120)
+            .expect("plaza"));
+        let st4 = svc.get_state(&db).unwrap();
+        assert_eq!(st4.selected_zone_id, "plaza-of-patrons");
+        assert_eq!(st4.sticky_zone_id.as_deref(), Some("plaza-of-patrons"));
+        assert_eq!(st4.in_town_zone_id, None);
+        assert_eq!(st4.completed_step_ids.get("a5-ci-3"), Some(&true));
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]

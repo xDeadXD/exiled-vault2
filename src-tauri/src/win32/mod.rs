@@ -373,6 +373,22 @@ mod platform {
         }
     }
 
+    pub fn is_hwnd_foreground(raw_hwnd: *mut c_void) -> bool {
+        if raw_hwnd.is_null() {
+            return false;
+        }
+        unsafe {
+            let fg = GetForegroundWindow();
+            if fg.0.is_null() {
+                return false;
+            }
+            let target = HWND(raw_hwnd);
+            fg == target
+                || GetAncestor(fg, GA_ROOT) == target
+                || GetAncestor(fg, GA_ROOTOWNER) == target
+        }
+    }
+
     /// Applies `WDA_EXCLUDEFROMCAPTURE` (`0x00000011`, NOT `WDA_MONITOR`) so desktop `BitBlt`
     /// captures raw PoE 2 frames underneath the transparent HUD overlay with zero self-occlusion.
     pub fn set_hwnd_display_affinity(raw_hwnd: *mut c_void, exclude: bool) -> bool {
@@ -410,12 +426,134 @@ mod platform {
         false
     }
 
+    pub fn is_hwnd_foreground(_raw_hwnd: *mut c_void) -> bool {
+        false
+    }
+
     pub fn set_hwnd_display_affinity(_raw_hwnd: *mut c_void, _exclude: bool) -> bool {
         false
     }
 }
 
 pub use platform::{focus_game_window, get_cursor_physical_pos, is_current_process_foreground, query_game_window_state};
+
+pub fn is_hud_window_foreground(app: &AppHandle) -> bool {
+    #[cfg(windows)]
+    {
+        if let Some(hud) = app.get_webview_window("hud") {
+            if let Ok(hwnd) = hud.hwnd() {
+                return platform::is_hwnd_foreground(hwnd.0);
+            }
+        }
+        false
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        false
+    }
+}
+
+/// Checks whether a physical screen cursor coordinate `(cursor_x, cursor_y)` falls within
+/// any reported HUD widget's physical-pixel bounding box relative to `(hud_origin_x, hud_origin_y)`.
+pub fn cursor_hits_any_widget_rect(
+    cursor_x: i32,
+    cursor_y: i32,
+    hud_origin_x: i32,
+    hud_origin_y: i32,
+    rects: &[crate::state::HudInteractiveRect],
+    pad_px: f64,
+) -> bool {
+    let rel_x = f64::from(cursor_x - hud_origin_x);
+    let rel_y = f64::from(cursor_y - hud_origin_y);
+    rects.iter().any(|r| {
+        r.width > 0.0
+            && r.height > 0.0
+            && rel_x >= (r.x - pad_px)
+            && rel_x <= (r.x + r.width + pad_px)
+            && rel_y >= (r.y - pad_px)
+            && rel_y <= (r.y + r.height + pad_px)
+    })
+}
+
+/// Lightweight 35ms cursor-vs-widget hit-test loop that enables click/drag ONLY when the cursor
+/// is over an active HUD widget (or actively dragging), keeping the rest of the HUD 100% click-through.
+fn spawn_hud_hittest_tracker(app: AppHandle) {
+    thread::Builder::new()
+        .name("poe2-hud-hittest".to_string())
+        .spawn(move || {
+            let mut last_ignore: Option<bool> = None;
+            loop {
+                let Some(hud) = app.get_webview_window("hud") else {
+                    thread::sleep(Duration::from_millis(250));
+                    continue;
+                };
+                let is_visible = hud.is_visible().unwrap_or(false);
+                let Some(st) = app.try_state::<OverlayRuntimeState>() else {
+                    thread::sleep(Duration::from_millis(200));
+                    continue;
+                };
+
+                if !is_visible {
+                    st.hud_cursor_over_widget.store(false, Ordering::SeqCst);
+                    st.hud_pointer_dragging.store(false, Ordering::SeqCst);
+                    last_ignore = None;
+                    thread::sleep(Duration::from_millis(200));
+                    continue;
+                }
+
+                let modal_interactive = st.hud_edit_mode.lock().map(|g| *g).unwrap_or(false)
+                    || st.price_check_open.lock().map(|g| *g).unwrap_or(false)
+                    || st.stash_calibration_mode.lock().map(|g| *g).unwrap_or(false)
+                    || st.purchase_capture_open.lock().map(|g| *g).unwrap_or(false);
+
+                if modal_interactive {
+                    last_ignore = Some(false);
+                    thread::sleep(Duration::from_millis(80));
+                    continue;
+                }
+
+                let dragging = st.hud_pointer_dragging.load(Ordering::SeqCst);
+                let hit = if dragging {
+                    true
+                } else if let Some((cx, cy)) = get_cursor_physical_pos() {
+                    let origin = hud
+                        .outer_position()
+                        .ok()
+                        .map(|p| (p.x, p.y))
+                        .or_else(|| {
+                            st.game_window
+                                .lock()
+                                .ok()
+                                .and_then(|gw| gw.bounds.map(|b| (b.x, b.y)))
+                        });
+                    if let Some((ox, oy)) = origin {
+                        let rects = st
+                            .hud_interactive_rects
+                            .lock()
+                            .map(|g| g.clone())
+                            .unwrap_or_default();
+                        cursor_hits_any_widget_rect(cx, cy, ox, oy, &rects, 4.0)
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+
+                st.hud_cursor_over_widget.store(hit, Ordering::SeqCst);
+                let want_ignore = !hit;
+                if last_ignore != Some(want_ignore)
+                    && hud.set_ignore_cursor_events(want_ignore).is_ok()
+                {
+                    last_ignore = Some(want_ignore);
+                }
+
+                thread::sleep(Duration::from_millis(35));
+            }
+        })
+        .ok();
+}
 
 /// Applies `SetWindowDisplayAffinity(..., WDA_EXCLUDEFROMCAPTURE)` on the named Tauri window
 /// (used on `"hud"` so passive `BitBlt` never captures our own overlay badges or scrims).
@@ -518,6 +656,7 @@ pub fn align_hud_to_primary_monitor(app: &AppHandle) -> Option<GameRect> {
 }
 
 pub fn spawn_game_window_tracker(app: AppHandle) {
+    spawn_hud_hittest_tracker(app.clone());
     thread::Builder::new()
         .name("poe2-win32-tracker".to_string())
         .spawn(move || {
@@ -584,14 +723,19 @@ pub fn spawn_game_window_tracker(app: AppHandle) {
                 if let Some(hud) = app.get_webview_window("hud") {
                     let any_interactive =
                         edit_mode || price_check_open || stash_calibration || purchase_capture_open;
+                    let hud_dragging = app
+                        .try_state::<OverlayRuntimeState>()
+                        .map(|st| st.hud_pointer_dragging.load(Ordering::SeqCst))
+                        .unwrap_or(false);
+                    let hud_focused_or_dragging = is_hud_window_foreground(&app) || hud_dragging;
                     let should_show = (settings.hud_enabled
                         && current.detected
                         && !current.minimized
-                        && (current.focused || any_interactive))
+                        && (current.focused || any_interactive || hud_focused_or_dragging))
                         || (stash_overlay_visible
                             && current.detected
                             && !current.minimized
-                            && current.focused)
+                            && (current.focused || hud_focused_or_dragging))
                         || (settings.hud_dev_preview && settings.hud_enabled)
                         || any_interactive;
 
@@ -643,6 +787,26 @@ mod tests {
         assert!(!is_poe2_window("Path of Exile 2", "MozillaWindowClass"));
         assert!(!is_poe2_window("Path of Exile 2", "CabinetWClass"));
         assert!(!is_poe2_window("Visual Studio Code", "Chrome_WidgetWin_1"));
+    }
+
+    #[test]
+    fn hud_hittest_handles_physical_dpi_scaling_and_multi_monitor_offsets() {
+        // Simulated 150% DPI scaling on a secondary monitor starting at x=2560, y=0:
+        // CSS rect (68, 196, 304, 180) * 1.5 => physical relative (102, 294, 456, 270)
+        let rects = vec![crate::state::HudInteractiveRect {
+            widget_id: "act_tracker".to_string(),
+            x: 102.0,
+            y: 294.0,
+            width: 456.0,
+            height: 270.0,
+        }];
+        // Cursor inside widget header in physical screen coordinates
+        assert!(cursor_hits_any_widget_rect(2560 + 200, 310, 2560, 0, &rects, 4.0));
+        // Cursor right on padded border
+        assert!(cursor_hits_any_widget_rect(2560 + 98, 290, 2560, 0, &rects, 4.0));
+        // Cursor outside widget (PoE 2 gameplay area) must remain click-through
+        assert!(!cursor_hits_any_widget_rect(2560 + 800, 500, 2560, 0, &rects, 4.0));
+        assert!(!cursor_hits_any_widget_rect(100, 310, 2560, 0, &rects, 4.0));
     }
 
     #[test]

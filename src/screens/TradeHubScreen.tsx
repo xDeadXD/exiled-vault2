@@ -1,5 +1,7 @@
 import { useState } from "react";
 import {
+  Eye,
+  EyeOff,
   Gavel,
   Search,
 } from "lucide-react";
@@ -17,12 +19,40 @@ import { useTradeCompanionStore } from "@/store/useTradeCompanionStore";
 type HubTab = "merchant" | "price-check" | "whispers" | "waystone" | "cheatsheets";
 
 export function TradeHubScreen() {
-  const hotkeys = useAppStore((s) => s.settings.hotkeys);
+  const settings = useAppStore((s) => s.settings);
+  const updateSettings = useAppStore((s) => s.updateSettings);
+  const hudLayouts = useAppStore((s) => s.hudLayouts);
+  const updateHudLayout = useAppStore((s) => s.updateHudLayout);
+  const hotkeys = settings.hotkeys;
   const openPreviewPriceCheck = useAppStore((s) => s.openPreviewPriceCheck);
   const activeWhispersCount = useTradeCompanionStore(
     (s) => s.whispers.filter((w) => w.status === "active").length,
   );
   const [activeTab, setActiveTab] = useState<HubTab>("merchant");
+
+  const tradeHudLayout = hudLayouts.find((w) => w.widgetId === "trade_whispers");
+  const tradeHudOpen =
+    (tradeHudLayout?.visible ?? true) && settings.tradeWhispersHudMode !== "hidden";
+
+  const handleToggleTradeHud = async () => {
+    const nextVisible = !tradeHudOpen;
+    if (nextVisible && settings.tradeWhispersHudMode === "hidden") {
+      await updateSettings({ tradeWhispersHudMode: "auto" });
+    }
+    await updateHudLayout(
+      tradeHudLayout
+        ? { ...tradeHudLayout, visible: nextVisible, collapsed: false }
+        : {
+            widgetId: "trade_whispers",
+            x: 928,
+            y: 56,
+            width: 320,
+            height: null,
+            visible: nextVisible,
+            collapsed: false,
+          },
+    );
+  };
 
   const handleOpenPriceCheck = async () => {
     if (isTauriRuntime()) {
@@ -52,14 +82,38 @@ export function TradeHubScreen() {
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void handleOpenPriceCheck()}
-          className="inline-flex items-center gap-2 rounded-[3px] border border-[#6E5D42] bg-[#3E362A]/75 px-3.5 py-2 text-[12px] font-medium text-[#EDE5D5] transition-colors hover:bg-[#4C4131]"
-        >
-          <Search className="h-3.5 w-3.5 text-[#DFC38E]" />
-          <span>Open Price Checker ({hotkeys.priceCheck})</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleToggleTradeHud()}
+            title={
+              tradeHudOpen
+                ? "Hide Trade Whispers overlay card (whispers still log to Trade Hub & Dock)"
+                : "Reopen Trade Whispers overlay card"
+            }
+            className={`inline-flex items-center gap-1.5 rounded-[3px] border px-3 py-2 text-[12px] font-medium transition-colors ${
+              tradeHudOpen
+                ? "border-[#4A4033] bg-[#1F1C18] text-[#EDE5D5] hover:border-[#6E5D42]"
+                : "border-[#593E20] bg-[#241A10] text-[#D99B38] hover:border-[#8C7653]"
+            }`}
+          >
+            {tradeHudOpen ? (
+              <Eye className="h-3.5 w-3.5 text-[#74DF84]" />
+            ) : (
+              <EyeOff className="h-3.5 w-3.5" />
+            )}
+            <span>{tradeHudOpen ? "Trade HUD: On" : "Reopen Trade HUD"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleOpenPriceCheck()}
+            className="inline-flex items-center gap-2 rounded-[3px] border border-[#6E5D42] bg-[#3E362A]/75 px-3.5 py-2 text-[12px] font-medium text-[#EDE5D5] transition-colors hover:bg-[#4C4131]"
+          >
+            <Search className="h-3.5 w-3.5 text-[#DFC38E]" />
+            <span>Open Price Checker ({hotkeys.priceCheck})</span>
+          </button>
+        </div>
       </OrnateFrame>
 
       {/* Sub-tabs with Filigree Active Underline */}

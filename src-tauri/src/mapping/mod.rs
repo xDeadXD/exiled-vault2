@@ -1,6 +1,7 @@
 pub mod analytics;
 
 use std::sync::Mutex;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
@@ -8,7 +9,8 @@ use tokio::sync::broadcast;
 use tracing::debug;
 
 use crate::client_log::parser::{
-    classify_zone_name, is_endgame_town, ClientLogEvent, ZoneKind,
+    classify_zone_name, humanize_area_code, is_endgame_town, is_ignored_scene_name,
+    ClientLogEvent, ZoneKind,
 };
 use crate::client_log::PlayerDiedEvent;
 use crate::db::{
@@ -20,6 +22,7 @@ use crate::mapping::analytics::{
     compute_campaign_summary, compute_leveling_splits, compute_mapping_summary,
     CampaignSplitsSummary, LevelingSplitRow, LevelingSummaryMetrics, MappingSummaryMetrics,
 };
+use crate::state::OverlayRuntimeState;
 
 /// Maximum pause window (15 min) for Safeguard 1: resuming an open map portal
 /// when PoE 2 logs `: You have entered <Map>.` without a fresh `Generating level` line.
@@ -28,6 +31,16 @@ const NO_SEED_PORTAL_REENTRY_WINDOW_SECS: i64 = 15 * 60;
 /// Cap single inter-map hideout gap attributed to a closing run (30 min) so overnight AFK
 /// never distorts Hideout %.
 const MAX_SINGLE_HIDEOUT_GAP_SECS: i64 = 30 * 60;
+
+/// Unfocused PoE 2 inactivity threshold (10 min without `Client.txt` gameplay heartbeat)
+/// before automatically pausing session accumulation. Focused PoE 2 stays active.
+const SESSION_INACTIVITY_PAUSE_SECS: i64 = 10 * 60;
+
+/// Maximum seconds a single 5s background tick can add (protects against OS sleep/hibernate jumps).
+const MAX_SINGLE_TICK_DELTA_SECS: i64 = 15;
+
+/// Minimum active map/zone duration before closing a zero-death, zero-hideout run (filters loading flickers).
+const MIN_VALID_RUN_DURATION_SECS: i64 = 2;
 
 #[derive(Debug, Clone)]
 struct PendingAreaGenerated {
@@ -52,6 +65,8 @@ struct ActiveRunState {
     accumulated_map_secs: i64,
     accumulated_hideout_secs: i64,
     paused_in_hideout_at: Option<i64>,
+    /// Set when PoE 2 closes or goes unfocused-idle so offline gaps never inflate map/hideout timers.
+    paused_offline_at: Option<i64>,
     deaths: u32,
     stash_start_snapshot_id: Option<i64>,
 }
@@ -68,7 +83,10 @@ pub enum GamePhase {
 /// Resolves whether the player is currently in PoE 2's Campaign Acts 1-6 or Endgame.
 ///
 /// Key PoE 2 rules:
-/// - Hideouts log `level 60` (`Generating level 60 area "Hideout..."`) and are ALWAYS `Endgame`.
+/// - Hideouts log `level 60` (`Generating level 60 area "Hideout..."`). When briefly visiting a Hideout
+///   mid-campaign (`prev == Campaign` and character level `< 65`), keep `Campaign` sticky so Act Tracker
+///   HUD stays visible; otherwise (Endgame / unknown / `Lv 65+`) Hideouts resolve to `Endgame`.
+///   (Note: Hideout Stash auto-detection checks `ZoneKind::Hideout` directly, never `GamePhase`.)
 /// - Maps, Pinnacles, and Endgame Towns (`The Ziggurat Refuge` / `area_level >= 65`) are `Endgame`.
 /// - Campaign zones (`ZoneKind::Campaign` with `area_level < 65`) AND Campaign Towns (`ZoneKind::Town`
 ///   with `area_level < 65` and not an Endgame Town) are `Campaign` (cleanly returning to `Campaign`
@@ -87,7 +105,14 @@ pub fn classify_game_phase(
     }
 
     match zone_kind {
-        Some(ZoneKind::Hideout | ZoneKind::Map | ZoneKind::Pinnacle) => GamePhase::Endgame,
+        Some(ZoneKind::Map | ZoneKind::Pinnacle) => GamePhase::Endgame,
+        Some(ZoneKind::Hideout) => {
+            if prev == GamePhase::Campaign && detected_char_level.is_none_or(|lvl| lvl < 65) {
+                GamePhase::Campaign
+            } else {
+                GamePhase::Endgame
+            }
+        }
         Some(ZoneKind::Campaign) => {
             if area_level.is_some_and(|lvl| lvl >= 65) {
                 GamePhase::Endgame
@@ -118,7 +143,7 @@ pub fn classify_game_phase(
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct LiveMappingRuntime {
     pending_area: Option<PendingAreaGenerated>,
     location_kind: Option<ZoneKind>,
@@ -131,6 +156,36 @@ struct LiveMappingRuntime {
     detected_character_name: Option<String>,
     detected_class_name: Option<String>,
     detected_level: Option<u32>,
+    is_poe2_running: bool,
+    is_poe2_focused: bool,
+    last_activity_at: Option<i64>,
+    last_tick_at: Option<i64>,
+    session_paused: bool,
+    session_pause_reason: Option<String>,
+}
+
+impl Default for LiveMappingRuntime {
+    fn default() -> Self {
+        Self {
+            pending_area: None,
+            location_kind: None,
+            game_phase: GamePhase::Unknown,
+            current_zone_name: None,
+            current_area_code: None,
+            current_area_level: None,
+            zone_entered_at: None,
+            active_run: None,
+            detected_character_name: None,
+            detected_class_name: None,
+            detected_level: None,
+            is_poe2_running: false,
+            is_poe2_focused: false,
+            last_activity_at: None,
+            last_tick_at: None,
+            session_paused: true,
+            session_pause_reason: Some("offline".to_string()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -150,6 +205,11 @@ pub struct LiveMappingStateSnapshot {
     pub active_run_deaths: u32,
     pub active_run_in_hideout: bool,
     pub active_session_id: Option<i64>,
+    pub is_poe2_running: bool,
+    pub session_paused: bool,
+    pub session_pause_reason: Option<String>,
+    pub active_session_elapsed_secs: i64,
+    pub snapshot_generated_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -243,6 +303,152 @@ impl MappingService {
         });
     }
 
+    /// Lightweight 5-second background ticker that accumulates active in-game session seconds
+    /// ONLY while PoE 2 is running (and focused or recently active via `Client.txt`), freezing
+    /// both session duration and any open map/hideout timer during offline/idle periods.
+    pub fn spawn_session_ticker(app: AppHandle) {
+        tauri::async_runtime::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(5));
+            let mut ticks_since_emit: u32 = 0;
+            loop {
+                interval.tick().await;
+                let (Some(db), Some(mapping), Some(overlay)) = (
+                    app.try_state::<Database>(),
+                    app.try_state::<MappingService>(),
+                    app.try_state::<OverlayRuntimeState>(),
+                ) else {
+                    continue;
+                };
+                if overlay.is_quitting.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
+                }
+                let league = db.get_settings().map(|s| s.league).unwrap_or_default();
+                let (poe2_running, poe2_focused) = overlay
+                    .game_window
+                    .lock()
+                    .map(|gw| (gw.detected, gw.focused && !gw.minimized))
+                    .unwrap_or((false, false));
+                let now = unix_timestamp();
+
+                match mapping.sync_activity_tick(&db, &league, poe2_running, poe2_focused, now) {
+                    Ok(pause_state_changed) => {
+                        ticks_since_emit = ticks_since_emit.saturating_add(1);
+                        let should_emit = pause_state_changed
+                            || (poe2_running && ticks_since_emit >= 3);
+                        if should_emit {
+                            ticks_since_emit = 0;
+                            if let Ok(dash) = mapping.get_dashboard(&db, &league, None) {
+                                let _ = app.emit("mapping-state-updated", &dash);
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        debug!("MappingService session ticker error: {err}");
+                    }
+                }
+            }
+        });
+    }
+
+    /// Synchronizes PoE 2 running/focus state, freezes/unfreezes any open `active_run` during
+    /// offline or unfocused-idle gaps, and persists active session seconds to SQLite.
+    /// Returns `true` when `session_paused` or `session_pause_reason` transitioned.
+    pub fn sync_activity_tick(
+        &self,
+        db: &Database,
+        league: &str,
+        poe2_running: bool,
+        poe2_focused: bool,
+        now_ts: i64,
+    ) -> AppResult<bool> {
+        let mut rt = self
+            .runtime
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+
+        let was_running = rt.is_poe2_running;
+        let prev_paused = rt.session_paused;
+        let prev_reason = rt.session_pause_reason.clone();
+
+        rt.is_poe2_running = poe2_running;
+        rt.is_poe2_focused = poe2_running && poe2_focused;
+
+        // While PoE 2 is actively focused (e.g. Hideout crafting or long Pinnacle boss fight),
+        // or on the exact transition when PoE 2 launches, refresh the activity heartbeat.
+        if poe2_running && (!was_running || poe2_focused) {
+            rt.last_activity_at = Some(now_ts);
+        }
+
+        let (next_paused, next_reason) = if !poe2_running {
+            (true, Some("offline".to_string()))
+        } else if !poe2_focused
+            && rt
+                .last_activity_at
+                .is_none_or(|last| now_ts.saturating_sub(last) > SESSION_INACTIVITY_PAUSE_SECS)
+        {
+            (true, Some("idle".to_string()))
+        } else {
+            (false, None)
+        };
+
+        rt.session_paused = next_paused;
+        rt.session_pause_reason = next_reason.clone();
+
+        if next_paused {
+            // Freeze any open active_run cleanly so offline/idle hours are never attributed to it
+            if let Some(ref mut run) = rt.active_run {
+                if run.paused_offline_at.is_none() {
+                    if let Some(ho_ts) = run.paused_in_hideout_at {
+                        run.accumulated_hideout_secs +=
+                            (now_ts - ho_ts).clamp(0, MAX_SINGLE_HIDEOUT_GAP_SECS);
+                        run.paused_in_hideout_at = Some(now_ts);
+                    } else {
+                        run.accumulated_map_secs += (now_ts - run.last_resumed_at).max(0);
+                        run.last_resumed_at = now_ts;
+                    }
+                    run.paused_offline_at = Some(now_ts);
+                    let _ = db.update_map_run(
+                        run.run_id,
+                        &MapRunUpdate {
+                            ended_at: None,
+                            duration_secs: run.accumulated_map_secs,
+                            hideout_secs: run.accumulated_hideout_secs,
+                            deaths: run.deaths,
+                            net_currency_exalt: None,
+                            net_currency_divine: None,
+                            stash_end_snapshot_id: None,
+                        },
+                    );
+                }
+            }
+            rt.last_tick_at = None;
+        } else {
+            // Unfreeze open active_run without adding the paused/offline gap
+            if let Some(ref mut run) = rt.active_run {
+                if run.paused_offline_at.take().is_some() {
+                    run.last_resumed_at = now_ts;
+                    if run.paused_in_hideout_at.is_some() {
+                        run.paused_in_hideout_at = Some(now_ts);
+                    }
+                }
+            }
+
+            let delta = rt
+                .last_tick_at
+                .map(|prev| (now_ts - prev).clamp(0, MAX_SINGLE_TICK_DELTA_SECS))
+                .unwrap_or(0);
+            rt.last_tick_at = Some(now_ts);
+
+            if delta > 0 {
+                if let Ok(Some(sess)) = db.get_active_mapping_session(league) {
+                    let _ = db.add_mapping_session_active_secs(sess.id, delta, now_ts);
+                }
+            }
+        }
+
+        Ok(prev_paused != next_paused || prev_reason != next_reason)
+    }
+
     /// Safeguard 2: Silent historical replay for "Import Today's Log".
     /// Never broadcasts to live channel, never emits `"player-died"`, never triggers stash sync.
     pub fn replay_historical_events(
@@ -290,6 +496,20 @@ impl MappingService {
                 }
             }
             stats.detected_character = rt.detected_character_name.clone();
+        }
+
+        // Sync active_elapsed_secs floor on the active session from replayed map/hideout time
+        if let Some(last_ts) = last_event_ts {
+            if let Ok(Some(sess)) = db.get_active_mapping_session(league) {
+                if let Ok(runs) = db.list_map_runs_for_session(sess.id, 300) {
+                    let play_secs: i64 = runs
+                        .iter()
+                        .filter(|r| r.zone_kind == "map" || r.zone_kind == "pinnacle")
+                        .map(|r| r.duration_secs.max(0) + r.hideout_secs.max(0))
+                        .sum();
+                    let _ = db.ensure_mapping_session_active_floor(sess.id, play_secs, last_ts);
+                }
+            }
         }
 
         Ok(stats)
@@ -528,7 +748,13 @@ impl MappingService {
                 active_run_in_hideout,
                 active_session_id,
             ) = if let Some(ref run) = rt.active_run {
-                let (live_map, live_ho, in_ho) = if let Some(paused) = run.paused_in_hideout_at {
+                let (live_map, live_ho, in_ho) = if run.paused_offline_at.is_some() {
+                    (
+                        run.accumulated_map_secs,
+                        run.accumulated_hideout_secs,
+                        run.paused_in_hideout_at.is_some(),
+                    )
+                } else if let Some(paused) = run.paused_in_hideout_at {
                     (
                         run.accumulated_map_secs,
                         run.accumulated_hideout_secs + (now - paused).max(0),
@@ -564,6 +790,27 @@ impl MappingService {
                 )
             };
 
+            let sub_tick_delta = if !rt.session_paused {
+                rt.last_tick_at
+                    .map(|prev| (now - prev).clamp(0, MAX_SINGLE_TICK_DELTA_SECS))
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            let active_session_elapsed_secs = selected_session
+                .as_ref()
+                .map(|s| {
+                    let base = s
+                        .active_elapsed_secs
+                        .max(mapping_summary.session_elapsed_secs);
+                    if s.active && !rt.session_paused {
+                        base + sub_tick_delta
+                    } else {
+                        base
+                    }
+                })
+                .unwrap_or(mapping_summary.session_elapsed_secs);
+
             let live_state = LiveMappingStateSnapshot {
                 location_kind: rt
                     .location_kind
@@ -582,6 +829,11 @@ impl MappingService {
                 active_run_deaths,
                 active_run_in_hideout,
                 active_session_id,
+                is_poe2_running: rt.is_poe2_running,
+                session_paused: rt.session_paused,
+                session_pause_reason: rt.session_pause_reason.clone(),
+                active_session_elapsed_secs,
+                snapshot_generated_at: now,
             };
 
             (live_state, profile)
@@ -619,6 +871,11 @@ impl MappingService {
             .runtime
             .lock()
             .map_err(|e| AppError::StateLock(e.to_string()))?;
+
+        // Any live gameplay Client.txt event counts as a real activity heartbeat
+        if !is_historical_replay && !matches!(event, ClientLogEvent::Hydrated(_)) {
+            rt.last_activity_at = Some(event_timestamp(event));
+        }
 
         match event {
             ClientLogEvent::Hydrated(state) => {
@@ -691,6 +948,12 @@ impl MappingService {
                 from_scene_fallback,
                 timestamp,
             } => {
+                // Strictly ignore sentinel/UI scene names (`(null)`, `(unknown)`, `Atlas`, `Act 1..6`, etc.)
+                // BEFORE touching `rt.pending_area` so the real map name that follows 15ms later claims it!
+                if is_ignored_scene_name(zone_name) {
+                    return Ok(HandleEventOutcome::default());
+                }
+
                 // Consume fresh AreaGenerated if it occurred within 20s before ZoneEntered
                 let fresh_area = rt.pending_area.take().filter(|p| {
                     let dt = *timestamp - p.timestamp;
@@ -698,40 +961,52 @@ impl MappingService {
                 });
 
                 // Skip duplicate `[SCENE]` fallback for the exact zone we are already standing in
+                // (e.g. closing Atlas Map Device / World Map UI in Hideout or inside a Map)
                 if *from_scene_fallback {
-                    if let (Some(ref cur), Some(prev_ts)) =
-                        (&rt.current_zone_name, rt.zone_entered_at)
-                    {
-                        if cur.eq_ignore_ascii_case(zone_name) && (*timestamp - prev_ts).abs() <= 5 {
+                    if let Some(ref cur) = rt.current_zone_name {
+                        let same_zone = cur.eq_ignore_ascii_case(zone_name);
+                        let recent_dup = rt
+                            .zone_entered_at
+                            .is_some_and(|prev_ts| (*timestamp - prev_ts).abs() <= 5);
+                        if same_zone && (fresh_area.is_none() || recent_dup) {
                             return Ok(HandleEventOutcome::default());
                         }
                     }
                 }
 
                 // ---------------------------------------------------------------
-                // SAFEGUARD 1: No-Seed Map Portal Re-Entry & Same-Seed Re-Entry
-                // Returning from Hideout into an already-open map portal often emits
-                // `: You have entered <Map>.` WITHOUT a fresh `Generating level` line.
-                // Resume the paused active map run & accumulate interim hideout_secs!
+                // SAFEGUARD 1: Portal Re-Entry & PoE 2 1.0 Checkpoint Respawn
+                // (A) Returning from Hideout into an already-open map portal
+                //     (same seed or no-seed within 15 min) resumes the paused run.
+                // (B) Dying & respawning at a checkpoint inside the same map instance
+                //     re-logs `Generating level ... with seed <SAME_SEED>` without
+                //     visiting Hideout; keep the single map run continuous!
                 // ---------------------------------------------------------------
                 if let Some(ref mut active) = rt.active_run {
                     if matches!(active.zone_kind, ZoneKind::Map | ZoneKind::Pinnacle) {
+                        let same_name = active.map_name.eq_ignore_ascii_case(zone_name);
+                        let same_seed = match (&fresh_area, active.seed) {
+                            (Some(a), Some(prev_seed)) => {
+                                a.seed == Some(prev_seed)
+                                    && (same_name
+                                        || (!active.area_code.is_empty()
+                                            && active.area_code.eq_ignore_ascii_case(&a.area_code)))
+                            }
+                            _ => false,
+                        };
+
                         if let Some(paused_ts) = active.paused_in_hideout_at {
-                            let same_name = active.map_name.eq_ignore_ascii_case(zone_name);
-                            let same_seed_reentry = match (&fresh_area, active.seed) {
-                                (Some(a), Some(prev_seed)) => {
-                                    same_name && a.seed == Some(prev_seed)
-                                }
-                                _ => false,
-                            };
                             let no_seed_portal_reentry = fresh_area.is_none()
                                 && same_name
                                 && (*timestamp - paused_ts) >= 0
                                 && (*timestamp - paused_ts) <= NO_SEED_PORTAL_REENTRY_WINDOW_SECS;
 
-                            if same_seed_reentry || no_seed_portal_reentry {
-                                let interim_ho = (*timestamp - paused_ts).max(0);
-                                active.accumulated_hideout_secs += interim_ho;
+                            if same_seed || no_seed_portal_reentry {
+                                if active.paused_offline_at.take().is_none() {
+                                    let interim_ho =
+                                        (*timestamp - paused_ts).clamp(0, MAX_SINGLE_HIDEOUT_GAP_SECS);
+                                    active.accumulated_hideout_secs += interim_ho;
+                                }
                                 active.paused_in_hideout_at = None;
                                 active.last_resumed_at = *timestamp;
 
@@ -776,6 +1051,36 @@ impl MappingService {
                                     ..Default::default()
                                 });
                             }
+                        } else if same_seed {
+                            // Same-seed checkpoint respawn inside the same map instance:
+                            // preserve single run continuity without splitting or resetting duration!
+                            if active.paused_offline_at.take().is_some() {
+                                active.last_resumed_at = *timestamp;
+                            }
+                            let dur = active.accumulated_map_secs
+                                + (*timestamp - active.last_resumed_at).max(0);
+                            active.accumulated_map_secs = dur;
+                            active.last_resumed_at = *timestamp;
+                            let run_id = active.run_id;
+                            let ho = active.accumulated_hideout_secs;
+                            let deaths = active.deaths;
+                            db.update_map_run(
+                                run_id,
+                                &MapRunUpdate {
+                                    ended_at: None,
+                                    duration_secs: dur,
+                                    hideout_secs: ho,
+                                    deaths,
+                                    net_currency_exalt: None,
+                                    net_currency_divine: None,
+                                    stash_end_snapshot_id: None,
+                                },
+                            )?;
+                            rt.zone_entered_at = Some(*timestamp);
+                            return Ok(HandleEventOutcome {
+                                state_changed: true,
+                                ..Default::default()
+                            });
                         }
                     }
                 }
@@ -793,14 +1098,27 @@ impl MappingService {
                     (k, String::new(), 0, None)
                 };
 
+                let resolved_zone_name = if !is_ignored_scene_name(zone_name) {
+                    zone_name.trim().to_string()
+                } else if !area_code.is_empty() {
+                    humanize_area_code(&area_code)
+                } else {
+                    return Ok(HandleEventOutcome::default());
+                };
+                if resolved_zone_name.is_empty() {
+                    return Ok(HandleEventOutcome::default());
+                }
+
                 // Entering Hideout or Town
                 if matches!(zone_kind, ZoneKind::Hideout | ZoneKind::Town) {
                     if let Some(ref mut active) = rt.active_run {
                         if matches!(active.zone_kind, ZoneKind::Map | ZoneKind::Pinnacle) {
                             // Pause active map run while player visits Hideout/Town
                             if active.paused_in_hideout_at.is_none() {
-                                active.accumulated_map_secs +=
-                                    (*timestamp - active.last_resumed_at).max(0);
+                                if active.paused_offline_at.is_none() {
+                                    active.accumulated_map_secs +=
+                                        (*timestamp - active.last_resumed_at).max(0);
+                                }
                                 active.paused_in_hideout_at = Some(*timestamp);
                                 db.update_map_run(
                                     active.run_id,
@@ -823,7 +1141,7 @@ impl MappingService {
                     }
 
                     rt.location_kind = Some(zone_kind);
-                    rt.current_zone_name = Some(zone_name.clone());
+                    rt.current_zone_name = Some(resolved_zone_name);
                     rt.current_area_code = if area_code.is_empty() {
                         None
                     } else {
@@ -874,7 +1192,7 @@ impl MappingService {
 
                 let run_id = if is_historical_replay {
                     if let Some(existing_id) =
-                        db.find_duplicate_map_run(league, zone_name, *timestamp)?
+                        db.find_duplicate_map_run(league, &resolved_zone_name, *timestamp)?
                     {
                         existing_id
                     } else {
@@ -882,7 +1200,7 @@ impl MappingService {
                             session_id: session.id,
                             league: league.to_string(),
                             character_name: char_name.clone(),
-                            map_name: zone_name.clone(),
+                            map_name: resolved_zone_name.clone(),
                             area_code: area_code.clone(),
                             area_level,
                             zone_kind: zone_kind.as_str().to_string(),
@@ -908,7 +1226,7 @@ impl MappingService {
                         session_id: session.id,
                         league: league.to_string(),
                         character_name: char_name.clone(),
-                        map_name: zone_name.clone(),
+                        map_name: resolved_zone_name.clone(),
                         area_code: area_code.clone(),
                         area_level,
                         zone_kind: zone_kind.as_str().to_string(),
@@ -933,7 +1251,7 @@ impl MappingService {
                 rt.active_run = Some(ActiveRunState {
                     run_id,
                     session_id: session.id,
-                    map_name: zone_name.clone(),
+                    map_name: resolved_zone_name.clone(),
                     area_code: area_code.clone(),
                     area_level,
                     seed,
@@ -943,12 +1261,13 @@ impl MappingService {
                     accumulated_map_secs: 0,
                     accumulated_hideout_secs: 0,
                     paused_in_hideout_at: None,
+                    paused_offline_at: None,
                     deaths: 0,
                     stash_start_snapshot_id: latest_snap_id,
                 });
 
                 rt.location_kind = Some(zone_kind);
-                rt.current_zone_name = Some(zone_name.clone());
+                rt.current_zone_name = Some(resolved_zone_name);
                 rt.current_area_code = if area_code.is_empty() {
                     None
                 } else {
@@ -1096,10 +1415,19 @@ fn close_active_run_in_db(
     let mut final_map_secs = run.accumulated_map_secs;
     let mut final_ho_secs = run.accumulated_hideout_secs;
 
-    if let Some(paused_ts) = run.paused_in_hideout_at {
-        final_ho_secs += (end_ts - paused_ts).clamp(0, MAX_SINGLE_HIDEOUT_GAP_SECS);
-    } else {
-        final_map_secs += (end_ts - run.last_resumed_at).max(0);
+    // If the run was already frozen while offline/idle, preserve its exact snapshotted
+    // active duration without adding the offline gap!
+    if run.paused_offline_at.is_none() {
+        if let Some(paused_ts) = run.paused_in_hideout_at {
+            final_ho_secs += (end_ts - paused_ts).clamp(0, MAX_SINGLE_HIDEOUT_GAP_SECS);
+        } else {
+            final_map_secs += (end_ts - run.last_resumed_at).max(0);
+        }
+    }
+
+    // Minimum valid run guard: discard <2s zero-death zero-hideout loading-screen flickers
+    if final_map_secs < MIN_VALID_RUN_DURATION_SECS && final_ho_secs == 0 && run.deaths == 0 {
+        return db.delete_map_run(run.run_id);
     }
 
     let (end_snap_id, net_ex, net_div) = if is_historical_replay {
@@ -1317,10 +1645,32 @@ mod tests {
             GamePhase::Campaign
         );
 
-        // PoE 2 Hideout logs level 60 => Endgame!
+        // PoE 2 Hideout (level 60): mid-campaign (< Lv 65) keeps Campaign sticky; Endgame / Lv 65+ => Endgame!
         assert_eq!(
             classify_game_phase(
                 GamePhase::Campaign,
+                Some(ZoneKind::Hideout),
+                Some(60),
+                Some("Limestone Hideout"),
+                Some("HideoutLimestone"),
+                Some(56),
+            ),
+            GamePhase::Campaign
+        );
+        assert_eq!(
+            classify_game_phase(
+                GamePhase::Campaign,
+                Some(ZoneKind::Hideout),
+                Some(60),
+                Some("Limestone Hideout"),
+                Some("HideoutLimestone"),
+                Some(65),
+            ),
+            GamePhase::Endgame
+        );
+        assert_eq!(
+            classify_game_phase(
+                GamePhase::Unknown,
                 Some(ZoneKind::Hideout),
                 Some(60),
                 Some("Limestone Hideout"),
@@ -1395,6 +1745,140 @@ mod tests {
         assert_eq!(
             classify_game_phase(GamePhase::Unknown, None, None, None, None, Some(65)),
             GamePhase::Endgame
+        );
+    }
+
+    #[test]
+    fn poe2_v1_scene_null_atlas_and_checkpoint_respawn_produces_single_clean_run() {
+        use crate::client_log::parser::parse_client_log_line;
+
+        let db = Database::open_in_memory().expect("open db");
+        let svc = MappingService::default();
+        let league = "Conquerors of Wraeclast";
+
+        // Exact real PoE 2 1.0 Client.txt sequence including `(null)`, death + same-seed
+        // checkpoint respawn, Hideout return, and opening/closing Atlas UI!
+        let lines = [
+            r#"2026/12/13 15:46:52 45942125 2caa05ff [DEBUG Client 4616] Generating level 79 area "MapMothersoul_Male_Quest" with seed 1914887549"#,
+            r#"2026/12/13 15:46:52 45942203 775ae813 [INFO Client 4616] [SCENE] Set Source [(null)]"#,
+            r#"2026/12/13 15:46:52 45942218 775ae813 [INFO Client 4616] [SCENE] Set Source [The Patriarch Halls]"#,
+            r#"2026/12/13 15:50:05 46135000 3ef23181 [INFO Client 4616] : xDeadonuyom has been slain."#,
+            r#"2026/12/13 15:50:07 46137562 2caa05ff [DEBUG Client 4616] Generating level 79 area "MapMothersoul_Male_Quest" with seed 1914887549"#,
+            r#"2026/12/13 15:50:08 46137640 775ae813 [INFO Client 4616] [SCENE] Set Source [(null)]"#,
+            r#"2026/12/13 15:50:08 46137656 775ae813 [INFO Client 4616] [SCENE] Set Source [The Patriarch Halls]"#,
+            r#"2026/12/13 15:54:14 46384593 2caa05ff [DEBUG Client 4616] Generating level 65 area "HideoutMaze" with seed 1"#,
+            r#"2026/12/13 15:54:15 46384687 775ae813 [INFO Client 4616] [SCENE] Set Source [(null)]"#,
+            r#"2026/12/13 15:54:15 46384703 775ae813 [INFO Client 4616] [SCENE] Set Source [Labyrinth Hideout]"#,
+            r#"2026/12/13 15:54:30 46400000 775ae813 [INFO Client 4616] [SCENE] Set Source [Atlas]"#,
+            r#"2026/12/13 15:54:45 46415000 775ae813 [INFO Client 4616] [SCENE] Set Source [(null)]"#,
+            r#"2026/12/13 15:54:45 46415015 775ae813 [INFO Client 4616] [SCENE] Set Source [Labyrinth Hideout]"#,
+        ];
+
+        for line in lines {
+            if let Some(ev) = parse_client_log_line(line, &[]) {
+                svc.handle_event(&db, league, &ev, false).unwrap();
+            }
+        }
+
+        let dash = svc.get_dashboard(&db, league, None).expect("dashboard");
+        assert_eq!(dash.map_runs.len(), 1, "must produce 1 clean map run");
+        assert_eq!(dash.campaign_runs.len(), 0, "Atlas/(null) must never spawn campaign runs");
+        let run = &dash.map_runs[0];
+        assert_eq!(run.map_name, "The Patriarch Halls");
+        assert_eq!(run.area_level, 79);
+        assert_eq!(run.deaths, 1);
+        assert_eq!(run.duration_secs, 443); // 15:46:52 -> 15:54:15 = 7m23s
+    }
+
+    #[test]
+    fn session_timer_and_active_run_pause_when_offline_or_unfocused_idle_and_keep_ticking_when_focused()
+    {
+        let db = Database::open_in_memory().expect("open db");
+        let svc = MappingService::default();
+        let league = "Conquerors of Wraeclast";
+        let t0 = 1_760_000_000i64;
+
+        // Launch PoE 2 focused and start a map at t0
+        svc.sync_activity_tick(&db, league, true, true, t0).unwrap();
+        svc.handle_event(
+            &db,
+            league,
+            &ClientLogEvent::AreaGenerated {
+                area_level: 79,
+                area_code: "MapSanctuary".to_string(),
+                seed: Some(777),
+                zone_kind: ZoneKind::Map,
+                timestamp: t0,
+            },
+            false,
+        )
+        .unwrap();
+        svc.handle_event(
+            &db,
+            league,
+            &ClientLogEvent::ZoneEntered {
+                zone_name: "Sanctuary".to_string(),
+                from_scene_fallback: true,
+                timestamp: t0,
+            },
+            false,
+        )
+        .unwrap();
+
+        // Focused for 12 minutes (720s > 10m idle threshold) with NO Client.txt events:
+        // Must STAY active because PoE 2 is focused!
+        for step in 1..=144 {
+            svc.sync_activity_tick(&db, league, true, true, t0 + step * 5)
+                .unwrap();
+        }
+        let d_focused = svc.get_dashboard(&db, league, None).unwrap();
+        assert!(!d_focused.live_state.session_paused);
+        assert_eq!(d_focused.selected_session.as_ref().unwrap().active_elapsed_secs, 720);
+
+        // Alt-Tab away (unfocused) for >10 minutes -> must auto-pause as "idle"
+        let t_unfocus = t0 + 720;
+        svc.sync_activity_tick(&db, league, true, false, t_unfocus + 605)
+            .unwrap();
+        let d_idle = svc.get_dashboard(&db, league, None).unwrap();
+        assert!(d_idle.live_state.session_paused);
+        assert_eq!(d_idle.live_state.session_pause_reason.as_deref(), Some("idle"));
+
+        // Close PoE 2 overnight (12 hours offline) -> must pause as "offline" and add 0s
+        let t_close = t_unfocus + 610;
+        svc.sync_activity_tick(&db, league, false, false, t_close)
+            .unwrap();
+        let t_next_day = t_close + 12 * 3600;
+        svc.sync_activity_tick(&db, league, false, false, t_next_day)
+            .unwrap();
+
+        let d_offline = svc.get_dashboard(&db, league, None).unwrap();
+        assert!(d_offline.live_state.session_paused);
+        assert_eq!(
+            d_offline.live_state.session_pause_reason.as_deref(),
+            Some("offline")
+        );
+        // Must NOT have accumulated the 12-hour offline gap on session OR active run!
+        assert_eq!(
+            d_offline.selected_session.as_ref().unwrap().active_elapsed_secs,
+            720
+        );
+        // Active run duration frozen before idle/offline gap (720 + 605 = 1325s, NOT +43200s!)
+        assert!(
+            d_offline.live_state.active_run_elapsed_secs <= 1400,
+            "active run must exclude 12h offline gap, got {}",
+            d_offline.live_state.active_run_elapsed_secs
+        );
+
+        // Reopen PoE 2 next day -> resumes cleanly without jumping 12h
+        svc.sync_activity_tick(&db, league, true, true, t_next_day + 5)
+            .unwrap();
+        svc.sync_activity_tick(&db, league, true, true, t_next_day + 10)
+            .unwrap();
+        let d_resumed = svc.get_dashboard(&db, league, None).unwrap();
+        assert!(!d_resumed.live_state.session_paused);
+        assert_eq!(
+            d_resumed.selected_session.as_ref().unwrap().active_elapsed_secs,
+            725
         );
     }
 }

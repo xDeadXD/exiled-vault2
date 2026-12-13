@@ -984,7 +984,13 @@ fn parse_advanced_mod_header(line: &str) -> Option<PendingAdvancedHeader> {
         Some("desecrated".to_string())
     } else if lower.contains("crafted") {
         Some("crafted".to_string())
-    } else if lower.contains("modifier") {
+    } else if lower.contains("forgemark")
+        || lower.contains("bloodforged")
+        || lower.contains("bloodmark")
+        || lower.contains("sanctified")
+        || lower.contains("mutated")
+        || lower.contains("modifier")
+    {
         Some("explicit".to_string())
     } else {
         None
@@ -1129,22 +1135,65 @@ fn estimate_socketed_rune_counts(total_sockets: Option<u32>, mods: &[ParsedItemM
 }
 
 fn strip_known_mod_tag(line: &str) -> (String, Option<&'static str>) {
-    const TAGS: [(&str, &str); 6] = [
+    // Tags that assign a specific PoE 2 trade2 stat group
+    const GROUP_TAGS: [(&str, &str); 7] = [
         ("(implicit)", "implicit"),
         ("(enchant)", "enchant"),
         ("(rune)", "rune"),
+        ("(augment)", "rune"),
         ("(fractured)", "fractured"),
         ("(desecrated)", "desecrated"),
         ("(crafted)", "crafted"),
     ];
-    let lower = line.to_ascii_lowercase();
-    for (suffix, group) in TAGS {
-        if lower.ends_with(suffix) {
-            let cut = line.len().saturating_sub(suffix.len());
-            return (line[..cut].trim().to_string(), Some(group));
+    // PoE 2 1.0 cosmetic/origin suffix tags whose stats live in explicit/fractured/implicit/enchant
+    const AUX_TAGS: [&str; 6] = [
+        "(forgemark)",
+        "(bloodmark)",
+        "(bloodforged)",
+        "(sanctified)",
+        "(mutated)",
+        "(augmented)",
+    ];
+
+    let mut current = line.trim().to_string();
+    let mut detected_group: Option<&'static str> = None;
+
+    loop {
+        let lower = current.to_ascii_lowercase();
+        let mut stripped_any = false;
+
+        for (suffix, group) in GROUP_TAGS {
+            if lower.ends_with(suffix) {
+                let cut = current.len().saturating_sub(suffix.len());
+                current = current[..cut].trim().to_string();
+                if detected_group.is_none() || detected_group == Some("explicit") {
+                    detected_group = Some(group);
+                }
+                stripped_any = true;
+                break;
+            }
+        }
+        if stripped_any {
+            continue;
+        }
+
+        for suffix in AUX_TAGS {
+            if lower.ends_with(suffix) {
+                let cut = current.len().saturating_sub(suffix.len());
+                current = current[..cut].trim().to_string();
+                if detected_group.is_none() {
+                    detected_group = Some("explicit");
+                }
+                stripped_any = true;
+                break;
+            }
+        }
+        if !stripped_any {
+            break;
         }
     }
-    (line.trim().to_string(), None)
+
+    (current, detected_group)
 }
 
 /// Strips inline `Ctrl+Alt+C` roll range annotations like `179(170-179)%` -> `179%`
@@ -1176,7 +1225,8 @@ pub fn strip_inline_roll_ranges(input: &str) -> (String, Vec<ModRollRange>) {
 }
 
 fn parse_roll_range_pair(inside: &str) -> Option<(f64, f64)> {
-    let s = inside.trim();
+    let normalized = inside.trim().replace('−', "-");
+    let s = normalized.as_str();
     if s.is_empty() {
         return None;
     }
@@ -1196,8 +1246,9 @@ fn parse_roll_range_pair(inside: &str) -> Option<(f64, f64)> {
 }
 
 pub fn extract_numbers(text: &str) -> Vec<f64> {
+    let normalized = text.replace('−', "-");
     let mut nums = Vec::new();
-    let chars: Vec<char> = text.chars().collect();
+    let chars: Vec<char> = normalized.chars().collect();
     let mut i = 0usize;
 
     while i < chars.len() {

@@ -4,6 +4,8 @@ import {
   Check,
   CheckCheck,
   Coins,
+  Eye,
+  EyeOff,
   Gem,
   MessageSquare,
   Radio,
@@ -79,7 +81,33 @@ export function RightDock() {
   const setActiveRoute = useAppStore((s) => s.setActiveRoute);
   const settings = useAppStore((s) => s.settings);
   const updateSettings = useAppStore((s) => s.updateSettings);
+  const hudLayouts = useAppStore((s) => s.hudLayouts);
+  const updateHudLayout = useAppStore((s) => s.updateHudLayout);
   const league = settings.league;
+
+  const tradeHudLayout = hudLayouts.find((w) => w.widgetId === "trade_whispers");
+  const tradeHudOpen =
+    (tradeHudLayout?.visible ?? true) && settings.tradeWhispersHudMode !== "hidden";
+
+  const handleToggleTradeHud = async () => {
+    const nextVisible = !tradeHudOpen;
+    if (nextVisible && settings.tradeWhispersHudMode === "hidden") {
+      await updateSettings({ tradeWhispersHudMode: "auto" });
+    }
+    await updateHudLayout(
+      tradeHudLayout
+        ? { ...tradeHudLayout, visible: nextVisible, collapsed: false }
+        : {
+            widgetId: "trade_whispers",
+            x: 928,
+            y: 56,
+            width: 320,
+            height: null,
+            visible: nextVisible,
+            collapsed: false,
+          },
+    );
+  };
 
   const liveStatuses = useComplexQueryStore((s) => s.liveStatuses);
   const alerts = useComplexQueryStore((s) => s.alerts);
@@ -487,6 +515,27 @@ export function RightDock() {
                 {showAllWhispers ? "All Recent Whispers" : "Active Trade Whispers"}
               </span>
               <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleToggleTradeHud()}
+                  title={
+                    tradeHudOpen
+                      ? "Hide Trade Whispers overlay card (whispers stay logged here)"
+                      : "Reopen Trade Whispers overlay card"
+                  }
+                  className={`inline-flex items-center gap-1 rounded-[2px] border px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+                    tradeHudOpen
+                      ? "border-[#2A251F] bg-[#1F1C18] text-[#C5BCB0] hover:border-[#4A4033] hover:text-[#EDE5D5]"
+                      : "border-[#593E20] bg-[#241A10] text-[#D99B38] hover:border-[#8C7653]"
+                  }`}
+                >
+                  {tradeHudOpen ? (
+                    <Eye className="h-2.5 w-2.5 text-[#74DF84]" />
+                  ) : (
+                    <EyeOff className="h-2.5 w-2.5" />
+                  )}
+                  <span>{tradeHudOpen ? "HUD" : "Reopen HUD"}</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setShowAllWhispers((v) => !v)}

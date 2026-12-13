@@ -1404,4 +1404,35 @@ mod tests {
         let q_url = build_trade2_query_url("Standard", r#"{"query":{"status":{"option":"available"}}}"#);
         assert!(q_url.starts_with("https://www.pathofexile.com/trade2/search/poe2/Standard?q="));
     }
+
+    #[test]
+    fn all_literal_stat_filter_emits_id_without_requiring_min_value() {
+        let parsed = parse_full_poe2_item(
+            "Rarity: Unique\nHeadhunter\nHeavy Belt\n--------\nItem Level: 80",
+            None,
+        )
+        .unwrap();
+        let mut filters = PriceCheckFilterState::default();
+        filters.mods.push(PriceCheckModFilter {
+            stat_id: "explicit.stat_armour100".to_string(),
+            explicit_stat_id: None,
+            use_explicit_stat: false,
+            enabled: true,
+            min: None,
+            max: None,
+            source_mod_index: Some(0),
+            is_fractured_twin: false,
+        });
+        let req = PriceCheckSearchRequest {
+            league: "Standard".to_string(),
+            parsed_item: parsed,
+            filters,
+            save_history: false,
+        };
+        let payload = build_trade2_search_payload(&req);
+        let stat_entry = &payload["query"]["stats"][0]["filters"][0];
+        assert_eq!(stat_entry["id"], "explicit.stat_armour100");
+        assert_eq!(stat_entry["disabled"], false);
+        assert!(stat_entry.get("value").is_none());
+    }
 }

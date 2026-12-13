@@ -4,6 +4,8 @@ import {
   ChevronDown,
   ChevronUp,
   Download,
+  Eye,
+  EyeOff,
   Pencil,
   Radio,
   RotateCcw,
@@ -15,6 +17,7 @@ import { AssetImage } from "@/components/ui/AssetImage";
 import { GainBadge } from "@/components/ui/GainBadge";
 import { SelectField } from "@/components/ui/SelectField";
 import { POE2_WORLDMAP_ASSETS } from "@/lib/assets";
+import { resolveCampaignStepIconUrl } from "@/lib/campaignIcons";
 import { resolveActMapBackgroundUrl } from "@/lib/classArt";
 import { useAppStore } from "@/store/useAppStore";
 import { useCampaignStore } from "@/store/useCampaignStore";
@@ -31,9 +34,11 @@ const PERMANENT_UPGRADE_CATS = new Set<string>([
   "passive",
   "spirit",
   "resistance",
+  "life",
   "stat",
   "charm",
   "ascendancy",
+  "bench",
 ]);
 
 const MAP_VIEW_X = 8;
@@ -45,17 +50,21 @@ const REWARD_FILTERS: { id: "all" | RewardCategory; label: string }[] = [
   { id: "all", label: "ALL REWARD TYPES" },
   { id: "passive", label: "PASSIVE POINTS" },
   { id: "spirit", label: "SPIRIT" },
+  { id: "life", label: "MAXIMUM LIFE" },
   { id: "resistance", label: "RESISTANCES" },
+  { id: "bench", label: "CRAFTING BENCHES" },
+  { id: "rune", label: "RUNEFORGING & RUNES" },
   { id: "charm", label: "CHARM SLOT" },
   { id: "ascendancy", label: "ASCENDANCY" },
-  { id: "stat", label: "LIFE / MANA / STATS" },
+  { id: "stat", label: "MANA / STATS" },
   { id: "gem", label: "GEMS" },
-  { id: "rune", label: "RUNES" },
 ];
 
 export function CampaignGuideScreen() {
   const settings = useAppStore((s) => s.settings);
   const updateSettings = useAppStore((s) => s.updateSettings);
+  const hudLayouts = useAppStore((s) => s.hudLayouts);
+  const updateHudLayout = useAppStore((s) => s.updateHudLayout);
 
   const campState = useCampaignStore((s) => s.state);
   const error = useCampaignStore((s) => s.error);
@@ -100,7 +109,6 @@ export function CampaignGuideScreen() {
     activeAct?.zones.find((z) => z.id === campState.selectedZoneId) ?? activeAct?.zones[0];
 
   const zoneById = new Map((activeAct?.zones ?? []).map((z) => [z.id, z]));
-  const visitedSet = new Set(campState.visitedZoneIds);
 
   // Deduplicated undirected connection edges for SVG dashed paths
   const edges: [CampaignZone, CampaignZone][] = [];
@@ -117,24 +125,67 @@ export function CampaignGuideScreen() {
     }
   }
 
-  const visibleSteps = (activeZone?.steps ?? []).filter((step) => {
-    if (hideOptional && step.optional) return false;
-    if (campaignOnly && step.optional && step.rewardCategory === "rune") return false;
-    if (permanentUpgradesOnly) {
-      const isPerm = Boolean(step.rewardCategory && PERMANENT_UPGRADE_CATS.has(step.rewardCategory));
-      if (!isPerm) return false;
+  const filterZoneSteps = (steps: CampaignZone["steps"]) =>
+    steps.filter((step) => {
+      if (hideOptional && step.optional) return false;
+      // Hide throwaway optional rune drops in Campaign Only, but NEVER hide permanent Runeforging/Runestone or Bench unlocks
+      if (campaignOnly && step.optional && step.rewardCategory === "rune" && !step.permanent) {
+        return false;
+      }
+      if (permanentUpgradesOnly) {
+        const isPerm = Boolean(
+          step.permanent ||
+            (step.rewardCategory && PERMANENT_UPGRADE_CATS.has(step.rewardCategory)),
+        );
+        if (!isPerm) return false;
+      }
+      if (rewardFilter !== "all" && step.rewardCategory !== rewardFilter) {
+        return false;
+      }
+      return true;
+    });
+
+  const visibleSteps = filterZoneSteps(activeZone?.steps ?? []);
+
+  const actHudLayout = hudLayouts.find((w) => w.widgetId === "act_tracker");
+  const actHudOpen = (actHudLayout?.visible ?? true) && settings.actTrackerHudMode !== "hidden";
+
+  const handleToggleActHud = async () => {
+    const nextVisible = !actHudOpen;
+    if (nextVisible && settings.actTrackerHudMode === "hidden") {
+      await updateSettings({ actTrackerHudMode: "auto" });
     }
-    if (rewardFilter !== "all" && step.rewardCategory !== rewardFilter) {
-      return false;
-    }
-    return true;
-  });
+    await updateHudLayout(
+      actHudLayout
+        ? { ...actHudLayout, visible: nextVisible }
+        : {
+            widgetId: "act_tracker",
+            x: 24,
+            y: 120,
+            width: 300,
+            height: null,
+            visible: nextVisible,
+            collapsed: false,
+          },
+    );
+    showToast(nextVisible ? "Act Tracker HUD reopened." : "Act Tracker HUD hidden.");
+  };
 
   const activeRouteMeta = campState.routes.find((r) => r.id === campState.routeId);
   const completedCount = (activeZone?.steps ?? []).filter(
     (st) => campState.completedStepIds[st.id],
   ).length;
   const totalZoneSteps = activeZone?.steps.length ?? 0;
+  const visibleCompletedCount = visibleSteps.filter(
+    (st) => campState.completedStepIds[st.id],
+  ).length;
+  const visibleTotalSteps = visibleSteps.length;
+  const checklistCountLabel =
+    visibleTotalSteps < totalZoneSteps
+      ? permanentUpgradesOnly && rewardFilter === "all" && !hideOptional
+        ? `${visibleCompletedCount}/${visibleTotalSteps} upgrades · ${completedCount}/${totalZoneSteps} total`
+        : `${visibleCompletedCount}/${visibleTotalSteps} shown · ${totalZoneSteps} total`
+      : `${completedCount}/${totalZoneSteps}`;
 
   const handleExportJson = () => {
     const blob = new Blob([JSON.stringify(campaignData, null, 2)], {
@@ -213,6 +264,23 @@ export function CampaignGuideScreen() {
                       : "Auto-Advance: On"
                     : "Auto-Advance: Off"}
                 </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleToggleActHud()}
+                title={
+                  actHudOpen
+                    ? "Hide Act Tracker overlay card (Client.txt tracking stays active)"
+                    : "Reopen Act Tracker overlay card"
+                }
+                className={`inline-flex items-center gap-1.5 rounded-[3px] border px-2 py-0.5 text-[10.5px] font-medium transition-colors ${
+                  actHudOpen
+                    ? "border-[#4A4033] bg-[#1F1C18] text-[#EDE5D5] hover:border-[#6E5D42]"
+                    : "border-[#593E20] bg-[#241A10] text-[#D99B38] hover:border-[#8C7653]"
+                }`}
+              >
+                {actHudOpen ? <Eye className="h-3 w-3 text-[#74DF84]" /> : <EyeOff className="h-3 w-3" />}
+                <span>{actHudOpen ? "Act HUD: On" : "Reopen Act HUD"}</span>
               </button>
               {toast && <GainBadge variant="gain">{toast}</GainBadge>}
             </div>
@@ -316,28 +384,23 @@ export function CampaignGuideScreen() {
               />
             </div>
 
-            {/* Interactive Act Map matching 05_campaign_guide.png */}
-            <div
-              className="flex flex-col overflow-hidden rounded-[4px] border border-[#3E3427] shadow-[inset_0_0_54px_rgba(0,0,0,0.92)]"
-              style={{
-                background:
-                  "radial-gradient(ellipse 82% 78% at 48% 46%, #342B20 0%, #241D16 48%, #16120D 80%, #0E0B09 100%)",
-              }}
-            >
+            {/* Interactive Act Map */}
+            <div className="flex flex-col overflow-hidden rounded-[4px] border border-[#3E3427] bg-[#0E0B09] shadow-[inset_0_0_40px_rgba(0,0,0,0.85)]">
               <div className="relative h-[360px] w-full overflow-hidden select-none">
-                {/* Atmospheric remote poe2db.tw Act background (zero local PoE art files) */}
+                {/* High-resolution official remote PoE 2 Act environment artwork (zero local PoE art files) */}
                 <AssetImage
                   src={resolveActMapBackgroundUrl(activeAct?.id)}
                   alt=""
                   loading="eager"
-                  className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center opacity-42 saturate-[0.72] contrast-[1.08]"
+                  className="pointer-events-none absolute inset-0 h-full w-full origin-top scale-[1.05] object-cover object-top opacity-[0.55] contrast-[1.06] saturate-[0.94]"
                 />
+                {/* Subtle outer-edge vignette only — keeps central Act artwork clear and sharp */}
                 <div
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-0"
                   style={{
                     background:
-                      "radial-gradient(ellipse 80% 78% at 50% 48%, rgba(16,13,10,0.28) 0%, rgba(12,10,8,0.68) 72%, rgba(8,7,5,0.92) 100%)",
+                      "radial-gradient(ellipse 84% 80% at 50% 50%, rgba(10,8,6,0.06) 0%, rgba(10,8,6,0.22) 64%, rgba(8,7,5,0.78) 100%)",
                   }}
                 />
                 <svg
@@ -347,107 +410,49 @@ export function CampaignGuideScreen() {
                   role="img"
                   aria-label={`${activeAct?.name ?? "Act"} interactive zone map`}
                 >
-                  <defs>
-                    <filter id="ev-parchment-grain" x="0%" y="0%" width="100%" height="100%">
-                      <feTurbulence
-                        type="fractalNoise"
-                        baseFrequency="0.032"
-                        numOctaves="4"
-                        seed="11"
-                        result="noise"
-                      />
-                      <feColorMatrix
-                        type="matrix"
-                        values="0.22 0 0 0 0.08  0 0.18 0 0 0.06  0 0.12 0 0 0.03  0 0 0 0.28 0"
-                        in="noise"
-                        result="warmNoise"
-                      />
-                    </filter>
-                    <radialGradient id="ev-map-vignette" cx="50%" cy="50%" r="68%">
-                      <stop offset="55%" stopColor="rgba(12,10,8,0)" />
-                      <stop offset="100%" stopColor="rgba(8,7,5,0.88)" />
-                    </radialGradient>
-                  </defs>
-
-                  <rect
-                    x={MAP_VIEW_X}
-                    y={MAP_VIEW_Y}
-                    width={MAP_VIEW_W}
-                    height={MAP_VIEW_H}
-                    filter="url(#ev-parchment-grain)"
-                  />
-
-                  <g fill="#19140E" opacity="0.52">
-                    <path d="M 35 160 Q 130 120, 250 152 T 485 110 T 760 142 T 940 90 L 940 44 L 35 44 Z" />
-                    <path d="M 35 280 Q 210 245, 375 278 T 710 250 T 940 288 L 940 340 L 35 340 Z" />
-                  </g>
-
-                  <g stroke="#5B4D3A" strokeWidth="1.05" fill="none" opacity="0.46">
-                    <path d="M 28 280 Q 170 232, 315 262 T 630 222 T 940 252" />
-                    <path d="M 40 118 Q 210 152, 385 112 T 735 138 T 945 86" />
-                    <path d="M 95 322 Q 345 284, 535 316 T 910 294" />
-                    <path d="M 30 68 Q 255 46, 495 72 T 890 52" />
-                  </g>
-
-                  <g
-                    transform="translate(885, 298)"
-                    stroke="#6E5D42"
-                    strokeWidth="0.85"
-                    fill="none"
-                    opacity="0.34"
-                  >
-                    <circle r="22" strokeDasharray="2 3" />
-                    <path d="M 0 -26 L 4 -4 L 26 0 L 4 4 L 0 26 L -4 4 L -26 0 L -4 -4 Z" />
-                  </g>
-
-                  <rect
-                    x="36"
-                    y="54"
-                    width="902"
-                    height="276"
-                    rx="8"
-                    fill="none"
-                    stroke="#63533D"
-                    strokeWidth="1.1"
-                    opacity="0.48"
-                  />
-
                   {edges.map(([a, b]) => {
                     const touchesActive = a.id === activeZone?.id || b.id === activeZone?.id;
                     const midX = (a.x + b.x) / 2;
                     const midY = (a.y + b.y) / 2 - 12;
+                    const d = `M ${a.x} ${a.y} Q ${midX} ${midY} ${b.x} ${b.y}`;
                     return (
-                      <path
-                        key={`${a.id}-${b.id}`}
-                        d={`M ${a.x} ${a.y} Q ${midX} ${midY} ${b.x} ${b.y}`}
-                        fill="none"
-                        stroke={touchesActive ? "#E6D2AE" : "#9E8D72"}
-                        strokeWidth={touchesActive ? "2.4" : "1.65"}
-                        strokeDasharray="5.5 5"
-                        opacity={touchesActive ? 0.95 : 0.68}
-                      />
+                      <g key={`${a.id}-${b.id}`}>
+                        <path
+                          d={d}
+                          fill="none"
+                          stroke="rgba(8,7,5,0.72)"
+                          strokeWidth={touchesActive ? "4.2" : "3.2"}
+                          strokeDasharray="5.5 5"
+                        />
+                        <path
+                          d={d}
+                          fill="none"
+                          stroke={touchesActive ? "#F2DFAF" : "#C9B48B"}
+                          strokeWidth={touchesActive ? "2.4" : "1.7"}
+                          strokeDasharray="5.5 5"
+                          opacity={touchesActive ? 0.96 : 0.8}
+                        />
+                      </g>
                     );
                   })}
-
-                  <rect
-                    x={MAP_VIEW_X}
-                    y={MAP_VIEW_Y}
-                    width={MAP_VIEW_W}
-                    height={MAP_VIEW_H}
-                    fill="url(#ev-map-vignette)"
-                  />
                 </svg>
 
                 {(activeAct?.zones ?? []).map((zone) => {
                   const isSelected = zone.id === activeZone?.id;
                   const isLiveHere = zone.id === campState.liveZoneId;
-                  const isVisited = visitedSet.has(zone.id);
+                  const matchingSteps = filterZoneSteps(zone.steps);
                   const allStepsDone =
-                    zone.steps.length > 0 &&
-                    zone.steps.every((st) => campState.completedStepIds[st.id]);
+                    matchingSteps.length > 0 &&
+                    matchingSteps.every((st) => Boolean(campState.completedStepIds[st.id]));
 
                   const leftPct = ((zone.x - MAP_VIEW_X) / MAP_VIEW_W) * 100;
                   const topPct = ((zone.y - MAP_VIEW_Y) / MAP_VIEW_H) * 100;
+                  const labelAlignClass =
+                    leftPct < 13
+                      ? "left-[-24px]"
+                      : leftPct > 87
+                        ? "right-[-24px]"
+                        : "left-1/2 -translate-x-1/2";
 
                   const nodeSprite = zone.isTown
                     ? POE2_WORLDMAP_ASSETS.townNode
@@ -513,9 +518,9 @@ export function CampaignGuideScreen() {
                           isLiveHere
                             ? "h-[36px] w-[36px] ring-2 ring-[#74DF84] shadow-[0_0_20px_rgba(116,223,132,0.7)]"
                             : isSelected
-                              ? "h-[36px] w-[36px] ring-2 ring-[#DFC38E]/90 shadow-[0_0_18px_rgba(66,167,242,0.65)]"
-                              : isVisited
-                                ? "h-[30px] w-[30px] ring-1 ring-[#74DF84]/60"
+                              ? "h-[36px] w-[36px] ring-2 ring-[#DFC38E]/90 shadow-[0_0_18px_rgba(223,195,142,0.55)]"
+                              : allStepsDone
+                                ? "h-[30px] w-[30px] ring-1 ring-[#74DF84]/70"
                                 : "h-[30px] w-[30px]"
                         }`}
                       >
@@ -542,10 +547,10 @@ export function CampaignGuideScreen() {
                       </span>
 
                       <span
-                        className={`pointer-events-none absolute top-[calc(100%+3px)] left-1/2 -translate-x-1/2 whitespace-nowrap rounded-[2px] bg-[#0D0B09]/78 px-1.5 py-[1px] font-sans tracking-[0.06em] uppercase ${
+                        className={`pointer-events-none absolute top-[calc(100%+3px)] ${labelAlignClass} whitespace-nowrap rounded-[3px] border border-[#2A251F]/70 bg-[#0D0B09]/88 px-1.5 py-[1px] font-sans tracking-[0.06em] uppercase shadow-[0_2px_6px_rgba(0,0,0,0.8)] ${
                           isSelected
                             ? "text-[10.5px] font-bold text-[#F8EED8]"
-                            : "text-[9.5px] font-semibold text-[#D6CCBC]"
+                            : "text-[9.5px] font-semibold text-[#E2D8C7]"
                         }`}
                         style={{
                           textShadow: "0 1px 3px #000, 0 0 6px #000",
@@ -622,7 +627,7 @@ export function CampaignGuideScreen() {
 
               <div className="flex items-center gap-2">
                 <span className="text-[11px] text-[#857C6E] tabular-nums">
-                  {completedCount}/{totalZoneSteps}
+                  {checklistCountLabel}
                 </span>
                 <button
                   type="button"
@@ -730,7 +735,20 @@ export function CampaignGuideScreen() {
                           )}
 
                           {step.rewardLabel && (
-                            <GainBadge variant="gain">{step.rewardLabel}</GainBadge>
+                            <GainBadge
+                              variant="gain"
+                              className="inline-flex items-center gap-1.5 py-[2px]"
+                            >
+                              <AssetImage
+                                src={resolveCampaignStepIconUrl(step, activeAct?.id)}
+                                alt=""
+                                width={16}
+                                height={16}
+                                loading="eager"
+                                className="h-[16px] w-[16px] shrink-0 object-contain drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]"
+                              />
+                              <span>{step.rewardLabel}</span>
+                            </GainBadge>
                           )}
                         </div>
                       </div>
@@ -809,7 +827,9 @@ export function CampaignGuideScreen() {
                   onChange={(e) => setPermanentUpgradesOnly(e.target.checked)}
                   className="h-3.5 w-3.5 accent-[#8C7653]"
                 />
-                <span>PERMANENT UPGRADES ONLY (Passives, Spirit, Res, Charm, Ascendancy)</span>
+                <span>
+                  PERMANENT UPGRADES &amp; UNLOCKS (Passives, Spirit, Life, Res, Benches, Runeforging, Charm, Ascendancy)
+                </span>
               </label>
 
               <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-[#C5BCB0]">

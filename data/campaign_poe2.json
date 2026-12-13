@@ -16,7 +16,7 @@
             "The Clearfell Encampment"
           ],
           "areaLevel": 1,
-          "x": 115,
+          "x": 130,
           "y": 282,
           "hasWaypoint": true,
           "isTown": true,
@@ -65,8 +65,10 @@
               "id": "a1-cf-1",
               "text": "Kill Beira of the Rotten Pack (north-central camp)",
               "optional": true,
+              "permanent": true,
               "rewardLabel": "+10% Cold Resistance",
-              "rewardCategory": "resistance"
+              "rewardCategory": "resistance",
+              "rewardIconKey": "coldResist"
             },
             {
               "id": "a1-cf-2",
@@ -184,7 +186,7 @@
           "id": "lost-catacombs",
           "name": "Lost Catacombs",
           "areaLevel": 5,
-          "x": 390,
+          "x": 412,
           "y": 274,
           "hasWaypoint": false,
           "isSideArea": true,
@@ -265,6 +267,15 @@
               "rewardCategory": "gem"
             },
             {
+              "id": "a1-gt-rune",
+              "text": "Activate the Runestone in The Grim Tangle for Farrow's Runeseeker quest (1/3)",
+              "optional": true,
+              "permanent": true,
+              "rewardLabel": "Runeforging (1/3)",
+              "rewardCategory": "rune",
+              "rewardIconKey": "runestoneA1"
+            },
+            {
               "id": "a1-gt-2",
               "text": "Go to Cemetery of the Eternals",
               "targetZoneId": "cemetery-of-the-eternals"
@@ -286,6 +297,7 @@
           "y": 116,
           "hasWaypoint": true,
           "hasBoss": true,
+          "hasUpgradeBoss": true,
           "connectedTo": [
             "the-grim-tangle",
             "hunting-grounds"
@@ -296,6 +308,15 @@
               "text": "Clear Mausoleum of the Praetor (Draven) & Tomb of the Consort (Asinia)",
               "rewardLabel": "Memorial Keys",
               "rewardCategory": "quest"
+            },
+            {
+              "id": "a1-ce-bench",
+              "text": "Forged in Blood: Activate Blood Basin in Mausoleum of the Praetor, defeat Sanguar Acolyte, and return Reforging Hammer to Varric in Clearfell Encampment",
+              "optional": true,
+              "permanent": true,
+              "rewardLabel": "Reforging Bench",
+              "rewardCategory": "bench",
+              "rewardIconKey": "reforgingHammer"
             },
             {
               "id": "a1-ce-2",
@@ -335,16 +356,29 @@
               "id": "a1-hg-1",
               "text": "Kill The Crowbell in the central arena",
               "optional": true,
+              "permanent": true,
               "rewardLabel": "+2 Passive Points",
-              "rewardCategory": "passive"
+              "rewardCategory": "passive",
+              "rewardIconKey": "bookOfSpecialisation"
+            },
+            {
+              "id": "a1-hg-rune",
+              "text": "Activate the Runestone in Hunting Grounds for Farrow's Runeseeker quest (2/3)",
+              "optional": true,
+              "permanent": true,
+              "rewardLabel": "Runeforging (2/3)",
+              "rewardCategory": "rune",
+              "rewardIconKey": "runestoneA1"
             },
             {
               "id": "a1-hg-2",
               "text": "Enter Freythorn for permanent Spirit upgrade",
               "optional": true,
+              "permanent": true,
               "rewardLabel": "+30 Spirit",
               "rewardCategory": "spirit",
-              "targetZoneId": "freythorn"
+              "targetZoneId": "freythorn",
+              "rewardIconKey": "gembloomSkull"
             },
             {
               "id": "a1-hg-3",
@@ -378,8 +412,10 @@
             {
               "id": "a1-ft-2",
               "text": "Defeat The King in the Mists & consume Gembloom Skull",
+              "permanent": true,
               "rewardLabel": "+30 Spirit",
-              "rewardCategory": "spirit"
+              "rewardCategory": "spirit",
+              "rewardIconKey": "gembloomSkull"
             },
             {
               "id": "a1-ft-3",
@@ -409,8 +445,19 @@
               "id": "a1-of-1",
               "text": "Recover Una's Lute from the ruined hut and return to Una",
               "optional": true,
+              "permanent": true,
               "rewardLabel": "+2 Passive Points",
-              "rewardCategory": "passive"
+              "rewardCategory": "passive",
+              "rewardIconKey": "bookOfSpecialisation"
+            },
+            {
+              "id": "a1-of-rune",
+              "text": "Activate the Runestone in Ogham Farmlands (3/3) and talk to Farrow in town to unlock Verisium Anvil & Armor Runeforging",
+              "optional": true,
+              "permanent": true,
+              "rewardLabel": "Verisium Anvil & Runeforging",
+              "rewardCategory": "rune",
+              "rewardIconKey": "verisiumAnvil"
             },
             {
               "id": "a1-of-2",
@@ -441,10 +488,12 @@
           "steps": [
             {
               "id": "a1-ov-1",
-              "text": "Recover Renly's Smithing Tools in the smithy workshop",
+              "text": "Recover Renly's Smithing Tools in the smithy workshop and return to Renly in Clearfell Encampment",
               "optional": true,
+              "permanent": true,
               "rewardLabel": "Salvage Bench",
-              "rewardCategory": "quest"
+              "rewardCategory": "bench",
+              "rewardIconKey": "renlysTools"
             },
             {
               "id": "a1-ov-2",
@@ -479,8 +528,10 @@
               "id": "a1-om-1",
               "text": "Kill Candlemass, the Living Rite in the manor chapel",
               "optional": true,
+              "permanent": true,
               "rewardLabel": "+20 Maximum Life",
-              "rewardCategory": "stat"
+              "rewardCategory": "life",
+              "rewardIconKey": "candlemassEssence"
             },
             {
               "id": "a1-om-2",
@@ -505,7 +556,7 @@
           "id": "vastiri-outskirts",
           "name": "Vastiri Outskirts",
           "areaLevel": 16,
-          "x": 104,
+          "x": 124,
           "y": 270,
           "hasWaypoint": true,
           "hasBoss": true,
@@ -548,6 +599,15 @@
             {
               "id": "a2-ac-1",
               "text": "Speak with Sekhema Asala & use the Desert Map to travel"
+            },
+            {
+              "id": "a2-ac-rune",
+              "text": "Check in with Farrow on the Caravan for Act 2 Runic Alloys / Runeforging upgrades",
+              "optional": true,
+              "permanent": true,
+              "rewardLabel": "Runic Alloys",
+              "rewardCategory": "rune",
+              "rewardIconKey": "verisiumIngot"
             },
             {
               "id": "a2-ac-2",
@@ -618,16 +678,20 @@
               "id": "a2-tp-1",
               "text": "Find and defeat Balbala, the Traitor for Balbala's Barya",
               "optional": true,
+              "permanent": true,
               "rewardLabel": "Ascendancy Unlock",
-              "rewardCategory": "ascendancy"
+              "rewardCategory": "ascendancy",
+              "rewardIconKey": "djinnBarya"
             },
             {
               "id": "a2-tp-2",
               "text": "Complete Trial of the Sekhemas for your first Ascendancy",
               "optional": true,
+              "permanent": true,
               "rewardLabel": "2 Ascendancy Points",
               "rewardCategory": "ascendancy",
-              "targetZoneId": "trial-of-the-sekhemas"
+              "targetZoneId": "trial-of-the-sekhemas",
+              "rewardIconKey": "djinnBarya"
             },
             {
               "id": "a2-tp-3",
@@ -643,8 +707,8 @@
           "id": "trial-of-the-sekhemas",
           "name": "Trial of the Sekhemas",
           "areaLevel": 22,
-          "x": 360,
-          "y": 274,
+          "x": 352,
+          "y": 248,
           "hasWaypoint": true,
           "hasBoss": true,
           "hasUpgradeBoss": true,
@@ -657,8 +721,10 @@
               "id": "a2-ts-1",
               "text": "Clear the 1-Floor Trial & defeat Rattlecage to ascend",
               "optional": true,
+              "permanent": true,
               "rewardLabel": "First Ascendancy (2 Pts)",
-              "rewardCategory": "ascendancy"
+              "rewardCategory": "ascendancy",
+              "rewardIconKey": "djinnBarya"
             }
           ],
           "areaCodes": [
@@ -724,15 +790,19 @@
               "id": "a2-kt-1",
               "text": "Kill Kabala, Constrictor Queen in Keth",
               "optional": true,
+              "permanent": true,
               "rewardLabel": "+2 Passive Points",
-              "rewardCategory": "passive"
+              "rewardCategory": "passive",
+              "rewardIconKey": "bookOfSpecialisation"
             },
             {
               "id": "a2-kt-2",
               "text": "Loot Kabala Clan Relic from snakes (for Valley of the Titans altar)",
               "optional": true,
+              "permanent": true,
               "rewardLabel": "Charm Slot Relic",
-              "rewardCategory": "charm"
+              "rewardCategory": "charm",
+              "rewardIconKey": "kabalaClanRelic"
             },
             {
               "id": "a2-kt-3",
@@ -752,10 +822,11 @@
             "The Bone Pits"
           ],
           "areaLevel": 23,
-          "x": 530,
-          "y": 276,
+          "x": 546,
+          "y": 288,
           "hasWaypoint": true,
           "hasBoss": true,
+          "hasUpgradeBoss": true,
           "connectedTo": [
             "halani-gates"
           ],
@@ -764,8 +835,19 @@
               "id": "a2-mb-1",
               "text": "Loot Sun Clan Relic from Bone Pits enemies",
               "optional": true,
+              "permanent": true,
               "rewardLabel": "Charm Slot Relic",
-              "rewardCategory": "charm"
+              "rewardCategory": "charm",
+              "rewardIconKey": "sunClanRelic"
+            },
+            {
+              "id": "a2-mb-well",
+              "text": "Enter Lightless Passage to unlock the Well of Souls / Desecration altar",
+              "optional": true,
+              "permanent": true,
+              "rewardLabel": "Well of Souls",
+              "rewardCategory": "bench",
+              "rewardIconKey": "wellOfSouls"
             },
             {
               "id": "a2-mb-2",
@@ -785,8 +867,8 @@
             "The Titan Grotto"
           ],
           "areaLevel": 25,
-          "x": 635,
-          "y": 196,
+          "x": 646,
+          "y": 208,
           "hasWaypoint": true,
           "hasBoss": true,
           "hasUpgradeBoss": true,
@@ -799,8 +881,10 @@
               "id": "a2-vt-1",
               "text": "Place Kabala & Sun Clan Relics on the Ancient Altar (swappable buff)",
               "optional": true,
+              "permanent": true,
               "rewardLabel": "+1 Charm Slot",
-              "rewardCategory": "charm"
+              "rewardCategory": "charm",
+              "rewardIconKey": "charmMedallion"
             },
             {
               "id": "a2-vt-2",
@@ -839,8 +923,19 @@
               "id": "a2-ds-1",
               "text": "Find Fallen Dekhara's Final Letter & deliver to Shambrin on the Caravan",
               "optional": true,
+              "permanent": true,
               "rewardLabel": "+2 Passive Points",
-              "rewardCategory": "passive"
+              "rewardCategory": "passive",
+              "rewardIconKey": "bookOfSpecialisation"
+            },
+            {
+              "id": "a2-ds-rune",
+              "text": "Activate Farrow's Act 2 Runic Remnant / Runestone in Deshar & return to Caravan",
+              "optional": true,
+              "permanent": true,
+              "rewardLabel": "Act 2 Runeforging",
+              "rewardCategory": "rune",
+              "rewardIconKey": "runestoneA2"
             },
             {
               "id": "a2-ds-2",
@@ -873,8 +968,10 @@
               "id": "a2-sd-1",
               "text": "Interact with the Sisters of Garukhan Shrine",
               "optional": true,
+              "permanent": true,
               "rewardLabel": "+10% Lightning Resistance",
-              "rewardCategory": "resistance"
+              "rewardCategory": "resistance",
+              "rewardIconKey": "lightningResist"
             },
             {
               "id": "a2-sd-2",
@@ -931,7 +1028,7 @@
           "id": "sandswept-marsh",
           "name": "Sandswept Marsh",
           "areaLevel": 33,
-          "x": 102,
+          "x": 124,
           "y": 262,
           "hasWaypoint": true,
           "hasBoss": true,
@@ -990,8 +1087,8 @@
           "id": "jungle-ruins",
           "name": "Jungle Ruins",
           "areaLevel": 35,
-          "x": 318,
-          "y": 168,
+          "x": 328,
+          "y": 140,
           "hasWaypoint": true,
           "hasBoss": true,
           "hasUpgradeBoss": true,
@@ -1005,13 +1102,25 @@
               "id": "a3-jr-1",
               "text": "Kill Mighty Silverfist (giant gorilla — watch his roll slam!)",
               "optional": true,
+              "permanent": true,
               "rewardLabel": "+2 Passive Points",
-              "rewardCategory": "passive"
+              "rewardCategory": "passive",
+              "rewardIconKey": "bookOfSpecialisation"
+            },
+            {
+              "id": "a3-jr-rune",
+              "text": "Activate the Runic Stone in Jungle Ruins (1/3 to unlock hidden Mystic Refuge)",
+              "optional": true,
+              "permanent": true,
+              "rewardLabel": "Runic Stone (1/3)",
+              "rewardCategory": "rune",
+              "rewardIconKey": "runestoneA3"
             },
             {
               "id": "a3-jr-2",
               "text": "Enter The Venom Crypts for permanent Venom Draught choice",
               "optional": true,
+              "permanent": true,
               "rewardLabel": "Permanent Stat Choice",
               "rewardCategory": "stat",
               "targetZoneId": "the-venom-crypts"
@@ -1033,8 +1142,8 @@
             "Venom Crypts"
           ],
           "areaLevel": 35,
-          "x": 304,
-          "y": 276,
+          "x": 326,
+          "y": 286,
           "hasWaypoint": false,
           "isSideArea": true,
           "hasUpgradeBoss": true,
@@ -1046,8 +1155,19 @@
               "id": "a3-vc-1",
               "text": "Find Corpse Snake Venom & return to Servi for permanent Venom Draught",
               "optional": true,
+              "permanent": true,
               "rewardLabel": "Permanent Stat Choice",
-              "rewardCategory": "stat"
+              "rewardCategory": "stat",
+              "rewardIconKey": "venomDraught"
+            },
+            {
+              "id": "a3-vc-rune",
+              "text": "Activate the Runic Stone in The Venom Crypts (2/3 to unlock hidden Mystic Refuge)",
+              "optional": true,
+              "permanent": true,
+              "rewardLabel": "Runic Stone (2/3)",
+              "rewardCategory": "rune",
+              "rewardIconKey": "runestoneA3"
             },
             {
               "id": "a3-vc-2",
@@ -1066,9 +1186,10 @@
             "The Matlan Waterways"
           ],
           "areaLevel": 36,
-          "x": 442,
-          "y": 182,
+          "x": 456,
+          "y": 192,
           "hasWaypoint": true,
+          "hasUpgradeBoss": true,
           "connectedTo": [
             "jungle-ruins",
             "the-azak-bog",
@@ -1080,9 +1201,20 @@
               "id": "a3-ib-1",
               "text": "Enter The Azak Bog for permanent +30 Spirit",
               "optional": true,
+              "permanent": true,
               "rewardLabel": "+30 Spirit",
               "rewardCategory": "spirit",
-              "targetZoneId": "the-azak-bog"
+              "targetZoneId": "the-azak-bog",
+              "rewardIconKey": "gemrotSkull"
+            },
+            {
+              "id": "a3-ib-rune",
+              "text": "After activating all 3 Act 3 Runic Stones (Jungle Ruins, Venom Crypts, Azak Bog), enter hidden Mystic Refuge off Infested Barrens for Unique Verisium Runeforging",
+              "optional": true,
+              "permanent": true,
+              "rewardLabel": "Mystic Refuge (Runeforging)",
+              "rewardCategory": "rune",
+              "rewardIconKey": "runestoneA3"
             },
             {
               "id": "a3-ib-2",
@@ -1119,9 +1251,20 @@
           "steps": [
             {
               "id": "a3-ab-1",
-              "text": "Defeat Ignagduk, The Bog Witch & consume Gembloom Skull",
+              "text": "Defeat Ignagduk, The Bog Witch & consume Gemrot Skull",
+              "permanent": true,
               "rewardLabel": "+30 Spirit",
-              "rewardCategory": "spirit"
+              "rewardCategory": "spirit",
+              "rewardIconKey": "gemrotSkull"
+            },
+            {
+              "id": "a3-ab-rune",
+              "text": "Activate the Runic Stone in The Azak Bog (3/3 to unlock hidden Mystic Refuge)",
+              "optional": true,
+              "permanent": true,
+              "rewardLabel": "Runic Stone (3/3)",
+              "rewardCategory": "rune",
+              "rewardIconKey": "runestoneA3"
             },
             {
               "id": "a3-ab-2",
@@ -1154,15 +1297,19 @@
             {
               "id": "a3-cw-1",
               "text": "Defeat Xyclucian, the Chimera for Chimeral Inscribed Ultimatum",
+              "permanent": true,
               "rewardLabel": "Trial of Chaos (2 Pts)",
-              "rewardCategory": "ascendancy"
+              "rewardCategory": "ascendancy",
+              "rewardIconKey": "inscribedUltimatum"
             },
             {
               "id": "a3-cw-2",
               "text": "Optional: Run Trial of Chaos in The Temple of Chaos for 2nd Ascendancy",
               "optional": true,
+              "permanent": true,
               "rewardLabel": "2 Ascendancy Points",
-              "rewardCategory": "ascendancy"
+              "rewardCategory": "ascendancy",
+              "rewardIconKey": "inscribedUltimatum"
             },
             {
               "id": "a3-cw-3",
@@ -1194,8 +1341,10 @@
               "id": "a3-jm-1",
               "text": "Unlock the extra Soul Core door & kill Blackjaw, the Remnant",
               "optional": true,
+              "permanent": true,
               "rewardLabel": "+10% Fire Resistance",
-              "rewardCategory": "resistance"
+              "rewardCategory": "resistance",
+              "rewardIconKey": "fireResist"
             },
             {
               "id": "a3-jm-2",
@@ -1226,6 +1375,7 @@
           "y": 244,
           "hasWaypoint": true,
           "hasBoss": true,
+          "hasUpgradeBoss": true,
           "connectedTo": [
             "infested-barrens",
             "utzaal"
@@ -1233,10 +1383,12 @@
           "steps": [
             {
               "id": "a3-dc-1",
-              "text": "Optional: Clear The Molten Vault (Mektul) to unlock Reforging Bench",
+              "text": "Clear The Molten Vault (defeat Mektul, the Forgemaster) and return Hammer of Kamasa to Oswald in town",
               "optional": true,
-              "rewardLabel": "Reforging Bench",
-              "rewardCategory": "quest"
+              "permanent": true,
+              "rewardLabel": "Forgemaster's Bench",
+              "rewardCategory": "bench",
+              "rewardIconKey": "hammerOfKamasa"
             },
             {
               "id": "a3-dc-2",
@@ -1277,8 +1429,10 @@
               "id": "a3-uz-2",
               "text": "In Aggorat, sacrifice the Sacrificial Heart on the altar",
               "optional": true,
+              "permanent": true,
               "rewardLabel": "+2 Passive Points",
-              "rewardCategory": "passive"
+              "rewardCategory": "passive",
+              "rewardIconKey": "sacrificialHeart"
             },
             {
               "id": "a3-uz-3",
@@ -1347,6 +1501,24 @@
               "text": "Speak with Makoru & Alva at the docks to charter island voyages"
             },
             {
+              "id": "a4-km-hideout",
+              "text": "Unlock your Shoreline Hideout via Alva / Kingsmarch Hideout quest",
+              "optional": true,
+              "permanent": true,
+              "rewardLabel": "Hideout Unlock",
+              "rewardCategory": "bench",
+              "rewardIconKey": "hideoutUnlock"
+            },
+            {
+              "id": "a4-km-rune",
+              "text": "Speak with Farrow for Act 4 Ancient Runes & Runeforging upgrades",
+              "optional": true,
+              "permanent": true,
+              "rewardLabel": "Ancient Runeforging",
+              "rewardCategory": "rune",
+              "rewardIconKey": "verisiumIngot"
+            },
+            {
               "id": "a4-km-2",
               "text": "Sail to Isle of Kin for +2 Passive Points",
               "targetZoneId": "isle-of-kin"
@@ -1381,8 +1553,10 @@
               "id": "a4-ik-1",
               "text": "Defeat The Blind Beast on Isle of Kin",
               "optional": true,
+              "permanent": true,
               "rewardLabel": "+2 Passive Points",
-              "rewardCategory": "passive"
+              "rewardCategory": "passive",
+              "rewardIconKey": "bookOfSpecialisation"
             },
             {
               "id": "a4-ik-2",
@@ -1415,8 +1589,10 @@
               "id": "a4-wi-1",
               "text": "Defeat The Great White One & claim your permanent defensive choice",
               "optional": true,
+              "permanent": true,
               "rewardLabel": "Permanent Defense Buff",
-              "rewardCategory": "stat"
+              "rewardCategory": "stat",
+              "rewardIconKey": "karuiTattoo"
             },
             {
               "id": "a4-wi-2",
@@ -1450,8 +1626,10 @@
               "id": "a4-ap-1",
               "text": "Interact with the Prison Shrine (+30% Life or Mana Flask Recovery)",
               "optional": true,
+              "permanent": true,
               "rewardLabel": "+30% Flask Recovery",
-              "rewardCategory": "stat"
+              "rewardCategory": "stat",
+              "rewardIconKey": "flaskUpgrade"
             },
             {
               "id": "a4-ap-2",
@@ -1508,21 +1686,27 @@
               "id": "a4-eh-1",
               "text": "Complete the Silent Hall shrine in Eye of Hinekora",
               "optional": true,
+              "permanent": true,
               "rewardLabel": "+5% Maximum Mana",
-              "rewardCategory": "stat"
+              "rewardCategory": "stat",
+              "rewardIconKey": "manaRune"
             },
             {
               "id": "a4-eh-2",
-              "text": "Complete Halls of the Dead Tattoo Trials (+5% Res or +5 Attributes)",
+              "text": "Complete Halls of the Dead Karui Tattoo Trials (+5% Res or +5 Attributes)",
               "optional": true,
+              "permanent": true,
               "rewardLabel": "+5% Res / +5 Attr",
-              "rewardCategory": "resistance"
+              "rewardCategory": "resistance",
+              "rewardIconKey": "karuiTattoo"
             },
             {
               "id": "a4-eh-3",
               "text": "Complete Trial of the Ancestors & speak with Hinekora",
+              "permanent": true,
               "rewardLabel": "+2 Passive Points",
-              "rewardCategory": "passive"
+              "rewardCategory": "passive",
+              "rewardIconKey": "bookOfSpecialisation"
             }
           ],
           "areaCodes": [
@@ -1547,8 +1731,10 @@
               "id": "a4-je-1",
               "text": "Defeat Captain Hartlin & complete the Journey's End encounter",
               "optional": true,
+              "permanent": true,
               "rewardLabel": "+2 Passive Points",
-              "rewardCategory": "passive"
+              "rewardCategory": "passive",
+              "rewardIconKey": "bookOfSpecialisation"
             },
             {
               "id": "a4-je-2",
@@ -1613,7 +1799,7 @@
             },
             {
               "id": "a4-ht-2",
-              "text": "Defeat Tavakai, the Chieftain to unlock the 3 Interludes",
+              "text": "Defeat Tavakai, the Chieftain to advance to Act 5 (Oriath)",
               "rewardLabel": "Act 4 Complete",
               "rewardCategory": "quest"
             }
@@ -1628,14 +1814,14 @@
       "id": "act-5",
       "actNumber": 5,
       "name": "Act 5",
-      "subtitle": "Oriath \u2014 Oriath Harbour to Lumerius, the Saviour",
+      "subtitle": "Oriath — Oriath Harbour to Lumerius, the Saviour",
       "zones": [
         {
           "id": "oriath-harbour",
           "name": "Oriath Harbour",
           "areaLevel": 54,
-          "x": 85,
-          "y": 195,
+          "x": 100,
+          "y": 118,
           "hasWaypoint": true,
           "hasBoss": true,
           "connectedTo": [
@@ -1651,7 +1837,7 @@
             },
             {
               "id": "a5-oh-2",
-              "text": "Unlock The Hideaway town hub or advance into Slums of Theopolis",
+              "text": "Unlock The Hideaway town hub and advance into Slums of Theopolis",
               "targetZoneId": "slums-of-theopolis"
             }
           ],
@@ -1666,8 +1852,8 @@
             "Hideaway"
           ],
           "areaLevel": 60,
-          "x": 115,
-          "y": 292,
+          "x": 102,
+          "y": 302,
           "hasWaypoint": true,
           "isTown": true,
           "connectedTo": [
@@ -1677,7 +1863,7 @@
           "steps": [
             {
               "id": "a5-hd-1",
-              "text": "Speak with Act 5 NPCs in The Hideaway to pick up Oriath quests",
+              "text": "Speak with Elwynian & Cedrus in The Hideaway to pick up and turn in Oriath quests (Mysterious Vial, Book of Specialisation, Lv 14 Gem)",
               "rewardLabel": "Act 5 Hub",
               "rewardCategory": "quest"
             },
@@ -1695,9 +1881,9 @@
           "id": "slums-of-theopolis",
           "name": "Slums of Theopolis",
           "areaLevel": 54,
-          "x": 215,
-          "y": 195,
-          "hasWaypoint": true,
+          "x": 132,
+          "y": 210,
+          "hasWaypoint": false,
           "hasBoss": true,
           "connectedTo": [
             "oriath-harbour",
@@ -1708,18 +1894,19 @@
           "steps": [
             {
               "id": "a5-st-1",
-              "text": "Defeat Ursea, Matron of the Slumborn",
+              "text": "Optional: Defeat Ursea, Matron of the Slumborn for a Greater Jeweller's Orb",
               "optional": true,
-              "rewardLabel": "Boss Kill",
+              "rewardLabel": "Greater Jeweller's Orb",
               "rewardCategory": "quest"
             },
             {
               "id": "a5-st-2",
-              "text": "Enter The Cisterns for Restoring the Supply (+5% Max Life)",
-              "optional": true,
+              "text": "Enter The Cisterns for Restoring the Supply (+5% Maximum Life)",
+              "permanent": true,
               "rewardLabel": "+5% Max Life",
-              "rewardCategory": "quest",
-              "targetZoneId": "the-cisterns"
+              "rewardCategory": "life",
+              "targetZoneId": "the-cisterns",
+              "rewardIconKey": "mysteriousVial"
             },
             {
               "id": "a5-st-3",
@@ -1738,32 +1925,35 @@
             "Cisterns"
           ],
           "areaLevel": 55,
-          "x": 215,
-          "y": 95,
+          "x": 168,
+          "y": 72,
           "hasWaypoint": true,
           "hasBoss": true,
           "hasUpgradeBoss": true,
           "connectedTo": [
             "slums-of-theopolis",
-            "den-of-pleasure"
+            "plaza-of-patrons"
           ],
           "steps": [
             {
               "id": "a5-ci-1",
-              "text": "Defeat The Vermin Lord and complete Restoring the Supply (Mysterious Vial)",
+              "text": "Restoring the Supply: Destroy Roach Nests on the Waterwheel, then turn in to Elwynian in The Hideaway for Mysterious Vial",
+              "permanent": true,
               "rewardLabel": "+5% Maximum Life",
-              "rewardCategory": "quest"
+              "rewardCategory": "life",
+              "rewardIconKey": "mysteriousVial"
             },
             {
               "id": "a5-ci-2",
-              "text": "Optional: Visit Den of Pleasure (Lv 59) for Pleasure and Pain",
+              "text": "Kill The Vermin Lord and read Rafe's Confession",
               "optional": true,
-              "targetZoneId": "den-of-pleasure"
+              "rewardLabel": "Boss & Lore",
+              "rewardCategory": "quest"
             },
             {
               "id": "a5-ci-3",
-              "text": "Return to Slums of Theopolis",
-              "targetZoneId": "slums-of-theopolis"
+              "text": "Continue to Plaza of Patrons",
+              "targetZoneId": "plaza-of-patrons"
             }
           ],
           "areaCodes": [
@@ -1771,48 +1961,18 @@
           ]
         },
         {
-          "id": "den-of-pleasure",
-          "name": "Den of Pleasure",
-          "areaLevel": 59,
-          "x": 335,
-          "y": 92,
-          "hasWaypoint": false,
-          "hasBoss": true,
-          "isSideArea": true,
-          "connectedTo": [
-            "the-cisterns"
-          ],
-          "steps": [
-            {
-              "id": "a5-dp-1",
-              "text": "Defeat Armando, the Showman for Pleasure and Pain",
-              "optional": true,
-              "rewardLabel": "Quest Reward",
-              "rewardCategory": "quest"
-            },
-            {
-              "id": "a5-dp-2",
-              "text": "Return to The Cisterns",
-              "targetZoneId": "the-cisterns"
-            }
-          ],
-          "areaCodes": [
-            "G5_4"
-          ]
-        },
-        {
           "id": "plaza-of-patrons",
           "name": "Plaza of Patrons",
           "areaLevel": 55,
-          "x": 345,
-          "y": 195,
+          "x": 248,
+          "y": 164,
           "hasWaypoint": true,
           "hasBoss": true,
           "connectedTo": [
             "slums-of-theopolis",
+            "the-cisterns",
             "the-grand-arena",
-            "eternal-pantheon",
-            "the-hallowed-tombs"
+            "eternal-pantheon"
           ],
           "steps": [
             {
@@ -1823,9 +1983,13 @@
             },
             {
               "id": "a5-pp-2",
-              "text": "Optional: Visit The Grand Arena or The Hallowed Tombs",
+              "text": "Dear Veronica: Summon Cedrus in Plaza of Patrons and enter The Grand Arena (+2 Weapon Set Passives)",
               "optional": true,
-              "targetZoneId": "the-grand-arena"
+              "permanent": true,
+              "rewardLabel": "+2 Weapon Set Passives",
+              "rewardCategory": "passive",
+              "targetZoneId": "the-grand-arena",
+              "rewardIconKey": "bookOfSpecialisation"
             },
             {
               "id": "a5-pp-3",
@@ -1844,20 +2008,24 @@
             "Grand Arena"
           ],
           "areaLevel": 56,
-          "x": 345,
-          "y": 292,
+          "x": 266,
+          "y": 256,
           "hasWaypoint": true,
           "hasBoss": true,
+          "hasUpgradeBoss": true,
+          "isSideArea": true,
           "connectedTo": [
             "plaza-of-patrons"
           ],
           "steps": [
             {
               "id": "a5-ga-1",
-              "text": "Defeat Thrax, Cyclops of Trarthus in the arena",
+              "text": "Dear Veronica: Kill Thrax, Cyclops of Trarthus, pick up Veronica, and turn in at The Hideaway for Book of Specialisation",
               "optional": true,
-              "rewardLabel": "Arena Boss",
-              "rewardCategory": "quest"
+              "permanent": true,
+              "rewardLabel": "+2 Weapon Set Passives",
+              "rewardCategory": "passive",
+              "rewardIconKey": "bookOfSpecialisation"
             },
             {
               "id": "a5-ga-2",
@@ -1873,25 +2041,33 @@
           "id": "eternal-pantheon",
           "name": "Eternal Pantheon",
           "areaLevel": 56,
-          "x": 485,
-          "y": 195,
+          "x": 344,
+          "y": 118,
           "hasWaypoint": true,
           "hasBoss": true,
+          "hasChest": true,
           "connectedTo": [
             "plaza-of-patrons",
-            "gardens-of-cecilia"
+            "the-hallowed-tombs"
           ],
           "steps": [
             {
+              "id": "a5-ep-puzzle",
+              "text": "Optional: Solve the 8-Statue Ring Puzzle (clicking flips a statue + its 2 neighbors; raise all 8 for sealed chest)",
+              "optional": true,
+              "rewardLabel": "Sealed Chest",
+              "rewardCategory": "quest"
+            },
+            {
               "id": "a5-ep-1",
-              "text": "Defeat Phanos, Last Disciple of Auria",
+              "text": "Enter Temple of Innocence (summon Cedrus & Hooded One); optional kill Phanos, Last Disciple of Auria",
               "rewardLabel": "Main Objective",
               "rewardCategory": "quest"
             },
             {
               "id": "a5-ep-2",
-              "text": "Continue to Gardens of Cecilia",
-              "targetZoneId": "gardens-of-cecilia"
+              "text": "Continue to The Hallowed Tombs",
+              "targetZoneId": "the-hallowed-tombs"
             }
           ],
           "areaCodes": [
@@ -1905,20 +2081,36 @@
             "Hallowed Tombs"
           ],
           "areaLevel": 56,
-          "x": 485,
-          "y": 292,
+          "x": 512,
+          "y": 164,
           "hasWaypoint": true,
           "hasBoss": true,
           "connectedTo": [
-            "plaza-of-patrons",
-            "blighted-crypt"
+            "eternal-pantheon",
+            "blighted-crypt",
+            "gardens-of-cecilia"
           ],
           "steps": [
             {
               "id": "a5-ht-1",
-              "text": "Defeat Caelus, Blighted Knight and locate Blighted Crypt",
+              "text": "Clear the Blood Basin / Conquerors encounter and defeat Caelus, Blighted Knight",
+              "rewardLabel": "Main Objective",
+              "rewardCategory": "quest"
+            },
+            {
+              "id": "a5-ht-2",
+              "text": "Detour: Enter Blighted Crypt for The Blighted (+40 Maximum Spirit — completes 100 permanent Spirit)",
               "optional": true,
-              "targetZoneId": "blighted-crypt"
+              "permanent": true,
+              "rewardLabel": "+40 Spirit",
+              "rewardCategory": "spirit",
+              "targetZoneId": "blighted-crypt",
+              "rewardIconKey": "gemcrustSkull"
+            },
+            {
+              "id": "a5-ht-3",
+              "text": "Proceed to Gardens of Cecilia",
+              "targetZoneId": "gardens-of-cecilia"
             }
           ],
           "areaCodes": [
@@ -1929,18 +2121,28 @@
           "id": "blighted-crypt",
           "name": "Blighted Crypt",
           "areaLevel": 58,
-          "x": 615,
-          "y": 292,
+          "x": 472,
+          "y": 256,
           "hasWaypoint": false,
           "hasBoss": true,
+          "hasUpgradeBoss": true,
           "isSideArea": true,
           "connectedTo": [
             "the-hallowed-tombs"
           ],
           "steps": [
             {
+              "id": "a5-bc-spirit",
+              "text": "The Blighted: Summon Elwynian, destroy Heart of the Blight, and loot & consume Gemcrust Skull (completes 100 permanent Spirit)",
+              "optional": true,
+              "permanent": true,
+              "rewardLabel": "+40 Maximum Spirit",
+              "rewardCategory": "spirit",
+              "rewardIconKey": "gemcrustSkull"
+            },
+            {
               "id": "a5-bc-1",
-              "text": "Defeat Heart of the Blight for The Blighted quest",
+              "text": "Speak with Elwynian in town for your Level 14 Uncut Skill Gem reward",
               "optional": true,
               "rewardLabel": "Skill Gem (14)",
               "rewardCategory": "gem"
@@ -1959,18 +2161,18 @@
           "id": "gardens-of-cecilia",
           "name": "Gardens of Cecilia",
           "areaLevel": 57,
-          "x": 565,
-          "y": 102,
+          "x": 462,
+          "y": 72,
           "hasWaypoint": true,
           "hasBoss": true,
           "connectedTo": [
-            "eternal-pantheon",
+            "the-hallowed-tombs",
             "fallen-estates"
           ],
           "steps": [
             {
               "id": "a5-gc-1",
-              "text": "Defeat Anatolia, the Dawn Artist in the gardens",
+              "text": "Optional: Defeat Anatolia, the Dawn Artist in the gardens",
               "optional": true,
               "rewardLabel": "Boss Kill",
               "rewardCategory": "quest"
@@ -1989,26 +2191,30 @@
           "id": "fallen-estates",
           "name": "Fallen Estates",
           "areaLevel": 57,
-          "x": 645,
-          "y": 188,
+          "x": 622,
+          "y": 118,
           "hasWaypoint": true,
           "hasBoss": true,
           "connectedTo": [
             "gardens-of-cecilia",
             "estate-of-the-high-templar",
-            "the-undercroft"
+            "den-of-pleasure"
           ],
           "steps": [
             {
               "id": "a5-fe-1",
-              "text": "Defeat Scion of Kitava in Fallen Estates",
+              "text": "Optional: Defeat Scion of Kitava in Fallen Estates",
               "optional": true
             },
             {
               "id": "a5-fe-2",
-              "text": "Optional: Explore The Undercroft side area",
+              "text": "Detour: Enter Den of Pleasure (Lv 59, also reachable from The Undercroft) for Pleasure and Pain (+2 Weapon Set Passives)",
               "optional": true,
-              "targetZoneId": "the-undercroft"
+              "permanent": true,
+              "rewardLabel": "+2 Weapon Set Passives",
+              "rewardCategory": "passive",
+              "targetZoneId": "den-of-pleasure",
+              "rewardIconKey": "bookOfSpecialisation"
             },
             {
               "id": "a5-fe-3",
@@ -2024,26 +2230,33 @@
           "id": "estate-of-the-high-templar",
           "name": "Estate of the High Templar",
           "areaLevel": 58,
-          "x": 725,
-          "y": 102,
+          "x": 786,
+          "y": 72,
           "hasWaypoint": true,
           "hasBoss": true,
-          "hasUpgradeBoss": true,
+          "hasChest": true,
           "connectedTo": [
             "fallen-estates",
-            "cradle-of-the-nine"
+            "the-undercroft"
           ],
           "steps": [
             {
               "id": "a5-et-1",
-              "text": "Defeat Siro, the Tortured Beast and complete Dear Veronica (Book of Specialisation)",
-              "rewardLabel": "+2 Weapon Set Passives",
-              "rewardCategory": "passive"
+              "text": "Solve the 4-Bust Dining Hall puzzle and defeat Siro, the Tortured Beast",
+              "rewardLabel": "Main Objective",
+              "rewardCategory": "quest"
+            },
+            {
+              "id": "a5-et-gem",
+              "text": "Optional: Activate Gemling Apparatus (Gemcutter's Prism) and inspect the Inert Map Device",
+              "optional": true,
+              "rewardLabel": "Gemcutter's Prism",
+              "rewardCategory": "gem"
             },
             {
               "id": "a5-et-2",
-              "text": "Advance to Cradle of the Nine",
-              "targetZoneId": "cradle-of-the-nine"
+              "text": "Descend into The Undercroft",
+              "targetZoneId": "the-undercroft"
             }
           ],
           "areaCodes": [
@@ -2057,24 +2270,38 @@
             "Undercroft"
           ],
           "areaLevel": 58,
-          "x": 745,
-          "y": 288,
-          "hasWaypoint": false,
+          "x": 856,
+          "y": 118,
+          "hasWaypoint": true,
           "hasBoss": true,
-          "isSideArea": true,
+          "isSideArea": false,
           "connectedTo": [
-            "fallen-estates"
+            "estate-of-the-high-templar",
+            "den-of-pleasure",
+            "cradle-of-the-nine"
           ],
           "steps": [
             {
               "id": "a5-uc-1",
-              "text": "Defeat Black Strider in The Undercroft",
-              "optional": true
+              "text": "Optional: Free Rafe at the Makeshift Prison (T13 Spirit Gem) & defeat Black Strider",
+              "optional": true,
+              "rewardLabel": "Spirit Gem (13)",
+              "rewardCategory": "gem"
+            },
+            {
+              "id": "a5-uc-den",
+              "text": "Detour: Enter Den of Pleasure (if not cleared from Fallen Estates) for +2 Weapon Set Passives",
+              "optional": true,
+              "permanent": true,
+              "rewardLabel": "+2 Weapon Set Passives",
+              "rewardCategory": "passive",
+              "targetZoneId": "den-of-pleasure",
+              "rewardIconKey": "bookOfSpecialisation"
             },
             {
               "id": "a5-uc-2",
-              "text": "Return to Fallen Estates",
-              "targetZoneId": "fallen-estates"
+              "text": "Advance to Cradle of the Nine",
+              "targetZoneId": "cradle-of-the-nine"
             }
           ],
           "areaCodes": [
@@ -2082,15 +2309,49 @@
           ]
         },
         {
+          "id": "den-of-pleasure",
+          "name": "Den of Pleasure",
+          "areaLevel": 59,
+          "x": 560,
+          "y": 302,
+          "hasWaypoint": false,
+          "hasBoss": true,
+          "hasUpgradeBoss": true,
+          "isSideArea": true,
+          "connectedTo": [
+            "fallen-estates",
+            "the-undercroft"
+          ],
+          "steps": [
+            {
+              "id": "a5-dp-1",
+              "text": "Pleasure and Pain: Kill Armando, the Showman in Theater of Flesh for Book of Specialisation (+ 5 Rogue's Markers)",
+              "optional": true,
+              "permanent": true,
+              "rewardLabel": "+2 Weapon Set Passives",
+              "rewardCategory": "passive",
+              "rewardIconKey": "bookOfSpecialisation"
+            },
+            {
+              "id": "a5-dp-2",
+              "text": "Return to The Undercroft",
+              "targetZoneId": "the-undercroft"
+            }
+          ],
+          "areaCodes": [
+            "G5_4"
+          ]
+        },
+        {
           "id": "cradle-of-the-nine",
           "name": "Cradle of the Nine",
           "areaLevel": 59,
-          "x": 775,
-          "y": 195,
+          "x": 760,
+          "y": 164,
           "hasWaypoint": true,
           "hasBoss": true,
           "connectedTo": [
-            "estate-of-the-high-templar",
+            "the-undercroft",
             "the-procession-hall"
           ],
           "steps": [
@@ -2117,8 +2378,8 @@
             "Procession Hall"
           ],
           "areaLevel": 59,
-          "x": 885,
-          "y": 105,
+          "x": 838,
+          "y": 210,
           "hasWaypoint": true,
           "hasBoss": true,
           "connectedTo": [
@@ -2146,8 +2407,8 @@
           "id": "noble-terraces",
           "name": "Noble Terraces",
           "areaLevel": 60,
-          "x": 885,
-          "y": 195,
+          "x": 866,
+          "y": 256,
           "hasWaypoint": true,
           "hasBoss": true,
           "connectedTo": [
@@ -2155,6 +2416,13 @@
             "square-of-the-saviour"
           ],
           "steps": [
+            {
+              "id": "a5-nt-bell",
+              "text": "Optional: Ring the Bell of Hope (Felicious Toll encounter)",
+              "optional": true,
+              "rewardLabel": "Side Encounter",
+              "rewardCategory": "quest"
+            },
             {
               "id": "a5-nt-1",
               "text": "Defeat Magnus, Gavel of the Saviour",
@@ -2175,10 +2443,11 @@
           "id": "square-of-the-saviour",
           "name": "Square of the Saviour",
           "areaLevel": 60,
-          "x": 885,
-          "y": 288,
+          "x": 832,
+          "y": 302,
           "hasWaypoint": true,
           "hasBoss": true,
+          "isActBoss": true,
           "connectedTo": [
             "noble-terraces"
           ],
@@ -2204,14 +2473,14 @@
       "id": "act-6",
       "actNumber": 6,
       "name": "Act 6",
-      "subtitle": "The Beast \u2014 All That Remains to Nexus of Nightmare",
+      "subtitle": "The Beast — All That Remains to Nexus of Nightmare",
       "zones": [
         {
           "id": "all-that-remains",
           "name": "All That Remains",
           "areaLevel": 64,
-          "x": 105,
-          "y": 195,
+          "x": 118,
+          "y": 168,
           "hasWaypoint": true,
           "isTown": true,
           "connectedTo": [
@@ -2220,7 +2489,7 @@
           "steps": [
             {
               "id": "a6-ar-1",
-              "text": "Prepare gear and resistances in All That Remains before entering the dreams",
+              "text": "Prepare gear and elemental resistances in All That Remains before entering the dreams",
               "rewardLabel": "Act 6 Hub",
               "rewardCategory": "quest"
             },
@@ -2238,8 +2507,8 @@
           "id": "corrupted-expanse",
           "name": "Corrupted Expanse",
           "areaLevel": 61,
-          "x": 255,
-          "y": 195,
+          "x": 250,
+          "y": 228,
           "hasWaypoint": true,
           "hasBoss": true,
           "connectedTo": [
@@ -2252,18 +2521,22 @@
           "steps": [
             {
               "id": "a6-ce-1",
-              "text": "Fight through Wicked Amalgam in Corrupted Expanse",
+              "text": "Optional: Defeat Wicked Amalgam in Corrupted Expanse",
               "optional": true
             },
             {
               "id": "a6-ce-2",
-              "text": "Clear Asala's Dream, Doryani's Dream, and Tavakai's Dream",
+              "text": "Free Asala, Doryani, and Tavakai in any order (Asala's, Doryani's, and Tavakai's Dreams)",
               "targetZoneId": "asalas-dream"
             },
             {
               "id": "a6-ce-3",
-              "text": "Enter Oriana's Dream once the three dreams are freed",
-              "targetZoneId": "orianas-dream"
+              "text": "Enter Oriana's Dream once all three cocoons are opened (+2 Weapon Set Passives)",
+              "permanent": true,
+              "rewardLabel": "+2 Weapon Set Passives",
+              "rewardCategory": "passive",
+              "targetZoneId": "orianas-dream",
+              "rewardIconKey": "bookOfSpecialisation"
             }
           ],
           "areaCodes": [
@@ -2274,8 +2547,8 @@
           "id": "asalas-dream",
           "name": "Asala's Dream",
           "areaLevel": 61,
-          "x": 420,
-          "y": 95,
+          "x": 415,
+          "y": 94,
           "hasWaypoint": true,
           "hasBoss": true,
           "connectedTo": [
@@ -2283,9 +2556,16 @@
           ],
           "steps": [
             {
+              "id": "a6-ad-opt",
+              "text": "Optional: Defeat Kaladi, the Water Priestess",
+              "optional": true,
+              "rewardLabel": "Optional Boss",
+              "rewardCategory": "quest"
+            },
+            {
               "id": "a6-ad-1",
-              "text": "Defeat Asala, the Divine Sekhema (Saving the Sekhema)",
-              "rewardLabel": "Dream Cleared",
+              "text": "Defeat Asala, the Divine Sekhema and open Asala's cocoon (Saving the Sekhema)",
+              "rewardLabel": "Asala Freed",
               "rewardCategory": "quest"
             },
             {
@@ -2302,8 +2582,8 @@
           "id": "doryanis-dream",
           "name": "Doryani's Dream",
           "areaLevel": 61,
-          "x": 420,
-          "y": 195,
+          "x": 415,
+          "y": 190,
           "hasWaypoint": true,
           "hasBoss": true,
           "connectedTo": [
@@ -2312,8 +2592,8 @@
           "steps": [
             {
               "id": "a6-dd-1",
-              "text": "Defeat Doryani, the Prodigium (Saving the Thaumaturge)",
-              "rewardLabel": "Dream Cleared",
+              "text": "Defeat Doryani, the Prodigium and open Doryani's cocoon (Saving the Thaumaturge)",
+              "rewardLabel": "Doryani Freed",
               "rewardCategory": "quest"
             },
             {
@@ -2330,8 +2610,8 @@
           "id": "tavakais-dream",
           "name": "Tavakai's Dream",
           "areaLevel": 61,
-          "x": 420,
-          "y": 292,
+          "x": 415,
+          "y": 286,
           "hasWaypoint": true,
           "hasBoss": true,
           "connectedTo": [
@@ -2340,8 +2620,8 @@
           "steps": [
             {
               "id": "a6-td-1",
-              "text": "Defeat Tavakai, the Ngakuramakoi (Saving the Chieftain)",
-              "rewardLabel": "Dream Cleared",
+              "text": "Defeat Tavakai, the Ngakuramakoi and open Tavakai's cocoon (Saving the Chieftain)",
+              "rewardLabel": "Tavakai Freed",
               "rewardCategory": "quest"
             },
             {
@@ -2359,9 +2639,10 @@
           "name": "Oriana's Dream",
           "areaLevel": 63,
           "x": 585,
-          "y": 195,
+          "y": 146,
           "hasWaypoint": true,
           "hasBoss": true,
+          "hasUpgradeBoss": true,
           "connectedTo": [
             "corrupted-expanse",
             "domain-of-the-beast"
@@ -2369,9 +2650,11 @@
           "steps": [
             {
               "id": "a6-od-1",
-              "text": "Defeat Oriana, the Fractured in Oriana's Dream",
-              "rewardLabel": "Main Objective",
-              "rewardCategory": "quest"
+              "text": "Unlocks after freeing Asala, Doryani & Tavakai: Kill Oriana, the Fractured for Book of Specialisation",
+              "permanent": true,
+              "rewardLabel": "+2 Weapon Set Passives",
+              "rewardCategory": "passive",
+              "rewardIconKey": "bookOfSpecialisation"
             },
             {
               "id": "a6-od-2",
@@ -2387,8 +2670,8 @@
           "id": "domain-of-the-beast",
           "name": "Domain of the Beast",
           "areaLevel": 64,
-          "x": 735,
-          "y": 195,
+          "x": 718,
+          "y": 238,
           "hasWaypoint": true,
           "hasBoss": true,
           "connectedTo": [
@@ -2396,6 +2679,13 @@
             "nexus-of-nightmare"
           ],
           "steps": [
+            {
+              "id": "a6-db-ess",
+              "text": "Optional: Clear Essence encounters along the approach",
+              "optional": true,
+              "rewardLabel": "Essences",
+              "rewardCategory": "quest"
+            },
             {
               "id": "a6-db-1",
               "text": "Defeat Aperture of Nightmare inside Domain of the Beast",
@@ -2416,24 +2706,27 @@
           "id": "nexus-of-nightmare",
           "name": "Nexus of Nightmare",
           "areaLevel": 64,
-          "x": 885,
-          "y": 195,
+          "x": 842,
+          "y": 164,
           "hasWaypoint": true,
           "hasBoss": true,
           "hasUpgradeBoss": true,
+          "isActBoss": true,
           "connectedTo": [
             "domain-of-the-beast"
           ],
           "steps": [
             {
               "id": "a6-nn-1",
-              "text": "Defeat The Beast to complete The Edge of Oblivion and finish the campaign",
-              "rewardLabel": "Campaign Complete",
-              "rewardCategory": "passive"
+              "text": "Defeat The Beast (3 phases: Physical + Fire/Cold/Lightning), then travel to The Ziggurat Refuge and speak to Doryani (The Edge of Oblivion)",
+              "permanent": true,
+              "rewardLabel": "+2 Weapon Set Passives",
+              "rewardCategory": "passive",
+              "rewardIconKey": "bookOfSpecialisation"
             },
             {
               "id": "a6-nn-2",
-              "text": "Travel to The Ziggurat Refuge to begin Endgame Atlas mapping"
+              "text": "Begin Endgame Atlas mapping from The Ziggurat Refuge"
             }
           ],
           "areaCodes": [

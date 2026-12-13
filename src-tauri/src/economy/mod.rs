@@ -168,6 +168,8 @@ impl EconomyService {
             None
         };
 
+        let static_icon_lookup = build_static_icon_lookup(db);
+
         match source {
             CategorySource::Exchange {
                 api_type,
@@ -178,12 +180,13 @@ impl EconomyService {
                     .await?;
                 let raw: NinjaExchangeOverview =
                     serde_json::from_str(&fetched.snapshot.payload_json).unwrap_or_default();
-                let (rates, items) = normalize_exchange_overview(
+                let (rates, mut items) = normalize_exchange_overview(
                     &raw,
                     ui_category,
                     sub_category_filter,
                     known_rates.as_ref(),
                 );
+                fill_missing_economy_icons(&mut items, &static_icon_lookup);
                 Ok(EconomyCategoryResponse {
                     league: league_name.to_string(),
                     category: ui_category.to_string(),
@@ -201,8 +204,9 @@ impl EconomyService {
                     .await?;
                 let raw: NinjaStashItemOverview =
                     serde_json::from_str(&fetched.snapshot.payload_json).unwrap_or_default();
-                let (rates, items) =
+                let (rates, mut items) =
                     normalize_stash_overview(&raw, ui_category, known_rates.as_ref());
+                fill_missing_economy_icons(&mut items, &static_icon_lookup);
                 Ok(EconomyCategoryResponse {
                     league: league_name.to_string(),
                     category: ui_category.to_string(),
@@ -548,6 +552,49 @@ struct LoadedSnapshot {
     from_cache: bool,
     is_stale: bool,
     warning: Option<String>,
+}
+
+fn build_static_icon_lookup(db: &Database) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let Ok(icons) = db.get_static_trade_icons() else {
+        return map;
+    };
+    for entry in icons {
+        let resolved = crate::economy::normalize::resolve_icon_url(&entry.image_path);
+        if resolved.is_empty() {
+            continue;
+        }
+        let id_key = entry.id.trim().to_ascii_lowercase();
+        if !id_key.is_empty() {
+            map.entry(id_key).or_insert_with(|| resolved.clone());
+        }
+        let label_key = entry.label.trim().to_ascii_lowercase();
+        if !label_key.is_empty() {
+            map.entry(label_key).or_insert(resolved);
+        }
+    }
+    map
+}
+
+fn fill_missing_economy_icons(
+    items: &mut [EconomyItemRow],
+    static_lookup: &HashMap<String, String>,
+) {
+    if static_lookup.is_empty() {
+        return;
+    }
+    for row in items {
+        if !row.icon_url.trim().is_empty() {
+            continue;
+        }
+        if let Some(url) = static_lookup
+            .get(&row.name.trim().to_ascii_lowercase())
+            .or_else(|| static_lookup.get(&row.id.trim().to_ascii_lowercase()))
+            .or_else(|| static_lookup.get(&row.details_id.trim().to_ascii_lowercase()))
+        {
+            row.icon_url = url.clone();
+        }
+    }
 }
 
 fn snapshot_rates(snap: &CachedEconomySnapshot) -> CurrencyRates {

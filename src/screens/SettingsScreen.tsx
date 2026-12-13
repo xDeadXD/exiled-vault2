@@ -29,6 +29,7 @@ import { TabDetectorDiagnosticsPanel } from "@/components/stash/TabDetectorDiagn
 import { GainBadge } from "@/components/ui/GainBadge";
 import { SelectField } from "@/components/ui/SelectField";
 import { clearAssetCache, fetchAssetCacheStats } from "@/lib/economy";
+import { getTradeStaticStatus, syncTradeStaticData } from "@/lib/priceCheck";
 import { testCustomWhisperRegex } from "@/lib/slice5";
 import {
   autoDetectClientTxtPath,
@@ -47,7 +48,13 @@ import { useStashStore } from "@/store/useStashStore";
 import { useTradeCompanionStore } from "@/store/useTradeCompanionStore";
 import { useUpdaterStore } from "@/store/useUpdaterStore";
 import { getOverlayScreenshotMode, setOverlayScreenshotMode } from "@/lib/updater";
-import type { AssetCacheStats, HudVisibilityMode, PathValidationResult, RegexTestResult } from "@/types/app";
+import type {
+  AssetCacheStats,
+  HudVisibilityMode,
+  PathValidationResult,
+  RegexTestResult,
+  TradeStaticStatus,
+} from "@/types/app";
 
 const FALLBACK_LEAGUE_OPTIONS = [
   "Forbidden Rites",
@@ -72,8 +79,8 @@ const WIDGET_META: Record<string, { label: string; desc: string }> = {
     desc: "Mirrors current zone steps from the Campaign Guide",
   },
   trade_whispers: {
-    label: "Trade Whisper Stack",
-    desc: "Floating trade whisper notification queue",
+    label: "Trade Whispers Overlay",
+    desc: "Draggable & closeable floating trade chat whisper stack",
   },
 };
 
@@ -112,6 +119,8 @@ export function SettingsScreen() {
   const [manualPoesessid, setManualPoesessid] = useState("");
   const [manualCfClearance, setManualCfClearance] = useState("");
   const [cacheStats, setCacheStats] = useState<AssetCacheStats | null>(null);
+  const [tradeStaticStatus, setTradeStaticStatus] = useState<TradeStaticStatus | null>(null);
+  const [refreshingTradeData, setRefreshingTradeData] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [regexDraft, setRegexDraft] = useState("");
@@ -153,6 +162,9 @@ export function SettingsScreen() {
   useEffect(() => {
     void getOverlayScreenshotMode().then(setScreenshotModeState).catch(() => {});
     refreshCacheStats();
+    void getTradeStaticStatus()
+      .then((st) => setTradeStaticStatus(st))
+      .catch(() => {});
     void refreshLogStatus();
     void hydrateObs({
       enabled: settings.obsEnabled,
@@ -629,8 +641,8 @@ export function SettingsScreen() {
             </label>
           </div>
 
-          {/* Smart Campaign vs Endgame HUD Visibility */}
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          {/* Smart Campaign, Endgame & Trade HUD Visibility */}
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
             <div className="flex flex-col gap-1 rounded-[3px] border border-[#2A251F] bg-[#12100E] px-3 py-2">
               <span className="text-[11.5px] font-medium text-[#C5BCB0]">Act Tracker HUD</span>
               <SelectField
@@ -668,42 +680,63 @@ export function SettingsScreen() {
                 ]}
               />
             </div>
+
+            <div className="flex flex-col gap-1 rounded-[3px] border border-[#2A251F] bg-[#12100E] px-3 py-2">
+              <span className="text-[11.5px] font-medium text-[#C5BCB0]">Trade Whispers HUD</span>
+              <SelectField
+                ariaLabel="Trade Whispers HUD visibility mode"
+                value={settings.tradeWhispersHudMode}
+                onChange={(val) =>
+                  void updateSettings({ tradeWhispersHudMode: val as HudVisibilityMode })
+                }
+                wrapperClassName="w-full"
+                buttonClassName="h-[30px]"
+                options={[
+                  { value: "auto", label: "Auto (On Trade Whisper)" },
+                  { value: "always", label: "Always Show" },
+                  { value: "hidden", label: "Hidden" },
+                ]}
+              />
+            </div>
           </div>
 
           <div className="flex flex-col gap-2 rounded-[3px] border border-[#3B3328] bg-[#1A1714] px-3 py-2.5">
-            <div className="flex items-center justify-between gap-3">
-              <label className="flex flex-1 cursor-pointer items-center justify-between gap-3">
-                <div>
-                  <div className="flex flex-wrap items-center gap-1.5 text-[12.5px] font-medium text-[#EDE5D5]">
-                    <Wand2 className="h-3.5 w-3.5 text-[#DFC38E]" />
-                    <span>Auto-Sync Overlay with Open Stash Tab</span>
-                    <GainBadge variant={stashSetup.stashAutoDetect ? "gain" : "neutral"}>
-                      {stashSetup.stashAutoDetect ? "Active" : "Manual"}
-                    </GainBadge>
-                  </div>
-                  <div className="mt-0.5 text-[11px] text-[#857C6E]">
-                    Automatically switches overlay to your open specialty tab in Hideout and hides
-                    while mapping or on empty/mixed tabs.
-                  </div>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5 text-[12.5px] font-medium text-[#EDE5D5]">
+                  <Wand2 className="h-3.5 w-3.5 text-[#DFC38E]" />
+                  <span>Stash Value Overlay Mode</span>
+                  <GainBadge variant={stashSetup.stashAutoDetect ? "gain" : "neutral"}>
+                    {stashSetup.stashAutoDetect ? "Auto-detect in Hideout" : "Manual Hotkey Only"}
+                  </GainBadge>
                 </div>
-                <input
-                  aria-label="Auto-Sync Overlay with Open Stash Tab"
-                  type="checkbox"
-                  checked={stashSetup.stashAutoDetect}
-                  onChange={(e) =>
-                    void setOverlayDisplayOptions(settings.league, {
-                      autoDetect: e.target.checked,
-                    }).then(() =>
-                      showToast(
-                        e.target.checked
-                          ? "Passive visual stash tab auto-sync enabled."
-                          : "Stash tab auto-sync paused (use Alt+Left/Right manually).",
-                      ),
-                    )
-                  }
-                  className="h-4 w-4 shrink-0 accent-[#8C7653]"
-                />
-              </label>
+                <div className="mt-0.5 text-[11px] text-[#857C6E]">
+                  {stashSetup.stashAutoDetect
+                    ? "Automatically opens only when a static PoE 2 specialty stash panel is detected in Hideout, and hides when closed or while mapping."
+                    : `Zero passive screen checks — toggle manually with ${settings.hotkeys.toggleStashOverlay} and cycle tabs with ${settings.hotkeys.stashOverlayPrevTab} / ${settings.hotkeys.stashOverlayNextTab}.`}
+                </div>
+              </div>
+              <SelectField
+                ariaLabel="Stash Value Overlay Mode"
+                value={stashSetup.stashAutoDetect ? "auto" : "manual"}
+                onChange={(val) => {
+                  const auto = val === "auto";
+                  void setOverlayDisplayOptions(settings.league, {
+                    autoDetect: auto,
+                  }).then(() =>
+                    showToast(
+                      auto
+                        ? "Stash overlay set to Auto-detect in Hideout."
+                        : `Stash overlay set to Manual Hotkey Only (${settings.hotkeys.toggleStashOverlay}).`,
+                    ),
+                  );
+                }}
+                wrapperClassName="w-[196px] shrink-0"
+                options={[
+                  { value: "auto", label: "Auto-detect in Hideout" },
+                  { value: "manual", label: "Manual Hotkey Only" },
+                ]}
+              />
             </div>
 
             <label className="flex cursor-pointer items-center justify-between gap-2 border-t border-[#2A251F]/80 pt-2 text-[11.5px] text-[#C5BCB0]">
@@ -1004,6 +1037,55 @@ export function SettingsScreen() {
                 className="h-4 w-4 shrink-0 accent-[#8C7653]"
               />
             </label>
+
+            {/* PoE 2 Live Trade Data Cache Refresh */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-[3px] border border-[#3B3328] bg-[#1A1714] px-3 py-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-[12px] font-medium text-[#EDE5D5]">
+                  <span>Path of Exile 2 Trade Data</span>
+                  <GainBadge
+                    variant={tradeStaticStatus?.statsLoaded ? "gain" : "warn"}
+                  >
+                    {tradeStaticStatus?.statsLoaded
+                      ? `${tradeStaticStatus.statCount.toLocaleString()} Modifiers`
+                      : "Not Synced"}
+                  </GainBadge>
+                </div>
+                <div className="mt-0.5 text-[10.5px] text-[#857C6E]">
+                  {tradeStaticStatus?.statsFetchedAt
+                    ? `${tradeStaticStatus.baseTypeCount.toLocaleString()} item bases · Updated ${formatSyncTimestamp(tradeStaticStatus.statsFetchedAt)}`
+                    : "Pulls official PoE 2 modifier and item definitions for Price Check"}
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={refreshingTradeData}
+                onClick={() => {
+                  setRefreshingTradeData(true);
+                  void syncTradeStaticData(true)
+                    .then((st) => {
+                      setTradeStaticStatus(st);
+                      showToast(
+                        `Refreshed Trade Data (${st.statCount.toLocaleString()} modifiers, ${st.baseTypeCount.toLocaleString()} bases).`,
+                      );
+                    })
+                    .catch((err) => {
+                      setSaveError(
+                        err instanceof Error
+                          ? err.message
+                          : "Could not refresh Trade Data right now.",
+                      );
+                    })
+                    .finally(() => setRefreshingTradeData(false));
+                }}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-[3px] border border-[#6E5D42] bg-[#3E362A]/75 px-2.5 py-1 text-[11px] font-medium text-[#EDE5D5] transition-colors hover:bg-[#4D4232] disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`h-3 w-3 text-[#DFC38E] ${refreshingTradeData ? "animate-spin" : ""}`}
+                />
+                <span>{refreshingTradeData ? "Refreshing..." : "Refresh Trade Data"}</span>
+              </button>
+            </div>
 
             <div className="flex items-center justify-between gap-3 rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-2">
               <div>
@@ -1853,7 +1935,7 @@ export function SettingsScreen() {
                 ) : updateInfo ? (
                   <GainBadge variant="gain">Up to Date (v{updateInfo.currentVersion})</GainBadge>
                 ) : (
-                  <GainBadge variant="neutral">v1.0.2</GainBadge>
+                  <GainBadge variant="neutral">v1.1.1</GainBadge>
                 )}
               </div>
               <div className="mt-0.5 text-[11px] text-[#857C6E]">

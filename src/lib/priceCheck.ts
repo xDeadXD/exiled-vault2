@@ -48,6 +48,9 @@ export async function syncTradeStaticData(force = false): Promise<TradeStaticSta
   if (isTauriRuntime()) {
     return tauriInvoke<TradeStaticStatus>("trade_sync_static_data", { force });
   }
+  if (force) {
+    devStaticPromise = null;
+  }
   const cache = await ensureDevStaticCache();
   return cache.status;
 }
@@ -378,6 +381,8 @@ interface DevCompiledStat {
   id: string;
   text: string;
   scope: string;
+  placeholderSlots: boolean[];
+  literalNumbers: [number, number][];
 }
 
 interface DevStaticCache {
@@ -412,12 +417,18 @@ function ensureDevStaticCache(): Promise<DevStaticCache> {
         for (const grp of statsJson.result ?? []) {
           const gId = grp.id === "augment" ? "rune" : grp.id.toLowerCase();
           for (const e of grp.entries ?? []) {
-            const { clean, scope } = splitScope(e.text.replace(/\r\n/g, "\n").trim());
-            const skel = canonicalTemplateSkeleton(clean);
-            if (!skel) continue;
-            const key = `${gId}::${skel}`;
+            const { clean, scope } = splitScope(stripUnscalableText(e.text.replace(/\r\n/g, "\n").trim()));
+            const compiled = compileDevTemplateSkeleton(clean);
+            if (!compiled.skeleton) continue;
+            const key = `${gId}::${compiled.skeleton}`;
             const arr = statsByGroupSkel.get(key) ?? [];
-            arr.push({ id: e.id, text: e.text.trim(), scope });
+            arr.push({
+              id: e.id,
+              text: e.text.trim(),
+              scope,
+              placeholderSlots: compiled.placeholderSlots,
+              literalNumbers: compiled.literalNumbers,
+            });
             statsByGroupSkel.set(key, arr);
             statCount += 1;
           }
@@ -569,21 +580,48 @@ function annotateDevMods(
   const merged = [];
   let i = 0;
   while (i < item.mods.length) {
-    if (i + 1 < item.mods.length && item.mods[i].group === item.mods[i + 1].group) {
-      const comb = `${item.mods[i].text}\n${item.mods[i + 1].text}`;
-      const hit = matchDevStat(byGroupSkel, comb, item.mods[i].group, tc);
-      if (hit) {
-        const m = { ...item.mods[i], text: comb, rawText: `${item.mods[i].rawText}\n${item.mods[i + 1].rawText}` };
-        m.statId = hit.statId;
-        m.explicitStatId = hit.explicitStatId;
-        m.statText = hit.statText;
-        m.negated = hit.negated;
-        m.values = hit.values;
-        m.primaryValue = hit.primaryValue;
-        merged.push(m);
-        i += 2;
-        continue;
+    let matchedSpan = 0;
+    for (const span of [4, 3, 2]) {
+      if (i + span <= item.mods.length) {
+        const grp = item.mods[i].group;
+        let sameGroup = true;
+        for (let k = 1; k < span; k++) {
+          if (item.mods[i + k].group !== grp) {
+            sameGroup = false;
+            break;
+          }
+        }
+        if (sameGroup) {
+          const comb = item.mods
+            .slice(i, i + span)
+            .map((x) => x.text)
+            .join("\n");
+          const hit = matchDevStat(byGroupSkel, comb, grp, tc);
+          if (hit) {
+            const m = {
+              ...item.mods[i],
+              text: comb,
+              rawText: item.mods
+                .slice(i, i + span)
+                .map((x) => x.rawText)
+                .join("\n"),
+            };
+            m.statId = hit.statId;
+            m.explicitStatId = hit.explicitStatId;
+            m.statText = hit.statText;
+            m.negated = hit.negated;
+            m.values = hit.values;
+            m.primaryValue = hit.primaryValue;
+            merged.push(m);
+            matchedSpan = span;
+            break;
+          }
+        }
       }
+    }
+    if (matchedSpan > 0) {
+      i += matchedSpan;
+      continue;
     }
     const m = { ...item.mods[i], text: stripUnscalableText(item.mods[i].text) };
     const hit = matchDevStat(byGroupSkel, m.text, m.group, tc);
@@ -608,36 +646,47 @@ function matchDevStat(
   tc: string,
 ) {
   const g = modGroup === "augment" ? "rune" : modGroup.toLowerCase();
-  const skel = canonicalModSkeleton(modText);
+  const cleanMod = stripUnscalableText(modText).replace(/−/g, "-");
+  const skel = canonicalModSkeleton(cleanMod);
   if (!skel) return null;
-  const groups = g === "explicit" ? ["explicit", "implicit", "desecrated"] : [g, "explicit"];
-  const rawVals = extractNumbers(modText);
+  const groups =
+    g === "explicit"
+      ? tc.startsWith("sanctum")
+        ? ["sanctum", "explicit", "implicit", "desecrated"]
+        : ["explicit", "implicit", "desecrated", "enchant", "crafted", "sanctum"]
+      : [g, "explicit"];
+  const rawVals = extractNumbers(cleanMod);
 
   for (const grp of groups) {
-    const direct = lookupDevCandidate(byGroupSkel, grp, skel, tc);
-    let picked = direct;
+    let picked = lookupDevCandidate(byGroupSkel, grp, skel, rawVals, tc);
     let negated = false;
 
     if (!picked) {
       const flipped = flipPolarity(skel);
       if (flipped) {
-        picked = lookupDevCandidate(byGroupSkel, grp, flipped, tc);
+        picked = lookupDevCandidate(byGroupSkel, grp, flipped, rawVals, tc);
         if (picked) negated = true;
       }
     }
     if (!picked && grp === "rune" && skel.startsWith("bonded: ")) {
-      picked = lookupDevCandidate(byGroupSkel, grp, skel.slice("bonded: ".length), tc);
+      picked = lookupDevCandidate(byGroupSkel, grp, skel.slice("bonded: ".length), rawVals, tc);
     }
 
     if (picked) {
-      const vals = negated ? rawVals.map((v) => -v) : rawVals;
+      const placeholderVals: number[] = [];
+      picked.placeholderSlots.forEach((isPlaceholder, idx) => {
+        if (isPlaceholder && idx < rawVals.length) {
+          placeholderVals.push(rawVals[idx]);
+        }
+      });
+      const vals = negated ? placeholderVals.map((v) => -v) : placeholderVals;
       const primaryValue =
-        vals.length >= 2 && modText.toLowerCase().includes(" to ")
+        vals.length >= 2 && cleanMod.toLowerCase().includes(" to ")
           ? Math.round(((vals[0] + vals[1]) / 2) * 100) / 100
           : (vals[0] ?? null);
       const explicitStatId =
-        grp !== "explicit" && ["fractured", "desecrated", "crafted"].includes(g)
-          ? lookupDevCandidate(byGroupSkel, "explicit", skel, tc)?.id ?? null
+        grp !== "explicit" && ["fractured", "desecrated", "crafted", "implicit", "enchant"].includes(g)
+          ? lookupDevCandidate(byGroupSkel, "explicit", skel, rawVals, tc)?.id ?? null
           : null;
       return {
         statId: picked.id,
@@ -656,26 +705,44 @@ function lookupDevCandidate(
   map: Map<string, DevCompiledStat[]>,
   group: string,
   skel: string,
+  modNumbers: number[],
   tc: string,
 ): DevCompiledStat | null {
   const list = map.get(`${group}::${skel}`);
   if (!list || list.length === 0) return null;
-  if (list.length === 1) return list[0];
-  const wantLocal = tc.startsWith("weapon") || (tc.startsWith("armour") && tc !== "armour.quiver");
-  const order = wantLocal
-    ? ["Local", "Default", "Global"]
-    : tc === "jewel"
-      ? ["Jewel", "Default", "Global"]
-      : tc === "flask.charm"
-        ? ["Charm", "Default", "Flask"]
-        : tc.startsWith("flask")
-          ? ["Flask", "Default"]
-          : ["Global", "Default", "Local"];
+  const valid = list.filter((s) => {
+    if (s.literalNumbers.length === 0) return true;
+    if (modNumbers.length !== s.placeholderSlots.length) return false;
+    return s.literalNumbers.every(
+      ([slotIdx, expected]) =>
+        slotIdx < modNumbers.length && Math.abs(modNumbers[slotIdx] - expected) <= 1e-6,
+    );
+  });
+  if (valid.length === 0) return null;
+  if (valid.length === 1) return valid[0];
+  const maxLit = Math.max(...valid.map((s) => s.literalNumbers.length));
+  const top = valid.filter((s) => s.literalNumbers.length === maxLit);
+  if (top.length === 1) return top[0];
+  const order = tc.startsWith("weapon")
+    ? ["Local", "Weapons", "Default", "Global"]
+    : tc.startsWith("armour") && tc !== "armour.quiver"
+      ? ["Local", "Armour", "Default", "Global"]
+      : tc.startsWith("accessory") || tc === "armour.quiver"
+        ? ["Jewellery", "Global", "Default", "Local"]
+        : tc === "jewel"
+          ? ["Jewel", "Default", "Global"]
+          : tc === "flask.charm"
+            ? ["Charm", "Default", "Flask"]
+            : tc.startsWith("flask")
+              ? ["Flask", "Default"]
+              : tc === "map.tablet"
+                ? ["Tablets", "Default", "Gold Piles"]
+                : ["Global", "Default", "Gold Piles", "Local"];
   for (const sc of order) {
-    const hit = list.find((s) => s.scope === sc);
+    const hit = top.find((s) => s.scope === sc);
     if (hit) return hit;
   }
-  return list[0];
+  return top[0];
 }
 
 async function ensureDevCurrencyRatesLoaded(league: string): Promise<void> {
@@ -1411,19 +1478,55 @@ function computeDevStats(exPrices: number[], d2e: number | null): PriceCheckStat
 }
 
 function splitScope(text: string): { clean: string; scope: string } {
-  for (const sc of ["Local", "Global", "Jewel", "Tablets", "Flask", "Charm"]) {
+  for (const sc of [
+    "Local",
+    "Global",
+    "Jewel",
+    "Tablets",
+    "Flask",
+    "Charm",
+    "Weapons",
+    "Armour",
+    "Jewellery",
+    "Gold Piles",
+  ]) {
     const sfx = ` (${sc})`;
     if (text.endsWith(sfx)) return { clean: text.slice(0, -sfx.length).trim(), scope: sc };
   }
   return { clean: text, scope: "Default" };
 }
 
-function canonicalTemplateSkeleton(t: string): string {
-  return t
-    .replace(/[+-]#/g, "#")
+function compileDevTemplateSkeleton(t: string): {
+  skeleton: string;
+  placeholderSlots: boolean[];
+  literalNumbers: [number, number][];
+} {
+  const norm = t.replace(/−/g, "-");
+  const placeholderSlots: boolean[] = [];
+  const literalNumbers: [number, number][] = [];
+  const skeleton = norm
+    .replace(/([+-]?#)|((?:^|[^A-Za-z0-9])[+-]?\d+(?:\.\d+)?)/g, (full, hashTok, numMatch) => {
+      if (hashTok) {
+        placeholderSlots.push(true);
+        return "#";
+      }
+      const m = String(numMatch).match(/^([^A-Za-z0-9+-]?)([+-]?\d+(?:\.\d+)?)$/);
+      if (m) {
+        const prefix = m[1] ?? "";
+        const val = Number.parseFloat(m[2]);
+        if (Number.isFinite(val)) {
+          const idx = placeholderSlots.length;
+          placeholderSlots.push(false);
+          literalNumbers.push([idx, val]);
+          return `${prefix}#`;
+        }
+      }
+      return full;
+    })
     .replace(/[ \t]+/g, " ")
     .trim()
     .toLowerCase();
+  return { skeleton, placeholderSlots, literalNumbers };
 }
 
 function stripUnscalableText(t: string): string {

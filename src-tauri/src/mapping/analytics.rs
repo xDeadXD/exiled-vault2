@@ -96,20 +96,26 @@ pub fn compute_mapping_summary(
         }
     }
 
+    let active_play_secs = total_map_secs + total_hideout_secs;
     let session_elapsed_secs = match session {
         Some(s) => {
-            let end = if s.active {
-                now_ts.max(s.started_at)
+            if s.active_elapsed_secs > 0 {
+                s.active_elapsed_secs.max(active_play_secs)
+            } else if active_play_secs > 0 {
+                active_play_secs
+            } else if !s.active {
+                let end = s.ended_at.unwrap_or(now_ts).max(s.started_at);
+                (end - s.started_at).max(0)
             } else {
-                s.ended_at.unwrap_or(now_ts).max(s.started_at)
-            };
-            (end - s.started_at).max(0)
+                0
+            }
         }
-        None => total_map_secs + total_hideout_secs,
+        None => active_play_secs,
     };
 
-    let active_play_secs = total_map_secs + total_hideout_secs;
-    let rate_denom_secs = if active_play_secs >= 60 {
+    let rate_denom_secs = if session_elapsed_secs >= 60 {
+        session_elapsed_secs.max(active_play_secs)
+    } else if active_play_secs >= 60 {
         active_play_secs
     } else {
         session_elapsed_secs
@@ -300,6 +306,8 @@ mod tests {
             start_stash_snapshot_id: None,
             latest_stash_snapshot_id: None,
             notes: String::new(),
+            active_elapsed_secs: 1800,
+            last_active_at: Some(1_760_001_800),
         };
 
         // 4 maps: 300s each = 1200s map time + 150s each = 600s hideout time = 1800s (0.5h) total
@@ -329,5 +337,42 @@ mod tests {
         assert_eq!(summary_with_stash.net_currency_exalt, Some(195.0));
         assert!((summary_with_stash.currency_exalt_per_hour.unwrap() - 390.0).abs() < 0.01);
         assert!((summary_with_stash.currency_divine_per_hour.unwrap() - 1.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn offline_wall_clock_gap_never_inflates_session_duration_or_distorts_rates() {
+        // Session started 42 hours ago, but only 1800s (30m) of active in-game time accumulated
+        let started_at = 1_760_000_000;
+        let now_42h_later = started_at + 42 * 3600;
+        let session = MappingSessionRecord {
+            id: 2,
+            league: "Conquerors of Wraeclast".to_string(),
+            character_name: "xDead".to_string(),
+            started_at,
+            ended_at: None,
+            active: true,
+            start_stash_snapshot_id: None,
+            latest_stash_snapshot_id: None,
+            notes: String::new(),
+            active_elapsed_secs: 1800,
+            last_active_at: Some(started_at + 1800),
+        };
+        let runs = vec![
+            sample_run(1, 300, 150, 0, "map", None),
+            sample_run(2, 300, 150, 0, "map", None),
+            sample_run(3, 300, 150, 0, "map", None),
+            sample_run(4, 300, 150, 0, "map", None),
+        ];
+
+        let summary = compute_mapping_summary(
+            Some(&session),
+            &runs,
+            now_42h_later,
+            Some((200.0, 2.0)),
+        );
+        assert_eq!(summary.session_elapsed_secs, 1800);
+        assert!((summary.maps_per_hour - 8.0).abs() < 0.01);
+        assert!((summary.currency_exalt_per_hour.unwrap() - 400.0).abs() < 0.01);
+        assert!((summary.currency_divine_per_hour.unwrap() - 4.0).abs() < 0.01);
     }
 }

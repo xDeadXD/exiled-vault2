@@ -131,9 +131,10 @@ impl TradeService {
         force_refresh: bool,
     ) -> AppResult<Arc<CompiledTradeStaticData>> {
         if !force_refresh {
+            let now = crate::db::unix_timestamp();
             if let Ok(guard) = self.compiled.read() {
                 if let Some(ref existing) = *guard {
-                    if existing.filters_fetched_at.is_some() {
+                    if existing.is_fresh(now) {
                         return Ok(Arc::clone(existing));
                     }
                 }
@@ -213,14 +214,17 @@ impl TradeService {
         league: &str,
         raw_text: &str,
     ) -> AppResult<QuickPriceCheckResult> {
-        // Prefer instant memory/SQLite static data; sync once if empty
-        let static_data = match self.get_cached_in_mem_or_db(db) {
-            Some(c) => Some(c),
-            None => match self.ensure_static_data(db, ggg_client, limiter, false).await {
+        // Prefer instant memory/SQLite static data when version-stamped & within 24h TTL;
+        // otherwise pull fresh PoE 2 Trade2 definitions (falling back to stale DB cache if offline).
+        let now = crate::db::unix_timestamp();
+        let cached = self.get_cached_in_mem_or_db(db);
+        let static_data = match cached {
+            Some(c) if c.is_fresh(now) => Some(c),
+            stale => match self.ensure_static_data(db, ggg_client, limiter, false).await {
                 Ok(c) => Some(c),
                 Err(err) => {
                     warn!("Static trade2 sync unavailable during quick parse: {err}");
-                    None
+                    stale
                 }
             },
         };

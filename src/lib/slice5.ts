@@ -57,7 +57,16 @@ interface DevCampaignStoreData {
 }
 
 const BUILTIN_DATA = campaignSeed as CampaignGuideData;
-const PERMANENT_CATS = new Set(["passive", "spirit", "resistance", "stat", "charm", "ascendancy"]);
+const PERMANENT_CATS = new Set([
+  "passive",
+  "spirit",
+  "resistance",
+  "life",
+  "stat",
+  "charm",
+  "ascendancy",
+  "bench",
+]);
 
 function devReadMapping(): DevMappingStoreData {
   try {
@@ -182,7 +191,10 @@ function buildDevCampaignState(store: DevCampaignStoreData, autoAdvanceEnabled =
         zones: act.zones.map((z) => ({
           ...z,
           steps: z.steps.filter(
-            (st) => !st.optional || (st.rewardCategory && PERMANENT_CATS.has(st.rewardCategory)),
+            (st) =>
+              !st.optional ||
+              Boolean(st.permanent) ||
+              (st.rewardCategory && PERMANENT_CATS.has(st.rewardCategory)),
           ),
         })),
       })),
@@ -202,6 +214,10 @@ function buildDevCampaignState(store: DevCampaignStoreData, autoAdvanceEnabled =
     selectedActId: validAct?.id ?? "",
     selectedZoneId: validZone?.id ?? "",
     liveZoneId: store.liveZoneId,
+    stickyActId: null,
+    stickyZoneId: store.liveZoneId,
+    inTownZoneId: null,
+    inTownZoneName: null,
     lastAutoAdvancedZone: store.lastAutoAdvancedZone,
     lastAutoAdvancedAt: store.lastAutoAdvancedAt,
     visitedZoneIds: store.visitedZoneIds,
@@ -258,11 +274,11 @@ function buildDevMappingDashboard(
     }
   }
 
-  const sessionElapsedSecs = selectedSession
-    ? Math.max(0, (selectedSession.active ? now : selectedSession.endedAt ?? now) - selectedSession.startedAt)
-    : totalMapSecs + totalHideoutSecs;
   const activePlaySecs = totalMapSecs + totalHideoutSecs;
-  const denom = activePlaySecs >= 60 ? activePlaySecs : sessionElapsedSecs;
+  const sessionElapsedSecs = selectedSession
+    ? Math.max(selectedSession.activeElapsedSecs ?? 0, activePlaySecs)
+    : activePlaySecs;
+  const denom = sessionElapsedSecs >= 60 ? sessionElapsedSecs : activePlaySecs;
   const mapsPerHour = mapsCompleted > 0 && denom >= 60 ? mapsCompleted / (denom / 3600) : 0;
   const avgMapSecs = mapsCompleted > 0 ? completedMapSecs / mapsCompleted : 0;
   const hideoutPct = activePlaySecs > 0 ? (totalHideoutSecs / activePlaySecs) * 100 : 0;
@@ -293,6 +309,11 @@ function buildDevMappingDashboard(
       activeRunDeaths: activeRun?.deaths ?? 0,
       activeRunInHideout: store.liveZoneKind === "hideout" && activeRun !== null,
       activeSessionId: leagueSessions.find((s) => s.active)?.id ?? null,
+      isPoE2Running: false,
+      sessionPaused: true,
+      sessionPauseReason: "offline",
+      activeSessionElapsedSecs: sessionElapsedSecs,
+      snapshotGeneratedAt: now,
     },
     characterProfile: store.characterProfile,
     sessions: leagueSessions,
@@ -501,6 +522,38 @@ export function importClientLogTextInBrowser(
     return "campaign";
   };
 
+  const isIgnoredScene = (raw: string): boolean => {
+    const t = raw.trim().toLowerCase();
+    if (!t) return true;
+    if (
+      [
+        "(null)",
+        "null",
+        "(unknown)",
+        "unknown",
+        "(none)",
+        "none",
+        "(empty)",
+        "empty",
+        "atlas",
+        "worldmap",
+        "world map",
+        "login",
+        "character_select",
+        "characterselect",
+        "selectcharacter",
+        "loading",
+        "title",
+        "cruel",
+        "endgame",
+      ].includes(t)
+    ) {
+      return true;
+    }
+    if (t.startsWith("menu")) return true;
+    return /^(?:act|interlude)\s+\d+$/.test(t);
+  };
+
   const closeActiveRun = (endTs: number) => {
     if (!activeRun) return;
     if (activeRun.pausedAt !== null) {
@@ -508,7 +561,18 @@ export function importClientLogTextInBrowser(
     } else {
       activeRun.durationSecs += Math.max(0, endTs - activeRun.lastResumedAt);
     }
+    if (activeRun.durationSecs < 2 && activeRun.hideoutSecs === 0 && activeRun.deaths === 0) {
+      const dropId = activeRun.id;
+      mapStore.runs = mapStore.runs.filter((r) => r.id !== dropId);
+      activeRun = null;
+      return;
+    }
     activeRun.endedAt = Math.max(activeRun.startedAt, endTs);
+    if (activeSession && (activeRun.zoneKind === "map" || activeRun.zoneKind === "pinnacle")) {
+      activeSession.activeElapsedSecs =
+        (activeSession.activeElapsedSecs ?? 0) + activeRun.durationSecs + activeRun.hideoutSecs;
+      activeSession.lastActiveAt = endTs;
+    }
     activeRun = null;
   };
 
@@ -540,119 +604,98 @@ export function importClientLogTextInBrowser(
       continue;
     }
 
-    // 2. System `: ` lines
-    if (payload.startsWith(": ")) {
-      const sys = payload.slice(2).trim();
-      const enterM = sys.match(/^You have entered (.+?)\.?$/);
-      if (enterM) {
-        eventsParsed++;
-        const zoneName = enterM[1].trim();
-        const freshArea = pendingArea && ts - pendingArea.ts <= 20 ? pendingArea : null;
-        pendingArea = null;
+    // 2. `[SCENE] Set Source [<Zone>]` or System `: You have entered <Zone>.`
+    const sceneM = payload.match(/^\[SCENE\]\s+Set Source\s+\[([^\]]+)\]/);
+    const enterM = payload.startsWith(": ")
+      ? payload.slice(2).trim().match(/^You have entered (.+?)\.?$/)
+      : null;
+    const rawZoneName = enterM ? enterM[1].trim() : sceneM ? sceneM[1].trim() : null;
+    if (rawZoneName !== null) {
+      if (isIgnoredScene(rawZoneName)) continue;
+      const fromSceneFallback = !enterM;
+      eventsParsed++;
+      const zoneName = rawZoneName;
+      const freshArea = pendingArea && ts - pendingArea.ts <= 20 ? pendingArea : null;
+      pendingArea = null;
 
-        // Safeguard 1: No-seed portal re-entry
-        if (
-          activeRun &&
-          (activeRun.zoneKind === "map" || activeRun.zoneKind === "pinnacle") &&
-          activeRun.pausedAt !== null &&
-          activeRun.mapName.toLowerCase() === zoneName.toLowerCase() &&
-          ((freshArea && freshArea.seed && freshArea.seed === activeRun.seed) ||
-            (!freshArea && ts - activeRun.pausedAt >= 0 && ts - activeRun.pausedAt <= 900))
-        ) {
-          activeRun.hideoutSecs += Math.max(0, ts - activeRun.pausedAt);
-          activeRun.pausedAt = null;
+      if (
+        fromSceneFallback &&
+        !freshArea &&
+        mapStore.liveZoneName &&
+        mapStore.liveZoneName.toLowerCase() === zoneName.toLowerCase()
+      ) {
+        continue;
+      }
+
+      // Safeguard 1: Portal re-entry & same-seed checkpoint respawn
+      if (activeRun && (activeRun.zoneKind === "map" || activeRun.zoneKind === "pinnacle")) {
+        const sameName = activeRun.mapName.toLowerCase() === zoneName.toLowerCase();
+        const sameSeed = Boolean(freshArea?.seed && freshArea.seed === activeRun.seed && sameName);
+        if (activeRun.pausedAt !== null) {
+          if (
+            sameSeed ||
+            (!freshArea && sameName && ts - activeRun.pausedAt >= 0 && ts - activeRun.pausedAt <= 900)
+          ) {
+            activeRun.hideoutSecs += Math.max(0, ts - activeRun.pausedAt);
+            activeRun.pausedAt = null;
+            activeRun.lastResumedAt = ts;
+            mapStore.liveZoneName = zoneName;
+            mapStore.liveZoneKind = activeRun.zoneKind;
+            mapStore.liveAreaLevel = activeRun.areaLevel;
+            mapStore.liveEnteredAt = ts;
+            continue;
+          }
+        } else if (sameSeed) {
+          activeRun.durationSecs += Math.max(0, ts - activeRun.lastResumedAt);
           activeRun.lastResumedAt = ts;
-          mapStore.liveZoneName = zoneName;
-          mapStore.liveZoneKind = activeRun.zoneKind;
-          mapStore.liveAreaLevel = activeRun.areaLevel;
           mapStore.liveEnteredAt = ts;
           continue;
         }
+      }
 
-        const nameKind = classifyName(zoneName);
-        const zoneKind = freshArea
-          ? nameKind === "hideout" || nameKind === "town"
-            ? nameKind
-            : freshArea.zoneKind
-          : nameKind;
+      const nameKind = classifyName(zoneName);
+      const zoneKind = freshArea
+        ? nameKind === "hideout" || nameKind === "town"
+          ? nameKind
+          : freshArea.zoneKind
+        : nameKind;
 
-        // Campaign auto-advance match
-        const normZone = zoneName.toLowerCase().replace(/^the\s+/, "");
-        for (const act of BUILTIN_DATA.acts) {
-          const matched = act.zones.find(
-            (z) =>
-              z.name.toLowerCase() === zoneName.toLowerCase() ||
-              z.name.toLowerCase().replace(/^the\s+/, "") === normZone ||
-              (z.zoneAliases ?? []).some(
-                (al) =>
-                  al.toLowerCase() === zoneName.toLowerCase() ||
-                  al.toLowerCase().replace(/^the\s+/, "") === normZone,
-              ),
-          );
-          if (matched) {
-            campStore.selectedActId = act.id;
-            campStore.selectedZoneId = matched.id;
-            campStore.liveZoneId = matched.id;
-            campStore.lastAutoAdvancedZone = matched.name;
-            campStore.lastAutoAdvancedAt = ts;
-            if (!campStore.visitedZoneIds.includes(matched.id)) {
-              campStore.visitedZoneIds.push(matched.id);
-            }
-            break;
-          }
-        }
-
-        if (zoneKind === "hideout" || zoneKind === "town") {
-          if (activeRun) {
-            if (activeRun.zoneKind === "map" || activeRun.zoneKind === "pinnacle") {
-              if (activeRun.pausedAt === null) {
-                activeRun.durationSecs += Math.max(0, ts - activeRun.lastResumedAt);
-                activeRun.pausedAt = ts;
-              }
-            } else {
-              closeActiveRun(ts);
-            }
-          }
-          mapStore.liveZoneName = zoneName;
-          mapStore.liveZoneKind = zoneKind;
-          mapStore.liveAreaLevel = freshArea?.areaLevel ?? null;
-          mapStore.liveEnteredAt = ts;
-          continue;
-        }
-
-        closeActiveRun(ts);
-        const sess = ensureSession(ts);
-        const dup = mapStore.runs.find(
-          (r) => r.league === league && r.mapName === zoneName && r.startedAt === ts,
+      // Campaign auto-advance match
+      const normZone = zoneName.toLowerCase().replace(/^the\s+/, "");
+      for (const act of BUILTIN_DATA.acts) {
+        const matched = act.zones.find(
+          (z) =>
+            z.name.toLowerCase() === zoneName.toLowerCase() ||
+            z.name.toLowerCase().replace(/^the\s+/, "") === normZone ||
+            (z.zoneAliases ?? []).some(
+              (al) =>
+                al.toLowerCase() === zoneName.toLowerCase() ||
+                al.toLowerCase().replace(/^the\s+/, "") === normZone,
+            ),
         );
-        if (!dup) {
-          const rec: MapRunRecord = {
-            id: mapStore.nextId++,
-            sessionId: sess.id,
-            league,
-            characterName: mapStore.characterProfile?.characterName ?? "",
-            mapName: zoneName,
-            areaCode: freshArea?.areaCode ?? "",
-            areaLevel: freshArea?.areaLevel ?? 0,
-            zoneKind,
-            startedAt: ts,
-            endedAt: null,
-            durationSecs: 0,
-            hideoutSecs: 0,
-            deaths: 0,
-            netCurrencyExalt: null,
-            netCurrencyDivine: null,
-            stashStartSnapshotId: null,
-            stashEndSnapshotId: null,
-          };
-          mapStore.runs.unshift(rec);
-          activeRun = Object.assign(rec, {
-            seed: freshArea?.seed ?? null,
-            lastResumedAt: ts,
-            pausedAt: null,
-          });
-          if (zoneKind === "campaign") campaignSplitsImported++;
-          else mapRunsImported++;
+        if (matched) {
+          campStore.selectedActId = act.id;
+          campStore.selectedZoneId = matched.id;
+          campStore.liveZoneId = matched.id;
+          campStore.lastAutoAdvancedZone = matched.name;
+          campStore.lastAutoAdvancedAt = ts;
+          if (!campStore.visitedZoneIds.includes(matched.id)) {
+            campStore.visitedZoneIds.push(matched.id);
+          }
+          break;
+        }
+      }
+
+      if (zoneKind === "hideout" || zoneKind === "town") {
+        if (activeRun) {
+          if (activeRun.zoneKind === "map" || activeRun.zoneKind === "pinnacle") {
+            if (activeRun.pausedAt === null) {
+              activeRun.durationSecs += Math.max(0, ts - activeRun.lastResumedAt);
+              activeRun.pausedAt = ts;
+            }
+          } else {
+            closeActiveRun(ts);
+          }
         }
         mapStore.liveZoneName = zoneName;
         mapStore.liveZoneKind = zoneKind;
@@ -660,6 +703,51 @@ export function importClientLogTextInBrowser(
         mapStore.liveEnteredAt = ts;
         continue;
       }
+
+      closeActiveRun(ts);
+      const sess = ensureSession(ts);
+      const dup = mapStore.runs.find(
+        (r) => r.league === league && r.mapName === zoneName && r.startedAt === ts,
+      );
+      if (!dup) {
+        const rec: MapRunRecord = {
+          id: mapStore.nextId++,
+          sessionId: sess.id,
+          league,
+          characterName: mapStore.characterProfile?.characterName ?? "",
+          mapName: zoneName,
+          areaCode: freshArea?.areaCode ?? "",
+          areaLevel: freshArea?.areaLevel ?? 0,
+          zoneKind,
+          startedAt: ts,
+          endedAt: null,
+          durationSecs: 0,
+          hideoutSecs: 0,
+          deaths: 0,
+          netCurrencyExalt: null,
+          netCurrencyDivine: null,
+          stashStartSnapshotId: null,
+          stashEndSnapshotId: null,
+        };
+        mapStore.runs.unshift(rec);
+        activeRun = Object.assign(rec, {
+          seed: freshArea?.seed ?? null,
+          lastResumedAt: ts,
+          pausedAt: null,
+        });
+        if (zoneKind === "campaign") campaignSplitsImported++;
+        else mapRunsImported++;
+      }
+      mapStore.liveZoneName = zoneName;
+      mapStore.liveZoneKind = zoneKind;
+      mapStore.liveAreaLevel = freshArea?.areaLevel ?? null;
+      mapStore.liveEnteredAt = ts;
+      continue;
+    }
+
+    // 2b. Remaining System `: ` lines
+    if (payload.startsWith(": ")) {
+      const sys = payload.slice(2).trim();
 
       const lvlM = sys.match(/^([^\s:]+)(?:\s+\(([^)]+)\))?\s+is now level\s+(\d+)\.?$/);
       if (lvlM) {

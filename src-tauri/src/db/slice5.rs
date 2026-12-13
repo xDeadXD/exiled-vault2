@@ -21,6 +21,10 @@ pub struct MappingSessionRecord {
     pub start_stash_snapshot_id: Option<i64>,
     pub latest_stash_snapshot_id: Option<i64>,
     pub notes: String,
+    #[serde(default)]
+    pub active_elapsed_secs: i64,
+    #[serde(default)]
+    pub last_active_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -157,6 +161,8 @@ fn map_session_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MappingSessionRe
         start_stash_snapshot_id: row.get(6)?,
         latest_stash_snapshot_id: row.get(7)?,
         notes: row.get(8)?,
+        active_elapsed_secs: row.get::<_, i64>(9)?.max(0),
+        last_active_at: row.get(10)?,
     })
 }
 
@@ -230,7 +236,8 @@ impl Database {
             .map_err(|e| AppError::StateLock(e.to_string()))?;
         let mut stmt = conn.prepare(
             "SELECT id, league, character_name, started_at, ended_at, active,
-                    start_stash_snapshot_id, latest_stash_snapshot_id, notes
+                    start_stash_snapshot_id, latest_stash_snapshot_id, notes,
+                    active_elapsed_secs, last_active_at
              FROM mapping_sessions
              WHERE league = ?1 AND active = 1
              ORDER BY started_at DESC, id DESC
@@ -249,7 +256,8 @@ impl Database {
             .map_err(|e| AppError::StateLock(e.to_string()))?;
         let mut stmt = conn.prepare(
             "SELECT id, league, character_name, started_at, ended_at, active,
-                    start_stash_snapshot_id, latest_stash_snapshot_id, notes
+                    start_stash_snapshot_id, latest_stash_snapshot_id, notes,
+                    active_elapsed_secs, last_active_at
              FROM mapping_sessions
              WHERE id = ?1",
         )?;
@@ -280,9 +288,10 @@ impl Database {
         tx.execute(
             "INSERT INTO mapping_sessions (
                 league, character_name, started_at, ended_at, active,
-                start_stash_snapshot_id, latest_stash_snapshot_id, notes
+                start_stash_snapshot_id, latest_stash_snapshot_id, notes,
+                active_elapsed_secs, last_active_at
              )
-             VALUES (?1, ?2, ?3, NULL, 1, ?4, ?4, ?5)",
+             VALUES (?1, ?2, ?3, NULL, 1, ?4, ?4, ?5, 0, ?3)",
             params![
                 league,
                 character_name.trim(),
@@ -328,7 +337,8 @@ impl Database {
             .map_err(|e| AppError::StateLock(e.to_string()))?;
         let mut stmt = conn.prepare(
             "SELECT id, league, character_name, started_at, ended_at, active,
-                    start_stash_snapshot_id, latest_stash_snapshot_id, notes
+                    start_stash_snapshot_id, latest_stash_snapshot_id, notes,
+                    active_elapsed_secs, last_active_at
              FROM mapping_sessions
              WHERE league = ?1
              ORDER BY active DESC, started_at DESC, id DESC
@@ -422,6 +432,54 @@ impl Database {
             .lock()
             .map_err(|e| AppError::StateLock(e.to_string()))?;
         conn.execute("DELETE FROM map_runs WHERE session_id = ?1", params![session_id])?;
+        Ok(())
+    }
+
+    pub fn add_mapping_session_active_secs(
+        &self,
+        session_id: i64,
+        delta_secs: i64,
+        now_ts: i64,
+    ) -> AppResult<i64> {
+        let clamped = delta_secs.max(0);
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+        conn.execute(
+            "UPDATE mapping_sessions
+             SET active_elapsed_secs = MAX(active_elapsed_secs, 0) + ?2,
+                 last_active_at = ?3
+             WHERE id = ?1",
+            params![session_id, clamped, now_ts],
+        )?;
+        let total: i64 = conn
+            .query_row(
+                "SELECT active_elapsed_secs FROM mapping_sessions WHERE id = ?1",
+                params![session_id],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        Ok(total.max(0))
+    }
+
+    pub fn ensure_mapping_session_active_floor(
+        &self,
+        session_id: i64,
+        floor_secs: i64,
+        last_active_at: i64,
+    ) -> AppResult<()> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+        conn.execute(
+            "UPDATE mapping_sessions
+             SET active_elapsed_secs = MAX(active_elapsed_secs, ?2),
+                 last_active_at = MAX(COALESCE(last_active_at, 0), ?3)
+             WHERE id = ?1",
+            params![session_id, floor_secs.max(0), last_active_at],
+        )?;
         Ok(())
     }
 

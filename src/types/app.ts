@@ -45,6 +45,7 @@ export interface AppSettings {
   obsCooldownSecs: number;
   actTrackerHudMode: HudVisibilityMode;
   wealthHudMode: HudVisibilityMode;
+  tradeWhispersHudMode: HudVisibilityMode;
   stashAutoDetectInTowns: boolean;
   chatMacrosEnabled: boolean;
   dndMessage: string;
@@ -112,9 +113,11 @@ export type RewardCategory =
   | "passive"
   | "resistance"
   | "spirit"
+  | "life"
   | "stat"
   | "charm"
   | "ascendancy"
+  | "bench"
   | "rune"
   | "quest";
 
@@ -122,8 +125,11 @@ export interface CampaignStep {
   id: string;
   text: string;
   optional?: boolean;
+  permanent?: boolean;
   rewardLabel?: string;
   rewardCategory?: RewardCategory;
+  rewardIconKey?: string;
+  rewardIconUrl?: string;
   targetZoneId?: string;
   sectionDivider?: string;
 }
@@ -1412,6 +1418,8 @@ export interface MappingSessionRecord {
   startStashSnapshotId: number | null;
   latestStashSnapshotId: number | null;
   notes: string;
+  activeElapsedSecs?: number;
+  lastActiveAt?: number | null;
 }
 
 export interface MapRunRecord {
@@ -1457,6 +1465,11 @@ export interface LiveMappingStateSnapshot {
   activeRunDeaths: number;
   activeRunInHideout: boolean;
   activeSessionId: number | null;
+  isPoE2Running?: boolean;
+  sessionPaused?: boolean;
+  sessionPauseReason?: "offline" | "idle" | string | null;
+  activeSessionElapsedSecs?: number;
+  snapshotGeneratedAt?: number;
 }
 
 export interface MappingSummaryMetrics {
@@ -1530,6 +1543,10 @@ export interface CampaignStatePayload {
   selectedActId: string;
   selectedZoneId: string;
   liveZoneId: string | null;
+  stickyActId: string | null;
+  stickyZoneId: string | null;
+  inTownZoneId: string | null;
+  inTownZoneName: string | null;
   lastAutoAdvancedZone: string | null;
   lastAutoAdvancedAt: number | null;
   visitedZoneIds: string[];

@@ -598,7 +598,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
       }
       if (parsedItem.rarity === "Unique") {
         // Exact match on Uniques checks variable intrinsic rolls at exact values
-        const { modIdxToFilterIdx } = buildModIndexMaps(parsedItem);
+        const { modIdxToFilterIdx } = buildModIndexMaps(parsedItem, clean.mods);
         parsedItem.mods.forEach((m, modIdx) => {
           if (m.group === "rune" || m.group === "skill") return;
           const fIdx = modIdxToFilterIdx.get(modIdx);

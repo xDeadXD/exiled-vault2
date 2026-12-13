@@ -57,6 +57,25 @@ const TRIMMED_KEEP_RATIO: f64 = 0.60;
 /// Number of consecutive matching frames required before switching tabs or auto-hiding.
 const HYSTERESIS_FRAMES: u8 = 2;
 
+/// Number of consecutive stable, chrome-verified frames required for a COLD OPEN (closed -> open)
+/// at 150ms loop cadence (`4 * 150ms = ~600ms`), eliminating walking/panning false positives.
+const COLD_OPEN_HYSTERESIS_FRAMES: u8 = 4;
+
+/// Stricter inner-pane thresholds required on cold open (closed -> open).
+const COLD_OPEN_MIN_CONFIDENCE: f64 = 0.66;
+const COLD_OPEN_MAX_TRIMMED_ERROR: f64 = 11.0;
+const COLD_OPEN_MIN_CORRELATION: f64 = 0.56;
+const COLD_OPEN_MIN_MARGIN: f64 = 0.10;
+
+/// Fast motion-rejection thumbnail grid (`48x48 = 2304` luma samples, <0.02ms per tick).
+const MOTION_THUMB_SIZE: usize = 48;
+/// 85%-trimmed frame-to-frame luma MAD threshold: tolerates a moving mouse cursor or small item
+/// hover inside the stash pane while immediately rejecting Hideout walking or camera panning.
+const MOTION_MAX_TRIMMED_MAD: f64 = 1.8;
+/// Maximum fraction of thumbnail cells changing by >4 luma between consecutive 150ms frames.
+const MOTION_MAX_CHANGED_FRAC: f64 = 0.12;
+const MOTION_PIXEL_DELTA_THRESHOLD: f64 = 4.0;
+
 /// Mean luma below this threshold flags an all-black frame (e.g., Exclusive Fullscreen / DX12 block).
 const BLACK_FRAME_LUMA_THRESHOLD: f64 = 2.0;
 
@@ -2430,6 +2449,10 @@ pub enum HysteresisTransition {
 }
 
 impl TabDetectorHysteresis {
+    pub fn is_open(&self) -> bool {
+        self.confirmed_tab.is_some()
+    }
+
     pub fn reset(&mut self) {
         self.confirmed_tab = None;
         self.confirmed_sub_tab = None;
@@ -2450,6 +2473,14 @@ impl TabDetectorHysteresis {
         self.regular_empty_streak = 0;
     }
 
+    fn required_frames_for_pending(&self, observed_tab: &Option<String>) -> u8 {
+        if self.confirmed_tab.is_none() && observed_tab.is_some() {
+            COLD_OPEN_HYSTERESIS_FRAMES
+        } else {
+            HYSTERESIS_FRAMES
+        }
+    }
+
     pub fn describe_state(&self, manual_remaining_secs: u32) -> String {
         if manual_remaining_secs > 0 {
             return format!("Manual override pause ({manual_remaining_secs}s)");
@@ -2458,9 +2489,10 @@ impl TabDetectorHysteresis {
             return "Suppressed: Regular / Empty Stash".to_string();
         }
         if self.pending_count > 0 {
+            let req = self.required_frames_for_pending(&self.pending_tab);
             return match &self.pending_tab {
-                Some(t) => format!("Pending: {t} ({}/{HYSTERESIS_FRAMES})", self.pending_count),
-                None => format!("Pending hide ({}/{HYSTERESIS_FRAMES})", self.pending_count),
+                Some(t) => format!("Pending: {t} ({}/{req})", self.pending_count),
+                None => format!("Pending hide ({}/{req})", self.pending_count),
             };
         }
         if let Some(tab) = &self.confirmed_tab {
@@ -2514,7 +2546,8 @@ impl TabDetectorHysteresis {
             self.pending_count = 1;
         }
 
-        if self.pending_count >= HYSTERESIS_FRAMES {
+        let required = self.required_frames_for_pending(&observed_tab);
+        if self.pending_count >= required {
             self.confirmed_tab = observed_tab.clone();
             self.confirmed_sub_tab = observed_sub.clone();
             self.pending_tab = None;
@@ -2533,6 +2566,317 @@ impl TabDetectorHysteresis {
             HysteresisTransition::NoChange
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Motion-Rejection Stability Gate & Outer Stash Panel Chrome Verification
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+pub struct MotionCheckResult {
+    pub is_stable: bool,
+    pub trimmed_mad: f64,
+    pub changed_frac: f64,
+}
+
+#[derive(Debug, Default)]
+pub struct MotionStabilityGate {
+    prev_thumb: Option<Vec<f32>>,
+}
+
+impl MotionStabilityGate {
+    pub fn reset(&mut self) {
+        self.prev_thumb = None;
+    }
+
+    pub fn observe(&mut self, frame: &BgraFrame) -> MotionCheckResult {
+        let cur = downsample_luma_thumb(frame, MOTION_THUMB_SIZE);
+        let Some(prev) = &self.prev_thumb else {
+            self.prev_thumb = Some(cur);
+            // First frame establishes baseline; wait for at least one subsequent static tick
+            return MotionCheckResult {
+                is_stable: false,
+                trimmed_mad: 255.0,
+                changed_frac: 1.0,
+            };
+        };
+
+        let n = cur.len().min(prev.len());
+        if n == 0 {
+            self.prev_thumb = Some(cur);
+            return MotionCheckResult {
+                is_stable: false,
+                trimmed_mad: 255.0,
+                changed_frac: 1.0,
+            };
+        }
+
+        let mut diffs = Vec::with_capacity(n);
+        let mut changed_count = 0usize;
+        for i in 0..n {
+            let d = f64::from((cur[i] - prev[i]).abs());
+            if d > MOTION_PIXEL_DELTA_THRESHOLD {
+                changed_count += 1;
+            }
+            diffs.push(d);
+        }
+        diffs.sort_by(|a, b| a.total_cmp(b));
+        // Keep best 85% of cells so a moving mouse cursor or small item hover highlight inside the
+        // stash pane never resets stability, while Hideout walking/camera pan fails immediately.
+        let keep = ((n as f64) * 0.85).ceil().max(1.0) as usize;
+        let trimmed_mad = diffs[..keep.min(n)].iter().sum::<f64>() / (keep.min(n) as f64);
+        let changed_frac = (changed_count as f64) / (n as f64);
+        let is_stable =
+            trimmed_mad <= MOTION_MAX_TRIMMED_MAD && changed_frac <= MOTION_MAX_CHANGED_FRAC;
+
+        self.prev_thumb = Some(cur);
+        MotionCheckResult {
+            is_stable,
+            trimmed_mad,
+            changed_frac,
+        }
+    }
+}
+
+fn downsample_luma_thumb(frame: &BgraFrame, grid: usize) -> Vec<f32> {
+    if frame.width == 0 || frame.height == 0 || grid == 0 {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(grid * grid);
+    for gy in 0..grid {
+        let py = (((gy as f64) + 0.5) / (grid as f64) * f64::from(frame.height))
+            .floor()
+            .clamp(0.0, f64::from(frame.height.saturating_sub(1))) as u32;
+        for gx in 0..grid {
+            let px = (((gx as f64) + 0.5) / (grid as f64) * f64::from(frame.width))
+                .floor()
+                .clamp(0.0, f64::from(frame.width.saturating_sub(1))) as u32;
+            out.push(frame.pixel_luma(px, py) as f32);
+        }
+    }
+    out
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ExpandedCapturePlan {
+    pub capture_rect: GameRect,
+    pub inner_ox: u32,
+    pub inner_oy: u32,
+    pub inner_w: u32,
+    pub inner_h: u32,
+}
+
+/// Computes an expanded single-`BitBlt` capture rectangle around the calibrated inner stash pane
+/// strictly proportional to `inner.width` and `inner.height` (resolution & aspect-ratio independent
+/// across 16:9, 16:10, 21:9 ultrawide, 1080p, 1440p, and 4K), clamped cleanly inside `bounds`.
+pub fn compute_expanded_stash_capture_rect(bounds: GameRect, inner: GameRect) -> ExpandedCapturePlan {
+    let pad_left = (f64::from(inner.width) * 0.022).round().max(4.0) as i32;
+    let pad_right = (f64::from(inner.width) * 0.025).round().max(4.0) as i32;
+    let pad_top = (f64::from(inner.height) * 0.070).round().max(8.0) as i32;
+    let pad_bottom = (f64::from(inner.height) * 0.080).round().max(8.0) as i32;
+
+    let min_x = bounds.x;
+    let min_y = bounds.y;
+    let max_x = bounds.x + bounds.width as i32;
+    let max_y = bounds.y + bounds.height as i32;
+
+    let cap_x0 = (inner.x - pad_left).clamp(min_x, inner.x);
+    let cap_y0 = (inner.y - pad_top).clamp(min_y, inner.y);
+    let inner_x1 = (inner.x + inner.width as i32).min(max_x);
+    let inner_y1 = (inner.y + inner.height as i32).min(max_y);
+    let cap_x1 = (inner_x1 + pad_right).clamp(inner_x1, max_x);
+    let cap_y1 = (inner_y1 + pad_bottom).clamp(inner_y1, max_y);
+
+    let cap_w = (cap_x1 - cap_x0).max(inner.width as i32) as u32;
+    let cap_h = (cap_y1 - cap_y0).max(inner.height as i32) as u32;
+    let inner_ox = (inner.x - cap_x0).max(0) as u32;
+    let inner_oy = (inner.y - cap_y0).max(0) as u32;
+    let inner_w = inner.width.min(cap_w.saturating_sub(inner_ox));
+    let inner_h = inner.height.min(cap_h.saturating_sub(inner_oy));
+
+    ExpandedCapturePlan {
+        capture_rect: GameRect {
+            x: cap_x0,
+            y: cap_y0,
+            width: cap_w,
+            height: cap_h,
+        },
+        inner_ox,
+        inner_oy,
+        inner_w,
+        inner_h,
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct StashChromeCheck {
+    pub passed: bool,
+    pub reason: String,
+}
+
+fn measure_strip_luma_sat_std(
+    frame: &BgraFrame,
+    x0: u32,
+    y0: u32,
+    x1: u32,
+    y1: u32,
+) -> Option<(f64, f64, f64)> {
+    let rx0 = x0.min(frame.width);
+    let rx1 = x1.min(frame.width);
+    let ry0 = y0.min(frame.height);
+    let ry1 = y1.min(frame.height);
+    if rx1 <= rx0 + 1 || ry1 <= ry0 + 1 {
+        return None;
+    }
+
+    let step_x = ((rx1 - rx0) / 16).max(1);
+    let step_y = ((ry1 - ry0) / 24).max(1);
+    let mut lumas = Vec::new();
+    let mut sat_sum = 0.0;
+
+    let mut y = ry0;
+    while y < ry1 {
+        let mut x = rx0;
+        while x < rx1 {
+            let (r, g, b) = frame.pixel_rgb(x, y);
+            let luma = 0.299 * r + 0.587 * g + 0.114 * b;
+            let sat = r.max(g).max(b) - r.min(g).min(b);
+            lumas.push(luma);
+            sat_sum += sat;
+            x += step_x;
+        }
+        y += step_y;
+    }
+
+    if lumas.is_empty() {
+        return None;
+    }
+    let count = lumas.len() as f64;
+    let mean_luma = lumas.iter().sum::<f64>() / count;
+    let mean_sat = sat_sum / count;
+    let var = lumas
+        .iter()
+        .map(|v| (v - mean_luma) * (v - mean_luma))
+        .sum::<f64>()
+        / count;
+    Some((mean_luma, mean_sat, var.sqrt()))
+}
+
+/// Multi-signal structural verification of PoE 2's outer left-side Stash panel chrome around the
+/// calibrated inner pane (`inner_ox`, `inner_oy`, `inner_w`, `inner_h`):
+/// - Dark low-variance neutral bottom search-bar footer (empirically invariant across all 13 PoE 2
+///   specialty stashes: `luma ~25.7`, `sat ~4.5..5.3`, `std ~4.1..6.5` vs Hideout terrain `sat 24..29, std 40..45`)
+/// - Dark left & right vertical stone/metal bezels (`left luma <= 62`, `right luma <= 48`)
+/// - Textured top tab-strip / header chrome above the pane (`luma 22..155`, `std >= 15`)
+///
+/// All strip coordinates are computed strictly relative to `inner_w` / `inner_h`.
+pub fn verify_stash_panel_chrome(
+    expanded: &BgraFrame,
+    inner_ox: u32,
+    inner_oy: u32,
+    inner_w: u32,
+    inner_h: u32,
+) -> StashChromeCheck {
+    let mut side_checked = 0u8;
+    let mut side_passed = 0u8;
+    let mut bottom_checked = false;
+    let mut bottom_passed = false;
+    let mut failed_parts: Vec<&'static str> = Vec::new();
+
+    let y_mid0 = inner_oy + (f64::from(inner_h) * 0.08).round() as u32;
+    let y_mid1 = inner_oy + (f64::from(inner_h) * 0.92).round() as u32;
+
+    // 1. Left vertical bezel (strictly proportional to inner_w)
+    let left_margin = (f64::from(inner_w) * 0.018).round() as u32;
+    if inner_ox >= 4 && left_margin >= 3 {
+        let lx0 = inner_ox.saturating_sub(left_margin);
+        let lx1 = inner_ox.saturating_sub(1);
+        if let Some((luma, _sat, _std)) = measure_strip_luma_sat_std(expanded, lx0, y_mid0, lx1, y_mid1)
+        {
+            side_checked += 1;
+            if luma <= 62.0 {
+                side_passed += 1;
+            } else {
+                failed_parts.push("left_bezel");
+            }
+        }
+    }
+
+    // 2. Right vertical bezel (strictly proportional to inner_w)
+    let right_start = inner_ox + inner_w + 1;
+    let right_end = inner_ox + inner_w + (f64::from(inner_w) * 0.020).round().max(4.0) as u32;
+    if right_end <= expanded.width && right_end > right_start + 2 {
+        if let Some((luma, _sat, _std)) =
+            measure_strip_luma_sat_std(expanded, right_start, y_mid0, right_end, y_mid1)
+        {
+            side_checked += 1;
+            if luma <= 48.0 {
+                side_passed += 1;
+            } else {
+                failed_parts.push("right_bezel");
+            }
+        }
+    }
+
+    // 3. Bottom search-bar strip (strictly proportional to inner_h — strongest PoE 2 Stash UI invariant!)
+    let bot_x0 = inner_ox + (f64::from(inner_w) * 0.05).round() as u32;
+    let bot_x1 = inner_ox + (f64::from(inner_w) * 0.95).round() as u32;
+    let bot_y0 = inner_oy + inner_h + (f64::from(inner_h) * 0.010).round().max(2.0) as u32;
+    let bot_y1 = inner_oy + inner_h + (f64::from(inner_h) * 0.068).round().max(6.0) as u32;
+    if bot_y1 <= expanded.height && bot_y1 > bot_y0 + 2 {
+        if let Some((luma, sat, std)) =
+            measure_strip_luma_sat_std(expanded, bot_x0, bot_y0, bot_x1, bot_y1)
+        {
+            bottom_checked = true;
+            if (6.0..=62.0).contains(&luma) && sat <= 15.0 && std <= 18.0 {
+                bottom_passed = true;
+            } else {
+                failed_parts.push("bottom_bar");
+            }
+        }
+    }
+
+    // 4. Top header / tab-strip chrome above the inner pane
+    let top_y0 = inner_oy.saturating_sub((f64::from(inner_h) * 0.062).round().max(6.0) as u32);
+    let top_y1 = inner_oy.saturating_sub((f64::from(inner_h) * 0.008).round().max(2.0) as u32);
+    if inner_oy >= 8 && top_y1 > top_y0 + 2 {
+        if let Some((luma, _sat, std)) =
+            measure_strip_luma_sat_std(expanded, bot_x0, top_y0, bot_x1, top_y1)
+        {
+            side_checked += 1;
+            if (22.0..=155.0).contains(&luma) && std >= 15.0 {
+                side_passed += 1;
+            } else {
+                failed_parts.push("top_header");
+            }
+        }
+    }
+
+    // Require BOTH: the bottom search bar must pass (when in bounds), AND at least 2 outer
+    // bezel/header cues must pass simultaneously (zero single-heuristic triggers).
+    let ok = bottom_checked && bottom_passed && side_checked >= 2 && side_passed >= 2;
+
+    StashChromeCheck {
+        passed: ok,
+        reason: if ok {
+            "ok".to_string()
+        } else if failed_parts.is_empty() {
+            "insufficient_margin".to_string()
+        } else {
+            failed_parts.join(",")
+        },
+    }
+}
+
+fn passes_cold_open_quality(eval: &MatchEvaluation) -> bool {
+    let Some(m) = eval.matched.as_ref() else {
+        return false;
+    };
+    let margin = m.confidence - eval.regular_empty_score;
+    m.confidence >= COLD_OPEN_MIN_CONFIDENCE
+        && m.trimmed_error <= COLD_OPEN_MAX_TRIMMED_ERROR
+        && m.correlation >= COLD_OPEN_MIN_CORRELATION
+        && margin >= COLD_OPEN_MIN_MARGIN
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3259,11 +3603,12 @@ pub fn spawn_stash_tab_detector(app: AppHandle) {
         .name("poe2-stash-tab-detector".to_string())
         .spawn(move || {
             let mut hysteresis = TabDetectorHysteresis::default();
+            let mut motion_gate = MotionStabilityGate::default();
             let mut last_status_emit = 0i64;
             let mut last_winning_offset: (f64, f64) = (0.0, 0.0);
 
             loop {
-                thread::sleep(Duration::from_millis(250));
+                thread::sleep(Duration::from_millis(150));
 
                 let (Some(db), Some(stash), Some(overlay_state)) = (
                     app.try_state::<Database>(),
@@ -3333,8 +3678,9 @@ pub fn spawn_stash_tab_detector(app: AppHandle) {
                     );
 
                 if !setup.stash_auto_detect || !poe2_ready || !zone_allowed {
-                    if !gw.detected || gw.minimized || !zone_allowed {
+                    if !gw.detected || gw.minimized || !zone_allowed || !setup.stash_auto_detect {
                         hysteresis.reset();
+                        motion_gate.reset();
                         last_winning_offset = (0.0, 0.0);
                     }
                     if !zone_allowed && !calibration_mode {
@@ -3365,10 +3711,32 @@ pub fn spawn_stash_tab_detector(app: AppHandle) {
                 };
 
                 let rect = compute_capture_physical_rect(bounds, &cal);
-                let Some(frame) = capture_screen_rect_bgra(rect.x, rect.y, rect.width, rect.height)
-                else {
+                let plan = compute_expanded_stash_capture_rect(bounds, rect);
+                let Some(expanded_frame) = capture_screen_rect_bgra(
+                    plan.capture_rect.x,
+                    plan.capture_rect.y,
+                    plan.capture_rect.width,
+                    plan.capture_rect.height,
+                ) else {
                     continue;
                 };
+                let Some(frame) = expanded_frame.crop(
+                    plan.inner_ox,
+                    plan.inner_oy,
+                    plan.inner_w,
+                    plan.inner_h,
+                ) else {
+                    continue;
+                };
+
+                let motion = motion_gate.observe(&frame);
+                let chrome = verify_stash_panel_chrome(
+                    &expanded_frame,
+                    plan.inner_ox,
+                    plan.inner_oy,
+                    plan.inner_w,
+                    plan.inner_h,
+                );
 
                 let (custom_map, custom_tabs) = load_custom_fingerprints_map(&db, &res_key);
                 let user_negatives = load_negative_fingerprints(&db, &res_key);
@@ -3377,12 +3745,44 @@ pub fn spawn_stash_tab_detector(app: AppHandle) {
                     .map(|v| v.len())
                     .unwrap_or(0);
 
-                let eval = match_stash_frame_detailed(
+                let mut eval = match_stash_frame_detailed(
                     &frame,
                     &custom_map,
                     &user_negatives,
                     last_winning_offset,
                 );
+
+                // Cold-open multi-signal guard: require static UI frame (motion rejection),
+                // verified outer Stash panel chrome, AND stricter specialty tab match quality!
+                if !calibration_mode && !hysteresis.is_open() && eval.matched.is_some() {
+                    if !motion.is_stable {
+                        eval.matched = None;
+                        eval.frame_classification = "non_stash".to_string();
+                        eval.suppression_reason = Some(format!(
+                            "Motion detected (mad={:.1}, changed={:.0}%)",
+                            motion.trimmed_mad,
+                            motion.changed_frac * 100.0
+                        ));
+                    } else if !chrome.passed {
+                        eval.matched = None;
+                        eval.frame_classification = "non_stash".to_string();
+                        eval.suppression_reason = Some(format!(
+                            "Outer stash panel chrome missing ({})",
+                            chrome.reason
+                        ));
+                    } else if !passes_cold_open_quality(&eval) {
+                        eval.matched = None;
+                        eval.frame_classification = "non_stash".to_string();
+                        eval.suppression_reason =
+                            Some("Below cold-open confidence/margin threshold".to_string());
+                    }
+                } else if !calibration_mode && hysteresis.is_open() && !chrome.passed && !motion.is_stable {
+                    // Player closed the stash and started walking away -> clear match immediately
+                    eval.matched = None;
+                    eval.frame_classification = "non_stash".to_string();
+                    eval.suppression_reason = Some("Stash panel closed (motion + no bezel)".to_string());
+                }
+
                 if eval.matched.is_some() {
                     last_winning_offset = eval.best_offset_norm;
                 }
@@ -3642,6 +4042,31 @@ mod tests {
         }
         assert_eq!(pw / 2, out_w);
         assert_eq!(ph / 2, out_h);
+        BgraFrame::from_rgb(out_w, out_h, &rgb)
+    }
+
+    fn load_4k_crop(rel_path: &str, rx: u32, ry: u32, rw: u32, rh: u32) -> BgraFrame {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("references")
+            .join("stash-tabs")
+            .join(rel_path);
+        let img = image::ImageReader::open(&path)
+            .unwrap_or_else(|e| panic!("open {:?}: {e}", path))
+            .with_guessed_format()
+            .expect("guess format")
+            .decode()
+            .expect("decode image")
+            .to_rgb8();
+        let out_w = rw.min(img.width().saturating_sub(rx));
+        let out_h = rh.min(img.height().saturating_sub(ry));
+        let mut rgb = Vec::with_capacity((out_w * out_h * 3) as usize);
+        for oy in 0..out_h {
+            for ox in 0..out_w {
+                let p = img.get_pixel(rx + ox, ry + oy);
+                rgb.extend_from_slice(&p.0);
+            }
+        }
         BgraFrame::from_rgb(out_w, out_h, &rgb)
     }
 
@@ -4144,7 +4569,15 @@ mod tests {
             used_custom_fingerprint: false,
         };
 
-        // 1. Auto-detect confirms Abyss
+        // 1. Cold open requires 4 consecutive stable frames (~600ms)
+        assert_eq!(
+            step_detector_policy(&mut h, Some(&abyss), false, false, false),
+            DetectorAction::None
+        );
+        assert_eq!(
+            step_detector_policy(&mut h, Some(&abyss), false, false, false),
+            DetectorAction::None
+        );
         assert_eq!(
             step_detector_policy(&mut h, Some(&abyss), false, false, false),
             DetectorAction::None
@@ -4186,15 +4619,30 @@ mod tests {
         );
         assert!(h.describe_state(0).contains("Suppressed: Regular / Empty"));
 
-        // 5. Switching to Currency cleanly shows overlay again
-        assert_eq!(
-            step_detector_policy(&mut h, Some(&currency), false, false, false),
-            DetectorAction::None
-        );
+        // 5. Cold re-open on Currency requires 4 frames; switching from Currency -> Abyss while open takes 2 frames!
+        for _ in 0..3 {
+            assert_eq!(
+                step_detector_policy(&mut h, Some(&currency), false, false, false),
+                DetectorAction::None
+            );
+        }
         assert_eq!(
             step_detector_policy(&mut h, Some(&currency), false, false, false),
             DetectorAction::SwitchTab {
                 tab_key: "currency".to_string(),
+                sub_tab_key: None,
+                take_visibility_ownership: true,
+            }
+        );
+        // Tab switch while already open -> 2 frames!
+        assert_eq!(
+            step_detector_policy(&mut h, Some(&abyss), false, false, true),
+            DetectorAction::None
+        );
+        assert_eq!(
+            step_detector_policy(&mut h, Some(&abyss), false, false, true),
+            DetectorAction::SwitchTab {
+                tab_key: "abyss".to_string(),
                 sub_tab_key: None,
                 take_visibility_ownership: true,
             }
@@ -4209,6 +4657,136 @@ mod tests {
             step_detector_policy(&mut h, None, false, false, true),
             DetectorAction::AutoHide
         );
+    }
+
+    #[test]
+    fn motion_gate_rejects_hideout_walking_and_tolerates_mouse_cursor_inside_stash() {
+        let base = load_canonical_pane_from_4k("20261207195705_1.jpg");
+        let mut gate = MotionStabilityGate::default();
+
+        // Tick 0 establishes baseline
+        assert!(!gate.observe(&base).is_stable);
+        // Identical static frame -> stable
+        let s1 = gate.observe(&base);
+        assert!(s1.is_stable, "static frame must be stable: {s1:?}");
+
+        // Small moving mouse cursor (~40x40 bright cursor inside 1260x1260 pane = 0.1% area) -> still STABLE!
+        let mut with_cursor = base.clone();
+        for y in 400..440u32 {
+            for x in 500..540u32 {
+                let idx = ((y * with_cursor.width + x) * 4) as usize;
+                with_cursor.data[idx] = 240;
+                with_cursor.data[idx + 1] = 240;
+                with_cursor.data[idx + 2] = 240;
+            }
+        }
+        let s_cursor = gate.observe(&with_cursor);
+        assert!(
+            s_cursor.is_stable,
+            "moving cursor inside open stash must NOT reset motion gate: {s_cursor:?}"
+        );
+
+        // Simulated Hideout walking / camera pan (shifting world pixels across the pane) -> REJECTED!
+        let walking = shift_frame(&base, 28, 16);
+        let s_walk = gate.observe(&walking);
+        assert!(
+            !s_walk.is_stable,
+            "Hideout walking/camera pan must be rejected by motion gate: {s_walk:?}"
+        );
+    }
+
+    #[test]
+    fn outer_stash_chrome_passes_all_13_real_stashes_and_rejects_hideout_world_crops() {
+        let bounds_4k = GameRect {
+            x: 0,
+            y: 0,
+            width: 3840,
+            height: 2160,
+        };
+        let inner_4k = GameRect {
+            x: 35,
+            y: 254,
+            width: 1260,
+            height: 1260,
+        };
+        let plan = compute_expanded_stash_capture_rect(bounds_4k, inner_4k);
+        assert!(plan.inner_ox >= 20 && plan.inner_oy >= 80);
+
+        // 1. All 13 real 4K specialty stash screenshots must PASS outer chrome verification
+        for &(tab_key, _, file) in ALL_13_SPECIALTY_REFS {
+            let exp = load_4k_crop(
+                file,
+                plan.capture_rect.x as u32,
+                plan.capture_rect.y as u32,
+                plan.capture_rect.width,
+                plan.capture_rect.height,
+            );
+            let chk = verify_stash_panel_chrome(
+                &exp,
+                plan.inner_ox,
+                plan.inner_oy,
+                plan.inner_w,
+                plan.inner_h,
+            );
+            assert!(
+                chk.passed,
+                "Real stash '{tab_key}' ({file}) failed outer chrome check: {chk:?}"
+            );
+        }
+
+        // 2. Real Hideout world regions cropped from the right half of those 4K screenshots
+        //    (floor tiles, walls, decorations, lighting) MUST BE REJECTED!
+        let hideout_world_files = [
+            "20261207195705_1.jpg",
+            "20261207195712_1.jpg",
+            "20261207195726_1.jpg",
+        ];
+        for file in hideout_world_files {
+            // Crop a stash-sized region from the open Hideout world on the right side (x=1850, y=254)
+            let world_inner = GameRect {
+                x: 1850,
+                y: 254,
+                width: 1260,
+                height: 1260,
+            };
+            let world_plan = compute_expanded_stash_capture_rect(bounds_4k, world_inner);
+            let exp_world = load_4k_crop(
+                file,
+                world_plan.capture_rect.x as u32,
+                world_plan.capture_rect.y as u32,
+                world_plan.capture_rect.width,
+                world_plan.capture_rect.height,
+            );
+            let chk = verify_stash_panel_chrome(
+                &exp_world,
+                world_plan.inner_ox,
+                world_plan.inner_oy,
+                world_plan.inner_w,
+                world_plan.inner_h,
+            );
+            assert!(
+                !chk.passed,
+                "FALSE POSITIVE: Hideout world crop from {file} unexpectedly passed stash chrome check: {chk:?}"
+            );
+        }
+
+        // 3. Ultrawide 3440x1440 scaling check: expanded padding scales strictly with inner rect, NOT screen width
+        let bounds_uw = GameRect {
+            x: 0,
+            y: 0,
+            width: 3440,
+            height: 1440,
+        };
+        let inner_uw = GameRect {
+            x: 24,
+            y: 169,
+            width: 840,
+            height: 840,
+        };
+        let uw_plan = compute_expanded_stash_capture_rect(bounds_uw, inner_uw);
+        assert_eq!(uw_plan.inner_w, 840);
+        assert_eq!(uw_plan.inner_h, 840);
+        assert!((16..=22).contains(&uw_plan.inner_ox));
     }
 
     #[test]

@@ -16,6 +16,10 @@ use crate::trade::stat_matcher::{StatMatcher, TradeStatsResponse};
 /// 24-hour SQLite cache TTL for `trade2/data/stats`, `trade2/data/items`, and `trade2/data/filters`.
 pub const TRADE_STATIC_TTL_SECS: i64 = 24 * 60 * 60;
 
+/// Version stamp persisted in `trade_static_cache.league` so upgrading ExileVault II
+/// automatically refreshes stale pre-update GGG Trade2 static definitions.
+pub const TRADE_STATIC_CACHE_VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
+
 const TRADE2_STATS_URL: &str = "https://www.pathofexile.com/api/trade2/data/stats";
 const TRADE2_ITEMS_URL: &str = "https://www.pathofexile.com/api/trade2/data/items";
 const TRADE2_FILTERS_URL: &str = "https://www.pathofexile.com/api/trade2/data/filters";
@@ -456,12 +460,22 @@ pub struct CompiledTradeStaticData {
     pub items_index: TradeItemsIndex,
     pub filters_schema: Vec<TradeFilterGroupSchema>,
     pub stat_catalog: Vec<TradeCatalogStat>,
+    pub cache_version: String,
     pub stats_fetched_at: i64,
     pub items_fetched_at: i64,
     pub filters_fetched_at: Option<i64>,
 }
 
 impl CompiledTradeStaticData {
+    pub fn is_fresh(&self, now: i64) -> bool {
+        self.cache_version == TRADE_STATIC_CACHE_VERSION
+            && now.saturating_sub(self.stats_fetched_at) < TRADE_STATIC_TTL_SECS
+            && now.saturating_sub(self.items_fetched_at) < TRADE_STATIC_TTL_SECS
+            && self
+                .filters_fetched_at
+                .is_some_and(|ft| now.saturating_sub(ft) < TRADE_STATIC_TTL_SECS)
+    }
+
     pub fn status(&self) -> TradeStaticStatus {
         TradeStaticStatus {
             stats_loaded: self.stat_matcher.stat_count() > 0,
@@ -512,11 +526,18 @@ pub fn load_compiled_from_db_only(db: &Database) -> AppResult<Option<CompiledTra
         None => (Vec::new(), None),
     };
 
+    let cache_version = if s.league == i.league {
+        s.league.clone()
+    } else {
+        String::new()
+    };
+
     Ok(Some(CompiledTradeStaticData {
         stat_matcher,
         items_index,
         filters_schema,
         stat_catalog,
+        cache_version,
         stats_fetched_at: s.fetched_at,
         items_fetched_at: i.fetched_at,
         filters_fetched_at,
@@ -581,11 +602,21 @@ pub async fn sync_and_compile_static_data(
         filters_schema.len()
     );
 
+    let cache_version = if stats_rec.league == TRADE_STATIC_CACHE_VERSION
+        && items_rec.league == TRADE_STATIC_CACHE_VERSION
+        && filters_rec.league == TRADE_STATIC_CACHE_VERSION
+    {
+        TRADE_STATIC_CACHE_VERSION.to_string()
+    } else {
+        stats_rec.league.clone()
+    };
+
     Ok(CompiledTradeStaticData {
         stat_matcher,
         items_index,
         filters_schema,
         stat_catalog,
+        cache_version,
         stats_fetched_at: stats_rec.fetched_at,
         items_fetched_at: items_rec.fetched_at,
         filters_fetched_at: Some(filters_rec.fetched_at),
@@ -604,7 +635,8 @@ async fn fetch_or_load_endpoint(
     let cached = db.get_trade_static_cache(key)?;
     if !force_refresh {
         if let Some(ref rec) = cached {
-            if now.saturating_sub(rec.fetched_at) < TRADE_STATIC_TTL_SECS
+            if rec.league == TRADE_STATIC_CACHE_VERSION
+                && now.saturating_sub(rec.fetched_at) < TRADE_STATIC_TTL_SECS
                 && !rec.payload_json.trim().is_empty()
             {
                 return Ok(rec.clone());
@@ -622,7 +654,7 @@ async fn fetch_or_load_endpoint(
             })?;
             let rec = TradeStaticCacheRecord {
                 endpoint_key: key.to_string(),
-                league: String::new(),
+                league: TRADE_STATIC_CACHE_VERSION.to_string(),
                 fetched_at: unix_timestamp(),
                 payload_json: resp.body,
             };

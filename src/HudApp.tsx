@@ -25,6 +25,9 @@ import {
   closePriceCheckDrawer,
   dismissOverlayToGame,
   listenTauriEvent,
+  refocusGameWindow,
+  setHudInteractiveRects,
+  setHudPointerDragging,
 } from "@/lib/tauri";
 import { useAppStore } from "@/store/useAppStore";
 import { useCampaignStore } from "@/store/useCampaignStore";
@@ -59,6 +62,8 @@ export function HudApp() {
   const overlayStatus = useAppStore((s) => s.overlayStatus);
 
   const campaignState = useCampaignStore((s) => s.state);
+  const selectCampaignZone = useCampaignStore((s) => s.selectZone);
+  const toggleCampaignStep = useCampaignStore((s) => s.toggleStep);
   const mappingDashboard = useMappingStore((s) => s.dashboard);
   const allWhispers = useTradeCompanionStore((s) => s.whispers);
   const runWhisperAction = useTradeCompanionStore((s) => s.runSingleAction);
@@ -222,19 +227,30 @@ export function HudApp() {
         hotkeyEditLabel={settings.hotkeys.toggleHudEdit}
         actTrackerHudMode={settings.actTrackerHudMode}
         wealthHudMode={settings.wealthHudMode}
+        tradeWhispersHudMode={settings.tradeWhispersHudMode}
+        campaignData={campaignState.data}
         activeActName={activeAct?.name ?? "Act 1"}
         activeZone={activeZone}
         isLiveZone={Boolean(activeZone && activeZone.id === campaignState.liveZoneId)}
+        liveZoneId={campaignState.liveZoneId}
+        stickyZoneId={campaignState.stickyZoneId}
+        inTownZoneId={campaignState.inTownZoneId}
+        inTownZoneName={campaignState.inTownZoneName}
         completedStepIds={campaignState.completedStepIds}
         sessionDelta={sessionDelta}
         mappingDashboard={mappingDashboard}
         activeWhispers={activeWhispers}
+        onSelectCampaignZone={(zoneId) => selectCampaignZone(zoneId)}
+        onToggleCampaignStep={(stepId) => toggleCampaignStep(stepId)}
         onWhisperAction={async (w, action) => {
           await runWhisperAction(w, action);
         }}
         onWhisperStatus={setWhisperStatus}
         onSaveLayout={(layout) => void updateHudLayout(layout)}
         onExitEditMode={() => void toggleHudEditMode(false)}
+        onInteractiveRectsChange={(rects) => void setHudInteractiveRects(rects)}
+        onPointerDraggingChange={(dragging) => void setHudPointerDragging(dragging)}
+        onRefocusGame={() => void refocusGameWindow()}
       />
 
       {stashOverlay && (stashOverlay.visible || stashOverlay.calibrationMode) && (

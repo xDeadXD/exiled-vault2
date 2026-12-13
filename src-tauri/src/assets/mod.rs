@@ -17,7 +17,12 @@ use crate::net::rate_limiter::GggRateLimiter;
 pub const MAX_ASSET_BYTES: usize = 5 * 1024 * 1024;
 
 /// Allowed remote image hosts for the `evasset` disk cache proxy.
-const ALLOWED_IMAGE_HOSTS: &[&str] = &["cdn.poe2db.tw", "web.poecdn.com", "poe.ninja"];
+const ALLOWED_IMAGE_HOSTS: &[&str] = &[
+    "cdn.poe2db.tw",
+    "web.poecdn.com",
+    "poe.ninja",
+    "assets.poe.ninja",
+];
 
 /// Verified live official PoE 2 3-part item header nameplate textures (prefetched & disk-cached).
 pub const POE2_NAMEPLATE_ASSET_URLS: &[&str] = &[
@@ -473,13 +478,23 @@ async fn read_cached_file(cache_dir: &Path, hash: &str) -> AppResult<Option<Cach
         let candidate = cache_dir.join(format!("{hash}.{ext}"));
         if tokio::fs::try_exists(&candidate).await.unwrap_or(false) {
             let bytes = tokio::fs::read(&candidate).await?;
-            if bytes.len() >= 12 && bytes.len() <= MAX_ASSET_BYTES {
+            if bytes.len() >= 12
+                && bytes.len() <= MAX_ASSET_BYTES
+                && validate_image_payload(&bytes, None).is_ok()
+            {
                 return Ok(Some(CachedAssetBytes {
                     bytes,
                     content_type,
                     from_cache: true,
                 }));
             }
+            // Auto-evict poisoned / empty / non-image cache entries so the asset refetches cleanly
+            warn!(
+                "Evicting invalid cached asset file {:?} ({} bytes)",
+                candidate,
+                bytes.len()
+            );
+            let _ = tokio::fs::remove_file(&candidate).await;
         }
     }
     Ok(None)
@@ -539,6 +554,13 @@ mod tests {
         )
         .is_ok());
         assert!(normalize_and_validate_asset_url("https://poe.ninja/images/logo.png").is_ok());
+        assert_eq!(
+            normalize_and_validate_asset_url(
+                "https://assets.poe.ninja/poe2/items/stackablecurrency/currencymodvalues.webp"
+            )
+            .unwrap(),
+            "https://assets.poe.ninja/poe2/items/stackablecurrency/currencymodvalues.webp"
+        );
 
         // Blocked cases
         assert!(normalize_and_validate_asset_url("http://cdn.poe2db.tw/image/a.webp").is_err());
@@ -612,6 +634,18 @@ mod tests {
         svc.clear().expect("clear cache");
         let after = svc.stats().expect("stats after clear");
         assert_eq!(after.file_count, 0);
+
+        // Verify poisoned non-image cache files are automatically evicted on read
+        let bad_url = "https://assets.poe.ninja/poe2/items/poisoned.webp";
+        let bad_hash = sha256_hex(bad_url);
+        let bad_path = svc.cache_dir().join(format!("{bad_hash}.webp"));
+        std::fs::write(&bad_path, b"<html>404 Not Found</html>").expect("write poisoned file");
+        assert!(bad_path.exists());
+        let miss = read_cached_file(svc.cache_dir(), &bad_hash)
+            .await
+            .expect("evict poisoned");
+        assert!(miss.is_none());
+        assert!(!bad_path.exists(), "poisoned cache entry must be auto-evicted");
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

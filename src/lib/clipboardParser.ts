@@ -691,17 +691,35 @@ function parseAdvancedHeader(line: string) {
 }
 
 function stripKnownModTag(line: string): { clean: string; tagGroup: string | null } {
-  const m = line.match(/\((implicit|crafted|fractured|desecrated|enchant|rune)\)$/i);
-  if (!m) return { clean: line.trim(), tagGroup: null };
-  return {
-    clean: line.slice(0, line.length - m[0].length).trim(),
-    tagGroup: m[1].toLowerCase(),
-  };
+  let current = line.trim();
+  let tagGroup: string | null = null;
+  for (;;) {
+    const grpMatch = current.match(
+      /\((implicit|crafted|fractured|desecrated|enchant|rune|augment)\)$/i,
+    );
+    if (grpMatch) {
+      const normalized = grpMatch[1].toLowerCase() === "augment" ? "rune" : grpMatch[1].toLowerCase();
+      if (!tagGroup || tagGroup === "explicit") tagGroup = normalized;
+      current = current.slice(0, current.length - grpMatch[0].length).trim();
+      continue;
+    }
+    const auxMatch = current.match(
+      /\((forgemark|bloodmark|bloodforged|sanctified|mutated|augmented)\)$/i,
+    );
+    if (auxMatch) {
+      if (!tagGroup) tagGroup = "explicit";
+      current = current.slice(0, current.length - auxMatch[0].length).trim();
+      continue;
+    }
+    break;
+  }
+  return { clean: current, tagGroup };
 }
 
 function stripInlineRollRanges(input: string): { text: string; ranges: ModRollRange[] } {
   const ranges: ModRollRange[] = [];
-  const text = input.replace(/\((-?\d+(?:\.\d+)?)\s*-\s*(-?\d+(?:\.\d+)?)\)/g, (_, a, b) => {
+  const norm = input.replace(/−/g, "-");
+  const text = norm.replace(/\((-?\d+(?:\.\d+)?)\s*-\s*(-?\d+(?:\.\d+)?)\)/g, (_, a, b) => {
     const min = Number.parseFloat(a);
     const max = Number.parseFloat(b);
     if (Number.isFinite(min) && Number.isFinite(max)) {
@@ -714,9 +732,10 @@ function stripInlineRollRanges(input: string): { text: string; ranges: ModRollRa
 
 export function extractNumbers(text: string): number[] {
   const out: number[] = [];
+  const norm = text.replace(/−/g, "-");
   const re = /(?:^|[^A-Za-z0-9])([+-]?\d+(?:\.\d+)?)/g;
   let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
+  while ((m = re.exec(norm)) !== null) {
     const n = Number.parseFloat(m[1]);
     if (Number.isFinite(n)) out.push(n);
   }

@@ -27,8 +27,8 @@ use crate::hotkeys::{
 };
 use crate::net::rate_limiter::GggRateLimiter;
 use crate::state::{
-    emit_overlay_status, sync_hud_interactivity, OverlayRuntimeState, OverlayStatus,
-    PriceCheckAnchorPayload,
+    emit_overlay_status, sync_hud_interactivity, HudInteractiveRect, OverlayRuntimeState,
+    OverlayStatus, PriceCheckAnchorPayload,
 };
 use crate::win32::focus_game_window;
 
@@ -146,6 +146,46 @@ pub fn reset_hud_layouts(
 #[tauri::command]
 pub fn set_hud_edit_mode(app: AppHandle, enabled: bool) -> AppResult<bool> {
     set_hud_edit_mode_internal(&app, enabled)
+}
+
+#[tauri::command]
+pub fn hud_set_interactive_rects(
+    state: State<'_, OverlayRuntimeState>,
+    rects: Vec<HudInteractiveRect>,
+) -> AppResult<()> {
+    let mut guard = state
+        .hud_interactive_rects
+        .lock()
+        .map_err(|e| AppError::StateLock(e.to_string()))?;
+    *guard = rects;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn hud_set_pointer_dragging(
+    app: AppHandle,
+    state: State<'_, OverlayRuntimeState>,
+    dragging: bool,
+) -> AppResult<()> {
+    state
+        .hud_pointer_dragging
+        .store(dragging, std::sync::atomic::Ordering::SeqCst);
+    let _ = sync_hud_interactivity(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn hud_refocus_game(state: State<'_, OverlayRuntimeState>) -> AppResult<bool> {
+    let can_focus = state
+        .game_window
+        .lock()
+        .map(|gw| gw.detected && !gw.minimized)
+        .unwrap_or(false);
+    if can_focus {
+        Ok(focus_game_window())
+    } else {
+        Ok(false)
+    }
 }
 
 #[tauri::command]

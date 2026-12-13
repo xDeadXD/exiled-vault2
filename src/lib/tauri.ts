@@ -41,6 +41,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   obsCooldownSecs: 20,
   actTrackerHudMode: "auto",
   wealthHudMode: "auto",
+  tradeWhispersHudMode: "auto",
   stashAutoDetectInTowns: false,
   chatMacrosEnabled: true,
   dndMessage: "",
@@ -181,9 +182,44 @@ export async function resetAllHudLayouts(): Promise<HudWidgetLayout[]> {
   return DEFAULT_HUD_LAYOUTS;
 }
 
+export interface HudInteractiveRect {
+  widgetId: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export async function setHudEditMode(enabled: boolean): Promise<boolean> {
   if (!isTauriRuntime()) return enabled;
   return tauriInvoke<boolean>("set_hud_edit_mode", { enabled });
+}
+
+export async function setHudInteractiveRects(rects: HudInteractiveRect[]): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await tauriInvoke("hud_set_interactive_rects", { rects });
+  } catch {
+    // Non-fatal if HUD window is closing
+  }
+}
+
+export async function setHudPointerDragging(dragging: boolean): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await tauriInvoke("hud_set_pointer_dragging", { dragging });
+  } catch {
+    // ignore
+  }
+}
+
+export async function refocusGameWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await tauriInvoke("hud_refocus_game");
+  } catch {
+    // ignore
+  }
 }
 
 export async function openPriceCheckDrawer(): Promise<PriceCheckAnchorPayload | null> {

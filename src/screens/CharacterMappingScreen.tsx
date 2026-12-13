@@ -4,6 +4,8 @@ import {
   ArrowUp,
   Compass,
   Download,
+  Eye,
+  EyeOff,
   Map as MapIcon,
   Play,
   RotateCcw,
@@ -38,6 +40,9 @@ type MapSortKey = "startedAt" | "mapName" | "areaLevel" | "durationSecs" | "hide
 
 export function CharacterMappingScreen() {
   const settings = useAppStore((s) => s.settings);
+  const updateSettings = useAppStore((s) => s.updateSettings);
+  const hudLayouts = useAppStore((s) => s.hudLayouts);
+  const updateHudLayout = useAppStore((s) => s.updateHudLayout);
   const setActiveRoute = useAppStore((s) => s.setActiveRoute);
 
   const dashboard = useMappingStore((s) => s.dashboard);
@@ -72,15 +77,20 @@ export function CharacterMappingScreen() {
     void hydrate(settings.league);
   }, [settings.league, hydrate]);
 
-  // Smooth 1s timer tick when a session or map run is live
+  const isSessionPaused = Boolean(dashboard?.liveState.sessionPaused ?? true);
+  const pauseLabel =
+    dashboard?.liveState.sessionPauseReason === "idle" ? "Paused · Idle" : "Paused · Offline";
+  const isActivelyTicking = Boolean(
+    !isSessionPaused && (dashboard?.selectedSession?.active || dashboard?.liveState.activeRunId),
+  );
+
+  // Smooth 1s timer tick ONLY while PoE 2 is running & active (frozen cleanly when paused/offline)
   useEffect(() => {
-    const isLive = Boolean(
-      dashboard?.selectedSession?.active || dashboard?.liveState.activeRunId,
-    );
-    if (!isLive) return;
+    if (!isActivelyTicking) return;
+    setNowSec(Math.floor(Date.now() / 1000));
     const id = setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 1000);
     return () => clearInterval(id);
-  }, [dashboard?.selectedSession?.active, dashboard?.liveState.activeRunId]);
+  }, [isActivelyTicking]);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -179,7 +189,21 @@ export function CharacterMappingScreen() {
   };
 
   const liveZoneElapsed =
-    live?.zoneEnteredAt ? Math.max(0, nowSec - live.zoneEnteredAt) : 0;
+    live?.zoneEnteredAt && !isSessionPaused ? Math.max(0, nowSec - live.zoneEnteredAt) : 0;
+
+  const displayedSessionElapsedSecs = (() => {
+    if (!selectedSession) return summary?.sessionElapsedSecs ?? 0;
+    if (!selectedSession.active) {
+      return summary?.sessionElapsedSecs ?? selectedSession.activeElapsedSecs ?? 0;
+    }
+    const base =
+      live?.activeSessionElapsedSecs ??
+      selectedSession.activeElapsedSecs ??
+      summary?.sessionElapsedSecs ??
+      0;
+    if (isSessionPaused || !live?.snapshotGeneratedAt) return base;
+    return base + Math.max(0, nowSec - live.snapshotGeneratedAt);
+  })();
 
   const liveLocationBadge = (() => {
     if (!live || live.locationKind === "idle" || !live.currentZoneName) return null;
@@ -215,6 +239,31 @@ export function CharacterMappingScreen() {
       ? `${summary.currencyExaltPerHour >= 0 ? "+" : ""}${formatCompactNumber(summary.currencyExaltPerHour)}`
       : null;
 
+  const wealthHudLayout = hudLayouts.find((w) => w.widgetId === "session_profit");
+  const wealthHudOpen =
+    (wealthHudLayout?.visible ?? true) && settings.wealthHudMode !== "hidden";
+
+  const handleToggleWealthHud = async () => {
+    const nextVisible = !wealthHudOpen;
+    if (nextVisible && settings.wealthHudMode === "hidden") {
+      await updateSettings({ wealthHudMode: "auto" });
+    }
+    await updateHudLayout(
+      wealthHudLayout
+        ? { ...wealthHudLayout, visible: nextVisible }
+        : {
+            widgetId: "session_profit",
+            x: 68,
+            y: 56,
+            width: 296,
+            height: null,
+            visible: nextVisible,
+            collapsed: false,
+          },
+    );
+    showToast(nextVisible ? "Currency/h HUD reopened." : "Currency/h HUD hidden.");
+  };
+
   const sessionOptions = sessions.map((s) => {
     const dt = new Date(s.startedAt * 1000).toLocaleTimeString("en-US", {
       hour: "2-digit",
@@ -225,9 +274,14 @@ export function CharacterMappingScreen() {
       month: "short",
       day: "numeric",
     });
+    const statusPrefix = !s.active
+      ? "Past"
+      : isSessionPaused
+        ? pauseLabel
+        : "● Live";
     return {
       value: String(s.id),
-      label: `${s.active ? "● Live" : "Past"} · ${day} ${dt}${s.characterName ? ` (${s.characterName})` : ""}`,
+      label: `${statusPrefix} · ${day} ${dt}${s.characterName ? ` (${s.characterName})` : ""}`,
     };
   });
 
@@ -351,6 +405,28 @@ export function CharacterMappingScreen() {
 
             <button
               type="button"
+              onClick={() => void handleToggleWealthHud()}
+              title={
+                wealthHudOpen
+                  ? "Hide Currency/h overlay card (session tracking stays active)"
+                  : "Reopen Currency/h overlay card"
+              }
+              className={`inline-flex h-[32px] items-center gap-1.5 rounded-[3px] border px-2.5 text-[11.5px] font-medium transition-colors ${
+                wealthHudOpen
+                  ? "border-[#4A4033] bg-[#1F1C18] text-[#EDE5D5] hover:border-[#6E5D42]"
+                  : "border-[#593E20] bg-[#241A10] text-[#D99B38] hover:border-[#8C7653]"
+              }`}
+            >
+              {wealthHudOpen ? (
+                <Eye className="h-3.5 w-3.5 text-[#74DF84]" />
+              ) : (
+                <EyeOff className="h-3.5 w-3.5" />
+              )}
+              <span>{wealthHudOpen ? "Currency/h HUD" : "Reopen Currency/h HUD"}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() =>
                 void startSession(settings.league).then(() =>
                   showToast("Started a fresh mapping session."),
@@ -466,16 +542,25 @@ export function CharacterMappingScreen() {
                 <h2 className="text-[14px] font-semibold text-[#EDE5D5]">
                   Mapping Summary
                 </h2>
-                <span className="text-[11px] text-[#857C6E] tabular-nums">
-                  {selectedSession
-                    ? `Session ${selectedSession.active ? "Active" : "Ended"} · ${formatDurationHHMMSS(
-                        selectedSession.active
-                          ? Math.max(0, nowSec - selectedSession.startedAt)
-                          : summary?.sessionElapsedSecs ?? 0,
-                      )}`
-                    : "Live metrics from Client.txt & Stash Tracker snapshots"}
-                  {lastImportResult?.truncatedByCap ? " · Tail capped at 16 MB" : ""}
-                </span>
+                <div className="flex items-center gap-2 text-[11px] text-[#857C6E] tabular-nums">
+                  {selectedSession && selectedSession.active && isSessionPaused && (
+                    <span className="rounded-[2px] border border-[#593E20] bg-[#241A10] px-1.5 py-0.5 text-[10px] font-medium text-[#D99B38]">
+                      {pauseLabel}
+                    </span>
+                  )}
+                  <span>
+                    {selectedSession
+                      ? `${
+                          !selectedSession.active
+                            ? "Session Ended"
+                            : isSessionPaused
+                              ? "Active Play"
+                              : "Session Active"
+                        } · ${formatDurationHHMMSS(displayedSessionElapsedSecs)}`
+                      : "Live metrics from Client.txt & Stash Tracker snapshots"}
+                    {lastImportResult?.truncatedByCap ? " · Tail capped at 16 MB" : ""}
+                  </span>
+                </div>
               </div>
 
               <div className="mt-3.5 grid grid-cols-2 gap-2.5 md:grid-cols-3 xl:grid-cols-6">
@@ -659,9 +744,12 @@ export function CharacterMappingScreen() {
                     const isActive = run.endedAt === null;
                     const displayDur =
                       isActive && live?.activeRunId === run.id
-                        ? live.activeRunInHideout
+                        ? live.activeRunInHideout || isSessionPaused
                           ? live.activeRunElapsedSecs
-                          : Math.max(run.durationSecs, nowSec - run.startedAt - run.hideoutSecs)
+                          : live.activeRunElapsedSecs +
+                            (live.snapshotGeneratedAt
+                              ? Math.max(0, nowSec - live.snapshotGeneratedAt)
+                              : 0)
                         : run.durationSecs;
 
                     return (
