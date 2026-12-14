@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ClipboardPaste, Flag, History, Trash2, X } from "lucide-react";
 import { CurrencyGlyph } from "@/components/ui/CurrencyPill";
 import { GainBadge } from "@/components/ui/GainBadge";
+import { sanitizeUserError } from "@/lib/errors";
 import { formatCompactNumber, formatSyncTimestamp } from "@/lib/formatPrice";
 import type { StashClipboardItemRecord, StashSnapshotSummary } from "@/types/app";
 
@@ -185,7 +186,7 @@ export function ClipboardScanModal({
       await onScanText(tabName.trim() || "Clipboard Scan", rawText);
       setRawText("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to parse clipboard item.");
+      setError(sanitizeUserError(err, "Failed to parse clipboard item."));
     } finally {
       setBusy(false);
     }

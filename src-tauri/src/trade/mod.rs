@@ -1182,44 +1182,49 @@ pub fn build_suggested_filters(item: &ParsedPoe2Item) -> PriceCheckFilterState {
 }
 
 /// Strictly validates an official PoE 2 trade URL and opens it in the user's default browser
-/// (zero console flash on Windows via `explorer`).
-pub fn open_trade2_url_in_browser(url: &str) -> AppResult<()> {
+/// Validates that `url` is strictly an official HTTPS `www.pathofexile.com/trade2/...` URL
+/// (checked AFTER `url::Url::parse` so path-traversal tricks like `/trade2/../logout`,
+/// custom ports, and userinfo credentials are rejected).
+pub fn validate_trade2_browser_url(url: &str) -> AppResult<url::Url> {
     let trimmed = url.trim();
-    if !trimmed.starts_with("https://www.pathofexile.com/trade2/") {
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control()) {
         return Err(AppError::InvalidInput(
-            "Only official https://www.pathofexile.com/trade2/ URLs may be opened.".to_string(),
+            "Invalid trade2 URL.".to_string(),
         ));
     }
     let parsed = url::Url::parse(trimmed)
         .map_err(|e| AppError::InvalidInput(format!("Invalid trade2 URL: {e}")))?;
     if parsed.scheme() != "https" || parsed.host_str() != Some("www.pathofexile.com") {
         return Err(AppError::InvalidInput(
-            "Trade URL host validation failed.".to_string(),
+            "Only official https://www.pathofexile.com/trade2/ URLs may be opened.".to_string(),
         ));
     }
+    if parsed.port().is_some() || !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(AppError::InvalidInput(
+            "Trade URL credentials or custom ports are not allowed.".to_string(),
+        ));
+    }
+    if !parsed.path().starts_with("/trade2/") {
+        return Err(AppError::InvalidInput(
+            "Only official https://www.pathofexile.com/trade2/ URLs may be opened.".to_string(),
+        ));
+    }
+    Ok(parsed)
+}
+
+/// Opens a validated `https://www.pathofexile.com/trade2/...` URL directly in the user's
+/// default browser via Win32 `ShellExecuteW` (zero PowerShell, zero shell interpolation,
+/// zero console flash, and preserves long `?q=...` query strings intact).
+pub fn open_trade2_url_in_browser(url: &str) -> AppResult<()> {
+    let parsed = validate_trade2_browser_url(url)?;
 
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let ps_lit = parsed.as_str().replace('\'', "''");
-        let ps_cmd = format!("Start-Process -FilePath '{ps_lit}'");
-        std::process::Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-WindowStyle",
-                "Hidden",
-                "-Command",
-                &ps_cmd,
-            ])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-            .map_err(|e| {
-                AppError::Io(std::io::Error::other(format!(
-                    "Failed to open Trade URL in browser: {e}"
-                )))
-            })?;
+        crate::win32::open_url_with_shell(parsed.as_str()).map_err(|e| {
+            AppError::Io(std::io::Error::other(format!(
+                "Failed to open Trade URL in browser: {e}"
+            )))
+        })?;
     }
     #[cfg(not(windows))]
     {
@@ -1436,5 +1441,26 @@ mod tests {
         );
         assert_eq!(candidates[2].price_divine, Some(12.5));
         assert_eq!(candidates[2].price_exalt, Some(1250.0));
+    }
+
+    #[test]
+    fn trade2_browser_url_rejects_traversal_and_preserves_long_query() {
+        // P1-8: Post-parse path validation blocks /trade2/../logout traversal, ports, and userinfo
+        assert!(validate_trade2_browser_url("https://www.pathofexile.com/trade2/../logout").is_err());
+        assert!(validate_trade2_browser_url("https://www.pathofexile.com/logout").is_err());
+        assert!(validate_trade2_browser_url("http://www.pathofexile.com/trade2/search/poe2/Standard").is_err());
+        assert!(validate_trade2_browser_url("https://www.pathofexile.com:8443/trade2/search/poe2/Standard").is_err());
+        assert!(validate_trade2_browser_url("https://u:p@www.pathofexile.com/trade2/search/poe2/Standard").is_err());
+
+        // Long ~1,800-char ?q=<encoded_json> Trade2 search URL stays completely intact
+        let long_filter_chunk = "%7B%22id%22%3A%22explicit.stat_3299347043%22%2C%22value%22%3A%7B%22min%22%3A80%7D%7D%2C";
+        let repeated = long_filter_chunk.repeat(22);
+        let long_url = format!(
+            "https://www.pathofexile.com/trade2/search/poe2/Conquerors%20of%20Wraeclast?q=%7B%22query%22%3A%7B%22stats%22%3A%5B%7B%22type%22%3A%22and%22%2C%22filters%22%3A%5B{repeated}%5D%7D%5D%7D%7D"
+        );
+        assert!(long_url.len() >= 1_800, "test URL should exceed 1800 chars (got {})", long_url.len());
+        let parsed = validate_trade2_browser_url(&long_url).expect("valid long trade2 url");
+        assert_eq!(parsed.as_str(), long_url);
+        assert!(parsed.path().starts_with("/trade2/"));
     }
 }

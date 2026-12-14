@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, RotateCcw, X } from "lucide-react";
 import { SelectField } from "@/components/ui/SelectField";
+import { useAppStore } from "@/store/useAppStore";
 import type {
   ComplexFilterGroup,
   ComplexFilterValue,
@@ -115,6 +116,7 @@ export function FilterAccordions({
     return Number.isFinite(n) ? n : null;
   };
 
+  const developerMode = useAppStore((s) => s.settings.developerMode);
   const renderField = (groupId: string, field: TradeFilterFieldSchema) => {
     const cur = activeFilters[groupId]?.filters[field.id] ?? {};
     const hasOptions = field.options.length > 0;
@@ -133,7 +135,7 @@ export function FilterAccordions({
         }`}
       >
         <span
-          title={field.id}
+          title={developerMode ? field.id : undefined}
           className="min-w-0 truncate text-[11.5px] font-medium text-[#C5BCB0]"
         >
           {field.text || field.id}

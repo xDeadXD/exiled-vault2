@@ -77,12 +77,19 @@ pub struct OverlayRuntimeState {
     pub is_quitting: AtomicBool,
     /// Dynamic PoE 2 foreground-only shortcuts currently registered (`F5` / `F6`).
     pub active_foreground_hotkeys: Mutex<Vec<String>>,
+    /// Serializes dynamic hotkey unregister/register cycles so concurrent settings edits and
+    /// focus-loss ticks can never leave orphaned global hotkeys active outside PoE 2.
+    pub hotkey_sync_lock: Mutex<()>,
     /// Live physical-pixel bounding rects of visible interactive HUD widgets (Act Tracker, Currency/h, Whispers).
     pub hud_interactive_rects: Mutex<Vec<HudInteractiveRect>>,
     /// True while the user is actively pointer-dragging a HUD widget.
     pub hud_pointer_dragging: AtomicBool,
     /// True while the cursor is currently hovering an interactive HUD widget rect.
     pub hud_cursor_over_widget: AtomicBool,
+    /// Serializes every `hud.set_ignore_cursor_events(...)` call and caches the last applied value
+    /// (`Some(true)` = click-through, `Some(false)` = interactive) so modal transitions and the
+    /// 35ms hover hit-test tracker never race and strand modals click-through.
+    pub hud_ignore_cursor_lock: Mutex<Option<bool>>,
 }
 
 impl Default for OverlayRuntimeState {
@@ -105,9 +112,11 @@ impl Default for OverlayRuntimeState {
             game_window: Mutex::new(GameWindowState::default()),
             is_quitting: AtomicBool::new(false),
             active_foreground_hotkeys: Mutex::new(Vec::new()),
+            hotkey_sync_lock: Mutex::new(()),
             hud_interactive_rects: Mutex::new(Vec::new()),
             hud_pointer_dragging: AtomicBool::new(false),
             hud_cursor_over_widget: AtomicBool::new(false),
+            hud_ignore_cursor_lock: Mutex::new(None),
         }
     }
 }
@@ -170,9 +179,27 @@ pub fn emit_to_main_and_hud<S: Serialize>(app: &AppHandle, event: &str, payload:
 
 /// Ensures the transparent `hud` window's click-through property always matches
 /// interactive modes (`hud_edit_mode`, `price_check_open`, `stash_calibration_mode`,
-/// `purchase_capture_open`). Normal `stash_overlay_visible` gameplay stays 100% click-through!
+/// `purchase_capture_open`), active widget dragging, and cursor hover state.
+/// Serialized through `hud_ignore_cursor_lock` so modal open/close and the 35ms
+/// hit-test tracker can never race. Normal `stash_overlay_visible` gameplay stays 100% click-through!
 pub fn sync_hud_interactivity(app: &AppHandle) -> AppResult<bool> {
+    sync_hud_interactivity_inner(app, true)
+}
+
+/// Fast path used by the 35ms hit-test tracker: evaluates all interactive flags under
+/// `hud_ignore_cursor_lock` and only invokes `hud.set_ignore_cursor_events` when the desired
+/// click-through state actually changed.
+pub fn sync_hud_interactivity_if_changed(app: &AppHandle) -> AppResult<bool> {
+    sync_hud_interactivity_inner(app, false)
+}
+
+fn sync_hud_interactivity_inner(app: &AppHandle, force_apply: bool) -> AppResult<bool> {
     let state = app.state::<OverlayRuntimeState>();
+    let mut applied_ignore = state
+        .hud_ignore_cursor_lock
+        .lock()
+        .map_err(|e| AppError::StateLock(e.to_string()))?;
+
     let edit_mode = *state
         .hud_edit_mode
         .lock()
@@ -195,9 +222,14 @@ pub fn sync_hud_interactivity(app: &AppHandle) -> AppResult<bool> {
     let widget_interactive = state.hud_pointer_dragging.load(Ordering::SeqCst)
         || state.hud_cursor_over_widget.load(Ordering::SeqCst);
     let interactive = modal_interactive || widget_interactive;
-    if let Some(hud) = app.get_webview_window("hud") {
-        hud.set_ignore_cursor_events(!interactive)
-            .map_err(|e| AppError::Window(e.to_string()))?;
+    let want_ignore = !interactive;
+
+    if force_apply || *applied_ignore != Some(want_ignore) {
+        if let Some(hud) = app.get_webview_window("hud") {
+            hud.set_ignore_cursor_events(want_ignore)
+                .map_err(|e| AppError::Window(e.to_string()))?;
+            *applied_ignore = Some(want_ignore);
+        }
     }
     Ok(interactive)
 }

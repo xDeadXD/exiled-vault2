@@ -16,7 +16,7 @@ use tracing::{debug, info};
 
 use crate::client_log::parser::{
     compile_custom_whisper_regexes, extract_log_date_prefix, hydrate_state_from_tail_bytes,
-    parse_client_log_line, ClientLogEvent, HydratedLogState,
+    parse_client_log_line, parse_ui_scene_overlay_transition, ClientLogEvent, HydratedLogState,
 };
 use crate::db::{unix_timestamp, Database};
 use crate::error::{AppError, AppResult};
@@ -142,9 +142,19 @@ impl ClientLogService {
             let mut compiled_regexes = Vec::new();
             let mut last_scene_fallback: Option<(String, i64)> = None;
             let mut last_real_zone_entered: Option<(String, i64)> = None;
+            let mut last_auto_detect_attempt: Option<std::time::Instant> = None;
 
             loop {
-                tokio::time::sleep(LIVE_POLL_INTERVAL).await;
+                let game_detected = app
+                    .try_state::<crate::state::OverlayRuntimeState>()
+                    .and_then(|st| st.game_window.lock().ok().map(|gw| gw.detected))
+                    .unwrap_or(false);
+                let poll_delay = if game_detected {
+                    LIVE_POLL_INTERVAL
+                } else {
+                    Duration::from_millis(2000)
+                };
+                tokio::time::sleep(poll_delay).await;
                 if shutdown.load(Ordering::SeqCst) {
                     break;
                 }
@@ -164,13 +174,20 @@ impl ClientLogService {
 
                 let mut raw_path = settings.client_txt_path.trim().to_string();
                 if raw_path.is_empty() {
-                    if let Some(detected) = detect::detect_client_txt_path() {
-                        raw_path = detected.clone();
-                        if let Some(db) = app.try_state::<Database>() {
-                            let mut next = settings.clone();
-                            next.client_txt_path = detected;
-                            if let Ok(saved) = db.save_settings(&next) {
-                                let _ = app.emit("settings-updated", &saved);
+                    let should_probe = last_auto_detect_attempt
+                        .is_none_or(|t| t.elapsed() >= Duration::from_secs(60));
+                    if should_probe {
+                        last_auto_detect_attempt = Some(std::time::Instant::now());
+                        if let Ok(Some(detected)) =
+                            tokio::task::spawn_blocking(detect::detect_client_txt_path).await
+                        {
+                            raw_path = detected.clone();
+                            if let Some(db) = app.try_state::<Database>() {
+                                let mut next = settings.clone();
+                                next.client_txt_path = detected;
+                                if let Ok(saved) = db.save_settings(&next) {
+                                    let _ = app.emit("settings-updated", &saved);
+                                }
                             }
                         }
                     }
@@ -188,8 +205,16 @@ impl ClientLogService {
                 }
 
                 let path = PathBuf::from(&raw_path);
-                let meta = match std::fs::metadata(&path) {
-                    Ok(m) if m.is_file() => m,
+                let path_for_meta = path.clone();
+                let meta_len = match tokio::task::spawn_blocking(move || {
+                    std::fs::metadata(&path_for_meta)
+                        .ok()
+                        .filter(|m| m.is_file())
+                        .map(|m| m.len())
+                })
+                .await
+                {
+                    Ok(Some(len)) => len,
                     _ => {
                         if let Ok(mut st) = svc.status.lock() {
                             st.watching = false;
@@ -204,11 +229,16 @@ impl ClientLogService {
                 // (128 KB initial, widening up to 1 MB if chat spam pushed zone lines further back)
                 // then seek to EOF so historical whispers/deaths never fire live alerts!
                 if tracked_path.as_ref() != Some(&path) {
-                    offset = meta.len();
+                    offset = meta_len;
                     pending_line_bytes.clear();
                     tracked_path = Some(path.clone());
 
-                    let hydrated = hydrate_state_from_file(&path).unwrap_or_default();
+                    let path_for_hydrate = path.clone();
+                    let hydrated = tokio::task::spawn_blocking(move || {
+                        hydrate_state_from_file(&path_for_hydrate).unwrap_or_default()
+                    })
+                    .await
+                    .unwrap_or_default();
                     if let Ok(mut st) = svc.status.lock() {
                         st.configured_path = raw_path.clone();
                         st.file_exists = true;
@@ -242,21 +272,66 @@ impl ClientLogService {
 
                 if let Ok(mut st) = svc.status.lock() {
                     st.file_exists = true;
-                    st.file_size_bytes = meta.len();
+                    st.file_size_bytes = meta_len;
                     st.watching = true;
                 }
 
-                let new_lines = match read_appended_complete_lines(
-                    &path,
-                    &mut offset,
-                    &mut pending_line_bytes,
-                    MAX_LIVE_READ_BYTES,
-                ) {
-                    Ok(lines) if !lines.is_empty() => lines,
-                    _ => continue,
+                // Short-circuit without opening the file when nothing has been appended or truncated
+                if meta_len == offset {
+                    continue;
+                }
+
+                let path_for_read = path.clone();
+                let mut offset_copy = offset;
+                let mut pending_copy = std::mem::take(&mut pending_line_bytes);
+                let read_res = tokio::task::spawn_blocking(move || {
+                    let res = read_appended_complete_lines(
+                        &path_for_read,
+                        &mut offset_copy,
+                        &mut pending_copy,
+                        MAX_LIVE_READ_BYTES,
+                    );
+                    (res, offset_copy, pending_copy)
+                })
+                .await;
+                let new_lines = match read_res {
+                    Ok((Ok(lines), next_offset, next_pending)) => {
+                        offset = next_offset;
+                        pending_line_bytes = next_pending;
+                        if lines.is_empty() {
+                            continue;
+                        }
+                        lines
+                    }
+                    Ok((Err(_), next_offset, next_pending)) => {
+                        offset = next_offset;
+                        pending_line_bytes = next_pending;
+                        continue;
+                    }
+                    Err(_) => continue,
                 };
 
                 for line in new_lines {
+                    // Track full-screen UI-scene overlays (`[SCENE] Set Source [Atlas]`, `[Act N]`,
+                    // `[WorldMap]`) BEFORE `parse_client_log_line` / same-zone dedup so opening Atlas
+                    // immediately hides any open Stash overlay and closing Atlas restores Hideout polling.
+                    if let Some(ui_active) = parse_ui_scene_overlay_transition(&line) {
+                        if let Some(mapping) = app.try_state::<crate::mapping::MappingService>() {
+                            let changed = mapping.set_ui_scene_overlay_active(ui_active);
+                            if ui_active {
+                                if let Some(db) = app.try_state::<Database>() {
+                                    crate::stash::tab_detector::force_hide_stash_overlay_for_ui_scene(
+                                        &app,
+                                        &db,
+                                        &settings.league,
+                                    );
+                                }
+                            } else if changed {
+                                debug!("ClientLogService cleared UI scene overlay suppression");
+                            }
+                        }
+                    }
+
                     let Some(event) = parse_client_log_line(&line, &compiled_regexes) else {
                         continue;
                     };
@@ -474,7 +549,14 @@ pub fn read_appended_complete_lines(
     }
 
     if start < combined.len() {
-        pending_line_bytes.extend_from_slice(&combined[start..]);
+        const MAX_PENDING_LINE_BYTES: usize = 64 * 1024;
+        let tail = &combined[start..];
+        if tail.len() <= MAX_PENDING_LINE_BYTES {
+            pending_line_bytes.extend_from_slice(tail);
+        } else {
+            // Bound partial-line memory if a corrupted file lacks newlines
+            pending_line_bytes.extend_from_slice(&tail[tail.len() - MAX_PENDING_LINE_BYTES..]);
+        }
     }
 
     Ok(lines)

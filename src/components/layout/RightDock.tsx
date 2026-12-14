@@ -75,6 +75,29 @@ function pillColor(status: LiveSearchStatusCode): string {
   }
 }
 
+function formatDockLiveStatus(status: LiveSearchStatusCode): string {
+  switch (status) {
+    case "connected":
+      return "Live";
+    case "polling":
+      return "Auto-Check";
+    case "connecting":
+      return "Connecting";
+    case "reconnecting":
+      return "Reconnecting";
+    case "auth_required":
+      return "Sign-In Required";
+    case "cloudflare_blocked":
+      return "Blocked";
+    case "rate_limited":
+      return "Rate Limited";
+    case "error":
+      return "Error";
+    default:
+      return "Stopped";
+  }
+}
+
 export function RightDock() {
   const rightDockOpen = useAppStore((s) => s.rightDockOpen);
   const toggleRightDock = useAppStore((s) => s.toggleRightDock);
@@ -310,7 +333,7 @@ export function RightDock() {
                             sub.status,
                           )}`}
                         >
-                          {sub.statusCodeLabel}
+                          {formatDockLiveStatus(sub.status)}
                         </span>
                         {isRunning(sub.status) && (
                           <button
@@ -340,7 +363,7 @@ export function RightDock() {
                             onClick={() => void togglePollFallback(sub.queryId, true, true)}
                             className="rounded-[2px] border border-[#594722] bg-[#261E10] px-1.5 py-0.5 text-[9.5px] text-[#DFC38E] hover:text-[#EDE5D5]"
                           >
-                            Poll (45s)
+                            Auto-Check (45s)
                           </button>
                         )}
                       </div>
@@ -356,7 +379,7 @@ export function RightDock() {
                   <p className="text-[11.5px] leading-relaxed text-[#857C6E]">
                     {visibleStatuses.length > 0
                       ? "Listening for newly listed items matching your active PoE 2 live searches…"
-                      : "No live alerts yet. Start a WebSocket Live Search (or opt-in 45s Poll) from the Complex Query Builder."}
+                      : "No live alerts yet. Start a Live Search (or 45s Auto-Check) from the Complex Query Builder."}
                   </p>
                   <button
                     type="button"

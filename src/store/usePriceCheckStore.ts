@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { relaxFilterMax, relaxFilterMin } from "@/lib/clipboardParser";
+import { sanitizeUserError } from "@/lib/errors";
 import {
   cancelPriceCheckSearch,
   clearPriceCheckHistory,
@@ -119,27 +120,7 @@ function extractRateLimitRetrySecs(err: unknown): number | null {
 }
 
 function formatTauriError(err: unknown): string {
-  const clean = (s: string) => s.replace(/^(?:Network|Api|Trade|Auth)\s+error:\s*/i, "").trim();
-  if (typeof err === "string") return clean(err);
-  if (err instanceof Error) return clean(err.message);
-  if (err && typeof err === "object") {
-    const rec = err as Record<string, unknown>;
-    if (typeof rec.message === "string" && rec.message.trim()) return clean(rec.message);
-    if (typeof rec.error === "string" && rec.error.trim()) return clean(rec.error);
-    for (const val of Object.values(rec)) {
-      if (typeof val === "string" && val.trim()) return clean(val);
-      if (val && typeof val === "object") {
-        const innerMsg = (val as Record<string, unknown>).message;
-        if (typeof innerMsg === "string" && innerMsg.trim()) return clean(innerMsg);
-      }
-    }
-    try {
-      return clean(JSON.stringify(err));
-    } catch {
-      return clean(String(err));
-    }
-  }
-  return clean(String(err));
+  return sanitizeUserError(err, "Price check request failed.");
 }
 
 function cloneCombined(list?: CombinedModFilter[]): CombinedModFilter[] {

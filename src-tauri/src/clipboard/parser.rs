@@ -1673,7 +1673,8 @@ fn parse_first_f64(rest: &str) -> Option<f64> {
 }
 
 fn strip_prefix_ignore_ascii_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
-    if s.len() >= prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix) {
+    let head = s.get(..prefix.len())?;
+    if head.eq_ignore_ascii_case(prefix) {
         Some(&s[prefix.len()..])
     } else {
         None
@@ -2350,5 +2351,21 @@ Corrupted";
         assert!(!id_unique_chest.unidentified);
         assert!(id_unique_chest.defense_stats.as_ref().unwrap().q20_applied);
         assert_eq!(id_unique_chest.defense_stats.as_ref().unwrap().armour_q20, Some(600.0));
+    }
+
+    #[test]
+    fn utf8_multibyte_property_lines_never_panic_in_prefix_strip() {
+        // P1-1: Cyrillic/Turkish/em-dash lines where byte 13 ("Block chance:".len()) splits a char
+        assert_eq!(strip_prefix_ignore_ascii_case("Уклонение: 500", "Block chance:"), None);
+        assert_eq!(strip_prefix_ignore_ascii_case("Hasar Türü: ğşüöç", "Block chance:"), None);
+        assert_eq!(strip_prefix_ignore_ascii_case("Damage: 120—240", "Block chance:"), None);
+        assert_eq!(
+            strip_prefix_ignore_ascii_case("Block Chance: 32%", "Block chance:"),
+            Some(" 32%")
+        );
+
+        let raw = "Item Class: Shields\nRarity: Rare\nAegis Guard\nTower Shield\n--------\nУклонение: 500\nHasar Türü: ğşüöç\nDamage: 120—240\n--------\nItem Level: 80";
+        let parsed = parse_full_poe2_item(raw, None).expect("parse item with utf-8 property lines");
+        assert_eq!(parsed.base_type, "Tower Shield");
     }
 }

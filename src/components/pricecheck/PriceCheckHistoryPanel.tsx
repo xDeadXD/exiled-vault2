@@ -157,48 +157,50 @@ export function PriceCheckHistoryPanel({
 
       {/* Dense History Table */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[4px] border border-[#2A251F] bg-[#161412]">
-        <div className="grid grid-cols-[1fr_64px_150px_138px_74px_122px_148px] items-center gap-3 border-b border-[#2A251F] bg-[#141210] px-4 py-2 text-[11px] font-medium text-[#857C6E]">
-          <span>Item (Hover for Tooltip)</span>
-          <span className="text-center">iLvl</span>
-          <span className="text-right">Median Value</span>
-          <span className="text-right">Min – Mean</span>
-          <span className="text-right">Listed</span>
-          <span className="text-right">Checked</span>
-          <span className="text-right">Actions</span>
-        </div>
+        <div className="flex min-h-0 flex-1 flex-col overflow-x-auto">
+          <div className="flex min-h-0 min-w-[780px] flex-1 flex-col">
+            <div className="grid grid-cols-[minmax(190px,1fr)_52px_124px_118px_62px_106px_132px] items-center gap-2.5 border-b border-[#2A251F] bg-[#141210] px-4 py-2 text-[11px] font-medium text-[#857C6E]">
+              <span className="truncate">Item (Hover for Tooltip)</span>
+              <span className="text-center">iLvl</span>
+              <span className="text-right">Median Value</span>
+              <span className="text-right">Min – Mean</span>
+              <span className="text-right">Listed</span>
+              <span className="text-right">Checked</span>
+              <span className="text-right">Actions</span>
+            </div>
 
-        <div className="flex-1 divide-y divide-[#221E19] overflow-y-auto">
-          {loading && history.length === 0 ? (
-            <div className="py-12 text-center text-[12px] text-[#857C6E]">
-              Loading price check history…
-            </div>
-          ) : filtered.length === 0 ? (
-            <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
-              <Search className="mb-2.5 h-7 w-7 text-[#6E5D42]" />
-              <h2 className="font-display text-[16px] font-semibold text-[#EDE5D5]">
-                {history.length === 0 ? "No Price Checks Recorded Yet" : "No Matching History"}
-              </h2>
-              <p className="mt-1 max-w-[460px] text-[12px] leading-relaxed text-[#857C6E]">
-                {history.length === 0
-                  ? `Hover any item in Path of Exile 2 and press ${hotkey} to run a live trade check. The latest 200 checks are saved locally.`
-                  : "Try clearing your search term or switching the rarity filter."}
-              </p>
-            </div>
-          ) : (
-            filtered.map((row) => (
-              <div
-                key={row.id}
-                className="grid grid-cols-[1fr_64px_150px_138px_74px_122px_148px] items-center gap-3 px-4 py-2 text-[12px] transition-colors hover:bg-[#1D1A16]"
-              >
-                {/* Item + PoEItemTooltip (w-fit so tooltip anchors beside item name without hiding Median Value) */}
-                <div className="min-w-0">
-                  <PoEItemTooltip
-                    name={row.itemName}
-                    baseType={row.baseType}
-                    rarity={row.rarity}
-                    itemJson={row.parsedItemJson}
+            <div className="flex-1 divide-y divide-[#221E19] overflow-y-auto">
+              {loading && history.length === 0 ? (
+                <div className="py-12 text-center text-[12px] text-[#857C6E]">
+                  Loading price check history…
+                </div>
+              ) : filtered.length === 0 ? (
+                <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
+                  <Search className="mb-2.5 h-7 w-7 text-[#6E5D42]" />
+                  <h2 className="font-display text-[16px] font-semibold text-[#EDE5D5]">
+                    {history.length === 0 ? "No Price Checks Recorded Yet" : "No Matching History"}
+                  </h2>
+                  <p className="mt-1 max-w-[460px] text-[12px] leading-relaxed text-[#857C6E]">
+                    {history.length === 0
+                      ? `Hover any item in Path of Exile 2 and press ${hotkey} to run a live trade check. The latest 200 checks are saved locally.`
+                      : "Try clearing your search term or switching the rarity filter."}
+                  </p>
+                </div>
+              ) : (
+                filtered.map((row) => (
+                  <div
+                    key={row.id}
+                    className="grid grid-cols-[minmax(190px,1fr)_52px_124px_118px_62px_106px_132px] items-center gap-2.5 px-4 py-2 text-[12px] transition-colors hover:bg-[#1D1A16]"
                   >
-                    <div className="inline-flex max-w-full cursor-default items-center gap-2.5">
+                    {/* Item + PoEItemTooltip (constrained to cell so text never overflows into iLvl) */}
+                    <div className="min-w-0 overflow-hidden">
+                      <PoEItemTooltip
+                        name={row.itemName}
+                        baseType={row.baseType}
+                        rarity={row.rarity}
+                        itemJson={row.parsedItemJson}
+                      >
+                        <div className="inline-flex max-w-full cursor-default items-center gap-2.5 overflow-hidden">
                       <div className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[3px] border border-[#2C261F] bg-[#110F0D]">
                         {row.iconUrl ? (
                           <AssetImage
@@ -302,7 +304,9 @@ export function PriceCheckHistoryPanel({
                         void loadFromTradeJson(row.queryJson, {
                           name: suggestedName,
                           sourceLabel: "Price Check History",
-                        }).then(() => setActiveRoute("query"));
+                        })
+                          .then(() => setActiveRoute("query"))
+                          .catch(() => {});
                       }}
                       title="Edit in Complex Query Builder"
                       className="flex h-[26px] w-[26px] items-center justify-center rounded-[3px] border border-[#4A4033] bg-[#1F1C18] text-[#DFC38E] hover:border-[#8C7653] hover:text-[#EDE5D5]"
@@ -332,6 +336,8 @@ export function PriceCheckHistoryPanel({
               </div>
             ))
           )}
+            </div>
+          </div>
         </div>
       </div>
     </div>

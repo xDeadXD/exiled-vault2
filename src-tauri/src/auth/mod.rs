@@ -250,6 +250,7 @@ impl AuthService {
                 .focused(true)
                 .resizable(true)
                 .decorations(true)
+                .incognito(true)
                 .initialization_script(ACCOUNT_OBSERVER_INIT_SCRIPT)
                 .on_page_load(|_win, payload| {
                     debug!(
@@ -296,18 +297,15 @@ impl AuthService {
     }
 
     /// Launches `https://www.pathofexile.com/login` in the user's system default browser
-    /// (zero console flash on Windows via `explorer.exe`).
+    /// via Win32 `ShellExecuteW` (zero console flash, no subprocess).
     pub fn open_in_default_browser(&self) -> AppResult<()> {
         #[cfg(windows)]
         {
-            std::process::Command::new("explorer")
-                .arg(GGG_LOGIN_URL)
-                .spawn()
-                .map_err(|e| {
-                    AppError::Io(std::io::Error::other(format!(
-                        "Failed to open default browser: {e}"
-                    )))
-                })?;
+            crate::win32::open_url_with_shell(GGG_LOGIN_URL).map_err(|e| {
+                AppError::Io(std::io::Error::other(format!(
+                    "Failed to open default browser: {e}"
+                )))
+            })?;
             Ok(())
         }
         #[cfg(not(windows))]

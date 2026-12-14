@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 
 use crate::db::{Database, StashSnapshotItemRecord};
-use crate::economy::normalize::{normalize_exchange_overview, SubCategoryFilter};
+use crate::economy::normalize::{
+    exchange_snapshot_cache_key, normalize_exchange_overview, SubCategoryFilter,
+};
 use crate::economy::types::{CurrencyRates, NinjaExchangeOverview};
 use crate::economy::EconomyService;
 use crate::merchant::convert_price_to_ex_div;
@@ -26,9 +28,69 @@ pub const VALUATION_EXCHANGE_CATEGORIES: &[&str] = &[
     "gems",
 ];
 
+/// Maps each Specialty Stash tab key to the exact live `poe.ninja` exchange categories required
+/// to price all of its slots (reusing `EconomyService`'s 30-min SQLite TTL & singleflight dedup).
+pub fn required_economy_categories_for_stash_tab(tab_key: &str) -> &'static [&'static str] {
+    match tab_key.trim().to_ascii_lowercase().as_str() {
+        "abyss" => &["currency", "abyss", "ritual", "fragments"],
+        "currency" => &["currency"],
+        "socketables" => &["currency", "runes", "soul-cores", "idols"],
+        "essence" | "essences" => &["currency", "essences"],
+        "delirium" => &["currency", "delirium"],
+        "breach" => &["currency", "breach"],
+        "fragments" | "fragment" => &["currency", "fragments"],
+        "ritual" | "omens" => &["currency", "ritual", "fragments"],
+        "expedition" => &["currency", "expedition"],
+        _ => VALUATION_EXCHANGE_CATEGORIES,
+    }
+}
+
+/// Inspects SQLite `economy_snapshots` and returns ONLY the categories required for `tab_key`
+/// that are currently missing, empty, or older than `ttl_secs`.
+pub fn find_missing_or_stale_categories_for_tab(
+    db: &Database,
+    league: &str,
+    tab_key: Option<&str>,
+    ttl_secs: i64,
+    now_ts: i64,
+) -> Vec<&'static str> {
+    let required = tab_key
+        .map(required_economy_categories_for_stash_tab)
+        .unwrap_or(VALUATION_EXCHANGE_CATEGORIES);
+
+    let snaps = db
+        .list_economy_snapshots_for_league(league)
+        .unwrap_or_default();
+    let by_key: HashMap<String, &crate::db::CachedEconomySnapshot> = snaps
+        .iter()
+        .map(|s| (s.category.to_ascii_lowercase(), s))
+        .collect();
+
+    let mut missing = Vec::new();
+    for &cat in required {
+        let Some(cache_key) = exchange_snapshot_cache_key(cat) else {
+            continue;
+        };
+        let is_fresh = by_key
+            .get(&cache_key.to_ascii_lowercase())
+            .is_some_and(|snap| {
+                now_ts.saturating_sub(snap.fetched_at) < ttl_secs
+                    && serde_json::from_str::<NinjaExchangeOverview>(&snap.payload_json)
+                        .is_ok_and(|ov| !ov.lines.is_empty() || !ov.items.is_empty())
+            });
+        if !is_fresh {
+            missing.push(cat);
+        }
+    }
+    missing
+}
+
 pub fn normalize_item_lookup_key(raw: &str) -> String {
     raw.trim()
         .replace(['’', '‘', '`'], "'")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
         .to_ascii_lowercase()
 }
 
@@ -122,15 +184,22 @@ impl StashPriceIndex {
         let mut rates = CurrencyRates::default();
         let mut latest_fetched: Option<i64> = None;
 
-        // Pass 1: find base rates (prefer Currency snapshot)
+        // Pass 1: find base rates (prefer `exchange:Currency` snapshot)
         for snap in &snaps {
+            if snap.category.starts_with("stash:") {
+                continue;
+            }
+            let clean_cat = snap
+                .category
+                .strip_prefix("exchange:")
+                .unwrap_or(&snap.category);
             latest_fetched = Some(
                 latest_fetched
                     .map(|prev| prev.max(snap.fetched_at))
                     .unwrap_or(snap.fetched_at),
             );
             if snap.divine_to_exalt.is_some()
-                && (rates.divine_to_exalt.is_none() || snap.category.eq_ignore_ascii_case("Currency"))
+                && (rates.divine_to_exalt.is_none() || clean_cat.eq_ignore_ascii_case("Currency"))
             {
                 rates = CurrencyRates {
                     primary: snap.primary_currency.clone(),
@@ -144,15 +213,22 @@ impl StashPriceIndex {
 
         let mut exchange_by_name: HashMap<String, PricedUnit> = HashMap::new();
         for snap in &snaps {
+            if snap.category.starts_with("stash:") {
+                continue;
+            }
             let Ok(raw) = serde_json::from_str::<NinjaExchangeOverview>(&snap.payload_json) else {
                 continue;
             };
             if raw.lines.is_empty() && raw.items.is_empty() {
                 continue;
             }
+            let clean_cat = snap
+                .category
+                .strip_prefix("exchange:")
+                .unwrap_or(&snap.category);
             let (cat_rates, rows) = normalize_exchange_overview(
                 &raw,
-                &snap.category,
+                clean_cat,
                 SubCategoryFilter::All,
                 Some(&rates),
             );
@@ -163,7 +239,7 @@ impl StashPriceIndex {
                 .unwrap_or(1.0);
             let d2c = cat_rates.divine_to_chaos.or(rates.divine_to_chaos).filter(|r| *r > 0.0);
             let d2a = cat_rates.divine_to_annul.or(rates.divine_to_annul).filter(|r| *r > 0.0);
-            let cat_label = pretty_exchange_category(&snap.category.to_ascii_lowercase());
+            let cat_label = pretty_exchange_category(&clean_cat.to_ascii_lowercase());
             let fetched_at = Some(snap.fetched_at);
             for row in rows {
                 let unit_divine = row.price_divine;
@@ -193,14 +269,49 @@ impl StashPriceIndex {
         (Self::from_maps(rates, exchange_by_name, &[]), latest_fetched)
     }
 
+    fn lookup_normalized_with_variants(&self, normalized: &str) -> Option<&PricedUnit> {
+        if let Some(hit) = self.exchange_by_name.get(normalized) {
+            return Some(hit);
+        }
+        // Safe singular/plural & apostrophe fallbacks (`Rib` <-> `Ribs`, `Vertebrae` <-> `Vertebra`, etc.)
+        if let Some(singular) = normalized.strip_suffix('s') {
+            if let Some(hit) = self.exchange_by_name.get(singular) {
+                return Some(hit);
+            }
+        } else {
+            let plural = format!("{normalized}s");
+            if let Some(hit) = self.exchange_by_name.get(&plural) {
+                return Some(hit);
+            }
+        }
+        if let Some(base) = normalized.strip_suffix("vertebrae") {
+            let alt = format!("{base}vertebra");
+            if let Some(hit) = self.exchange_by_name.get(&alt) {
+                return Some(hit);
+            }
+        } else if let Some(base) = normalized.strip_suffix("vertebra") {
+            let alt = format!("{base}vertebrae");
+            if let Some(hit) = self.exchange_by_name.get(&alt) {
+                return Some(hit);
+            }
+        }
+        if normalized.contains('\'') {
+            let no_apos = normalized.replace('\'', "");
+            if let Some(hit) = self.exchange_by_name.get(&no_apos) {
+                return Some(hit);
+            }
+        }
+        None
+    }
+
     pub fn lookup_exchange_unit(&self, item_name: &str, aliases: &[String]) -> Option<&PricedUnit> {
         let primary = normalize_item_lookup_key(item_name);
-        if let Some(hit) = self.exchange_by_name.get(&primary) {
+        if let Some(hit) = self.lookup_normalized_with_variants(&primary) {
             return Some(hit);
         }
         for alias in aliases {
             let key = normalize_item_lookup_key(alias);
-            if let Some(hit) = self.exchange_by_name.get(&key) {
+            if let Some(hit) = self.lookup_normalized_with_variants(&key) {
                 return Some(hit);
             }
         }
@@ -454,19 +565,19 @@ impl StashPriceIndex {
 }
 
 fn pretty_exchange_category(slug: &str) -> &'static str {
-    match slug {
+    match slug.strip_prefix("exchange:").unwrap_or(slug) {
         "currency" => "Currency",
-        "atziris-temple" => "Atziri's Temple",
-        "essences" => "Essences",
+        "atziris-temple" | "vaal" => "Atziri's Temple",
+        "essence" | "essences" => "Essences",
         "delirium" => "Delirium",
         "breach" => "Breach",
-        "abyss" => "Abyss",
-        "fragments" => "Fragments",
-        "runes" => "Runes",
-        "ritual" => "Ritual",
-        "soul-cores" => "Soul Cores",
-        "idols" => "Idols",
-        "uncut-gems" | "gems" => "Gems",
+        "abyss" | "abyssal-bones" | "abyssalbones" => "Abyss",
+        "fragment" | "fragments" => "Fragments",
+        "rune" | "runes" => "Runes",
+        "ritual" | "omen" | "omens" => "Ritual",
+        "soul-cores" | "soul_cores" | "soulcores" => "Soul Cores",
+        "idol" | "idols" => "Idols",
+        "uncut-gems" | "uncut_gems" | "uncutgems" | "gems" | "lineagesupportgems" => "Gems",
         "expedition" => "Expedition",
         _ => "Other",
     }
@@ -565,5 +676,120 @@ mod tests {
         let rare_listed = index.value_item(&mk_raw("Bramble Band", "Breach Ring", "Rare", 1), true);
         assert_eq!(rare_listed.price_source, "listed");
         assert!((rare_listed.total_value_exalt - 50.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn missing_or_stale_tab_categories_identifies_uncached_abyss_and_supports_plural_variants() {
+        use crate::db::CachedEconomySnapshot;
+
+        let db = Database::open_in_memory().expect("in-memory db");
+        let league = "Conquerors of Wraeclast";
+        let now = 1_750_000_000i64;
+        let ttl = 1800i64;
+
+        let make_snap = |cat: &str, fetched_at: i64, items_json: &str, lines_json: &str| {
+            CachedEconomySnapshot {
+                league: league.to_string(),
+                category: cat.to_string(),
+                fetched_at,
+                primary_currency: "divine".to_string(),
+                secondary_currency: "chaos".to_string(),
+                divine_to_exalt: Some(360.0),
+                divine_to_chaos: Some(12.0),
+                divine_to_annul: Some(2.0),
+                payload_json: format!(
+                    r#"{{"core":{{"primary":"divine","secondary":"chaos","rates":{{"exalted":360.0,"chaos":12.0}},"items":[]}},"items":{items_json},"lines":{lines_json}}}"#
+                ),
+            }
+        };
+
+        // Simulate startup state where Home loaded Currency, Fragments, and Ritual — but NOT Abyss!
+        db.upsert_economy_snapshot(&make_snap(
+            "exchange:Currency",
+            now - 60,
+            r#"[{"id":"divine","name":"Divine Orb","category":"Currency","image":"","detailsId":"divine-orb"}]"#,
+            r#"[{"id":"divine","primaryValue":1.0}]"#,
+        ))
+        .unwrap();
+        db.upsert_economy_snapshot(&make_snap(
+            "exchange:Fragments",
+            now - 60,
+            r#"[{"id":"kulemaks-invitation","name":"Kulemak's Invitation","category":"Fragments","image":"","detailsId":"kulemaks-invitation"}]"#,
+            r#"[{"id":"kulemaks-invitation","primaryValue":1.16}]"#,
+        ))
+        .unwrap();
+        db.upsert_economy_snapshot(&make_snap(
+            "exchange:Ritual",
+            now - 60,
+            r#"[{"id":"omen-of-light","name":"Omen of Light","category":"Ritual","image":"","detailsId":"omen-of-light"}]"#,
+            r#"[{"id":"omen-of-light","primaryValue":4.75}]"#,
+        ))
+        .unwrap();
+
+        // Abyss tab MUST report `["abyss"]` missing even though Currency/Fragments/Ritual are fresh!
+        let missing_before =
+            find_missing_or_stale_categories_for_tab(&db, league, Some("abyss"), ttl, now);
+        assert_eq!(missing_before, vec!["abyss"]);
+
+        // Save fresh `exchange:Abyss` snapshot -> now 0 missing categories for Abyss tab!
+        db.upsert_economy_snapshot(&make_snap(
+            "exchange:Abyss",
+            now - 10,
+            r#"[
+                {"id":"gnawed-rib","name":"Gnawed Rib","category":"Abyss","image":"","detailsId":"gnawed-rib"},
+                {"id":"preserved-vertebrae","name":"Preserved Vertebrae","category":"Abyss","image":"","detailsId":"preserved-vertebrae"}
+            ]"#,
+            r#"[
+                {"id":"gnawed-rib","primaryValue":0.025},
+                {"id":"preserved-vertebrae","primaryValue":0.42}
+            ]"#,
+        ))
+        .unwrap();
+
+        assert!(
+            find_missing_or_stale_categories_for_tab(&db, league, Some("abyss"), ttl, now)
+                .is_empty()
+        );
+
+        // Once expired past TTL, `abyss` is detected as stale again
+        let stale_after =
+            find_missing_or_stale_categories_for_tab(&db, league, Some("abyss"), ttl, now + ttl);
+        assert_eq!(stale_after, vec!["currency", "abyss", "ritual", "fragments"]);
+
+        // Verify `build_from_cached_db` strips `"exchange:"` cleanly & supports singular/plural lookup
+        let (idx, _) = StashPriceIndex::build_from_cached_db(&db, league);
+        let rib = idx
+            .lookup_exchange_unit("Gnawed Ribs", &[])
+            .expect("plural Gnawed Ribs resolves to Gnawed Rib");
+        assert_eq!(rib.category, "Abyss");
+        assert!((rib.unit_divine - 0.025).abs() < 1e-6);
+        assert!((rib.unit_exalt - 9.0).abs() < 1e-6);
+
+        let vert = idx
+            .lookup_exchange_unit("Preserved Vertebra", &[])
+            .expect("singular Preserved Vertebra resolves to Preserved Vertebrae");
+        assert!((vert.unit_divine - 0.42).abs() < 1e-6);
+
+        // Verify every specialty tab key maps to valid exchange cache keys
+        for tab in [
+            "abyss",
+            "currency",
+            "socketables",
+            "essence",
+            "delirium",
+            "breach",
+            "fragments",
+            "ritual",
+            "expedition",
+        ] {
+            let cats = required_economy_categories_for_stash_tab(tab);
+            assert!(!cats.is_empty());
+            for cat in cats {
+                assert!(
+                    exchange_snapshot_cache_key(cat).is_some(),
+                    "category '{cat}' for tab '{tab}' must resolve to an exchange snapshot key"
+                );
+            }
+        }
     }
 }

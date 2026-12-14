@@ -66,6 +66,31 @@ function statusPillClass(status?: LiveSearchStatusCode): string {
   }
 }
 
+function formatLiveStatusLabel(status?: LiveSearchStatusCode, fallback?: string): string {
+  switch (status) {
+    case "connected":
+      return "Live";
+    case "polling":
+      return "Auto-Check";
+    case "connecting":
+      return "Connecting";
+    case "reconnecting":
+      return "Reconnecting";
+    case "auth_required":
+      return "Sign-In Required";
+    case "cloudflare_blocked":
+      return "Blocked — Use Auto-Check";
+    case "rate_limited":
+      return "Rate Limited";
+    case "error":
+      return "Live Search Error";
+    case "stopped":
+      return "Stopped";
+    default:
+      return fallback ? fallback.replace(/_/g, " ") : "Idle";
+  }
+}
+
 function statusDotClass(status?: LiveSearchStatusCode): string {
   switch (status) {
     case "connected":
@@ -338,13 +363,23 @@ export function ComplexQueryScreen() {
           className="flex min-w-0 flex-1 items-center gap-2 text-left"
         >
           <span
-            title={st ? `${st.statusCodeLabel}${st.message ? `: ${st.message}` : ""}` : "Idle"}
+            title={
+              st
+                ? `${formatLiveStatusLabel(st.status, st.statusCodeLabel)}${st.message ? `: ${st.message}` : ""}`
+                : "Idle"
+            }
             className={`h-2 w-2 shrink-0 rounded-full ${statusDotClass(st?.status)}`}
           />
           <div className="min-w-0 flex-1">
             <div className="truncate font-medium leading-tight">{q.name}</div>
             <div className="flex items-center gap-1.5 text-[10px] text-[#857C6E]">
-              <span>{st && st.status !== "stopped" ? st.statusCodeLabel : q.pollFallbackEnabled ? "Poll 45s" : "WS"}</span>
+              <span>
+                {st && st.status !== "stopped"
+                  ? formatLiveStatusLabel(st.status, st.statusCodeLabel)
+                  : q.pollFallbackEnabled
+                    ? "Auto-Check 45s"
+                    : "Live"}
+              </span>
               {st && st.alertsCount > 0 && (
                 <span className="text-[#DFC38E] tabular-nums">· {st.alertsCount} alerts</span>
               )}
@@ -492,8 +527,8 @@ export function ComplexQueryScreen() {
               <Folder className="mb-2 h-6 w-6 text-[#4A4033]" />
               <p className="text-[12px] font-medium text-[#C5BCB0]">No saved queries yet</p>
               <p className="mt-1 text-[11px] leading-relaxed text-[#857C6E]">
-                Compose a PoE 2 search or import raw Trade JSON, then click Save to organize
-                folders and run WebSocket Live Search.
+                Compose a PoE 2 search or import Trade JSON, then click Save to organize
+                folders and run Live Search.
               </p>
             </div>
           ) : (
@@ -623,13 +658,17 @@ export function ComplexQueryScreen() {
                   <span
                     className={`h-1.5 w-1.5 rounded-full ${statusDotClass(activeLiveState?.status)}`}
                   />
-                  <span>{activeLiveState ? activeLiveState.statusCodeLabel : "IDLE"}</span>
+                  <span>
+                    {activeLiveState
+                      ? formatLiveStatusLabel(activeLiveState.status, activeLiveState.statusCodeLabel)
+                      : "Idle"}
+                  </span>
                 </span>
               </div>
               <p className="text-[11.5px] text-[#857C6E]">
-                Live PoE 2 Trade API schema · {league}
+                PoE 2 Trade · {league}
                 {catalog
-                  ? ` · ${catalog.status.filterGroupCount ?? catalog.filters.length} filter groups · ${catalog.stats.length.toLocaleString("en-US")} stats`
+                  ? ` · ${catalog.status.filterGroupCount ?? catalog.filters.length} filter groups · ${catalog.stats.length.toLocaleString("en-US")} modifiers`
                   : ""}
               </p>
             </div>
@@ -720,7 +759,7 @@ export function ComplexQueryScreen() {
         {catalogLoading && !catalog && (
           <div className="flex items-center gap-2 rounded-[4px] border border-[#2A251F] bg-[#161412] px-3.5 py-2 text-[12px] text-[#C5BCB0]">
             <Loader2 className="h-3.5 w-3.5 animate-spin text-[#C2A677]" />
-            <span>Syncing live PoE 2 filters, items, and stats schema (24h cache)…</span>
+            <span>Syncing PoE 2 trade filters, items, and modifiers…</span>
           </div>
         )}
 
@@ -820,7 +859,7 @@ export function ComplexQueryScreen() {
           </div>
 
           <div className="flex flex-col gap-1 md:col-span-4">
-            <span className="text-[11px] font-medium text-[#857C6E]">Trade API Sort Order</span>
+            <span className="text-[11px] font-medium text-[#857C6E]">Sort By</span>
             <SelectField
               ariaLabel="Sort order"
               value={currentSortKey}
@@ -919,7 +958,7 @@ export function ComplexQueryScreen() {
           {/* Right: Live Search & Opt-In Polite Polling Fallback */}
           <div className="flex flex-wrap items-center gap-2">
             <label
-              title="Opt-in polite REST polling fallback (45s + jitter, max 5 items/tick, halts on 401/403/429) for queries when WebSocket is Cloudflare-blocked"
+              title="Fallback check every 45s if instant Live Search is unavailable"
               className={`inline-flex h-[34px] cursor-pointer items-center gap-1.5 rounded-[3px] border px-2.5 text-[11px] font-medium transition-colors select-none ${
                 pollFallbackEnabled
                   ? "border-[#6E5D42] bg-[#292217] text-[#DFC38E]"
@@ -939,7 +978,7 @@ export function ComplexQueryScreen() {
                 }}
                 className="h-3.5 w-3.5 accent-[#A48B62]"
               />
-              <span>Polite Poll (45s)</span>
+              <span>Auto-Check (45s)</span>
             </label>
 
             {activeIsRunning && activeQueryId ? (
@@ -961,10 +1000,10 @@ export function ComplexQueryScreen() {
                 <span>
                   {!activeQueryId || dirty
                     ? pollFallbackEnabled
-                      ? "Save & Start Poll"
+                      ? "Save & Auto-Check"
                       : "Save & Start Live"
                     : pollFallbackEnabled
-                      ? "Start Polite Poll"
+                      ? "Start Auto-Check"
                       : "Start Live Search"}
                 </span>
               </button>
@@ -996,10 +1035,23 @@ export function ComplexQueryScreen() {
             ) : (
               <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
                 {lastRelaxResult.changes.slice(0, 8).map((c) => {
-                  const readableLabel = c.label.replace(
-                    /\b([a-z]+\.stat_[0-9|]+)\b/g,
+                  let readableLabel = c.label.replace(
+                    /\b([a-z]+\.(?:stat|pseudo)_[a-z0-9_|]+)\b/gi,
                     (statId) => statById[statId]?.text.replace(/\n/g, " / ") ?? statId,
                   );
+                  if (catalog?.filters) {
+                    const m = readableLabel.match(/^([a-z0-9_]+)\s*\((min|max)\)$/i);
+                    if (m) {
+                      const fieldKey = m[1];
+                      for (const grp of catalog.filters) {
+                        const field = grp.filters.find((f) => f.id === fieldKey);
+                        if (field?.text) {
+                          readableLabel = `${field.text} (${m[2]})`;
+                          break;
+                        }
+                      }
+                    }
+                  }
                   return (
                     <span
                       key={c.path}
@@ -1031,7 +1083,9 @@ export function ComplexQueryScreen() {
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#E05A5A]" />
               <div>
                 <div className="font-semibold text-[#EDE5D5]">
-                  {activeLiveState?.statusCodeLabel ?? "LIVE_SEARCH_ERROR"}
+                  {activeLiveState
+                    ? formatLiveStatusLabel(activeLiveState.status, activeLiveState.statusCodeLabel)
+                    : "Live Search Error"}
                 </div>
                 <p className="text-[11.5px] text-[#E6B8B8]">
                   {liveError ?? activeLiveState?.message}
@@ -1057,7 +1111,7 @@ export function ComplexQueryScreen() {
                       className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#594722] bg-[#261E10] px-2.5 py-1 text-[11px] font-semibold text-[#DFC38E] hover:bg-[#352A17]"
                     >
                       <Radio className="h-3 w-3" />
-                      <span>Use Polite REST Poll (45s)</span>
+                      <span>Use Auto-Check (45s)</span>
                     </button>
                   )}
                 </>

@@ -224,14 +224,21 @@ impl ObsService {
         password_override: Option<String>,
     ) -> AppResult<ObsTestResult> {
         let settings = db.get_settings()?;
+        let saved_host = settings.obs_host.trim().to_string();
         let host = host_override
             .map(|h| h.trim().to_string())
             .filter(|h| !h.is_empty())
-            .unwrap_or(settings.obs_host);
+            .unwrap_or_else(|| saved_host.clone());
         let port = port_override.filter(|&p| p > 0).unwrap_or(settings.obs_port);
-        let password = match password_override.map(|p| p.trim().to_string()).filter(|p| !p.is_empty()) {
+        // Never send the stored DPAPI OBS password to a different unsaved host override!
+        let is_same_saved_host = host.eq_ignore_ascii_case(&saved_host);
+        let password = match password_override
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+        {
             Some(p) => Some(p),
-            None => self.load_decrypted_password(db)?,
+            None if is_same_saved_host => self.load_decrypted_password(db)?,
+            None => None,
         };
 
         let res = execute_save_replay_buffer(&host, port, password.as_deref()).await;
@@ -254,6 +261,32 @@ impl ObsService {
     }
 }
 
+/// Validates that an OBS WebSocket host is strictly local loopback or an RFC1918 / ULA private
+/// LAN address (plaintext `ws://` must never send OBS auth challenges to public internet hosts).
+pub fn is_allowed_obs_host(host: &str) -> bool {
+    let trimmed = host.trim();
+    if trimmed.is_empty()
+        || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
+        || trimmed.contains(['/', '\\', '@', '?', '#'])
+    {
+        return false;
+    }
+    if trimmed.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    let unbracketed = trimmed
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(trimmed);
+    match unbracketed.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => ip.is_loopback() || ip.is_private(),
+        Ok(std::net::IpAddr::V6(ip)) => {
+            ip.is_loopback() || (ip.segments()[0] & 0xfe00) == 0xfc00
+        }
+        Err(_) => false,
+    }
+}
+
 /// Executes one self-contained OBS WebSocket v5 session:
 /// `Hello` (op 0) -> optional SHA-256 salted auth -> `Identify` (op 1) -> `Identified` (op 2)
 /// -> `GetReplayBufferStatus` (op 6) -> `SaveReplayBuffer` (op 6) -> `RequestResponse` (op 7).
@@ -263,20 +296,24 @@ pub async fn execute_save_replay_buffer(
     password: Option<&str>,
 ) -> ObsTestResult {
     let clean_host = host.trim();
-    if clean_host.is_empty()
-        || clean_host.contains(['/', '\\', ' ', '@', '?', '#'])
-    {
+    if !is_allowed_obs_host(clean_host) {
         return ObsTestResult {
             ok: false,
             state: "error".to_string(),
             obs_version: None,
             replay_buffer_active: None,
             replay_saved: false,
-            message: "Invalid OBS WebSocket host address.".to_string(),
+            message: "OBS host must be localhost (127.0.0.1) or a local private network IP."
+                .to_string(),
         };
     }
 
-    let ws_url = format!("ws://{clean_host}:{port}");
+    let formatted_host = if clean_host.contains(':') && !clean_host.starts_with('[') {
+        format!("[{clean_host}]")
+    } else {
+        clean_host.to_string()
+    };
+    let ws_url = format!("ws://{formatted_host}:{port}");
     let (mut ws, _) = match timeout(OBS_CONNECT_TIMEOUT, connect_async(&ws_url)).await {
         Ok(Ok(pair)) => pair,
         Ok(Err(err)) => {
@@ -571,4 +608,25 @@ where
         }
     }
     Err("Did not receive matching OBS RequestResponse frame.".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn obs_host_validation_allows_local_and_lan_only() {
+        assert!(is_allowed_obs_host("127.0.0.1"));
+        assert!(is_allowed_obs_host("localhost"));
+        assert!(is_allowed_obs_host("::1"));
+        assert!(is_allowed_obs_host("192.168.1.42"));
+        assert!(is_allowed_obs_host("10.0.0.5"));
+        assert!(is_allowed_obs_host("172.16.0.10"));
+
+        assert!(!is_allowed_obs_host(""));
+        assert!(!is_allowed_obs_host("attacker.example.com"));
+        assert!(!is_allowed_obs_host("8.8.8.8"));
+        assert!(!is_allowed_obs_host("127.0.0.1:4455"));
+        assert!(!is_allowed_obs_host("127.0.0.1/path"));
+    }
 }

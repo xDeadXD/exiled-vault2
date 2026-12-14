@@ -2105,7 +2105,9 @@
             {
               "slotId": "abyss_cran_um",
               "itemName": "Preserved Cranium",
-              "aliases": [],
+              "aliases": [
+                "Preserved Craniums"
+              ],
               "nx": 0.4548,
               "ny": 0.2468,
               "nw": 0.0921,
@@ -2114,7 +2116,9 @@
             {
               "slotId": "abyss_gnawed_jaw",
               "itemName": "Gnawed Jawbone",
-              "aliases": [],
+              "aliases": [
+                "Gnawed Jawbones"
+              ],
               "nx": 0.3492,
               "ny": 0.3516,
               "nw": 0.0921,
@@ -2123,7 +2127,9 @@
             {
               "slotId": "abyss_preserved_jaw",
               "itemName": "Preserved Jawbone",
-              "aliases": [],
+              "aliases": [
+                "Preserved Jawbones"
+              ],
               "nx": 0.4548,
               "ny": 0.3516,
               "nw": 0.0921,
@@ -2132,7 +2138,9 @@
             {
               "slotId": "abyss_anc_ent_jaw",
               "itemName": "Ancient Jawbone",
-              "aliases": [],
+              "aliases": [
+                "Ancient Jawbones"
+              ],
               "nx": 0.5595,
               "ny": 0.3516,
               "nw": 0.0921,
@@ -2141,7 +2149,9 @@
             {
               "slotId": "abyss_gnawed_collar",
               "itemName": "Gnawed Collarbone",
-              "aliases": [],
+              "aliases": [
+                "Gnawed Collarbones"
+              ],
               "nx": 0.2984,
               "ny": 0.4571,
               "nw": 0.0921,
@@ -2150,7 +2160,9 @@
             {
               "slotId": "abyss_preserved_collar",
               "itemName": "Preserved Collarbone",
-              "aliases": [],
+              "aliases": [
+                "Preserved Collarbones"
+              ],
               "nx": 0.4032,
               "ny": 0.4571,
               "nw": 0.0921,
@@ -2159,7 +2171,9 @@
             {
               "slotId": "abyss_anc_ent_collar",
               "itemName": "Ancient Collarbone",
-              "aliases": [],
+              "aliases": [
+                "Ancient Collarbones"
+              ],
               "nx": 0.5087,
               "ny": 0.4571,
               "nw": 0.0921,
@@ -2168,7 +2182,9 @@
             {
               "slotId": "abyss_altered_collar",
               "itemName": "Altered Collarbone",
-              "aliases": [],
+              "aliases": [
+                "Altered Collarbones"
+              ],
               "nx": 0.6135,
               "ny": 0.4571,
               "nw": 0.0921,
@@ -2177,7 +2193,9 @@
             {
               "slotId": "abyss_gnawed_r_b",
               "itemName": "Gnawed Rib",
-              "aliases": [],
+              "aliases": [
+                "Gnawed Ribs"
+              ],
               "nx": 0.3492,
               "ny": 0.5619,
               "nw": 0.0921,
@@ -2186,7 +2204,9 @@
             {
               "slotId": "abyss_preserved_r_b",
               "itemName": "Preserved Rib",
-              "aliases": [],
+              "aliases": [
+                "Preserved Ribs"
+              ],
               "nx": 0.4548,
               "ny": 0.5619,
               "nw": 0.0921,
@@ -2195,7 +2215,9 @@
             {
               "slotId": "abyss_anc_ent_r_b",
               "itemName": "Ancient Rib",
-              "aliases": [],
+              "aliases": [
+                "Ancient Ribs"
+              ],
               "nx": 0.5595,
               "ny": 0.5619,
               "nw": 0.0921,
@@ -2205,6 +2227,7 @@
               "slotId": "abyss_vertebrae",
               "itemName": "Preserved Vertebrae",
               "aliases": [
+                "Preserved Vertebra",
                 "Ancient Vertebrae",
                 "Preserved Spine"
               ],

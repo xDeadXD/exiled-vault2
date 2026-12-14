@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Gem, Radio, Scale } from "lucide-react";
 import { FloatingHudLayer } from "@/components/hud/FloatingHudLayer";
 import { StashSlotOverlay } from "@/components/hud/StashSlotOverlay";
@@ -94,28 +94,31 @@ export function HudApp() {
   } | null>(null);
 
   useEffect(() => {
-    void hydrate().then(() => {
-      const lg = useAppStore.getState().settings.league;
-      void fetchStashOverlayPayload(lg)
-        .then(setStashOverlay)
-        .catch(() => {});
-      void fetchStashSessionDelta(lg)
-        .then(setSessionDelta)
-        .catch(() => {});
-      void useEconomyStore
-        .getState()
-        .loadCategory(lg, "currency", false)
-        .catch(() => {});
-      void useMappingStore.getState().hydrate(lg).catch(() => {});
-      void useCampaignStore
-        .getState()
-        .hydrate(useAppStore.getState().settings.campaignAutoAdvance)
-        .catch(() => {});
-      void useTradeCompanionStore.getState().hydrate().catch(() => {});
-    });
+    void hydrate()
+      .then(() => {
+        const lg = useAppStore.getState().settings.league;
+        void fetchStashOverlayPayload(lg)
+          .then(setStashOverlay)
+          .catch(() => {});
+        void fetchStashSessionDelta(lg)
+          .then(setSessionDelta)
+          .catch(() => {});
+        void useEconomyStore
+          .getState()
+          .loadCategory(lg, "currency", false)
+          .catch(() => {});
+        void useMappingStore.getState().hydrate(lg).catch(() => {});
+        void useCampaignStore
+          .getState()
+          .hydrate(useAppStore.getState().settings.campaignAutoAdvance)
+          .catch(() => {});
+        void useTradeCompanionStore.getState().hydrate().catch(() => {});
+      })
+      .catch(() => {});
 
+    let disposed = false;
     const unlisteners: (() => void)[] = [];
-    void Promise.all([
+    void Promise.allSettled([
       listenTauriEvent<AppSettings>("settings-updated", (s) => {
         setSettingsDirect(s);
         void fetchStashOverlayPayload(s.league)
@@ -191,8 +194,16 @@ export function HudApp() {
         // Sound plays cleanly from Main window to avoid double chime; HUD updates state immediately
         useTradeCompanionStore.getState().onLiveWhisperReceived(w, false);
       }),
-    ]).then((fns) => {
-      unlisteners.push(...fns);
+    ]).then((results) => {
+      for (const res of results) {
+        if (res.status === "fulfilled") {
+          if (disposed) {
+            res.value();
+          } else {
+            unlisteners.push(res.value);
+          }
+        }
+      }
     });
 
     const unsubSaleMode = subscribeSaleModeStorage((mode) => {
@@ -201,10 +212,29 @@ export function HudApp() {
     });
 
     return () => {
+      disposed = true;
+      if (hudToastTimerRef.current) clearTimeout(hudToastTimerRef.current);
+      if (liveAlertTimerRef.current) clearTimeout(liveAlertTimerRef.current);
       unsubSaleMode();
       for (const unlisten of unlisteners) unlisten();
+      unlisteners.length = 0;
     };
   }, [hydrate, setSettingsDirect, setHudLayoutsDirect, setOverlayStatus]);
+
+  const handleInteractiveRectsChange = useCallback(
+    (rects: Parameters<typeof setHudInteractiveRects>[0]) => {
+      void setHudInteractiveRects(rects).catch(() => {});
+    },
+    [],
+  );
+
+  const handlePointerDraggingChange = useCallback((dragging: boolean) => {
+    void setHudPointerDragging(dragging).catch(() => {});
+  }, []);
+
+  const handleRefocusGame = useCallback(() => {
+    void refocusGameWindow().catch(() => {});
+  }, []);
 
   // Safe focused HUD WebView Escape keydown handler (never hijacks PoE 2 Esc)
   useEffect(() => {
@@ -214,7 +244,7 @@ export function HudApp() {
         usePriceCheckStore.getState().cancelSearch();
         setPriceCheckAnchor(null);
         setPurchaseCapture(null);
-        void dismissOverlayToGame("hud");
+        void dismissOverlayToGame("hud").catch(() => {});
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -259,9 +289,10 @@ export function HudApp() {
         onWhisperStatus={setWhisperStatus}
         onSaveLayout={(layout) => void updateHudLayout(layout)}
         onExitEditMode={() => void toggleHudEditMode(false)}
-        onInteractiveRectsChange={(rects) => void setHudInteractiveRects(rects)}
-        onPointerDraggingChange={(dragging) => void setHudPointerDragging(dragging)}
-        onRefocusGame={() => void refocusGameWindow()}
+        dpiScalePct={overlayStatus.gameWindow.dpiScalePct}
+        onInteractiveRectsChange={handleInteractiveRectsChange}
+        onPointerDraggingChange={handlePointerDraggingChange}
+        onRefocusGame={handleRefocusGame}
       />
 
       {stashOverlay && (stashOverlay.visible || stashOverlay.calibrationMode) && (
@@ -269,40 +300,50 @@ export function HudApp() {
           payload={stashOverlay}
           league={settings.league}
           onSaveCalibration={(cal) => {
-            void saveStashOverlayCalibration(settings.league, cal);
+            void saveStashOverlayCalibration(settings.league, cal).catch(() => {});
           }}
           onCancelCalibration={() => {
-            void setStashCalibrationMode(false);
+            void setStashCalibrationMode(false).catch(() => {});
           }}
           onSelectTab={(tab, sub) => {
-            void setActiveStashOverlayTab(settings.league, tab, sub).then(setStashOverlay);
+            void setActiveStashOverlayTab(settings.league, tab, sub)
+              .then(setStashOverlay)
+              .catch(() => {});
           }}
           onChangeCurrencyMode={(mode) => {
-            void setStashOverlayDisplayOptions(settings.league, { currencyMode: mode }).then(
-              setStashOverlay,
-            );
+            void setStashOverlayDisplayOptions(settings.league, { currencyMode: mode })
+              .then(setStashOverlay)
+              .catch(() => {});
           }}
           onChangePriceBasis={(basis) => {
-            void setStashOverlayDisplayOptions(settings.league, { priceBasis: basis }).then(
-              setStashOverlay,
-            );
+            void setStashOverlayDisplayOptions(settings.league, { priceBasis: basis })
+              .then(setStashOverlay)
+              .catch(() => {});
           }}
           onToggleAutoDetect={(enabled) => {
-            void setStashOverlayDisplayOptions(settings.league, { autoDetect: enabled }).then(
-              setStashOverlay,
-            );
+            void setStashOverlayDisplayOptions(settings.league, { autoDetect: enabled })
+              .then(setStashOverlay)
+              .catch(() => {});
           }}
           onSaveLayoutOverride={(rec) => {
-            void saveStashLayoutOverride(settings.league, rec).then(setStashOverlay);
+            void saveStashLayoutOverride(settings.league, rec)
+              .then(setStashOverlay)
+              .catch(() => {});
           }}
           onResetLayoutOverrides={(tabKey) => {
-            void resetStashLayoutOverrides(settings.league, tabKey).then(setStashOverlay);
+            void resetStashLayoutOverrides(settings.league, tabKey)
+              .then(setStashOverlay)
+              .catch(() => {});
           }}
           onSaveTabMicroOffset={(offset) => {
-            void saveStashTabMicroOffset(settings.league, offset).then(setStashOverlay);
+            void saveStashTabMicroOffset(settings.league, offset)
+              .then(setStashOverlay)
+              .catch(() => {});
           }}
           onResetTabMicroOffset={(resKey, tabKey) => {
-            void resetStashTabMicroOffset(settings.league, resKey, tabKey).then(setStashOverlay);
+            void resetStashTabMicroOffset(settings.league, resKey, tabKey)
+              .then(setStashOverlay)
+              .catch(() => {});
           }}
           onAutoCalibrated={() => {
             void fetchStashOverlayPayload(settings.league).then(setStashOverlay).catch(() => {});

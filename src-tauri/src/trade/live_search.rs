@@ -1,12 +1,12 @@
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::{watch, Mutex};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::header::{HeaderValue, COOKIE, ORIGIN, USER_AGENT};
@@ -228,6 +228,39 @@ struct RunningSubscription {
     handle: JoinHandle<()>,
 }
 
+/// Maximum listing IDs retained in memory per active live search subscription (FIFO eviction)
+/// so 8+ hour live searches never leak memory unboundedly.
+const MAX_KNOWN_LIVE_IDS: usize = 2_000;
+
+struct BoundedIdSet {
+    set: HashSet<String>,
+    order: VecDeque<String>,
+    cap: usize,
+}
+
+impl BoundedIdSet {
+    fn new(cap: usize) -> Self {
+        Self {
+            set: HashSet::with_capacity(cap.min(256)),
+            order: VecDeque::with_capacity(cap.min(256)),
+            cap: cap.max(1),
+        }
+    }
+
+    fn insert(&mut self, id: String) -> bool {
+        if !self.set.insert(id.clone()) {
+            return false;
+        }
+        self.order.push_back(id);
+        while self.order.len() > self.cap {
+            if let Some(evicted) = self.order.pop_front() {
+                self.set.remove(&evicted);
+            }
+        }
+        true
+    }
+}
+
 #[derive(Default)]
 struct LiveSearchInner {
     running: HashMap<i64, RunningSubscription>,
@@ -240,9 +273,13 @@ pub struct LiveSearchManager {
 }
 
 impl LiveSearchManager {
+    fn lock_inner(&self) -> std::sync::MutexGuard<'_, LiveSearchInner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Returns all tracked live search statuses sorted by query ID.
     pub async fn get_statuses(&self) -> Vec<LiveSearchSubscriptionState> {
-        let guard = self.inner.lock().await;
+        let guard = self.lock_inner();
         let mut out: Vec<LiveSearchSubscriptionState> = guard.statuses.values().cloned().collect();
         out.sort_by_key(|s| s.query_id);
         out
@@ -250,7 +287,7 @@ impl LiveSearchManager {
 
     /// Returns whether a saved query currently has an active running task.
     pub async fn is_running(&self, query_id: i64) -> bool {
-        let guard = self.inner.lock().await;
+        let guard = self.lock_inner();
         guard
             .running
             .get(&query_id)
@@ -271,7 +308,7 @@ impl LiveSearchManager {
 
         // Prune finished handles and stop existing task for this query_id if already running.
         {
-            let mut guard = self.inner.lock().await;
+            let mut guard = self.lock_inner();
             guard.running.retain(|_, sub| !sub.handle.is_finished());
 
             if let Some(prev) = guard.running.remove(&query_id) {
@@ -303,7 +340,7 @@ impl LiveSearchManager {
         let query_clone = saved_query.clone();
 
         {
-            let mut guard = self.inner.lock().await;
+            let mut guard = self.lock_inner();
             guard.statuses.insert(query_id, initial_state.clone());
         }
         let _ = app.emit("live-search-status", &initial_state);
@@ -313,7 +350,7 @@ impl LiveSearchManager {
         });
 
         {
-            let mut guard = self.inner.lock().await;
+            let mut guard = self.lock_inner();
             guard
                 .running
                 .insert(query_id, RunningSubscription { cancel_tx, handle });
@@ -329,7 +366,7 @@ impl LiveSearchManager {
         query_id: i64,
     ) -> AppResult<Option<LiveSearchSubscriptionState>> {
         let maybe_state = {
-            let mut guard = self.inner.lock().await;
+            let mut guard = self.lock_inner();
             if let Some(sub) = guard.running.remove(&query_id) {
                 let _ = sub.cancel_tx.send(true);
                 sub.handle.abort();
@@ -352,10 +389,20 @@ impl LiveSearchManager {
         Ok(maybe_state)
     }
 
+    /// Removes a deleted saved query's status entry from memory so deleted queries don't accumulate.
+    pub fn remove_query_status(&self, query_id: i64) {
+        let mut guard = self.lock_inner();
+        if let Some(sub) = guard.running.remove(&query_id) {
+            let _ = sub.cancel_tx.send(true);
+            sub.handle.abort();
+        }
+        guard.statuses.remove(&query_id);
+    }
+
     /// Aborts every active WebSocket/polling task cleanly (called on user Stop All & app shutdown).
     pub async fn stop_all(&self, app: Option<&AppHandle>) {
         let stopped_states: Vec<LiveSearchSubscriptionState> = {
-            let mut guard = self.inner.lock().await;
+            let mut guard = self.lock_inner();
             for (_, sub) in guard.running.drain() {
                 let _ = sub.cancel_tx.send(true);
                 sub.handle.abort();
@@ -382,12 +429,12 @@ impl LiveSearchManager {
     }
 
     /// Synchronous shutdown helper invoked from Tauri `RunEvent::Exit` to abort every task immediately.
+    /// Uses `std::sync::Mutex` (never held across `.await`) so shutdown can never skip aborting tasks.
     pub fn abort_all_blocking(&self) {
-        if let Ok(mut guard) = self.inner.try_lock() {
-            for (_, sub) in guard.running.drain() {
-                let _ = sub.cancel_tx.send(true);
-                sub.handle.abort();
-            }
+        let mut guard = self.lock_inner();
+        for (_, sub) in guard.running.drain() {
+            let _ = sub.cancel_tx.send(true);
+            sub.handle.abort();
         }
     }
 
@@ -398,7 +445,7 @@ impl LiveSearchManager {
         mutator: impl FnOnce(&mut LiveSearchSubscriptionState),
     ) {
         let updated = {
-            let mut guard = self.inner.lock().await;
+            let mut guard = self.lock_inner();
             if let Some(st) = guard.statuses.get_mut(&query_id) {
                 mutator(st);
                 st.status_code_label = status_label(st.status).to_string();
@@ -414,7 +461,7 @@ impl LiveSearchManager {
     }
 
     async fn remove_running_handle(&self, query_id: i64) {
-        let mut guard = self.inner.lock().await;
+        let mut guard = self.lock_inner();
         guard.running.remove(&query_id);
     }
 }
@@ -548,7 +595,10 @@ async fn run_websocket_loop(
 
     let trade_query_id = parsed_search.id;
     let trade_url = build_trade2_public_url(&saved_query.league, &trade_query_id);
-    let mut known_ids: HashSet<String> = parsed_search.result.into_iter().take(200).collect();
+    let mut known_ids = BoundedIdSet::new(MAX_KNOWN_LIVE_IDS);
+    for id in parsed_search.result.into_iter().take(200) {
+        known_ids.insert(id);
+    }
 
     manager
         .update_status(app, saved_query.id, |st| {
@@ -851,7 +901,7 @@ async fn run_polite_polling_loop(
         .insert("indexed".to_string(), "desc".to_string());
     let payload = poll_doc.to_trade2_payload();
 
-    let mut known_ids: HashSet<String> = HashSet::new();
+    let mut known_ids = BoundedIdSet::new(MAX_KNOWN_LIVE_IDS);
     let mut seeded = false;
     let mut tick_idx: u32 = 0;
 

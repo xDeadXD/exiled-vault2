@@ -10,6 +10,7 @@ import {
   updateGggAccountNameOverride,
   verifyGggSession,
 } from "@/lib/auth";
+import { sanitizeUserError } from "@/lib/errors";
 import type { GggAuthStatus } from "@/types/app";
 
 interface AuthStoreState {
@@ -26,10 +27,10 @@ interface AuthStoreState {
     poesessid: string;
     cfClearance?: string;
   }) => Promise<boolean>;
-  captureNow: () => Promise<void>;
-  verify: () => Promise<void>;
-  setAccountNameOverride: (name: string) => Promise<void>;
-  disconnect: () => Promise<void>;
+  captureNow: () => Promise<boolean>;
+  verify: () => Promise<boolean>;
+  setAccountNameOverride: (name: string) => Promise<boolean>;
+  disconnect: () => Promise<boolean>;
   clearError: () => void;
 }
 
@@ -91,11 +92,13 @@ export const useAuthStore = create<AuthStoreState>((set) => ({
     try {
       const status = await captureGggLoginNow();
       set({ status, loading: false, error: status.lastError });
+      return status.connected && !status.lastError;
     } catch (err) {
       set({
         loading: false,
         error: extractErrorMessage(err, "Could not capture session yet."),
       });
+      return false;
     }
   },
 
@@ -104,11 +107,13 @@ export const useAuthStore = create<AuthStoreState>((set) => ({
     try {
       const status = await verifyGggSession();
       set({ status, loading: false, error: status.lastError });
+      return status.connected && !status.lastError;
     } catch (err) {
       set({
         loading: false,
         error: extractErrorMessage(err, "Session verification failed."),
       });
+      return false;
     }
   },
 
@@ -117,11 +122,13 @@ export const useAuthStore = create<AuthStoreState>((set) => ({
     try {
       const status = await updateGggAccountNameOverride(name);
       set({ status, loading: false });
+      return true;
     } catch (err) {
       set({
         loading: false,
         error: extractErrorMessage(err, "Failed to save account name override."),
       });
+      return false;
     }
   },
 
@@ -130,11 +137,13 @@ export const useAuthStore = create<AuthStoreState>((set) => ({
     try {
       const status = await disconnectGggAccount();
       set({ status, loading: false, error: null });
+      return true;
     } catch (err) {
       set({
         loading: false,
         error: extractErrorMessage(err, "Failed to clear GGG session."),
       });
+      return false;
     }
   },
 
@@ -142,11 +151,5 @@ export const useAuthStore = create<AuthStoreState>((set) => ({
 }));
 
 export function extractErrorMessage(err: unknown, fallback: string): string {
-  if (typeof err === "string") return err;
-  if (err instanceof Error && err.message) return err.message;
-  if (err && typeof err === "object" && "message" in err) {
-    const m = (err as { message?: unknown }).message;
-    if (typeof m === "string" && m.trim()) return m;
-  }
-  return fallback;
+  return sanitizeUserError(err, fallback);
 }

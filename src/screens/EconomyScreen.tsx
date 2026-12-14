@@ -71,10 +71,10 @@ export function EconomyScreen() {
   const errorMsg = errorCategories[cacheKey];
 
   useEffect(() => {
-    if (!snapshot && !isLoading) {
+    if (!snapshot && !isLoading && !errorMsg) {
       void loadCategory(league, selectedCategory, false);
     }
-  }, [league, selectedCategory, snapshot, isLoading, loadCategory]);
+  }, [league, selectedCategory, snapshot, isLoading, errorMsg, loadCategory]);
 
   const activeCategory =
     ECONOMY_CATEGORIES.find((c) => c.id === selectedCategory) ?? ECONOMY_CATEGORIES[1];

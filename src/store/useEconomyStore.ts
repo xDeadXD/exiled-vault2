@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { PREFETCH_CORE_ASSET_URLS } from "@/lib/assets";
+import { sanitizeUserError } from "@/lib/errors";
 import {
   fetchEconomyCategory,
   fetchEconomyLeagues,
@@ -107,7 +108,7 @@ export const useEconomyStore = create<EconomyStoreState>((set, get) => ({
         errorCategories: { ...s.errorCategories, [key]: null },
       }));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Failed to fetch live economy data.";
+      const msg = sanitizeUserError(err, "Failed to fetch live economy data.");
       set((s) => ({
         loadingCategories: { ...s.loadingCategories, [key]: false },
         errorCategories: { ...s.errorCategories, [key]: msg },
@@ -133,7 +134,7 @@ export const useEconomyStore = create<EconomyStoreState>((set, get) => ({
         errorHomeWatch: { ...s.errorHomeWatch, [league]: null },
       }));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Failed to sync market watch.";
+      const msg = sanitizeUserError(err, "Failed to sync market watch.");
       set((s) => ({
         loadingHomeWatch: { ...s.loadingHomeWatch, [league]: false },
         errorHomeWatch: { ...s.errorHomeWatch, [league]: msg },
@@ -142,18 +143,22 @@ export const useEconomyStore = create<EconomyStoreState>((set, get) => ({
   },
 
   toggleFavorite: async (row, league) => {
-    await toggleEconomyFavorite({
-      itemId: row.id,
-      category: row.category,
-      itemName: row.name,
-      iconUrl: row.iconUrl,
-    });
-    const favorites = await listEconomyFavorites();
-    set({ favorites });
+    try {
+      await toggleEconomyFavorite({
+        itemId: row.id,
+        category: row.category,
+        itemName: row.name,
+        iconUrl: row.iconUrl,
+      });
+      const favorites = await listEconomyFavorites();
+      set({ favorites });
 
-    // Refresh Favorites category cache and Home Watch cleanly from cached SQLite/memory data
-    void get().loadCategory(league, "favorites", false);
-    void get().loadHomeWatch(league, false);
+      // Refresh Favorites category cache and Home Watch cleanly from cached SQLite/memory data
+      void get().loadCategory(league, "favorites", false);
+      void get().loadHomeWatch(league, false);
+    } catch {
+      // Avoid unhandled rejection on transient persistence failure
+    }
   },
 
   isFavorited: (itemId, category) => {

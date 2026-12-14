@@ -457,7 +457,7 @@
       "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvT21lbnMvVm9vZG9vT21lbnMzUmVkIiwic2NhbGUiOjEsInJlYWxtIjoicG9lMiJ9XQ/9cfdcc9e1a/VoodooOmens3Red.png",
       "summary": "Item has undergone a second corruption outcome (e.g., dual enchants or extra sockets + enchant).",
       "bullets": [
-        "Track separately in Price Check & Complex Query via `misc_filters.twice_corrupted`.",
+        "Track separately in Price Check & Complex Query using the Twice Corrupted filter.",
         "High-value chase state on endgame Uniques (Morior Invictus, Headhunter) and mirror-tier Rares."
       ]
     },

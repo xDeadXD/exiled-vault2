@@ -32,10 +32,10 @@ export async function checkForAppUpdates(): Promise<UpdateCheckResult> {
     return tauriInvoke<UpdateCheckResult>("updater_check_for_updates");
   }
   return {
-    currentVersion: "1.0.2",
-    latestVersion: "1.0.2",
+    currentVersion: "1.1.2",
+    latestVersion: "1.1.2",
     updateAvailable: false,
-    releaseName: "ExileVault II v1.0.2",
+    releaseName: "ExileVault II v1.1.2",
     releaseNotes: "",
     releaseUrl: "https://github.com/xDeadXD/exiled-vault2/releases",
     publishedAt: "",
@@ -47,12 +47,9 @@ export async function checkForAppUpdates(): Promise<UpdateCheckResult> {
   };
 }
 
-export async function downloadAndInstallUpdate(
-  installerUrl: string,
-  installerName: string,
-): Promise<void> {
+export async function downloadAndInstallUpdate(): Promise<void> {
   if (!isTauriRuntime()) return;
-  await tauriInvoke("updater_download_and_install", { installerUrl, installerName });
+  await tauriInvoke("updater_download_and_install");
 }
 
 export async function openReleaseUrl(url: string): Promise<void> {

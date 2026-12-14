@@ -8,8 +8,11 @@ use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, USER_AGENT as HDR_USER_AGE
 use crate::error::{AppError, AppResult};
 
 /// Descriptive User-Agent sent on every outbound HTTP request per GGG ToS and poe.ninja etiquette.
-pub const USER_AGENT: &str =
-    "ExileVaultII/1.1.2 (https://github.com/exilevault/exile-vault-2; contact: dev@exilevault.local)";
+pub const USER_AGENT: &str = concat!(
+    "ExileVaultII/",
+    env!("CARGO_PKG_VERSION"),
+    " (https://github.com/xDeadXD/exiled-vault2; contact: github.com/xDeadXD/exiled-vault2/issues)"
+);
 
 pub fn build_http_client(timeout_secs: u64) -> AppResult<reqwest::Client> {
     build_http_client_with_timeouts(10, timeout_secs)

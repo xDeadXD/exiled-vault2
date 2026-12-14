@@ -373,8 +373,9 @@ pub fn stash_get_overlay_payload(
 ) -> AppResult<StashOverlayPayload> {
     let payload = stash.build_overlay_payload(&app, &db, &league)?;
     if payload.economy_updated_at.is_none() || payload.divine_to_exalt <= 0.0 {
-        StashService::warm_overlay_economy_async(app, league);
+        StashService::warm_overlay_economy_async(app.clone(), league.clone());
     }
+    stash.ensure_tab_economy_warm_async(app, &db, &league, payload.active_tab.as_deref());
     Ok(payload)
 }
 

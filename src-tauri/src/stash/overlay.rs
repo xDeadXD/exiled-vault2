@@ -878,4 +878,172 @@ mod tests {
         assert_eq!(spine.tier, "unpriced");
         assert_eq!(spine.display_currency, "none");
     }
+
+    #[test]
+    fn abyssal_bones_resolve_real_prices_from_sqlite_and_render_on_abyss_overlay() {
+        use crate::db::{CachedEconomySnapshot, Database};
+
+        let db = Database::open_in_memory().expect("in-memory db");
+        let league = "Conquerors of Wraeclast";
+        let now = 1_750_000_000i64;
+
+        let save_exchange = |cat: &str, entries: &[(&str, &str, f64)]| {
+            let items: Vec<String> = entries
+                .iter()
+                .map(|(id, name, _)| {
+                    format!(
+                        r#"{{"id":"{id}","name":"{name}","category":"{cat}","image":"","detailsId":"{id}"}}"#
+                    )
+                })
+                .collect();
+            let lines: Vec<String> = entries
+                .iter()
+                .map(|(id, _, val)| format!(r#"{{"id":"{id}","primaryValue":{val}}}"#))
+                .collect();
+            let payload_json = format!(
+                r#"{{"core":{{"primary":"divine","secondary":"chaos","rates":{{"exalted":360.0,"chaos":12.0}},"items":[]}},"items":[{}],"lines":[{}]}}"#,
+                items.join(","),
+                lines.join(",")
+            );
+            db.upsert_economy_snapshot(&CachedEconomySnapshot {
+                league: league.to_string(),
+                category: format!("exchange:{cat}"),
+                fetched_at: now,
+                primary_currency: "divine".to_string(),
+                secondary_currency: "chaos".to_string(),
+                divine_to_exalt: Some(360.0),
+                divine_to_chaos: Some(12.0),
+                divine_to_annul: Some(2.0),
+                payload_json,
+            })
+            .unwrap();
+        };
+
+        save_exchange("Currency", &[("divine", "Divine Orb", 1.0)]);
+        save_exchange(
+            "Fragments",
+            &[("kulemaks-invitation", "Kulemak's Invitation", 1.16)],
+        );
+        save_exchange(
+            "Abyss",
+            &[
+                ("gnawed-jawbone", "Gnawed Jawbone", 0.03778),
+                ("preserved-jawbone", "Preserved Jawbone", 0.03157),
+                ("ancient-jawbone", "Ancient Jawbone", 1.30),
+                ("gnawed-collarbone", "Gnawed Collarbone", 0.04972),
+                ("preserved-collarbone", "Preserved Collarbone", 0.2681),
+                ("ancient-collarbone", "Ancient Collarbone", 0.7297),
+                ("altered-collarbone", "Altered Collarbone", 0.6168),
+                ("gnawed-rib", "Gnawed Rib", 0.02125),
+                ("preserved-rib", "Preserved Rib", 0.1444),
+                ("ancient-rib", "Ancient Rib", 0.7495),
+                ("preserved-cranium", "Preserved Cranium", 0.1661),
+                ("preserved-vertebrae", "Preserved Vertebrae", 0.35),
+                ("amanamus-gaze", "Amanamu's Gaze", 4.23),
+                ("tecrods-gaze", "Tecrod's Gaze", 3.21),
+                ("kurgals-gaze", "Kurgal's Gaze", 7.43),
+                ("ulamans-gaze", "Ulaman's Gaze", 6.83),
+            ],
+        );
+        save_exchange(
+            "Ritual",
+            &[
+                ("omen-of-abyssal-echoes", "Omen of Abyssal Echoes", 2.31),
+                (
+                    "omen-of-sinistral-necromancy",
+                    "Omen of Sinistral Necromancy",
+                    0.3716,
+                ),
+                (
+                    "omen-of-dextral-necromancy",
+                    "Omen of Dextral Necromancy",
+                    0.1558,
+                ),
+                ("omen-of-the-liege", "Omen of the Liege", 0.02503),
+                ("omen-of-the-sovereign", "Omen of the Sovereign", 0.01854),
+                ("omen-of-light", "Omen of Light", 4.75),
+                ("omen-of-putrefaction", "Omen of Putrefaction", 0.2777),
+                (
+                    "omen-of-the-blackblooded",
+                    "Omen of the Blackblooded",
+                    0.04370,
+                ),
+            ],
+        );
+
+        let (price_index, updated_at) = StashPriceIndex::build_from_cached_db(&db, league);
+        assert_eq!(updated_at, Some(now));
+        assert!((price_index.divine_to_exalt - 360.0).abs() < 1e-6);
+
+        // Verify Gazes also resolve in StashPriceIndex
+        for gaze in [
+            "Amanamu's Gaze",
+            "Tecrod's Gaze",
+            "Kurgal's Gaze",
+            "Ulaman's Gaze",
+        ] {
+            let unit = price_index
+                .lookup_exchange_unit(gaze, &[])
+                .unwrap_or_else(|| panic!("expected {gaze} to resolve"));
+            assert!(unit.unit_divine > 1.0 && unit.unit_exalt > 360.0);
+            assert_eq!(unit.category, "Abyss");
+        }
+
+        // Verify ALL 21 slots on the Abyss Specialty Stash Overlay render real non-zero prices!
+        let setup = StashSetupConfig::default_for_league(league);
+        let tabs = build_unified_overlay_tabs(&price_index, &[], &setup, &[], 12, None);
+        let abyss = tabs.iter().find(|t| t.tab_key == "abyss").expect("abyss tab");
+        assert_eq!(abyss.slots.len(), 21);
+
+        for bone_name in [
+            "Gnawed Jawbone",
+            "Preserved Jawbone",
+            "Ancient Jawbone",
+            "Gnawed Collarbone",
+            "Preserved Collarbone",
+            "Ancient Collarbone",
+            "Altered Collarbone",
+            "Gnawed Rib",
+            "Preserved Rib",
+            "Ancient Rib",
+            "Preserved Cranium",
+            "Preserved Vertebrae",
+        ] {
+            let slot = abyss
+                .slots
+                .iter()
+                .find(|s| s.name == bone_name)
+                .unwrap_or_else(|| panic!("missing abyss slot '{bone_name}'"));
+            assert!(
+                slot.has_price && !slot.badge_text.is_empty() && slot.tier != "unpriced",
+                "Abyssal Bone slot '{bone_name}' must be priced on overlay: {slot:?}"
+            );
+            assert!(
+                slot.unit_value_exalt.unwrap_or(0.0) > 0.0
+                    && slot.unit_value_divine.unwrap_or(0.0) > 0.0
+            );
+        }
+
+        // Ancient Jawbone (1.30 div >= 1.0) should render in Divine with high-value gold glow
+        let ancient_jaw = abyss
+            .slots
+            .iter()
+            .find(|s| s.name == "Ancient Jawbone")
+            .unwrap();
+        assert_eq!(ancient_jaw.badge_text, "1.3");
+        assert_eq!(ancient_jaw.display_currency, "divine");
+        assert!(ancient_jaw.high_value_glow);
+
+        // Every single one of the 21 slots is priced cleanly (0 unpriced amber triangles!)
+        let unpriced: Vec<&str> = abyss
+            .slots
+            .iter()
+            .filter(|s| !s.has_price)
+            .map(|s| s.name.as_str())
+            .collect();
+        assert!(
+            unpriced.is_empty(),
+            "All 21 Abyss overlay slots must be priced, unpriced: {unpriced:?}"
+        );
+    }
 }

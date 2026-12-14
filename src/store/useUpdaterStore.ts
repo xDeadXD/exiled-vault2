@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { sanitizeUserError } from "@/lib/errors";
 import {
   checkForAppUpdates,
   downloadAndInstallUpdate,
@@ -50,7 +51,7 @@ export const useUpdaterStore = create<UpdaterStoreState>((set, get) => ({
       });
       return res;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = sanitizeUserError(err, "Could not check for updates right now.");
       set({
         checking: false,
         error: silent ? null : msg,
@@ -67,12 +68,12 @@ export const useUpdaterStore = create<UpdaterStoreState>((set, get) => ({
     }
     set({ installing: true, error: null, progress: { stage: "downloading", downloadedBytes: 0, totalBytes: info.installerSizeBytes, percent: 0 } });
     try {
-      await downloadAndInstallUpdate(info.installerUrl, info.installerName);
+      await downloadAndInstallUpdate();
     } catch (err) {
       set({
         installing: false,
         progress: null,
-        error: err instanceof Error ? err.message : String(err),
+        error: sanitizeUserError(err, "Update download failed."),
       });
     }
   },

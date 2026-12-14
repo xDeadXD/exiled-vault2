@@ -175,6 +175,7 @@ pub async fn query_delete(
     id: i64,
 ) -> AppResult<()> {
     let _ = live.stop_subscription(&app, id).await;
+    live.remove_query_status(id);
     db.delete_saved_query(id)
 }
 

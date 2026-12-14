@@ -323,6 +323,15 @@ pub fn unix_timestamp() -> i64 {
 
 pub struct Database {
     conn: Mutex<Connection>,
+    /// In-memory cache of `app_settings` updated coherently on every `save_settings` call,
+    /// eliminating idle SQLite polling overhead from background tracker/detector loops.
+    settings_cache: Mutex<Option<AppSettings>>,
+}
+
+impl Drop for Database {
+    fn drop(&mut self) {
+        self.checkpoint_wal();
+    }
 }
 
 impl Database {
@@ -331,10 +340,13 @@ impl Database {
             std::fs::create_dir_all(parent)?;
         }
         let mut conn = Connection::open(path)?;
-        conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;",
+        )?;
         migrations::run_migrations(&mut conn)?;
         let db = Self {
             conn: Mutex::new(conn),
+            settings_cache: Mutex::new(None),
         };
         db.seed_default_hud_layouts_if_empty()?;
         Ok(db)
@@ -343,10 +355,11 @@ impl Database {
     #[cfg(test)]
     pub fn open_in_memory() -> AppResult<Self> {
         let mut conn = Connection::open_in_memory()?;
-        conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+        conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;")?;
         migrations::run_migrations(&mut conn)?;
         let db = Self {
             conn: Mutex::new(conn),
+            settings_cache: Mutex::new(None),
         };
         db.seed_default_hud_layouts_if_empty()?;
         Ok(db)
@@ -382,19 +395,26 @@ impl Database {
     }
 
     pub fn get_settings(&self) -> AppResult<AppSettings> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|e| AppError::StateLock(e.to_string()))?;
-        let mut stmt = conn.prepare("SELECT key, value FROM app_settings")?;
-        let rows = stmt.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-
+        if let Ok(cache) = self.settings_cache.lock() {
+            if let Some(ref cached) = *cache {
+                return Ok(cached.clone());
+            }
+        }
         let mut map = HashMap::new();
-        for row in rows {
-            let (k, v) = row?;
-            map.insert(k, v);
+        {
+            let conn = self
+                .conn
+                .lock()
+                .map_err(|e| AppError::StateLock(e.to_string()))?;
+            let mut stmt = conn.prepare("SELECT key, value FROM app_settings")?;
+            let rows = stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+
+            for row in rows {
+                let (k, v) = row?;
+                map.insert(k, v);
+            }
         }
 
         let mut settings = AppSettings::default();
@@ -487,6 +507,10 @@ impl Database {
         }
         if let Some(v) = map.get("developer_mode") {
             settings.developer_mode = v == "true" || v == "1";
+        }
+
+        if let Ok(mut cache) = self.settings_cache.lock() {
+            *cache = Some(settings.clone());
         }
 
         Ok(settings)
@@ -605,6 +629,11 @@ impl Database {
             )?;
         }
         tx.commit()?;
+        drop(conn);
+
+        if let Ok(mut cache) = self.settings_cache.lock() {
+            *cache = Some(normalized.clone());
+        }
 
         Ok(normalized)
     }
@@ -917,7 +946,9 @@ impl Database {
 
     pub fn checkpoint_wal(&self) {
         if let Ok(conn) = self.conn.lock() {
-            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+            if let Err(err) = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);") {
+                tracing::warn!("SQLite WAL checkpoint failed: {err}");
+            }
         }
     }
 

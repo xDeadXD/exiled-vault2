@@ -1266,6 +1266,21 @@ impl Database {
             )?;
         }
 
+        // Retain newest 100 snapshots per league plus always keep the active session baseline
+        // (ON DELETE CASCADE automatically cleans stash_snapshot_items to prevent 8-hour DB bloat).
+        tx.execute(
+            "DELETE FROM stash_snapshots
+             WHERE league = ?1
+               AND is_session_baseline = 0
+               AND id NOT IN (
+                   SELECT id FROM stash_snapshots
+                   WHERE league = ?1
+                   ORDER BY captured_at DESC, id DESC
+                   LIMIT 100
+               )",
+            params![summary.league],
+        )?;
+
         tx.commit()?;
 
         let mut out = summary.clone();
@@ -1301,6 +1316,96 @@ impl Database {
         Ok(out)
     }
 
+    /// Aggregates filtered snapshot totals (Ex/Div, item count, tab count) via a single SQL
+    /// GROUP BY query without reading `item_json` blobs (eliminates 200+ N+1 queries on zone changes).
+    fn apply_filtered_totals_in_sql(
+        &self,
+        mut snaps: Vec<StashSnapshotSummary>,
+        preset_name: &str,
+        excluded_tabs: &[String],
+    ) -> AppResult<Vec<StashSnapshotSummary>> {
+        if snaps.is_empty() {
+            return Ok(snaps);
+        }
+
+        let excluded_lower: std::collections::HashSet<String> = excluded_tabs
+            .iter()
+            .map(|t| t.trim().to_ascii_lowercase())
+            .filter(|t| !t.is_empty())
+            .collect();
+
+        let id_csv = snaps
+            .iter()
+            .map(|s| s.id.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+
+        let mut agg_by_snap: std::collections::HashMap<
+            i64,
+            (f64, f64, i64, std::collections::HashSet<String>),
+        > = std::collections::HashMap::with_capacity(snaps.len());
+
+        let sql = format!(
+            "SELECT snapshot_id, tab_name, stash_kind,
+                    COALESCE(SUM(total_value_exalt), 0.0),
+                    COALESCE(SUM(total_value_divine), 0.0),
+                    COUNT(*)
+             FROM stash_snapshot_items
+             WHERE snapshot_id IN ({id_csv})
+             GROUP BY snapshot_id, tab_name, stash_kind"
+        );
+
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, f64>(3)?,
+                row.get::<_, f64>(4)?,
+                row.get::<_, i64>(5)?,
+            ))
+        })?;
+
+        for row in rows {
+            let (snap_id, tab_name, stash_kind, ex, div, cnt) = row?;
+            if !preset_allows_kind(preset_name, &stash_kind) {
+                continue;
+            }
+            if excluded_lower.contains(&tab_name.trim().to_ascii_lowercase()) {
+                continue;
+            }
+            let entry = agg_by_snap
+                .entry(snap_id)
+                .or_insert_with(|| (0.0, 0.0, 0, std::collections::HashSet::new()));
+            entry.0 += ex;
+            entry.1 += div;
+            entry.2 += cnt;
+            entry.3.insert(tab_name);
+        }
+        drop(stmt);
+        drop(conn);
+
+        for snap in &mut snaps {
+            if let Some((ex, div, cnt, tabs)) = agg_by_snap.get(&snap.id) {
+                snap.total_value_exalt = *ex;
+                snap.total_value_divine = *div;
+                snap.item_count = *cnt;
+                snap.tab_count = tabs.len() as i64;
+            } else {
+                snap.total_value_exalt = 0.0;
+                snap.total_value_divine = 0.0;
+                snap.item_count = 0;
+                snap.tab_count = 0;
+            }
+        }
+        Ok(snaps)
+    }
+
     /// Recomputes every historical snapshot's total value (Ex/Div), item count, and tab count
     /// directly in SQLite for the active Preset (`Player Stash` / `Player + Merchant Stash` /
     /// `Merchant Stash Only`) and per-tab `excluded_tabs` checkboxes—with ZERO GGG API calls!
@@ -1312,44 +1417,91 @@ impl Database {
         limit: usize,
     ) -> AppResult<Vec<StashSnapshotSummary>> {
         let base_snaps = self.list_stash_snapshots(league, limit)?;
-        if base_snaps.is_empty() {
-            return Ok(base_snaps);
-        }
+        self.apply_filtered_totals_in_sql(base_snaps, preset_name, excluded_tabs)
+    }
 
-        let excluded_lower: std::collections::HashSet<String> = excluded_tabs
-            .iter()
-            .map(|t| t.trim().to_ascii_lowercase())
-            .filter(|t| !t.is_empty())
-            .collect();
+    /// Fetches ONLY the latest snapshot and the active session baseline (or oldest snapshot if
+    /// no baseline is marked) with SQL-aggregated filtered totals — at most 2 snapshots total.
+    pub fn get_session_latest_and_baseline_filtered(
+        &self,
+        league: &str,
+        preset_name: &str,
+        excluded_tabs: &[String],
+    ) -> AppResult<(Option<StashSnapshotSummary>, Option<StashSnapshotSummary>)> {
+        let (latest_raw, baseline_raw) = {
+            let conn = self
+                .conn
+                .lock()
+                .map_err(|e| AppError::StateLock(e.to_string()))?;
+            let latest = conn
+                .prepare(
+                    "SELECT id, account_name, league, preset_name, captured_at,
+                            total_value_exalt, total_value_divine, divine_to_exalt,
+                            item_count, tab_count, fetched_count, total_matches,
+                            provider_summary, is_session_baseline
+                     FROM stash_snapshots
+                     WHERE league = ?1
+                     ORDER BY captured_at DESC, id DESC
+                     LIMIT 1",
+                )?
+                .query_map(params![league], map_stash_snapshot_row)?
+                .next()
+                .transpose()?;
 
-        let mut out = Vec::with_capacity(base_snaps.len());
-        for mut snap in base_snaps {
-            let items = self.get_stash_snapshot_items(snap.id)?;
-            let mut ex = 0.0;
-            let mut div = 0.0;
-            let mut count = 0i64;
-            let mut tabs: std::collections::HashSet<String> = std::collections::HashSet::new();
+            let baseline = conn
+                .prepare(
+                    "SELECT id, account_name, league, preset_name, captured_at,
+                            total_value_exalt, total_value_divine, divine_to_exalt,
+                            item_count, tab_count, fetched_count, total_matches,
+                            provider_summary, is_session_baseline
+                     FROM stash_snapshots
+                     WHERE league = ?1 AND is_session_baseline = 1
+                     ORDER BY captured_at DESC, id DESC
+                     LIMIT 1",
+                )?
+                .query_map(params![league], map_stash_snapshot_row)?
+                .next()
+                .transpose()?;
 
-            for item in items {
-                if !preset_allows_kind(preset_name, &item.stash_kind) {
-                    continue;
-                }
-                if excluded_lower.contains(&item.tab_name.trim().to_ascii_lowercase()) {
-                    continue;
-                }
-                ex += item.total_value_exalt;
-                div += item.total_value_divine;
-                count += 1;
-                tabs.insert(item.tab_name);
+            let fallback_oldest = if baseline.is_none() && latest.is_some() {
+                conn.prepare(
+                    "SELECT id, account_name, league, preset_name, captured_at,
+                            total_value_exalt, total_value_divine, divine_to_exalt,
+                            item_count, tab_count, fetched_count, total_matches,
+                            provider_summary, is_session_baseline
+                     FROM stash_snapshots
+                     WHERE league = ?1
+                     ORDER BY captured_at ASC, id ASC
+                     LIMIT 1",
+                )?
+                .query_map(params![league], map_stash_snapshot_row)?
+                .next()
+                .transpose()?
+            } else {
+                None
+            };
+
+            (latest, baseline.or(fallback_oldest))
+        };
+
+        let Some(latest) = latest_raw else {
+            return Ok((None, None));
+        };
+
+        let mut pair = vec![latest.clone()];
+        if let Some(ref base) = baseline_raw {
+            if base.id != latest.id {
+                pair.push(base.clone());
             }
-
-            snap.total_value_exalt = ex;
-            snap.total_value_divine = div;
-            snap.item_count = count;
-            snap.tab_count = tabs.len() as i64;
-            out.push(snap);
         }
-        Ok(out)
+        let filtered = self.apply_filtered_totals_in_sql(pair, preset_name, excluded_tabs)?;
+        let latest_out = filtered.first().cloned();
+        let baseline_out = if let Some(ref base) = baseline_raw {
+            filtered.iter().find(|s| s.id == base.id).cloned()
+        } else {
+            None
+        };
+        Ok((latest_out, baseline_out))
     }
 
     pub fn get_stash_snapshot_by_id(&self, snapshot_id: i64) -> AppResult<Option<StashSnapshotSummary>> {

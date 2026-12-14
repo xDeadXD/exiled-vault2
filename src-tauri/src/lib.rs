@@ -27,7 +27,7 @@ use tauri::http::Response;
 use tauri::menu::{MenuBuilder, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, WindowEvent};
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use crate::assets::{extract_proxy_url_param, AssetCacheService};
 use crate::auth::AuthService;
@@ -49,6 +49,7 @@ use crate::state::{sync_hud_interactivity, OverlayRuntimeState};
 use crate::trade::live_search::LiveSearchManager;
 use crate::trade::TradeService;
 use crate::trade_companion::TradeCompanionService;
+use crate::updater::UpdaterService;
 use crate::waystone::WaystoneService;
 use crate::win32::{exclude_window_from_capture, spawn_game_window_tracker};
 
@@ -271,33 +272,50 @@ pub fn run() {
             });
         })
         .setup(|app| {
-            let data_dir = app
-                .path()
-                .app_data_dir()
-                .expect("failed to resolve Tauri app_data_dir");
+            let data_dir = app.path().app_data_dir().map_err(|e| {
+                error!("Failed to resolve Tauri app_data_dir: {e}");
+                e
+            })?;
             let db_path = data_dir.join("exile_vault.db");
             let cache_dir = data_dir.join("assets_cache");
 
-            let database = Database::open(&db_path).expect("failed to initialize SQLite database");
+            let database = Database::open(&db_path).map_err(|e| {
+                error!("Failed to initialize SQLite database at {:?}: {e}", db_path);
+                e
+            })?;
             let settings = database.get_settings().unwrap_or_default();
-            let asset_cache =
-                AssetCacheService::new(cache_dir).expect("failed to initialize local asset cache");
+            let asset_cache = AssetCacheService::new(cache_dir).map_err(|e| {
+                error!("Failed to initialize local asset cache: {e}");
+                e
+            })?;
             let asset_cache_path = asset_cache.cache_dir().to_path_buf();
-            let economy_service =
-                EconomyService::new().expect("failed to initialize poe.ninja economy service");
-            let ggg_http_client =
-                GggHttpClient::new().expect("failed to initialize GGG rate-limited HTTP client");
-            let stash_service =
-                StashService::new().expect("failed to initialize Stash Tracker service");
+            let economy_service = EconomyService::new().map_err(|e| {
+                error!("Failed to initialize poe.ninja economy service: {e}");
+                e
+            })?;
+            let ggg_http_client = GggHttpClient::new().map_err(|e| {
+                error!("Failed to initialize GGG rate-limited HTTP client: {e}");
+                e
+            })?;
+            let stash_service = StashService::new().map_err(|e| {
+                error!("Failed to initialize Stash Tracker service: {e}");
+                e
+            })?;
             let routes_dir = ensure_routes_dir(&data_dir);
-            let campaign_service =
-                CampaignService::new(routes_dir).expect("failed to initialize Campaign service");
+            let campaign_service = CampaignService::new(routes_dir).map_err(|e| {
+                error!("Failed to initialize Campaign service: {e}");
+                e
+            })?;
             let user_data_dir = data_dir.join("data");
             let _ = std::fs::create_dir_all(&user_data_dir);
-            let waystone_service = WaystoneService::new(user_data_dir.clone())
-                .expect("failed to initialize Waystone service");
-            let cheatsheets_service = CheatSheetsService::new(user_data_dir)
-                .expect("failed to initialize Cheat Sheets service");
+            let waystone_service = WaystoneService::new(user_data_dir.clone()).map_err(|e| {
+                error!("Failed to initialize Waystone service: {e}");
+                e
+            })?;
+            let cheatsheets_service = CheatSheetsService::new(user_data_dir).map_err(|e| {
+                error!("Failed to initialize Cheat Sheets service: {e}");
+                e
+            })?;
             let obs_service = ObsService::default();
             let client_log_service = ClientLogService::default();
 
@@ -321,6 +339,7 @@ pub fn run() {
             app.manage(waystone_service);
             app.manage(cheatsheets_service);
             app.manage(obs_service);
+            app.manage(UpdaterService::default());
             app.manage(asset_cache);
             app.manage(economy_service);
             app.manage(OverlayRuntimeState::default());
@@ -391,9 +410,15 @@ pub fn run() {
                         .and_then(|db| db.get_settings().ok())
                         .map(|s| s.minimize_to_tray_on_close)
                         .unwrap_or(true);
-                    if !is_quitting && minimize_to_tray {
+                    if !is_quitting {
                         api.prevent_close();
-                        let _ = window.hide();
+                        if minimize_to_tray {
+                            let _ = window.hide();
+                        } else {
+                            // Never let "main" destroy itself while hidden "hud" keeps a zombie
+                            // process alive (Alt+F4 / taskbar Close with tray disabled).
+                            quit_app_cleanly(app_handle);
+                        }
                     }
                 }
             }
@@ -551,6 +576,9 @@ pub fn run() {
         .expect("error while building ExileVault II")
         .run(|app_handle, event| {
             if let tauri::RunEvent::Exit = event {
+                if let Some(st) = app_handle.try_state::<OverlayRuntimeState>() {
+                    st.is_quitting.store(true, Ordering::SeqCst);
+                }
                 unregister_foreground_chat_hotkeys(app_handle);
                 if let Some(live) = app_handle.try_state::<LiveSearchManager>() {
                     live.abort_all_blocking();
@@ -561,6 +589,9 @@ pub fn run() {
                 if let Some(obs) = app_handle.try_state::<ObsService>() {
                     obs.shutdown();
                 }
+                // Give detached OS tracker/detector threads a brief beat to observe `is_quitting`
+                // and drop GDI handles before checkpointing SQLite WAL.
+                std::thread::sleep(std::time::Duration::from_millis(60));
                 if let Some(db) = app_handle.try_state::<Database>() {
                     db.checkpoint_wal();
                 }

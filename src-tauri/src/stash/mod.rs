@@ -6,6 +6,7 @@ pub mod tab_detector;
 pub mod valuation;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -21,7 +22,7 @@ use crate::db::{
     StashLayoutOverrideRecord, StashOverlayCalibration, StashSetupConfig, StashSnapshotItemRecord,
     StashSnapshotSummary, StashTabMicroOffset,
 };
-use crate::economy::EconomyService;
+use crate::economy::{EconomyService, SNAPSHOT_TTL_SECS};
 use crate::error::{AppError, AppResult};
 use crate::net::ggg_client::GggHttpClient;
 use crate::net::rate_limiter::GggRateLimiter;
@@ -33,7 +34,9 @@ use crate::stash::provider::{
     ClipboardStashProvider, MerchantTradeTabProvider, PublicTradeTabProvider, RawStashItem,
     StashProvider, StashSyncContext, StashSyncProgress,
 };
-use crate::stash::valuation::{StashPriceIndex, VALUATION_EXCHANGE_CATEGORIES};
+use crate::stash::valuation::{
+    find_missing_or_stale_categories_for_tab, StashPriceIndex, VALUATION_EXCHANGE_CATEGORIES,
+};
 use crate::state::{emit_to_main_and_hud, OverlayRuntimeState};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -88,14 +91,20 @@ pub struct StashSessionDelta {
     pub divine_per_hour: f64,
 }
 
+/// Per-`(league, category)` anti-spam cooldown (seconds) for automatic background overlay economy
+/// warming so transient network errors never trigger retry loops.
+const OVERLAY_WARM_RETRY_COOLDOWN_SECS: i64 = 60;
+
 pub struct StashService {
     scout_client: Poe2ScoutClient,
+    overlay_warm_attempts: Mutex<HashMap<(String, String), i64>>,
 }
 
 impl StashService {
     pub fn new() -> AppResult<Self> {
         Ok(Self {
             scout_client: Poe2ScoutClient::new()?,
+            overlay_warm_attempts: Mutex::new(HashMap::new()),
         })
     }
 
@@ -374,12 +383,12 @@ impl StashService {
     /// Recomputes Session Currency Delta (`Ex/hr`, `Div/hr`) for the active Preset & included tabs
     /// directly from SQLite without re-querying GGG!
     pub fn get_session_delta(&self, db: &Database, league: &str) -> AppResult<StashSessionDelta> {
-        let snaps = self.list_snapshots_filtered(db, league, 200)?;
-        let latest = snaps.first();
-        let baseline = snaps
-            .iter()
-            .find(|s| s.is_session_baseline)
-            .or_else(|| snaps.last());
+        let setup = db.get_stash_setup_config(league)?;
+        let (latest, baseline) = db.get_session_latest_and_baseline_filtered(
+            league,
+            &setup.preset_name,
+            &setup.excluded_tabs,
+        )?;
 
         let Some(latest) = latest else {
             return Ok(StashSessionDelta {
@@ -399,7 +408,7 @@ impl StashService {
             });
         };
 
-        let base = baseline.unwrap_or(latest);
+        let base = baseline.as_ref().unwrap_or(&latest);
         let delta_exalt = latest.total_value_exalt - base.total_value_exalt;
         let d2e = latest.divine_to_exalt.max(1.0);
         let delta_divine = delta_exalt / d2e;
@@ -607,6 +616,78 @@ impl StashService {
         })
     }
 
+    /// Checks whether any `poe.ninja` exchange categories required for `tab_key` are missing or
+    /// expired in SQLite `economy_snapshots`, and politely warms ONLY those categories in the
+    /// background (reusing `EconomyService`'s 30-min SQLite TTL + singleflight lock + 60s retry
+    /// cooldown) before re-emitting `"stash-overlay-updated"` immediately once fresh prices land.
+    pub fn ensure_tab_economy_warm_async(
+        &self,
+        app: AppHandle,
+        db: &Database,
+        league: &str,
+        tab_key: Option<&str>,
+    ) {
+        let trimmed_league = league.trim();
+        if trimmed_league.is_empty() {
+            return;
+        }
+        let now = unix_timestamp();
+        let missing = find_missing_or_stale_categories_for_tab(
+            db,
+            trimmed_league,
+            tab_key,
+            SNAPSHOT_TTL_SECS,
+            now,
+        );
+        if missing.is_empty() {
+            return;
+        }
+
+        let mut to_fetch: Vec<&'static str> = Vec::with_capacity(missing.len());
+        if let Ok(mut guard) = self.overlay_warm_attempts.lock() {
+            for cat in missing {
+                let key = (trimmed_league.to_string(), cat.to_string());
+                let recently_tried = guard
+                    .get(&key)
+                    .is_some_and(|&ts| now.saturating_sub(ts) < OVERLAY_WARM_RETRY_COOLDOWN_SECS);
+                if !recently_tried {
+                    guard.insert(key, now);
+                    to_fetch.push(cat);
+                }
+            }
+        }
+        if to_fetch.is_empty() {
+            return;
+        }
+
+        let league_owned = trimmed_league.to_string();
+        let tab_label = tab_key.unwrap_or("all").to_string();
+        tauri::async_runtime::spawn(async move {
+            let (Some(db), Some(economy), Some(stash)) = (
+                app.try_state::<Database>(),
+                app.try_state::<EconomyService>(),
+                app.try_state::<StashService>(),
+            ) else {
+                return;
+            };
+            debug!(
+                "Auto-warming missing/stale overlay economy categories for tab '{}': {:?}",
+                tab_label, to_fetch
+            );
+            let mut hydrated_any = false;
+            for cat in to_fetch {
+                if let Ok(resp) = economy.get_category(&db, &league_owned, cat, false).await {
+                    if !resp.from_cache && !resp.is_stale && !resp.items.is_empty() {
+                        hydrated_any = true;
+                    }
+                }
+            }
+            if hydrated_any {
+                let _ = stash.emit_overlay_payload(&app, &db, &league_owned);
+            }
+        });
+    }
+
     /// Politely hydrates any uncached `poe.ninja` exchange categories in the background
     /// (respecting the 30-min SQLite TTL & singleflight dedup in `EconomyService`) and
     /// re-emits `"stash-overlay-updated"` once fresh live prices are in SQLite.
@@ -622,7 +703,7 @@ impl StashService {
             let mut hydrated_any = false;
             for cat in VALUATION_EXCHANGE_CATEGORIES {
                 if let Ok(resp) = economy.get_category(&db, &league, cat, false).await {
-                    if !resp.from_cache {
+                    if !resp.from_cache && !resp.is_stale && !resp.items.is_empty() {
                         hydrated_any = true;
                     }
                 }
@@ -641,6 +722,14 @@ impl StashService {
     ) -> AppResult<StashOverlayPayload> {
         let payload = self.build_overlay_payload(app, db, league)?;
         emit_to_main_and_hud(app, "stash-overlay-updated", &payload);
+        if payload.visible || payload.calibration_mode {
+            self.ensure_tab_economy_warm_async(
+                app.clone(),
+                db,
+                league,
+                payload.active_tab.as_deref(),
+            );
+        }
         Ok(payload)
     }
 

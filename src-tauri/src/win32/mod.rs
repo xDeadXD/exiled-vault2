@@ -98,6 +98,27 @@ pub fn is_poe2_executable_name(exe_path_or_name: &str) -> bool {
     file_name.starts_with("pathofexile") && file_name.ends_with(".exe")
 }
 
+/// Fail-closed executable verification for candidate PoE 2 windows:
+/// - `priority == 0`: always rejected.
+/// - `priority == 1` (title-only `"Path of Exile 2"` match without `POEWindowClass`):
+///   MUST positively verify `pathofexile*.exe` (returns `false` when `exe` is `None` or non-PoE).
+/// - `priority >= 2` (`POEWindowClass`): rejects any confirmed non-PoE executable (e.g., `cs2.exe`),
+///   allowing `None` only when `OpenProcess` cannot query an elevated genuine `POEWindowClass`.
+pub fn should_accept_poe2_window_match(priority: u8, exe_path_or_name: Option<&str>) -> bool {
+    match priority {
+        0 => false,
+        1 => exe_path_or_name.is_some_and(is_poe2_executable_name),
+        _ => exe_path_or_name.is_none_or(is_poe2_executable_name),
+    }
+}
+
+/// Pure drag-lock liveness guard: a HUD widget pointer drag can only remain active while the
+/// physical left mouse button is still held down (prevents permanently stuck non-click-through HUD
+/// if a dragged widget unmounts mid-drag or Windows drops pointer capture).
+pub fn resolve_pointer_dragging_state(flag_dragging: bool, lmb_physically_down: bool) -> bool {
+    flag_dragging && lmb_physically_down
+}
+
 /// Checks whether a Win32 window belongs to Path of Exile 2.
 #[cfg(test)]
 pub fn is_poe2_window(title: &str, class_name: &str) -> bool {
@@ -159,8 +180,10 @@ pub fn clamp_drawer_origin(
 mod platform {
     use std::ffi::c_void;
 
-    use super::{is_poe2_executable_name, poe2_window_match_priority, GameRect, GameWindowState};
-    use windows::core::PWSTR;
+    use super::{
+        poe2_window_match_priority, should_accept_poe2_window_match, GameRect, GameWindowState,
+    };
+    use windows::core::{PCWSTR, PWSTR};
     use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, POINT, RECT};
     use windows::Win32::Graphics::Gdi::ClientToScreen;
     use windows::Win32::System::Threading::{
@@ -168,10 +191,13 @@ mod platform {
         PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+    use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetAncestor, GetClassNameW, GetClientRect, GetCursorPos, GetForegroundWindow,
         GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow,
-        SetWindowDisplayAffinity, GA_ROOT, GA_ROOTOWNER, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+        SetWindowDisplayAffinity, SetWindowPos, GA_ROOT, GA_ROOTOWNER, HWND_TOPMOST,
+        SWP_NOACTIVATE, SWP_NOOWNERZORDER, SW_SHOWNORMAL, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
     };
 
     struct SearchContext {
@@ -203,10 +229,8 @@ mod platform {
 
         let priority = poe2_window_match_priority(&title, &class_name);
         if priority > 0 {
-            if query_hwnd_exe_name(hwnd)
-                .as_deref()
-                .is_some_and(|exe| !is_poe2_executable_name(exe))
-            {
+            let exe_name = query_hwnd_exe_name(hwnd);
+            if !should_accept_poe2_window_match(priority, exe_name.as_deref()) {
                 return BOOL(1);
             }
             let ctx = &mut *(lparam.0 as *mut SearchContext);
@@ -246,7 +270,7 @@ mod platform {
             return None;
         }
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-        let mut buf = [0u16; 512];
+        let mut buf = [0u16; 1024];
         let mut len = buf.len() as u32;
         let ok = QueryFullProcessImageNameW(
             handle,
@@ -402,13 +426,63 @@ mod platform {
         };
         unsafe { SetWindowDisplayAffinity(HWND(raw_hwnd), affinity).is_ok() }
     }
+
+    pub fn is_left_mouse_button_down() -> bool {
+        unsafe { (GetAsyncKeyState(i32::from(VK_LBUTTON.0)) as u16 & 0x8000) != 0 }
+    }
+
+    /// Atomically positions and resizes an HWND in physical desktop coordinates without activating
+    /// it, preventing `WM_DPICHANGED` rescale races between separate move and resize calls.
+    pub fn set_hwnd_physical_rect(raw_hwnd: *mut c_void, bounds: GameRect) -> bool {
+        if raw_hwnd.is_null() {
+            return false;
+        }
+        unsafe {
+            SetWindowPos(
+                HWND(raw_hwnd),
+                HWND_TOPMOST,
+                bounds.x,
+                bounds.y,
+                bounds.width as i32,
+                bounds.height as i32,
+                SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            )
+            .is_ok()
+        }
+    }
+
+    /// Launches a validated HTTPS URL in the user's default browser directly via Win32
+    /// `ShellExecuteW` (zero PowerShell, zero `cmd.exe`, zero `explorer.exe` arg-parsing quirks,
+    /// zero console window flash, and full support for long Trade2 `?q=...` URLs).
+    pub fn open_url_with_shell(url: &str) -> Result<(), String> {
+        let verb_wide: Vec<u16> = "open\0".encode_utf16().collect();
+        let url_wide: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
+        let res = unsafe {
+            ShellExecuteW(
+                HWND(std::ptr::null_mut()),
+                PCWSTR(verb_wide.as_ptr()),
+                PCWSTR(url_wide.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if (res.0 as isize) <= 32 {
+            Err(format!(
+                "ShellExecuteW failed with code {}",
+                res.0 as isize
+            ))
+        } else {
+            Ok(())
+        }
+    }
 }
 
 #[cfg(not(windows))]
 mod platform {
     use std::ffi::c_void;
 
-    use super::GameWindowState;
+    use super::{GameRect, GameWindowState};
 
     pub fn query_game_window_state() -> GameWindowState {
         GameWindowState::default()
@@ -433,9 +507,24 @@ mod platform {
     pub fn set_hwnd_display_affinity(_raw_hwnd: *mut c_void, _exclude: bool) -> bool {
         false
     }
+
+    pub fn is_left_mouse_button_down() -> bool {
+        false
+    }
+
+    pub fn set_hwnd_physical_rect(_raw_hwnd: *mut c_void, _bounds: GameRect) -> bool {
+        false
+    }
+
+    pub fn open_url_with_shell(_url: &str) -> Result<(), String> {
+        Ok(())
+    }
 }
 
-pub use platform::{focus_game_window, get_cursor_physical_pos, is_current_process_foreground, query_game_window_state};
+pub use platform::{
+    focus_game_window, get_cursor_physical_pos, is_current_process_foreground,
+    open_url_with_shell, query_game_window_state,
+};
 
 pub fn is_hud_window_foreground(app: &AppHandle) -> bool {
     #[cfg(windows)]
@@ -482,22 +571,26 @@ fn spawn_hud_hittest_tracker(app: AppHandle) {
     thread::Builder::new()
         .name("poe2-hud-hittest".to_string())
         .spawn(move || {
-            let mut last_ignore: Option<bool> = None;
             loop {
+                let Some(st) = app.try_state::<OverlayRuntimeState>() else {
+                    thread::sleep(Duration::from_millis(200));
+                    continue;
+                };
+                if st.is_quitting.load(Ordering::SeqCst) {
+                    break;
+                }
                 let Some(hud) = app.get_webview_window("hud") else {
                     thread::sleep(Duration::from_millis(250));
                     continue;
                 };
                 let is_visible = hud.is_visible().unwrap_or(false);
-                let Some(st) = app.try_state::<OverlayRuntimeState>() else {
-                    thread::sleep(Duration::from_millis(200));
-                    continue;
-                };
 
                 if !is_visible {
                     st.hud_cursor_over_widget.store(false, Ordering::SeqCst);
                     st.hud_pointer_dragging.store(false, Ordering::SeqCst);
-                    last_ignore = None;
+                    if let Ok(mut applied) = st.hud_ignore_cursor_lock.lock() {
+                        *applied = None;
+                    }
                     thread::sleep(Duration::from_millis(200));
                     continue;
                 }
@@ -508,14 +601,34 @@ fn spawn_hud_hittest_tracker(app: AppHandle) {
                     || st.purchase_capture_open.lock().map(|g| *g).unwrap_or(false);
 
                 if modal_interactive {
-                    last_ignore = Some(false);
+                    let _ = crate::state::sync_hud_interactivity_if_changed(&app);
                     thread::sleep(Duration::from_millis(80));
                     continue;
                 }
 
-                let dragging = st.hud_pointer_dragging.load(Ordering::SeqCst);
+                let raw_dragging = st.hud_pointer_dragging.load(Ordering::SeqCst);
+                let dragging = resolve_pointer_dragging_state(
+                    raw_dragging,
+                    platform::is_left_mouse_button_down(),
+                );
+                if raw_dragging && !dragging {
+                    // Self-heal if widget unmounted mid-drag or pointer capture was lost
+                    st.hud_pointer_dragging.store(false, Ordering::SeqCst);
+                }
+
+                let rects = if dragging {
+                    Vec::new()
+                } else {
+                    st.hud_interactive_rects
+                        .lock()
+                        .map(|g| g.clone())
+                        .unwrap_or_default()
+                };
+
                 let hit = if dragging {
                     true
+                } else if rects.is_empty() {
+                    false
                 } else if let Some((cx, cy)) = get_cursor_physical_pos() {
                     let origin = hud
                         .outer_position()
@@ -528,11 +641,6 @@ fn spawn_hud_hittest_tracker(app: AppHandle) {
                                 .and_then(|gw| gw.bounds.map(|b| (b.x, b.y)))
                         });
                     if let Some((ox, oy)) = origin {
-                        let rects = st
-                            .hud_interactive_rects
-                            .lock()
-                            .map(|g| g.clone())
-                            .unwrap_or_default();
                         cursor_hits_any_widget_rect(cx, cy, ox, oy, &rects, 4.0)
                     } else {
                         false
@@ -542,14 +650,10 @@ fn spawn_hud_hittest_tracker(app: AppHandle) {
                 };
 
                 st.hud_cursor_over_widget.store(hit, Ordering::SeqCst);
-                let want_ignore = !hit;
-                if last_ignore != Some(want_ignore)
-                    && hud.set_ignore_cursor_events(want_ignore).is_ok()
-                {
-                    last_ignore = Some(want_ignore);
-                }
+                let _ = crate::state::sync_hud_interactivity_if_changed(&app);
 
-                thread::sleep(Duration::from_millis(35));
+                let sleep_ms = if !dragging && rects.is_empty() { 200 } else { 35 };
+                thread::sleep(Duration::from_millis(sleep_ms));
             }
         })
         .ok();
@@ -623,11 +727,19 @@ pub fn exclude_window_from_capture(app: &AppHandle, label: &str) -> bool {
     set_window_capture_exclusion(app, label, true)
 }
 
-/// Aligns the transparent `hud` window to physical Win32 bounds using
-/// `tauri::PhysicalPosition` and `tauri::PhysicalSize` so 125%/150% DPI scaling
-/// never offsets or clips the HUD.
+/// Aligns the transparent `hud` window to physical Win32 bounds atomically via `SetWindowPos`
+/// (with `PhysicalPosition`/`PhysicalSize` fallback) so mixed-DPI monitor crossings (`100%`/`125%`/
+/// `150%`/`200%`) never suffer `WM_DPICHANGED` rescale drift or clipping.
 pub fn align_hud_to_physical_rect(app: &AppHandle, bounds: GameRect) {
     if let Some(hud) = app.get_webview_window("hud") {
+        #[cfg(windows)]
+        {
+            if let Ok(hwnd) = hud.hwnd() {
+                if platform::set_hwnd_physical_rect(hwnd.0, bounds) {
+                    return;
+                }
+            }
+        }
         let _ = hud.set_position(PhysicalPosition::new(bounds.x, bounds.y));
         let _ = hud.set_size(PhysicalSize::new(bounds.width, bounds.height));
     }
@@ -655,13 +767,55 @@ pub fn align_hud_to_primary_monitor(app: &AppHandle) -> Option<GameRect> {
     Some(rect)
 }
 
+fn auto_dismiss_transient_hud_modals(app: &AppHandle) {
+    let Some(st) = app.try_state::<OverlayRuntimeState>() else {
+        return;
+    };
+    let closed_pc = if let Ok(mut guard) = st.price_check_open.lock() {
+        let was = *guard;
+        *guard = false;
+        was
+    } else {
+        false
+    };
+    let closed_buy = if let Ok(mut guard) = st.purchase_capture_open.lock() {
+        let was = *guard;
+        *guard = false;
+        was
+    } else {
+        false
+    };
+    if closed_pc || closed_buy {
+        if closed_pc {
+            if let Some(trade) = app.try_state::<crate::trade::TradeService>() {
+                trade.cancel_active_search();
+            }
+            let _ = app.emit("price-check-closed", ());
+        }
+        if closed_buy {
+            let _ = app.emit("purchase-capture-closed", ());
+        }
+        st.hud_pointer_dragging.store(false, Ordering::SeqCst);
+        let _ = crate::state::sync_hud_interactivity(app);
+        let _ = crate::state::emit_overlay_status(app);
+    }
+}
+
 pub fn spawn_game_window_tracker(app: AppHandle) {
     spawn_hud_hittest_tracker(app.clone());
     thread::Builder::new()
         .name("poe2-win32-tracker".to_string())
         .spawn(move || {
             let mut last_state = GameWindowState::default();
+            let mut unfocused_transient_modal_ticks: u8 = 0;
             loop {
+                if app
+                    .try_state::<OverlayRuntimeState>()
+                    .is_some_and(|st| st.is_quitting.load(Ordering::SeqCst))
+                {
+                    break;
+                }
+
                 let current = query_game_window_state();
 
                 let settings = app
@@ -696,13 +850,31 @@ pub fn spawn_game_window_tracker(app: AppHandle) {
                 let poe2_actively_focused =
                     current.detected && current.focused && !current.minimized;
                 let exilevault_focused = is_current_process_foreground();
-                let overlay_controls_active =
-                    poe2_actively_focused || (exilevault_focused && (current.detected || settings.hud_dev_preview));
+                let overlay_controls_active = poe2_actively_focused
+                    || (exilevault_focused && (current.detected || settings.hud_dev_preview));
                 crate::hotkeys::sync_runtime_hotkeys(
                     &app,
                     poe2_actively_focused,
                     overlay_controls_active,
                 );
+
+                // Auto-dismiss transient click-blocking modals (Price Check / Purchase Capture)
+                // if the user Alt-Tabs away to CS2, Chrome, Desktop, or back to PoE 2 so the
+                // full-screen always-on-top HUD can NEVER swallow clicks underneath another window.
+                let mut price_check_open = price_check_open;
+                let mut purchase_capture_open = purchase_capture_open;
+                if (price_check_open || purchase_capture_open) && !exilevault_focused {
+                    unfocused_transient_modal_ticks =
+                        unfocused_transient_modal_ticks.saturating_add(1);
+                    if unfocused_transient_modal_ticks >= 2 {
+                        auto_dismiss_transient_hud_modals(&app);
+                        price_check_open = false;
+                        purchase_capture_open = false;
+                        unfocused_transient_modal_ticks = 0;
+                    }
+                } else {
+                    unfocused_transient_modal_ticks = 0;
+                }
 
                 let state_changed = current != last_state;
                 if state_changed {
@@ -720,24 +892,38 @@ pub fn spawn_game_window_tracker(app: AppHandle) {
                     last_state = current.clone();
                 }
 
+                let any_interactive =
+                    edit_mode || price_check_open || stash_calibration || purchase_capture_open;
+
                 if let Some(hud) = app.get_webview_window("hud") {
-                    let any_interactive =
-                        edit_mode || price_check_open || stash_calibration || purchase_capture_open;
-                    let hud_dragging = app
+                    let raw_dragging = app
                         .try_state::<OverlayRuntimeState>()
                         .map(|st| st.hud_pointer_dragging.load(Ordering::SeqCst))
                         .unwrap_or(false);
+                    let hud_dragging = resolve_pointer_dragging_state(
+                        raw_dragging,
+                        platform::is_left_mouse_button_down(),
+                    );
+                    if raw_dragging && !hud_dragging {
+                        if let Some(st) = app.try_state::<OverlayRuntimeState>() {
+                            st.hud_pointer_dragging.store(false, Ordering::SeqCst);
+                        }
+                    }
                     let hud_focused_or_dragging = is_hud_window_foreground(&app) || hud_dragging;
+                    let game_or_app_focused =
+                        poe2_actively_focused || exilevault_focused || hud_focused_or_dragging;
+                    // Never keep an always-on-top interactive HUD visible over unrelated foreground
+                    // apps (CS2, browsers, desktop) when neither PoE 2 nor ExileVault II is focused.
                     let should_show = (settings.hud_enabled
                         && current.detected
                         && !current.minimized
-                        && (current.focused || any_interactive || hud_focused_or_dragging))
+                        && (current.focused || (any_interactive && exilevault_focused) || hud_focused_or_dragging))
                         || (stash_overlay_visible
                             && current.detected
                             && !current.minimized
                             && (current.focused || hud_focused_or_dragging))
-                        || (settings.hud_dev_preview && settings.hud_enabled)
-                        || any_interactive;
+                        || (settings.hud_dev_preview && settings.hud_enabled && exilevault_focused)
+                        || (any_interactive && game_or_app_focused);
 
                     // Keep HUD capturable (WDA_NONE) for Price Check, HUD Edit, Purchase Capture,
                     // non-stash HUDs, or when Screenshot Mode is toggled on. Exclude ONLY when
@@ -750,21 +936,45 @@ pub fn spawn_game_window_tracker(app: AppHandle) {
 
                     let is_visible = hud.is_visible().unwrap_or(false);
                     if should_show && !is_visible {
-                        if current.bounds.is_none() {
+                        if let Some(bounds) = current.bounds {
+                            align_hud_to_physical_rect(&app, bounds);
+                        } else {
                             let _ = align_hud_to_primary_monitor(&app);
                         }
                         if wants_exclude != hud_excluded {
                             let _ = set_window_capture_exclusion(&app, "hud", wants_exclude);
                         }
                         let _ = hud.show();
-                    } else if should_show && is_visible && wants_exclude != hud_excluded {
-                        let _ = set_window_capture_exclusion(&app, "hud", wants_exclude);
+                    } else if should_show && is_visible {
+                        // Self-heal mixed-DPI `WM_DPICHANGED` size/origin drift if Windows rescaled `hud`
+                        if let Some(bounds) = current.bounds {
+                            let pos_drift = hud
+                                .outer_position()
+                                .ok()
+                                .is_some_and(|p| p.x != bounds.x || p.y != bounds.y);
+                            let size_drift = hud
+                                .outer_size()
+                                .ok()
+                                .is_some_and(|s| s.width != bounds.width || s.height != bounds.height);
+                            if pos_drift || size_drift {
+                                align_hud_to_physical_rect(&app, bounds);
+                            }
+                        }
+                        if wants_exclude != hud_excluded {
+                            let _ = set_window_capture_exclusion(&app, "hud", wants_exclude);
+                        }
                     } else if !should_show && is_visible {
+                        let _ = hud.set_ignore_cursor_events(true);
                         let _ = hud.hide();
                     }
                 }
 
-                thread::sleep(Duration::from_millis(250));
+                let sleep_ms = if !current.detected && !exilevault_focused && !any_interactive {
+                    1000
+                } else {
+                    250
+                };
+                thread::sleep(Duration::from_millis(sleep_ms));
             }
         })
         .ok();
@@ -926,5 +1136,30 @@ mod tests {
         let (lx, ly) = clamp_drawer_origin(-1915, 10, left_monitor, 400, 480, 16);
         assert_eq!(lx, 23);
         assert_eq!(ly, 28);
+    }
+
+    #[test]
+    fn pointer_dragging_auto_resets_when_lmb_is_not_physically_held() {
+        // P0-1: drag stays active ONLY while both flag and physical LMB are true
+        assert!(resolve_pointer_dragging_state(true, true));
+        assert!(!resolve_pointer_dragging_state(true, false));
+        assert!(!resolve_pointer_dragging_state(false, true));
+        assert!(!resolve_pointer_dragging_state(false, false));
+    }
+
+    #[test]
+    fn poe2_window_match_fails_closed_for_priority_1_and_rejects_cs2() {
+        // P0-3: priority-1 title-only matches MUST positively confirm pathofexile*.exe
+        assert!(!should_accept_poe2_window_match(1, None));
+        assert!(!should_accept_poe2_window_match(1, Some(r"C:\Games\cs2\cs2.exe")));
+        assert!(should_accept_poe2_window_match(
+            1,
+            Some(r"C:\Program Files (x86)\Steam\steamapps\common\Path of Exile 2\PathOfExileSteam.exe")
+        ));
+        // Priority-2 POEWindowClass rejects confirmed non-PoE executables, allows genuine PoE or elevated None
+        assert!(!should_accept_poe2_window_match(2, Some(r"C:\Games\cs2\cs2.exe")));
+        assert!(should_accept_poe2_window_match(2, Some(r"C:\PoE2\PathOfExile_x64.exe")));
+        assert!(should_accept_poe2_window_match(2, None));
+        assert!(!should_accept_poe2_window_match(0, Some(r"C:\PoE2\PathOfExile_x64.exe")));
     }
 }

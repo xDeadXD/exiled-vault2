@@ -109,28 +109,30 @@ export function App() {
   const refreshOverlayPayload = useStashStore((s) => s.refreshOverlayPayload);
 
   useEffect(() => {
-    void hydrate().then(() => {
-      const currentLeague = useAppStore.getState().settings.league;
-      void useAuthStore.getState().hydrate();
-      void useEconomyStore.getState().bootstrap(currentLeague, (resolvedLeague) => {
-        void useAppStore.getState().updateSettings({ league: resolvedLeague });
-      });
-      void useStashStore.getState().loadLeague(currentLeague);
-      void useMerchantStore.getState().loadAll(currentLeague);
-      void useComplexQueryStore.getState().hydrateAll(currentLeague);
-      void useMappingStore.getState().hydrate(currentLeague);
-      void useCampaignStore
-        .getState()
-        .hydrate(useAppStore.getState().settings.campaignAutoAdvance);
-      void useTradeCompanionStore.getState().hydrate();
-      const s = useAppStore.getState().settings;
-      void useSlice6Store.getState().hydrateObs({
-        enabled: s.obsEnabled,
-        host: s.obsHost,
-        port: s.obsPort,
-        cooldownSecs: s.obsCooldownSecs,
-      });
-    });
+    void hydrate()
+      .then(() => {
+        const currentLeague = useAppStore.getState().settings.league;
+        void useAuthStore.getState().hydrate();
+        void useEconomyStore.getState().bootstrap(currentLeague, (resolvedLeague) => {
+          void useAppStore.getState().updateSettings({ league: resolvedLeague });
+        });
+        void useStashStore.getState().loadLeague(currentLeague);
+        void useMerchantStore.getState().loadAll(currentLeague);
+        void useComplexQueryStore.getState().hydrateAll(currentLeague);
+        void useMappingStore.getState().hydrate(currentLeague);
+        void useCampaignStore
+          .getState()
+          .hydrate(useAppStore.getState().settings.campaignAutoAdvance);
+        void useTradeCompanionStore.getState().hydrate();
+        const s = useAppStore.getState().settings;
+        void useSlice6Store.getState().hydrateObs({
+          enabled: s.obsEnabled,
+          host: s.obsHost,
+          port: s.obsPort,
+          cooldownSecs: s.obsCooldownSecs,
+        });
+      })
+      .catch(() => {});
 
     const updateTimer = isTauriRuntime()
       ? window.setTimeout(() => {
@@ -145,8 +147,9 @@ export function App() {
         )
       : null;
 
+    let disposed = false;
     const unlisteners: (() => void)[] = [];
-    void Promise.all([
+    void Promise.allSettled([
       listenTauriEvent<AppSettings>("settings-updated", (s) => setSettingsDirect(s)),
       listenTauriEvent<HudWidgetLayout[]>("hud-layouts-updated", (layouts) =>
         setHudLayoutsDirect(layouts),
@@ -202,7 +205,8 @@ export function App() {
           })
           .then(() => {
             useAppStore.getState().setActiveRoute("query");
-          });
+          })
+          .catch(() => {});
       }),
       listenTauriEvent<MappingDashboardPayload>("mapping-state-updated", (dash) => {
         useMappingStore.getState().setDashboardDirect(dash);
@@ -237,8 +241,16 @@ export function App() {
           useAppStore.getState().setActiveRoute(route);
         }
       }),
-    ]).then((fns) => {
-      unlisteners.push(...fns);
+    ]).then((results) => {
+      for (const res of results) {
+        if (res.status === "fulfilled") {
+          if (disposed) {
+            res.value();
+          } else {
+            unlisteners.push(res.value);
+          }
+        }
+      }
     });
 
     const unsubSaleMode = subscribeSaleModeStorage((mode) => {
@@ -247,10 +259,12 @@ export function App() {
     });
 
     return () => {
+      disposed = true;
       if (updateTimer !== null) window.clearTimeout(updateTimer);
       unsubDevLive?.();
       unsubSaleMode();
       for (const unlisten of unlisteners) unlisten();
+      unlisteners.length = 0;
     };
   }, [hydrate, setSettingsDirect, setHudLayoutsDirect, setOverlayStatus]);
 

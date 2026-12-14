@@ -1,3 +1,4 @@
+import { sanitizeUserError } from "@/lib/errors";
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -208,7 +209,7 @@ export function WaystoneRegexPanel() {
         overwriteId !== null ? `Updated "${targetName}".` : `Saved "${targetName}".`,
       );
     } catch (err) {
-      flashPresetMessage(err instanceof Error ? err.message : "Failed to save preset.");
+      flashPresetMessage(sanitizeUserError(err, "Failed to save preset."));
     }
   };
 

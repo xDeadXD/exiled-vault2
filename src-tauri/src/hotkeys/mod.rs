@@ -112,11 +112,18 @@ pub fn open_price_check_in_hud_with_text(
     source: &str,
 ) -> AppResult<PriceCheckAnchorPayload> {
     let state = app.state::<OverlayRuntimeState>();
-    let game_bounds = state
-        .game_window
-        .lock()
-        .map_err(|e| AppError::StateLock(e.to_string()))?
-        .bounds;
+    let (game_bounds, game_dpi_scale) = {
+        let gw = state
+            .game_window
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+        let dpi = if gw.detected && gw.dpi_scale_pct > 0 {
+            Some(gw.dpi_scale())
+        } else {
+            None
+        };
+        (gw.bounds, dpi)
+    };
 
     let active_bounds = if let Some(b) = game_bounds {
         align_hud_to_physical_rect(app, b);
@@ -138,7 +145,9 @@ pub fn open_price_check_in_hud_with_text(
     let hud = app
         .get_webview_window("hud")
         .ok_or_else(|| AppError::Window("HUD window not found".to_string()))?;
-    let scale = hud.scale_factor().unwrap_or(1.0).max(0.5);
+    let scale = game_dpi_scale
+        .unwrap_or_else(|| hud.scale_factor().unwrap_or(1.0))
+        .max(0.5);
 
     let scaled_w = (f64::from(DRAWER_DEFAULT_PHYSICAL_W) * scale).round() as i32;
     let scaled_h = (f64::from(DRAWER_DEFAULT_PHYSICAL_H) * scale).round() as i32;
@@ -182,12 +191,13 @@ pub fn open_price_check_in_hud_with_text(
 /// Emits a non-intrusive, 100% click-through HUD toast (never steals focus from PoE 2)
 /// when `Ctrl+D` is pressed in-game without hovering an item.
 fn emit_non_focus_price_check_toast(app: &AppHandle, message: &str, duration_ms: u32) {
-    if let Some(state) = app.try_state::<OverlayRuntimeState>() {
-        if let Ok(gw) = state.game_window.lock() {
-            if let Some(b) = gw.bounds {
-                align_hud_to_physical_rect(app, b);
-            }
-        }
+    // Drop `game_window` lock BEFORE calling `align_hud_to_physical_rect` (which dispatches onto
+    // the main UI thread) to eliminate AB-BA deadlock risk against main-thread commands/hotkeys.
+    let bounds = app
+        .try_state::<OverlayRuntimeState>()
+        .and_then(|state| state.game_window.lock().ok().and_then(|gw| gw.bounds));
+    if let Some(b) = bounds {
+        align_hud_to_physical_rect(app, b);
     }
     if let Some(hud) = app.get_webview_window("hud") {
         // Ensure HUD remains 100% click-through and never takes focus!
@@ -207,23 +217,22 @@ fn emit_non_focus_price_check_toast(app: &AppHandle, message: &str, duration_ms:
 /// never stalls the global shortcut callback thread.
 fn spawn_price_check_hotkey_flow(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
+        // Re-query live Win32 foreground state immediately so a <250ms Alt-Tab to CS2, browser,
+        // or desktop NEVER receives synthetic Ctrl+Alt+C or a focus-stealing HUD popup.
+        let live_gw = tokio::task::spawn_blocking(crate::win32::query_game_window_state)
+            .await
+            .unwrap_or_default();
+        if !(live_gw.detected && live_gw.focused && !live_gw.minimized) {
+            return;
+        }
+
         let auto_copy = app
             .try_state::<Database>()
             .and_then(|db| db.get_settings().ok())
             .map(|s| s.auto_copy_on_price_check)
             .unwrap_or(true);
 
-        let game_focused = app
-            .try_state::<OverlayRuntimeState>()
-            .and_then(|st| {
-                st.game_window
-                    .lock()
-                    .ok()
-                    .map(|gw| gw.detected && gw.focused && !gw.minimized)
-            })
-            .unwrap_or(false);
-
-        if auto_copy && game_focused {
+        if auto_copy {
             match tokio::task::spawn_blocking(trigger_single_game_copy_and_read).await {
                 Ok(Ok(GameCopyOutcome::Copied(text))) => {
                     if let Err(e) = open_price_check_in_hud_with_text(&app, Some(text), "hotkey") {
@@ -429,9 +438,6 @@ pub fn set_stash_overlay_visible_internal(app: &AppHandle, visible: bool) -> App
 
     if let (Some(db), Some(stash)) = (app.try_state::<Database>(), app.try_state::<StashService>()) {
         if let Ok(settings) = db.get_settings() {
-            if visible {
-                StashService::warm_overlay_economy_async(app.clone(), settings.league.clone());
-            }
             let _ = stash.emit_overlay_payload(app, &db, &settings.league);
         }
     }
@@ -642,8 +648,7 @@ fn current_epoch_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// Unregisters all dynamically bound PoE 2 overlay & chat shortcuts cleanly.
-pub fn unregister_foreground_chat_hotkeys(app: &AppHandle) {
+fn unregister_foreground_chat_hotkeys_inner(app: &AppHandle) {
     let _ = app.global_shortcut().unregister_all();
     if let Some(state) = app.try_state::<OverlayRuntimeState>() {
         if let Ok(mut guard) = state.active_foreground_hotkeys.lock() {
@@ -653,6 +658,13 @@ pub fn unregister_foreground_chat_hotkeys(app: &AppHandle) {
             }
         }
     }
+}
+
+/// Unregisters all dynamically bound PoE 2 overlay & chat shortcuts cleanly.
+pub fn unregister_foreground_chat_hotkeys(app: &AppHandle) {
+    let state = app.try_state::<OverlayRuntimeState>();
+    let _sync_guard = state.as_ref().and_then(|st| st.hotkey_sync_lock.lock().ok());
+    unregister_foreground_chat_hotkeys_inner(app);
 }
 
 /// Wrapper kept for settings save call sites.
@@ -708,7 +720,12 @@ pub fn sync_runtime_hotkeys(app: &AppHandle, poe2_focused: bool, overlay_control
         .map(|(act, key)| format!("{act}:{key}"))
         .collect();
 
-    if let Some(state) = app.try_state::<OverlayRuntimeState>() {
+    let state_handle = app.try_state::<OverlayRuntimeState>();
+    let _sync_guard = state_handle
+        .as_ref()
+        .and_then(|st| st.hotkey_sync_lock.lock().ok());
+
+    if let Some(ref state) = state_handle {
         if let Ok(guard) = state.active_foreground_hotkeys.lock() {
             if *guard == desired_sig {
                 return;
@@ -716,7 +733,7 @@ pub fn sync_runtime_hotkeys(app: &AppHandle, poe2_focused: bool, overlay_control
         }
     }
 
-    unregister_foreground_chat_hotkeys(app);
+    unregister_foreground_chat_hotkeys_inner(app);
     if desired.is_empty() {
         return;
     }
@@ -752,16 +769,28 @@ pub fn sync_runtime_hotkeys(app: &AppHandle, poe2_focused: bool, overlay_control
                     spawn_price_check_hotkey_flow(app_handle.clone());
                 }
                 "purchase_capture" => {
+                    let gw = crate::win32::query_game_window_state();
+                    if !(gw.detected && gw.focused && !gw.minimized) {
+                        return;
+                    }
                     if let Err(e) = trigger_purchase_capture(app_handle) {
                         warn!("purchase_capture hotkey failed: {e}");
                     }
                 }
                 "stash_clipboard_scan" => {
+                    let gw = crate::win32::query_game_window_state();
+                    if !(gw.detected && gw.focused && !gw.minimized) {
+                        return;
+                    }
                     if let Err(e) = trigger_stash_clipboard_scan(app_handle) {
                         warn!("stash_clipboard_scan hotkey failed: {e}");
                     }
                 }
                 "toggle_stash_overlay" => {
+                    let gw = crate::win32::query_game_window_state();
+                    if !(gw.detected && gw.focused && !gw.minimized) {
+                        return;
+                    }
                     let current = app_handle
                         .try_state::<OverlayRuntimeState>()
                         .and_then(|s| s.stash_overlay_visible.lock().ok().map(|g| *g))
@@ -771,21 +800,37 @@ pub fn sync_runtime_hotkeys(app: &AppHandle, poe2_focused: bool, overlay_control
                     }
                 }
                 "stash_overlay_next_tab" => {
+                    let gw = crate::win32::query_game_window_state();
+                    if !(gw.detected && gw.focused && !gw.minimized) {
+                        return;
+                    }
                     if let Err(e) = cycle_stash_overlay_tab_internal(app_handle, 1) {
                         warn!("stash_overlay_next_tab hotkey failed: {e}");
                     }
                 }
                 "stash_overlay_prev_tab" => {
+                    let gw = crate::win32::query_game_window_state();
+                    if !(gw.detected && gw.focused && !gw.minimized) {
+                        return;
+                    }
                     if let Err(e) = cycle_stash_overlay_tab_internal(app_handle, -1) {
                         warn!("stash_overlay_prev_tab hotkey failed: {e}");
                     }
                 }
                 "stash_overlay_cycle_currency" => {
+                    let gw = crate::win32::query_game_window_state();
+                    if !(gw.detected && gw.focused && !gw.minimized) {
+                        return;
+                    }
                     if let Err(e) = cycle_stash_overlay_currency_internal(app_handle) {
                         warn!("stash_overlay_cycle_currency hotkey failed: {e}");
                     }
                 }
                 "stash_overlay_next_sub_tab" => {
+                    let gw = crate::win32::query_game_window_state();
+                    if !(gw.detected && gw.focused && !gw.minimized) {
+                        return;
+                    }
                     if let Err(e) = cycle_stash_overlay_sub_tab_internal(app_handle) {
                         warn!("stash_overlay_next_sub_tab hotkey failed: {e}");
                     }

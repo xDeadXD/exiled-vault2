@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ClipboardPaste, Coins, Sparkles, X } from "lucide-react";
 import { CurrencyGlyph } from "@/components/ui/CurrencyPill";
+import { sanitizeUserError } from "@/lib/errors";
 import { rarityTextClass } from "@/components/items/PoEItemTooltip";
 import { parsePoe2ClipboardText } from "@/lib/clipboardParser";
 import { parseClipboardItemText } from "@/lib/merchant";
@@ -155,9 +156,7 @@ export function PurchaseCaptureModal({
       applyParsed(parsed);
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Paste a PoE 2 Ctrl+C item text block below.",
+        sanitizeUserError(err, "Paste a PoE 2 Ctrl+C item text block below."),
       );
       setShowPasteBox(true);
     }
@@ -250,15 +249,21 @@ export function PurchaseCaptureModal({
       }
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save trade.");
+      setError(sanitizeUserError(err, "Failed to save trade."));
       setSaving(false);
     }
   };
 
-  // Compact 1-second in-game HUD capture bar
+  // Compact 1-second in-game HUD capture bar (click outside backdrop dismisses cleanly to game)
   if (compactHud) {
     return (
-      <div className="pointer-events-auto fixed top-[64px] left-1/2 z-50 w-[560px] max-w-[92vw] -translate-x-1/2 rounded-[4px] border border-[#6E5D42] bg-[#161412]/97 p-3.5 shadow-[0_18px_42px_rgba(0,0,0,0.88)] backdrop-blur-[4px]">
+      <div
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+        className="pointer-events-auto fixed inset-0 z-50 bg-transparent"
+      >
+        <div className="fixed top-[64px] left-1/2 w-[560px] max-w-[92vw] -translate-x-1/2 rounded-[4px] border border-[#6E5D42] bg-[#161412]/97 p-3.5 shadow-[0_18px_42px_rgba(0,0,0,0.88)] backdrop-blur-[4px]">
         <div className="flex items-center justify-between border-b border-[#2A251F] pb-2">
           <div className="flex items-center gap-2">
             <Coins className="h-4 w-4 text-[#D99B38]" />
@@ -334,6 +339,7 @@ export function PurchaseCaptureModal({
 
           {error && <p className="text-[11.5px] text-[#E05A5A]">{error}</p>}
         </form>
+        </div>
       </div>
     );
   }

@@ -151,6 +151,7 @@ interface FloatingHudLayerProps {
   onWhisperLogPurchase?: (whisper: TradeWhisperRecord) => void;
   onSaveLayout: (layout: HudWidgetLayout) => void;
   onExitEditMode: () => void;
+  dpiScalePct?: number;
   onInteractiveRectsChange?: (rects: HudInteractiveRect[]) => void;
   onPointerDraggingChange?: (dragging: boolean) => void;
   onRefocusGame?: () => void;
@@ -184,6 +185,7 @@ export function FloatingHudLayer({
   onWhisperLogPurchase,
   onSaveLayout,
   onExitEditMode,
+  dpiScalePct = 100,
   onInteractiveRectsChange,
   onPointerDraggingChange,
   onRefocusGame,
@@ -242,6 +244,9 @@ export function FloatingHudLayer({
     return () => clearInterval(id);
   }, [isTimerTicking]);
 
+  const onPointerDraggingChangeRef = useRef(onPointerDraggingChange);
+  onPointerDraggingChangeRef.current = onPointerDraggingChange;
+
   // Clamp widget rendering on resize and guard against stuck pointer-drag state on window blur
   useEffect(() => {
     const onResize = () => setViewportTick((t) => t + 1);
@@ -250,7 +255,7 @@ export function FloatingHudLayer({
         dragOriginRef.current = null;
         setDraggingId(null);
         setDragPos(null);
-        onPointerDraggingChange?.(false);
+        onPointerDraggingChangeRef.current?.(false);
       }
     };
     window.addEventListener("resize", onResize);
@@ -258,9 +263,9 @@ export function FloatingHudLayer({
     return () => {
       window.removeEventListener("resize", onResize);
       window.removeEventListener("blur", onBlur);
-      onPointerDraggingChange?.(false);
+      onPointerDraggingChangeRef.current?.(false);
     };
-  }, [onPointerDraggingChange]);
+  }, []);
 
   // Flatten Acts 1-6 zones in route order for `<` and `>` navigation
   const flatRoute = useMemo<FlattenedRouteEntry[]>(() => {
@@ -447,10 +452,38 @@ export function FloatingHudLayer({
     activeWhispers.length,
     dragPos,
     viewportTick,
+    dpiScalePct,
     actFilter,
     activeZone?.id,
     completedStepIds,
   ]);
+
+  // Safety guard: if the currently dragged widget unmounts mid-drag (e.g. last whisper dismissed
+  // or zone transition hides Act Tracker) OR window receives pointerup outside capture, release drag.
+  useEffect(() => {
+    if (!draggingId) return;
+    if (!visibleWidgets.some((w) => w.widgetId === draggingId)) {
+      dragOriginRef.current = null;
+      setDraggingId(null);
+      setDragPos(null);
+      onPointerDraggingChangeRef.current?.(false);
+      return;
+    }
+    const onWindowPointerUp = () => {
+      if (dragOriginRef.current) {
+        dragOriginRef.current = null;
+        setDraggingId(null);
+        setDragPos(null);
+        onPointerDraggingChangeRef.current?.(false);
+      }
+    };
+    window.addEventListener("pointerup", onWindowPointerUp);
+    window.addEventListener("pointercancel", onWindowPointerUp);
+    return () => {
+      window.removeEventListener("pointerup", onWindowPointerUp);
+      window.removeEventListener("pointercancel", onWindowPointerUp);
+    };
+  }, [draggingId, visibleWidgets]);
 
   const handlePointerDown = (
     e: React.PointerEvent<HTMLDivElement>,
@@ -969,6 +1002,7 @@ export function FloatingHudLayer({
               onPointerMove={handlePointerMove}
               onPointerUp={() => finishDrag(true)}
               onPointerCancel={() => finishDrag(false)}
+              onLostPointerCapture={() => finishDrag(false)}
               onDoubleClick={() => handleResetWidgetPos(widget)}
               title="Drag to move · Double-click to reset position"
               style={{ backgroundColor: headerBg }}

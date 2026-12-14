@@ -23,7 +23,8 @@ pub enum SubCategoryFilter {
     OnlyVaal,
 }
 
-/// Maps UI category slugs (from `02_economy.png`) to live `poe.ninja` PoE 2 endpoints.
+/// Maps UI category slugs (from `02_economy.png`) and stash-overlay category hints to live
+/// `poe.ninja` PoE 2 endpoints (`0` empty/404 categories).
 pub fn resolve_category_source(ui_category: &str) -> CategorySource {
     match ui_category.trim().to_ascii_lowercase().as_str() {
         "currency" => CategorySource::Exchange {
@@ -34,7 +35,7 @@ pub fn resolve_category_source(ui_category: &str) -> CategorySource {
             api_type: "Currency",
             sub_category_filter: SubCategoryFilter::OnlyVaal,
         },
-        "essences" => CategorySource::Exchange {
+        "essence" | "essences" => CategorySource::Exchange {
             api_type: "Essences",
             sub_category_filter: SubCategoryFilter::All,
         },
@@ -46,31 +47,31 @@ pub fn resolve_category_source(ui_category: &str) -> CategorySource {
             api_type: "Breach",
             sub_category_filter: SubCategoryFilter::All,
         },
-        "abyss" => CategorySource::Exchange {
+        "abyss" | "abyssal-bones" | "abyssal_bones" | "abyssalbones" => CategorySource::Exchange {
             api_type: "Abyss",
             sub_category_filter: SubCategoryFilter::All,
         },
-        "fragments" => CategorySource::Exchange {
+        "fragment" | "fragments" => CategorySource::Exchange {
             api_type: "Fragments",
             sub_category_filter: SubCategoryFilter::All,
         },
-        "runes" => CategorySource::Exchange {
+        "rune" | "runes" => CategorySource::Exchange {
             api_type: "Runes",
             sub_category_filter: SubCategoryFilter::All,
         },
-        "ritual" => CategorySource::Exchange {
+        "ritual" | "omen" | "omens" => CategorySource::Exchange {
             api_type: "Ritual",
             sub_category_filter: SubCategoryFilter::All,
         },
-        "soul-cores" | "soulcores" => CategorySource::Exchange {
+        "soul-cores" | "soul_cores" | "soulcores" => CategorySource::Exchange {
             api_type: "SoulCores",
             sub_category_filter: SubCategoryFilter::All,
         },
-        "idols" => CategorySource::Exchange {
+        "idol" | "idols" => CategorySource::Exchange {
             api_type: "Idols",
             sub_category_filter: SubCategoryFilter::All,
         },
-        "uncut-gems" | "uncutgems" => CategorySource::Exchange {
+        "uncut-gems" | "uncut_gems" | "uncutgems" => CategorySource::Exchange {
             api_type: "UncutGems",
             sub_category_filter: SubCategoryFilter::All,
         },
@@ -101,6 +102,15 @@ pub fn resolve_category_source(ui_category: &str) -> CategorySource {
             api_type: "Currency",
             sub_category_filter: SubCategoryFilter::All,
         },
+    }
+}
+
+/// Returns the canonical SQLite `economy_snapshots.category` cache key (`"exchange:<ApiType>"`)
+/// for any UI exchange category slug.
+pub fn exchange_snapshot_cache_key(ui_category: &str) -> Option<String> {
+    match resolve_category_source(ui_category) {
+        CategorySource::Exchange { api_type, .. } => Some(format!("exchange:{api_type}")),
+        CategorySource::Stash { .. } => None,
     }
 }
 

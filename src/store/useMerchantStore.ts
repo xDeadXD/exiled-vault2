@@ -56,6 +56,31 @@ interface MerchantStoreState {
   clearError: () => void;
 }
 
+function isFatalMerchantAutoSyncError(err: unknown, message: string): boolean {
+  if (typeof err === "object" && err !== null && "code" in err) {
+    const code = String((err as { code?: unknown }).code ?? "").toUpperCase();
+    if (
+      code === "UNAUTHORIZED" ||
+      code === "CLOUDFLARE_BLOCKED" ||
+      code === "CRYPTO_ERROR" ||
+      code === "AUTH_REQUIRED"
+    ) {
+      return true;
+    }
+  }
+  const low = message.toLowerCase();
+  return (
+    low.includes("401") ||
+    low.includes("403") ||
+    low.includes("unauthorized") ||
+    low.includes("cloudflare") ||
+    low.includes("session expired") ||
+    low.includes("not signed in") ||
+    low.includes("dpapi") ||
+    low.includes("decrypt")
+  );
+}
+
 export const useMerchantStore = create<MerchantStoreState>((set, get) => ({
   trades: [],
   budget: DEFAULT_MERCHANT_BUDGET,
@@ -107,7 +132,12 @@ export const useMerchantStore = create<MerchantStoreState>((set, get) => ({
       return res;
     } catch (err) {
       const msg = extractErrorMessage(err, "Failed to sync Merchant sales.");
-      set({ syncing: false, error: msg });
+      const haltAuto = isFatalMerchantAutoSyncError(err, msg);
+      set((s) => ({
+        syncing: false,
+        error: msg,
+        autoRefreshEnabled: haltAuto ? false : s.autoRefreshEnabled,
+      }));
       await get().refreshBudget(league);
       return null;
     }
@@ -127,15 +157,26 @@ export const useMerchantStore = create<MerchantStoreState>((set, get) => ({
   },
 
   deleteTrade: async (id, league) => {
-    await deleteMerchantTrade(id);
-    await get().loadAll(league);
+    try {
+      await deleteMerchantTrade(id);
+      await get().loadAll(league);
+    } catch (err) {
+      set({ error: extractErrorMessage(err, "Failed to delete trade entry.") });
+    }
   },
 
   toggleReviewed: async (id, reviewed) => {
     set((s) => ({
       trades: s.trades.map((t) => (t.id === id ? { ...t, reviewed } : t)),
     }));
-    await toggleMerchantTradeReviewed(id, reviewed);
+    try {
+      await toggleMerchantTradeReviewed(id, reviewed);
+    } catch (err) {
+      set((s) => ({
+        trades: s.trades.map((t) => (t.id === id ? { ...t, reviewed: !reviewed } : t)),
+        error: extractErrorMessage(err, "Failed to update trade status."),
+      }));
+    }
   },
 
   setAutoRefreshEnabled: (autoRefreshEnabled) => set({ autoRefreshEnabled }),

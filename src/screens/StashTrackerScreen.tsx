@@ -879,7 +879,7 @@ export function StashTrackerScreen() {
                     className={`h-1.5 w-1.5 rounded-full ${
                       isSelected ? "bg-[#74DF84]" : "bg-[#6E5D42]/80"
                     }`}
-                    title="Pixel-exact measured slot coordinates + auto-sync fingerprint"
+                    title="Supports live in-game price badges & automatic tab detection"
                   />
                 )}
               </button>

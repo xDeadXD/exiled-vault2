@@ -150,25 +150,32 @@ export const useStashStore = create<StashStoreState>((set, get) => ({
   },
 
   saveSetup: async (config) => {
-    const saved = await saveStashSetup(config);
-    set({ setup: saved });
-    // Instant SQLite recalculation across snapshots, active snapshot, Home Stash card & Overlay (0 GGG calls!)
-    const activeId = get().activeSnapshot?.summary.id;
-    const curTab = get().overlayPayload?.activeTab ?? null;
-    const curSub = get().overlayPayload?.activeSubTab ?? null;
-    const [snapshots, sessionDelta, overlayPayload, activeSnapshot] = await Promise.all([
-      listStashSnapshots(saved.league, 60).catch(() => get().snapshots),
-      fetchStashSessionDelta(saved.league).catch(() => get().sessionDelta),
-      fetchStashOverlayPayload(saved.league, curTab, curSub).catch(() => get().overlayPayload),
-      activeId ? fetchStashSnapshotDetail(activeId).catch(() => get().activeSnapshot) : Promise.resolve(get().activeSnapshot),
-    ]);
-    set({
-      snapshots,
-      sessionDelta,
-      overlayPayload,
-      activeSnapshot,
-    });
-    return saved;
+    try {
+      const saved = await saveStashSetup(config);
+      set({ setup: saved });
+      // Instant SQLite recalculation across snapshots, active snapshot, Home Stash card & Overlay (0 GGG calls!)
+      const activeId = get().activeSnapshot?.summary.id;
+      const curTab = get().overlayPayload?.activeTab ?? null;
+      const curSub = get().overlayPayload?.activeSubTab ?? null;
+      const [snapshots, sessionDelta, overlayPayload, activeSnapshot] = await Promise.all([
+        listStashSnapshots(saved.league, 60).catch(() => get().snapshots),
+        fetchStashSessionDelta(saved.league).catch(() => get().sessionDelta),
+        fetchStashOverlayPayload(saved.league, curTab, curSub).catch(() => get().overlayPayload),
+        activeId
+          ? fetchStashSnapshotDetail(activeId).catch(() => get().activeSnapshot)
+          : Promise.resolve(get().activeSnapshot),
+      ]);
+      set({
+        snapshots,
+        sessionDelta,
+        overlayPayload,
+        activeSnapshot,
+      });
+      return saved;
+    } catch (err) {
+      set({ error: extractErrorMessage(err, "Failed to save Stash Tracker setup.") });
+      return get().setup;
+    }
   },
 
   setPreset: async (league, presetName) => {
@@ -227,14 +234,22 @@ export const useStashStore = create<StashStoreState>((set, get) => ({
   },
 
   deleteSnapshot: async (league, snapshotId) => {
-    await deleteStashSnapshot(league, snapshotId);
-    await get().loadLeague(league);
+    try {
+      await deleteStashSnapshot(league, snapshotId);
+      await get().loadLeague(league);
+    } catch (err) {
+      set({ error: extractErrorMessage(err, "Could not delete stash snapshot.") });
+    }
   },
 
   setSessionBaseline: async (league, snapshotId) => {
-    const delta = await setStashSessionBaseline(league, snapshotId);
-    const snapshots = await listStashSnapshots(league, 60);
-    set({ sessionDelta: delta, snapshots });
+    try {
+      const delta = await setStashSessionBaseline(league, snapshotId);
+      const snapshots = await listStashSnapshots(league, 60);
+      set({ sessionDelta: delta, snapshots });
+    } catch (err) {
+      set({ error: extractErrorMessage(err, "Could not update session baseline.") });
+    }
   },
 
   scanClipboard: async (league, tabName, rawText) => {
@@ -248,52 +263,72 @@ export const useStashStore = create<StashStoreState>((set, get) => ({
   },
 
   deleteClipboardItem: async (league, id) => {
-    await deleteStashClipboardItem(id);
-    const clipboardItems = await listStashClipboardItems(league);
-    set({ clipboardItems });
+    try {
+      await deleteStashClipboardItem(id);
+      const clipboardItems = await listStashClipboardItems(league);
+      set({ clipboardItems });
+    } catch (err) {
+      set({ error: extractErrorMessage(err, "Could not remove scanned item.") });
+    }
   },
 
   setOverlayVisible: async (visible, league) => {
-    await setStashOverlayVisible(visible);
-    const curTab = get().overlayPayload?.activeTab ?? null;
-    const curSub = get().overlayPayload?.activeSubTab ?? null;
-    const payload = await fetchStashOverlayPayload(league, curTab, curSub);
-    set({ overlayPayload: { ...payload, visible } });
+    try {
+      await setStashOverlayVisible(visible);
+      const curTab = get().overlayPayload?.activeTab ?? null;
+      const curSub = get().overlayPayload?.activeSubTab ?? null;
+      const payload = await fetchStashOverlayPayload(league, curTab, curSub);
+      set({ overlayPayload: { ...payload, visible } });
+    } catch (err) {
+      set({ error: extractErrorMessage(err, "Could not update stash overlay visibility.") });
+    }
   },
 
   setCalibrationMode: async (enabled, league) => {
-    await setStashCalibrationMode(enabled);
-    const curTab = get().overlayPayload?.activeTab ?? null;
-    const curSub = get().overlayPayload?.activeSubTab ?? null;
-    const payload = await fetchStashOverlayPayload(league, curTab, curSub);
-    set({
-      overlayPayload: {
-        ...payload,
-        calibrationMode: enabled,
-        visible: enabled || payload.visible,
-      },
-    });
+    try {
+      await setStashCalibrationMode(enabled);
+      const curTab = get().overlayPayload?.activeTab ?? null;
+      const curSub = get().overlayPayload?.activeSubTab ?? null;
+      const payload = await fetchStashOverlayPayload(league, curTab, curSub);
+      set({
+        overlayPayload: {
+          ...payload,
+          calibrationMode: enabled,
+          visible: enabled || payload.visible,
+        },
+      });
+    } catch (err) {
+      set({ error: extractErrorMessage(err, "Could not toggle calibration mode.") });
+    }
   },
 
   saveCalibration: async (league, cal) => {
-    const saved = await saveStashOverlayCalibration(league, cal);
-    const curTab = get().overlayPayload?.activeTab ?? null;
-    const curSub = get().overlayPayload?.activeSubTab ?? null;
-    const payload = await fetchStashOverlayPayload(league, curTab, curSub);
-    set({
-      overlayPayload: {
-        ...payload,
-        calibration: saved,
-        calibrationMode: false,
-      },
-      inAppCalibrationMode: false,
-      toast: `Saved stash pane calibration for ${saved.resolutionKey}.`,
-    });
+    try {
+      const saved = await saveStashOverlayCalibration(league, cal);
+      const curTab = get().overlayPayload?.activeTab ?? null;
+      const curSub = get().overlayPayload?.activeSubTab ?? null;
+      const payload = await fetchStashOverlayPayload(league, curTab, curSub);
+      set({
+        overlayPayload: {
+          ...payload,
+          calibration: saved,
+          calibrationMode: false,
+        },
+        inAppCalibrationMode: false,
+        toast: `Saved stash pane calibration for ${saved.resolutionKey}.`,
+      });
+    } catch (err) {
+      set({ error: extractErrorMessage(err, "Could not save stash calibration.") });
+    }
   },
 
   setActiveOverlayTab: async (league, tabName, subTab) => {
-    const payload = await setActiveStashOverlayTab(league, tabName, subTab);
-    set({ overlayPayload: payload });
+    try {
+      const payload = await setActiveStashOverlayTab(league, tabName, subTab);
+      set({ overlayPayload: payload });
+    } catch (err) {
+      set({ error: extractErrorMessage(err, "Could not switch stash overlay tab.") });
+    }
   },
 
   cycleOverlayTabLocal: async (league, delta) => {
@@ -328,56 +363,80 @@ export const useStashStore = create<StashStoreState>((set, get) => ({
   },
 
   setOverlayDisplayOptions: async (league, opts) => {
-    const payload = await setStashOverlayDisplayOptions(league, opts);
-    const setup = await fetchStashSetup(league);
-    const curTab = get().overlayPayload?.activeTab ?? payload.activeTab;
-    const curSub = get().overlayPayload?.activeSubTab ?? payload.activeSubTab;
-    const refreshed =
-      curTab && curTab !== payload.activeTab
-        ? await fetchStashOverlayPayload(league, curTab, curSub)
-        : payload;
-    set({ setup, overlayPayload: refreshed });
+    try {
+      const payload = await setStashOverlayDisplayOptions(league, opts);
+      const setup = await fetchStashSetup(league);
+      const curTab = get().overlayPayload?.activeTab ?? payload.activeTab;
+      const curSub = get().overlayPayload?.activeSubTab ?? payload.activeSubTab;
+      const refreshed =
+        curTab && curTab !== payload.activeTab
+          ? await fetchStashOverlayPayload(league, curTab, curSub)
+          : payload;
+      set({ setup, overlayPayload: refreshed });
+    } catch (err) {
+      set({ error: extractErrorMessage(err, "Could not update stash overlay options.") });
+    }
   },
 
   saveLayoutOverride: async (league, rec) => {
-    const payload = await saveStashLayoutOverride(league, rec);
-    set({
-      overlayPayload: payload,
-      toast: rec.hidden
-        ? `Hidden slot ${rec.itemName} from overlay.`
-        : `Saved slot override for ${rec.itemName}.`,
-    });
+    try {
+      const payload = await saveStashLayoutOverride(league, rec);
+      set({
+        overlayPayload: payload,
+        toast: rec.hidden
+          ? `Hidden slot ${rec.itemName} from overlay.`
+          : `Saved slot position for ${rec.itemName}.`,
+      });
+    } catch (err) {
+      set({ error: extractErrorMessage(err, "Could not save slot position.") });
+    }
   },
 
   resetLayoutOverrides: async (league, tabKey) => {
-    const payload = await resetStashLayoutOverrides(league, tabKey);
-    set({
-      overlayPayload: payload,
-      toast: `Reset custom slot overrides for ${tabKey}.`,
-    });
+    try {
+      const payload = await resetStashLayoutOverrides(league, tabKey);
+      set({
+        overlayPayload: payload,
+        toast: `Reset custom slot layout for ${tabKey}.`,
+      });
+    } catch (err) {
+      set({ error: extractErrorMessage(err, "Could not reset slot layout.") });
+    }
   },
 
   saveTabMicroOffset: async (league, offset) => {
-    const payload = await saveStashTabMicroOffset(league, offset);
-    set({
-      overlayPayload: payload,
-      toast: `Saved per-tab micro-offset for ${offset.tabKey}.`,
-    });
+    try {
+      const payload = await saveStashTabMicroOffset(league, offset);
+      set({
+        overlayPayload: payload,
+        toast: `Saved fine alignment for ${offset.tabKey}.`,
+      });
+    } catch (err) {
+      set({ error: extractErrorMessage(err, "Could not save tab alignment.") });
+    }
   },
 
   resetTabMicroOffset: async (league, resolutionKey, tabKey) => {
-    const payload = await resetStashTabMicroOffset(league, resolutionKey, tabKey);
-    set({
-      overlayPayload: payload,
-      toast: `Reset micro-offset for ${tabKey} to canonical 0,0,0,0.`,
-    });
+    try {
+      const payload = await resetStashTabMicroOffset(league, resolutionKey, tabKey);
+      set({
+        overlayPayload: payload,
+        toast: `Reset alignment for ${tabKey}.`,
+      });
+    } catch (err) {
+      set({ error: extractErrorMessage(err, "Could not reset tab alignment.") });
+    }
   },
 
   refreshOverlayPayload: async (league) => {
-    const curTab = get().overlayPayload?.activeTab ?? null;
-    const curSub = get().overlayPayload?.activeSubTab ?? null;
-    const payload = await fetchStashOverlayPayload(league, curTab, curSub);
-    set({ overlayPayload: payload });
+    try {
+      const curTab = get().overlayPayload?.activeTab ?? null;
+      const curSub = get().overlayPayload?.activeSubTab ?? null;
+      const payload = await fetchStashOverlayPayload(league, curTab, curSub);
+      set({ overlayPayload: payload });
+    } catch {
+      // Avoid unhandled rejection on background refresh
+    }
   },
 
   setActiveSnapshotDirect: (detail) => {

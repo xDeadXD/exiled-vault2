@@ -690,10 +690,20 @@ export function PriceCheckPopup({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [x, y, triggerNonce]);
 
+  const activePointerCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      activePointerCleanupRef.current?.();
+      activePointerCleanupRef.current = null;
+    };
+  }, []);
+
   const startDragMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     if ((e.target as HTMLElement).closest("button, input, textarea")) return;
     e.preventDefault();
+    activePointerCleanupRef.current?.();
     setHoverAnchor(null);
     setInteracting(true);
 
@@ -711,20 +721,33 @@ export function PriceCheckPopup({
       setPos({ left: Math.round(nextLeft), top: Math.round(nextTop) });
     };
 
-    const onUp = () => {
-      setInteracting(false);
+    const cleanup = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      window.removeEventListener("blur", onUp);
+      if (activePointerCleanupRef.current === cleanup) {
+        activePointerCleanupRef.current = null;
+      }
     };
 
+    const onUp = () => {
+      cleanup();
+      setInteracting(false);
+    };
+
+    activePointerCleanupRef.current = cleanup;
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    window.addEventListener("blur", onUp);
   };
 
   const startResize = (dir: ResizeDir) => (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
+    activePointerCleanupRef.current?.();
     setHoverAnchor(null);
     setInteracting(true);
 
@@ -775,15 +798,27 @@ export function PriceCheckPopup({
       }
     };
 
-    const onUp = () => {
-      setInteracting(false);
-      savePopupSize(sizeStorageKey, latestSize);
+    const cleanup = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      window.removeEventListener("blur", onUp);
+      if (activePointerCleanupRef.current === cleanup) {
+        activePointerCleanupRef.current = null;
+      }
     };
 
+    const onUp = () => {
+      cleanup();
+      setInteracting(false);
+      savePopupSize(sizeStorageKey, latestSize);
+    };
+
+    activePointerCleanupRef.current = cleanup;
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    window.addEventListener("blur", onUp);
   };
 
   const resetPopupSize = () => {

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { sanitizeUserError } from "@/lib/errors";
 import { playLiveAlertChime } from "@/lib/audioChime";
 import {
   clearLiveAlerts,
@@ -222,7 +223,7 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
     } catch (err) {
       set({
         catalogLoading: false,
-        catalogError: err instanceof Error ? err.message : String(err),
+        catalogError: sanitizeUserError(err, "Could not sync PoE 2 trade filters."),
       });
     }
   },
@@ -253,48 +254,64 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
   },
 
   createFolder: async (name) => {
-    const created = await createQueryFolder(name);
-    set((s) => ({ folders: [...s.folders, created] }));
+    try {
+      const created = await createQueryFolder(name);
+      set((s) => ({ folders: [...s.folders, created] }));
+    } catch (err) {
+      set({ searchError: sanitizeUserError(err, "Failed to create folder.") });
+    }
   },
 
   renameFolder: async (folderId, name) => {
-    const updated = await renameQueryFolder(folderId, name);
-    set((s) => ({
-      folders: s.folders.map((f) => (f.id === folderId ? updated : f)),
-    }));
+    try {
+      const updated = await renameQueryFolder(folderId, name);
+      set((s) => ({
+        folders: s.folders.map((f) => (f.id === folderId ? updated : f)),
+      }));
+    } catch (err) {
+      set({ searchError: sanitizeUserError(err, "Failed to rename folder.") });
+    }
   },
 
   deleteFolder: async (folderId) => {
-    await deleteQueryFolder(folderId);
-    set((s) => ({
-      folders: s.folders.filter((f) => f.id !== folderId),
-      savedQueries: s.savedQueries.map((q) =>
-        q.folderId === folderId ? { ...q, folderId: null } : q,
-      ),
-      folderId: s.folderId === folderId ? null : s.folderId,
-    }));
+    try {
+      await deleteQueryFolder(folderId);
+      set((s) => ({
+        folders: s.folders.filter((f) => f.id !== folderId),
+        savedQueries: s.savedQueries.map((q) =>
+          q.folderId === folderId ? { ...q, folderId: null } : q,
+        ),
+        folderId: s.folderId === folderId ? null : s.folderId,
+      }));
+    } catch (err) {
+      set({ searchError: sanitizeUserError(err, "Failed to delete folder.") });
+    }
   },
 
   selectSavedQuery: async (id) => {
     const found = get().savedQueries.find((q) => q.id === id);
     if (!found) return;
-    const parsed = await importRawTradeJson(found.queryJson);
-    set({
-      activeQueryId: found.id,
-      queryName: found.name,
-      folderId: found.folderId,
-      description: found.description,
-      autoRelaxPct: found.autoRelaxPct,
-      soundEnabled: found.soundEnabled,
-      pollFallbackEnabled: found.pollFallbackEnabled,
-      doc: parsed,
-      dirty: false,
-      handoffNotice: null,
-      lastRelaxResult: null,
-      docBeforeRelax: null,
-      searchError: null,
-      liveError: null,
-    });
+    try {
+      const parsed = await importRawTradeJson(found.queryJson);
+      set({
+        activeQueryId: found.id,
+        queryName: found.name,
+        folderId: found.folderId,
+        description: found.description,
+        autoRelaxPct: found.autoRelaxPct,
+        soundEnabled: found.soundEnabled,
+        pollFallbackEnabled: found.pollFallbackEnabled,
+        doc: parsed,
+        dirty: false,
+        handoffNotice: null,
+        lastRelaxResult: null,
+        docBeforeRelax: null,
+        searchError: null,
+        liveError: null,
+      });
+    } catch (err) {
+      set({ searchError: sanitizeUserError(err, "Could not load saved query.") });
+    }
   },
 
   startNewDraft: (folderId = null) =>
@@ -347,29 +364,37 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
   },
 
   duplicateQuery: async (id) => {
-    const copy = await duplicateSavedQuery(id);
-    set((s) => ({
-      savedQueries: [copy, ...s.savedQueries],
-    }));
+    try {
+      const copy = await duplicateSavedQuery(id);
+      set((s) => ({
+        savedQueries: [copy, ...s.savedQueries],
+      }));
+    } catch (err) {
+      set({ searchError: sanitizeUserError(err, "Failed to duplicate query.") });
+    }
   },
 
   deleteQuery: async (id) => {
-    await deleteSavedQuery(id);
-    set((s) => {
-      const nextStatuses = { ...s.liveStatuses };
-      delete nextStatuses[id];
-      const resetActive = s.activeQueryId === id;
-      return {
-        savedQueries: s.savedQueries.filter((q) => q.id !== id),
-        liveStatuses: nextStatuses,
-        ...(resetActive
-          ? {
-              activeQueryId: null,
-              dirty: true,
-            }
-          : {}),
-      };
-    });
+    try {
+      await deleteSavedQuery(id);
+      set((s) => {
+        const nextStatuses = { ...s.liveStatuses };
+        delete nextStatuses[id];
+        const resetActive = s.activeQueryId === id;
+        return {
+          savedQueries: s.savedQueries.filter((q) => q.id !== id),
+          liveStatuses: nextStatuses,
+          ...(resetActive
+            ? {
+                activeQueryId: null,
+                dirty: true,
+              }
+            : {}),
+        };
+      });
+    } catch (err) {
+      set({ searchError: sanitizeUserError(err, "Failed to delete query.") });
+    }
   },
 
   setMeta: (patch) =>
@@ -601,16 +626,8 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
         searchError: null,
       });
     } catch (err) {
-      let msg: string;
-      if (err instanceof Error) {
-        msg = err.message;
-      } else if (err && typeof err === "object" && typeof (err as Record<string, unknown>).message === "string") {
-        msg = String((err as Record<string, unknown>).message);
-      } else {
-        msg = String(err);
-      }
       set({
-        searchError: msg.replace(/^(?:Network|Api|Trade|Auth)\s+error:\s*/i, "").trim(),
+        searchError: sanitizeUserError(err, "Trade search failed."),
       });
     } finally {
       set({ searching: false });
@@ -632,7 +649,7 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
         const waitSecs = await getTradeRateLimitWait("trade2:search");
         if (waitSecs > 4) {
           set({
-            searchError: `Filters relaxed — Trade API busy, ready in ${waitSecs}s. Click Search to retry.`,
+            searchError: `Filters relaxed — PoE Trade busy, ready in ${waitSecs}s. Click Search to retry.`,
           });
         } else {
           await get().runSearch(league);
@@ -673,7 +690,7 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
         ),
       }));
     } catch (err) {
-      set({ liveError: err instanceof Error ? err.message : String(err) });
+      set({ liveError: sanitizeUserError(err, "Failed to start Live Search.") });
     }
   },
 
@@ -696,36 +713,44 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
         }));
       }
     } catch (err) {
-      set({ liveError: err instanceof Error ? err.message : String(err) });
+      set({ liveError: sanitizeUserError(err, "Failed to start Live Search.") });
     }
   },
 
   stopLive: async (queryId) => {
-    const st = await stopLiveSearch(queryId);
-    set((s) => ({
-      liveStatuses: st
-        ? { ...s.liveStatuses, [queryId]: st }
-        : s.liveStatuses,
-      savedQueries: s.savedQueries.map((q) =>
-        q.id === queryId ? { ...q, liveEnabled: false } : q,
-      ),
-    }));
+    try {
+      const st = await stopLiveSearch(queryId);
+      set((s) => ({
+        liveStatuses: st
+          ? { ...s.liveStatuses, [queryId]: st }
+          : s.liveStatuses,
+        savedQueries: s.savedQueries.map((q) =>
+          q.id === queryId ? { ...q, liveEnabled: false } : q,
+        ),
+      }));
+    } catch (err) {
+      set({ liveError: sanitizeUserError(err, "Failed to stop Live Search.") });
+    }
   },
 
   stopAllLive: async () => {
-    await stopAllLiveSearches();
-    set((s) => {
-      const next: Record<number, LiveSearchSubscriptionState> = {};
-      for (const [k, v] of Object.entries(s.liveStatuses)) {
-        next[Number(k)] = {
-          ...v,
-          status: "stopped",
-          statusCodeLabel: "STOPPED",
-          message: null,
-        };
-      }
-      return { liveStatuses: next };
-    });
+    try {
+      await stopAllLiveSearches();
+      set((s) => {
+        const next: Record<number, LiveSearchSubscriptionState> = {};
+        for (const [k, v] of Object.entries(s.liveStatuses)) {
+          next[Number(k)] = {
+            ...v,
+            status: "stopped",
+            statusCodeLabel: "STOPPED",
+            message: null,
+          };
+        }
+        return { liveStatuses: next };
+      });
+    } catch (err) {
+      set({ liveError: sanitizeUserError(err, "Failed to stop Live Searches.") });
+    }
   },
 
   togglePollFallback: async (queryId, enabled, startNow = false) => {
@@ -742,7 +767,7 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
         liveStatuses: map,
       }));
     } catch (err) {
-      set({ liveError: err instanceof Error ? err.message : String(err) });
+      set({ liveError: sanitizeUserError(err, "Failed to update Auto-Check mode.") });
     }
   },
 
@@ -756,7 +781,7 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
         return { liveStatuses: next };
       });
     } catch (err) {
-      set({ liveError: err instanceof Error ? err.message : String(err) });
+      set({ liveError: sanitizeUserError(err, "Failed to resume Live Searches.") });
     }
   },
 
@@ -785,28 +810,40 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
   toggleAlertsMuted: () => set((s) => ({ alertsMuted: !s.alertsMuted })),
 
   markAlertsSeen: async (alertId, league) => {
-    await markLiveAlertsSeen(alertId, league);
-    set((s) => ({
-      alerts: s.alerts.map((a) => {
-        if (alertId !== undefined) return a.id === alertId ? { ...a, seen: true } : a;
-        if (league) return a.league === league ? { ...a, seen: true } : a;
-        return { ...a, seen: true };
-      }),
-    }));
+    try {
+      await markLiveAlertsSeen(alertId, league);
+      set((s) => ({
+        alerts: s.alerts.map((a) => {
+          if (alertId !== undefined) return a.id === alertId ? { ...a, seen: true } : a;
+          if (league) return a.league === league ? { ...a, seen: true } : a;
+          return { ...a, seen: true };
+        }),
+      }));
+    } catch {
+      // ignore transient alert mark error
+    }
   },
 
   removeAlert: async (alertId) => {
-    await deleteLiveAlert(alertId);
-    set((s) => ({
-      alerts: s.alerts.filter((a) => a.id !== alertId),
-    }));
+    try {
+      await deleteLiveAlert(alertId);
+      set((s) => ({
+        alerts: s.alerts.filter((a) => a.id !== alertId),
+      }));
+    } catch {
+      // ignore transient alert delete error
+    }
   },
 
   clearAlerts: async (league) => {
-    await clearLiveAlerts(league);
-    set((s) => ({
-      alerts: league ? s.alerts.filter((a) => a.league !== league) : [],
-    }));
+    try {
+      await clearLiveAlerts(league);
+      set((s) => ({
+        alerts: league ? s.alerts.filter((a) => a.league !== league) : [],
+      }));
+    } catch {
+      // ignore transient alert clear error
+    }
   },
 
   clearLiveError: () => set({ liveError: null }),

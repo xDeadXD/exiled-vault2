@@ -1,7 +1,11 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
+use futures_util::future::join_all;
+use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, USER_AGENT as HDR_USER_AGENT};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::{Mutex, Semaphore};
@@ -10,11 +14,15 @@ use url::Url;
 
 use crate::db::{unix_timestamp, Database, StaticTradeIcon};
 use crate::error::{AppError, AppResult};
-use crate::net::build_http_client;
 use crate::net::rate_limiter::GggRateLimiter;
+use crate::net::USER_AGENT;
 
 /// Hard maximum size for any cached image asset (5 MB).
 pub const MAX_ASSET_BYTES: usize = 5 * 1024 * 1024;
+
+/// Total disk budget for `assets_cache/` before oldest-mtime LRU eviction runs (250 MB / 5,000 files).
+const MAX_CACHE_TOTAL_BYTES: u64 = 250 * 1024 * 1024;
+const MAX_CACHE_FILES: usize = 5_000;
 
 /// Allowed remote image hosts for the `evasset` disk cache proxy.
 const ALLOWED_IMAGE_HOSTS: &[&str] = &[
@@ -109,16 +117,52 @@ pub struct AssetCacheService {
     cache_dir: PathBuf,
     client: reqwest::Client,
     in_flight: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    writes_since_prune: AtomicU64,
+}
+
+/// Validates a redirect hop during `evasset://` asset fetching (max 3 hops, strictly HTTPS
+/// allowlisted PoE 2 image hosts, no userinfo/ports/path traversal).
+pub fn validate_asset_redirect_hop(previous_hops: usize, next_url: &str) -> AppResult<String> {
+    if previous_hops >= 3 {
+        return Err(AppError::AssetBlocked(
+            "Asset redirect limit exceeded".to_string(),
+        ));
+    }
+    normalize_and_validate_asset_url(next_url)
+}
+
+fn build_asset_http_client(timeout_secs: u64) -> AppResult<reqwest::Client> {
+    let mut default_headers = HeaderMap::new();
+    default_headers.insert(HDR_USER_AGENT, HeaderValue::from_static(USER_AGENT));
+    default_headers.insert(ACCEPT, HeaderValue::from_static("*/*"));
+
+    // Enforce strict host-allowlist validation on EVERY redirect hop (blocks SSRF / HTTPS downgrade)
+    let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+        match validate_asset_redirect_hop(attempt.previous().len(), attempt.url().as_str()) {
+            Ok(_) => attempt.follow(),
+            Err(err) => attempt.error(err.to_string()),
+        }
+    });
+
+    reqwest::Client::builder()
+        .default_headers(default_headers)
+        .redirect(redirect_policy)
+        .timeout(Duration::from_secs(timeout_secs))
+        .connect_timeout(Duration::from_secs(10))
+        .pool_max_idle_per_host(6)
+        .build()
+        .map_err(|e| AppError::Network(format!("Failed to initialize asset HTTP client: {e}")))
 }
 
 impl AssetCacheService {
     pub fn new(cache_dir: PathBuf) -> AppResult<Self> {
         std::fs::create_dir_all(&cache_dir)?;
-        let client = build_http_client(15)?;
+        let client = build_asset_http_client(15)?;
         Ok(Self {
             cache_dir,
             client,
             in_flight: Mutex::new(HashMap::new()),
+            writes_since_prune: AtomicU64::new(0),
         })
     }
 
@@ -137,7 +181,7 @@ impl AssetCacheService {
             return Ok(hit);
         }
 
-        // Singleflight deduplication per SHA-256 key
+        // Singleflight deduplication per SHA-256 key (cleaned up after completion so map stays bounded)
         let key_lock = {
             let mut map = self.in_flight.lock().await;
             map.entry(hash.clone())
@@ -145,20 +189,45 @@ impl AssetCacheService {
                 .clone()
         };
 
-        let _guard = key_lock.lock().await;
+        let result = {
+            let _guard = key_lock.lock().await;
 
-        // Re-check disk in case a concurrent caller just populated it
-        if let Some(hit) = read_cached_file(&self.cache_dir, &hash).await? {
-            return Ok(hit);
+            // Re-check disk in case a concurrent caller just populated it
+            if let Some(hit) = read_cached_file(&self.cache_dir, &hash).await? {
+                Ok(hit)
+            } else {
+                self.fetch_and_cache_locked(&canonical, &hash).await
+            }
+        };
+
+        // Remove entry from `in_flight` once no other waiters hold a clone of `key_lock`
+        {
+            let mut map = self.in_flight.lock().await;
+            if let Some(existing) = map.get(&hash) {
+                if Arc::ptr_eq(existing, &key_lock) && Arc::strong_count(existing) == 2 {
+                    map.remove(&hash);
+                }
+            }
         }
 
+        result
+    }
+
+    async fn fetch_and_cache_locked(
+        &self,
+        canonical: &str,
+        hash: &str,
+    ) -> AppResult<CachedAssetBytes> {
         debug!("Fetching PoE 2 asset into local cache: {}", canonical);
         let mut resp = self
             .client
-            .get(&canonical)
+            .get(canonical)
             .send()
             .await
             .map_err(|e| AppError::Network(format!("Asset fetch failed for {canonical}: {e}")))?;
+
+        // Belt-and-suspenders: verify final redirected URL stayed on an allowlisted HTTPS host
+        let _ = normalize_and_validate_asset_url(resp.url().as_str())?;
 
         if !resp.status().is_success() {
             return Err(AppError::Network(format!(
@@ -202,7 +271,16 @@ impl AssetCacheService {
         }
 
         let (ext, content_type) = validate_image_payload(&buf, header_ct.as_deref())?;
-        write_cached_file_atomic(&self.cache_dir, &hash, ext, &buf).await?;
+        write_cached_file_atomic(&self.cache_dir, hash, ext, &buf).await?;
+
+        // Periodically prune oldest cached files if total disk footprint exceeds cap
+        let writes = self.writes_since_prune.fetch_add(1, Ordering::Relaxed) + 1;
+        if writes.is_multiple_of(50) {
+            let dir = self.cache_dir.clone();
+            tokio::task::spawn_blocking(move || {
+                prune_cache_dir_lru(&dir, MAX_CACHE_TOTAL_BYTES, MAX_CACHE_FILES);
+            });
+        }
 
         Ok(CachedAssetBytes {
             bytes: buf,
@@ -211,29 +289,22 @@ impl AssetCacheService {
         })
     }
 
-    /// Prefetches a batch of curated PoE 2 asset URLs with bounded concurrency.
+    /// Prefetches a batch of curated PoE 2 asset URLs concurrently with bounded semaphore concurrency.
     pub async fn prefetch_urls(&self, urls: Vec<String>) -> PrefetchReport {
         let requested = urls.len();
         let sem = Arc::new(Semaphore::new(6));
-        let mut succeeded = 0usize;
-        let mut failed = 0usize;
 
-        let mut handles = Vec::with_capacity(requested);
-        for url in urls {
+        let futures = urls.into_iter().map(|url| {
             let permit = sem.clone();
-            handles.push(async move {
+            async move {
                 let _p = permit.acquire().await.ok()?;
                 self.get_or_fetch(&url).await.ok()
-            });
-        }
-
-        for fut in handles {
-            if fut.await.is_some() {
-                succeeded += 1;
-            } else {
-                failed += 1;
             }
-        }
+        });
+
+        let results = join_all(futures).await;
+        let succeeded = results.iter().filter(|r| r.is_some()).count();
+        let failed = requested.saturating_sub(succeeded);
 
         PrefetchReport {
             requested,
@@ -367,7 +438,16 @@ pub fn normalize_and_validate_asset_url(raw: &str) -> AppResult<String> {
         return Err(AppError::AssetBlocked("Empty asset URL".to_string()));
     }
 
-    let expanded = if trimmed.starts_with("/gen/image/") {
+    // Reject raw traversal tokens BEFORE Url::parse normalizes dot segments
+    let trimmed_low = trimmed.to_ascii_lowercase();
+    if trimmed_low.contains("..") || trimmed_low.contains("%2e") || trimmed.contains('\\') {
+        return Err(AppError::AssetBlocked(
+            "Path traversal sequences are forbidden".to_string(),
+        ));
+    }
+
+    let is_relative_gen_image = trimmed.starts_with("/gen/image/");
+    let expanded = if is_relative_gen_image {
         format!("https://web.poecdn.com{trimmed}")
     } else {
         trimmed.to_string()
@@ -406,7 +486,7 @@ pub fn normalize_and_validate_asset_url(raw: &str) -> AppResult<String> {
         )));
     }
 
-    if parsed.path().contains("..") {
+    if parsed.path().contains("..") || (is_relative_gen_image && !parsed.path().starts_with("/gen/image/")) {
         return Err(AppError::AssetBlocked(
             "Path traversal sequences are forbidden".to_string(),
         ));
@@ -520,6 +600,43 @@ async fn write_cached_file_atomic(
     Ok(())
 }
 
+fn prune_cache_dir_lru(cache_dir: &Path, max_total_bytes: u64, max_files: usize) {
+    let Ok(entries) = std::fs::read_dir(cache_dir) else {
+        return;
+    };
+    let mut files: Vec<(PathBuf, u64, std::time::SystemTime)> = Vec::new();
+    let mut total_bytes: u64 = 0;
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else { continue };
+        if !meta.is_file() {
+            continue;
+        }
+        let len = meta.len();
+        let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+        total_bytes = total_bytes.saturating_add(len);
+        files.push((path, len, mtime));
+    }
+
+    if total_bytes <= max_total_bytes && files.len() <= max_files {
+        return;
+    }
+
+    // Evict oldest-modified files first until under both byte and count ceilings
+    files.sort_by_key(|(_, _, mtime)| *mtime);
+    let mut remaining_files = files.len();
+    for (path, len, _) in files {
+        if total_bytes <= max_total_bytes && remaining_files <= max_files {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total_bytes = total_bytes.saturating_sub(len);
+            remaining_files = remaining_files.saturating_sub(1);
+        }
+    }
+}
+
 /// Extracts the `url` query parameter from a custom `evasset` protocol request URI.
 pub fn extract_proxy_url_param(uri: &str) -> AppResult<String> {
     // Tauri custom protocols on Windows look like `http://evasset.localhost/proxy?url=...`
@@ -569,6 +686,24 @@ mod tests {
         assert!(normalize_and_validate_asset_url("https://127.0.0.1/secret.png").is_err());
         assert!(normalize_and_validate_asset_url("https://cdn.poe2db.tw:8443/a.png").is_err());
         assert!(normalize_and_validate_asset_url("https://user:pass@cdn.poe2db.tw/a.png").is_err());
+        // P1-8: Pre-parse dot-segment & encoded traversal rejection (including /gen/image/ escape)
+        assert!(normalize_and_validate_asset_url("/gen/image/../../account/view-profile").is_err());
+        assert!(normalize_and_validate_asset_url("https://web.poecdn.com/gen/image/%2e%2e/secret.png").is_err());
+        assert!(normalize_and_validate_asset_url("http://127.0.0.1:8080/internal.png").is_err());
+
+        // Redirect hop validation enforces allowlist + max 3 hops
+        assert!(validate_asset_redirect_hop(
+            0,
+            "https://cdn.poe2db.tw/image/Art/2DItems/Currency/CurrencyUpgradeToRare.webp"
+        )
+        .is_ok());
+        assert!(validate_asset_redirect_hop(0, "https://evil.example.com/payload.png").is_err());
+        assert!(validate_asset_redirect_hop(0, "http://127.0.0.1/admin").is_err());
+        assert!(validate_asset_redirect_hop(
+            3,
+            "https://cdn.poe2db.tw/image/Art/2DItems/Currency/CurrencyUpgradeToRare.webp"
+        )
+        .is_err());
     }
 
     #[test]

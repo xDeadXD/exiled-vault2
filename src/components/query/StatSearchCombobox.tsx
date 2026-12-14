@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Search, X } from "lucide-react";
+import { useAppStore } from "@/store/useAppStore";
 import type { TradeCatalogStat } from "@/types/app";
 
 interface StatSearchComboboxProps {
@@ -42,7 +43,18 @@ export function StatSearchCombobox({
   onSelect,
 }: StatSearchComboboxProps) {
   const selectedStat = valueId ? statById[valueId] : undefined;
-  const [query, setQuery] = useState(selectedStat?.text ?? valueId);
+  const developerMode = useAppStore((s) => s.settings.developerMode);
+  const displayFallback =
+    valueId && !selectedStat
+      ? developerMode
+        ? valueId
+        : stats.length === 0
+          ? "Loading modifier…"
+          : "Selected modifier"
+      : valueId;
+  const resolvedDisplay = selectedStat?.text ?? displayFallback;
+
+  const [query, setQuery] = useState(resolvedDisplay);
   const [groupFilter, setGroupFilter] =
     useState<(typeof QUICK_GROUP_FILTERS)[number]>("all");
   const [open, setOpen] = useState(false);
@@ -59,20 +71,20 @@ export function StatSearchCombobox({
   };
 
   useEffect(() => {
-    setQuery(selectedStat?.text ?? valueId);
-  }, [selectedStat?.text, valueId]);
+    setQuery(resolvedDisplay);
+  }, [resolvedDisplay]);
 
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
         setOpen(false);
-        setQuery(selectedStat?.text ?? valueId);
+        setQuery(resolvedDisplay);
       }
     };
     window.addEventListener("mousedown", onDown);
     return () => window.removeEventListener("mousedown", onDown);
-  }, [open, selectedStat?.text, valueId]);
+  }, [open, resolvedDisplay]);
 
   const matches = useMemo(() => {
     const raw = query.trim().toLowerCase();

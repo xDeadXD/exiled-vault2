@@ -161,10 +161,7 @@ pub fn extract_log_date_prefix(line: &str) -> Option<&str> {
 /// Parses a PoE 2 `Client.txt` local timestamp (`YYYY/MM/DD HH:MM:SS`) into a Unix epoch timestamp.
 pub fn parse_log_timestamp(line: &str) -> Option<i64> {
     let cleaned = line.trim_start_matches('\u{feff}');
-    if cleaned.len() < 19 {
-        return None;
-    }
-    let ts_str = &cleaned[..19];
+    let ts_str = cleaned.get(..19)?;
     let naive = NaiveDateTime::parse_from_str(ts_str, "%Y/%m/%d %H:%M:%S").ok()?;
     Local
         .from_local_datetime(&naive)
@@ -521,34 +518,26 @@ fn parse_area_generated(payload: &str, timestamp: i64) -> Option<ClientLogEvent>
     })
 }
 
-/// Returns true when a `[SCENE] Set Source [...]` or zone entry string is a non-zone UI overlay,
-/// loading sentinel, or world-map/atlas tab rather than an actual playable PoE 2 instance.
-/// Uses strict exact/anchored checks so real zone names containing substrings like "act"
-/// (e.g., "Sanctuary", "Fractured Lake") are NEVER accidentally filtered out.
-pub fn is_ignored_scene_name(raw: &str) -> bool {
+/// Returns true when a `[SCENE] Set Source [...]` name refers to a full-screen PoE 2 UI
+/// overlay or non-gameplay screen (`Atlas`, `WorldMap`, `Act 1..6`, `Interlude 1..3`, `Cruel`,
+/// `Endgame`, login/character select/menu screens) during which the Stash panel cannot be open.
+/// Deliberately excludes transient loading sentinels (`(null)`, `(unknown)`, `loading`) so
+/// brief area-load lines cannot leave UI suppression stuck active.
+pub fn is_ui_overlay_scene_name(raw: &str) -> bool {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return true;
+        return false;
     }
     let lower = trimmed.to_ascii_lowercase();
     if matches!(
         lower.as_str(),
-        "(null)"
-            | "null"
-            | "(unknown)"
-            | "unknown"
-            | "(none)"
-            | "none"
-            | "(empty)"
-            | "empty"
-            | "atlas"
+        "atlas"
             | "worldmap"
             | "world map"
             | "login"
             | "character_select"
             | "characterselect"
             | "selectcharacter"
-            | "loading"
             | "title"
             | "cruel"
             | "endgame"
@@ -560,11 +549,82 @@ pub fn is_ignored_scene_name(raw: &str) -> bool {
     }
 
     // Strict anchored check for World Map act selector UI tabs ("Act 1".."Act 6", "Interlude 1"..)
-    static UI_ACT_TAB_RE: OnceLock<Regex> = OnceLock::new();
-    let ui_act_re = UI_ACT_TAB_RE.get_or_init(|| {
+    static UI_OVERLAY_ACT_TAB_RE: OnceLock<Regex> = OnceLock::new();
+    let ui_act_re = UI_OVERLAY_ACT_TAB_RE.get_or_init(|| {
         Regex::new(r"^(?:act|interlude)\s+\d+$").expect("valid ui act tab regex")
     });
     ui_act_re.is_match(&lower)
+}
+
+/// Inspects a raw `Client.txt` log line for full-screen UI-scene transitions (`Atlas`, `WorldMap`,
+/// `Act 1..6`) vs returning to a real playable zone (`Hideout`, `Town`, `Map`, etc.):
+/// - `Some(true)`: PoE 2 switched to a full-screen UI overlay (`[SCENE] Set Source [Atlas]`, etc.)
+/// - `Some(false)`: PoE 2 returned to a real zone (`[SCENE] Set Source [<Hideout>]`, `You have entered`,
+///   or `Generating level`)
+/// - `None`: unrelated log line or transient `(null)`/`loading` sentinel
+pub fn parse_ui_scene_overlay_transition(line: &str) -> Option<bool> {
+    let (_timestamp, payload) = extract_client_payload(line)?;
+
+    if payload.starts_with("Generating level ") {
+        return Some(false);
+    }
+
+    if payload.starts_with("[SCENE] Set Source") {
+        static UI_SCENE_RE: OnceLock<Regex> = OnceLock::new();
+        let re = UI_SCENE_RE.get_or_init(|| {
+            Regex::new(r#"^\[SCENE\]\s+Set Source\s+\[([^\]]+)\]"#)
+                .expect("valid scene set source regex")
+        });
+        let caps = re.captures(payload)?;
+        let raw_scene = caps.get(1)?.as_str().trim();
+        if is_ui_overlay_scene_name(raw_scene) {
+            return Some(true);
+        }
+        if !is_ignored_scene_name(raw_scene) {
+            return Some(false);
+        }
+        return None;
+    }
+
+    let entered_msg = payload
+        .strip_prefix(": ")
+        .unwrap_or(payload)
+        .trim();
+    if let Some(rest) = entered_msg.strip_prefix("You have entered ") {
+        let zone = rest.trim_end_matches('.').trim();
+        if !is_ignored_scene_name(zone) {
+            return Some(false);
+        }
+    }
+
+    None
+}
+
+/// Returns true when a `[SCENE] Set Source [...]` or zone entry string is a non-zone UI overlay,
+/// loading sentinel, or world-map/atlas tab rather than an actual playable PoE 2 instance.
+/// Uses strict exact/anchored checks so real zone names containing substrings like "act"
+/// (e.g., "Sanctuary", "Fractured Lake") are NEVER accidentally filtered out.
+pub fn is_ignored_scene_name(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    if is_ui_overlay_scene_name(trimmed) {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "(null)"
+            | "null"
+            | "(unknown)"
+            | "unknown"
+            | "(none)"
+            | "none"
+            | "(empty)"
+            | "empty"
+            | "loading"
+    )
 }
 
 /// Converts a raw PoE 2 area code (e.g., `"MapSwampTower"` or `"Endgame_VaalCity"`) into
@@ -1307,5 +1367,65 @@ mod tests {
             humanize_area_code("MapMothersoul_Male_Quest"),
             "Mothersoul Male Quest"
         );
+    }
+
+    #[test]
+    fn tracks_ui_scene_overlay_transitions_for_atlas_acts_worldmap_and_real_zones() {
+        // Opening Atlas / WorldMap / Act tabs triggers UI suppression (Some(true))
+        // while still keeping `parse_client_log_line` returning None (zero ghost map runs!)
+        for ui_scene in ["Atlas", "WorldMap", "World Map", "Act 1", "Act 5", "Act 6", "Interlude 2"] {
+            let line = format!(
+                "2026/12/14 09:30:00 1000 abc [INFO Client 4616] [SCENE] Set Source [{ui_scene}]"
+            );
+            assert_eq!(
+                parse_ui_scene_overlay_transition(&line),
+                Some(true),
+                "scene '{ui_scene}' must activate UI overlay suppression"
+            );
+            assert!(parse_client_log_line(&line, &[]).is_none());
+        }
+
+        // Returning to Hideout or entering any real zone clears UI suppression (Some(false))
+        for clear_line in [
+            "2026/12/14 09:30:05 1005 abc [INFO Client 4616] [SCENE] Set Source [Limestone Hideout]",
+            "2026/12/14 09:30:06 1006 abc [INFO Client 4616] [SCENE] Set Source [Sanctuary]",
+            "2026/12/14 09:30:07 1007 abc [INFO Client 4616] : You have entered Limestone Hideout.",
+            r#"2026/12/14 09:30:08 1008 abc [DEBUG Client 4616] Generating level 60 area "HideoutLimestone" with seed 12345"#,
+        ] {
+            assert_eq!(
+                parse_ui_scene_overlay_transition(clear_line),
+                Some(false),
+                "line '{clear_line}' must clear UI overlay suppression"
+            );
+        }
+
+        // Transient sentinels & unrelated chat lines must return None (never stick suppression on)
+        for neutral_line in [
+            "2026/12/14 09:30:01 1001 abc [INFO Client 4616] [SCENE] Set Source [(null)]",
+            "2026/12/14 09:30:02 1002 abc [INFO Client 4616] [SCENE] Set Source [loading]",
+            "2026/12/14 09:30:03 1003 abc [INFO Client 4616] @From Buyer: hi",
+        ] {
+            assert_eq!(
+                parse_ui_scene_overlay_transition(neutral_line),
+                None,
+                "neutral line '{neutral_line}' must not alter UI overlay flag"
+            );
+        }
+    }
+
+    #[test]
+    fn utf8_multibyte_lines_crossing_byte_19_never_panic() {
+        // P1-1: Turkish, Cyrillic, and CJK lines where byte 19 lands inside a multi-byte char
+        let samples = [
+            "aaaaaaaaaaaaaaaaaağ",          // 18 ASCII + 2-byte 'ğ' across byte 19
+            "Хорошо, приходите пожалуйста!", // Cyrillic across byte 19
+            "中文玩家名字テスト文字列長い行", // CJK 3-byte chars across byte 19
+            "C:\\Users\\ÇağrıŞahin\\İçerik\\Client.txt",
+        ];
+        for s in samples {
+            assert_eq!(parse_log_timestamp(s), None);
+            assert!(extract_client_payload(s).is_none());
+            assert!(parse_client_log_line(s, &[]).is_none());
+        }
     }
 }

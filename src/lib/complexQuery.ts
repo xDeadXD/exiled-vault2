@@ -1134,7 +1134,7 @@ async function devStartLiveSubscription(queryId: number): Promise<LiveSearchSubs
     mode: "polling",
     status: "polling",
     statusCodeLabel: "POLLING",
-    message: "Polite REST polling active (every 45s)",
+    message: "Auto-Check active (every 45s)",
     tradeQueryId: null,
     tradeUrl: null,
     alertsCount: 0,

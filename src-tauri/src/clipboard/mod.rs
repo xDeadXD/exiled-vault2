@@ -111,7 +111,7 @@ pub fn read_clipboard_text() -> AppResult<String> {
 /// Writes UTF-16 text directly to the Windows clipboard (used for ToS-safe 1-click Copy Whisper).
 #[cfg(windows)]
 pub fn write_clipboard_text(text: &str) -> AppResult<()> {
-    use windows::Win32::Foundation::{HANDLE, HGLOBAL};
+    use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
     use windows::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
     };
@@ -145,6 +145,7 @@ pub fn write_clipboard_text(text: &str) -> AppResult<()> {
 
             let ptr = GlobalLock(hglobal) as *mut u16;
             if ptr.is_null() {
+                let _ = GlobalFree(hglobal);
                 return Err(AppError::Io(std::io::Error::other(
                     "GlobalLock returned null pointer for clipboard.",
                 )));
@@ -152,11 +153,12 @@ pub fn write_clipboard_text(text: &str) -> AppResult<()> {
             std::ptr::copy_nonoverlapping(utf16.as_ptr(), ptr, utf16.len());
             let _ = GlobalUnlock(hglobal);
 
-            SetClipboardData(CF_UNICODETEXT, HANDLE(hglobal.0)).map_err(|e| {
-                AppError::Io(std::io::Error::other(format!(
+            if let Err(e) = SetClipboardData(CF_UNICODETEXT, HANDLE(hglobal.0)) {
+                let _ = GlobalFree(hglobal);
+                return Err(AppError::Io(std::io::Error::other(format!(
                     "SetClipboardData failed: {e}"
-                )))
-            })?;
+                ))));
+            }
             Ok(())
         })();
 
@@ -212,6 +214,13 @@ pub fn trigger_single_game_copy_and_read() -> AppResult<GameCopyOutcome> {
                 },
             },
         }
+    }
+
+    // Synchronous live foreground verification right before SendInput so a <250ms Alt-Tab
+    // into CS2, Chrome, or another desktop app can NEVER receive synthetic Ctrl+Alt+C.
+    let live_gw = crate::win32::query_game_window_state();
+    if !(live_gw.detected && live_gw.focused && !live_gw.minimized) {
+        return Ok(GameCopyOutcome::NoItemUnderCursor);
     }
 
     unsafe {

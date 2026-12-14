@@ -28,6 +28,7 @@ import { OrnateFrame } from "@/components/ornaments/OrnateFrame";
 import { TabDetectorDiagnosticsPanel } from "@/components/stash/TabDetectorDiagnosticsPanel";
 import { GainBadge } from "@/components/ui/GainBadge";
 import { SelectField } from "@/components/ui/SelectField";
+import { sanitizeUserError } from "@/lib/errors";
 import { clearAssetCache, fetchAssetCacheStats } from "@/lib/economy";
 import { getTradeStaticStatus, syncTradeStaticData } from "@/lib/priceCheck";
 import { testCustomWhisperRegex } from "@/lib/slice5";
@@ -250,7 +251,7 @@ export function SettingsScreen() {
       await updateSettings({ hotkeys: hotkeyDraft });
       showToast("Global hotkeys saved and re-registered.");
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : "Failed to register hotkeys.");
+      setSaveError(sanitizeUserError(err, "Failed to register hotkeys."));
     }
   };
 
@@ -1071,9 +1072,7 @@ export function SettingsScreen() {
                     })
                     .catch((err) => {
                       setSaveError(
-                        err instanceof Error
-                          ? err.message
-                          : "Could not refresh Trade Data right now.",
+                        sanitizeUserError(err, "Could not refresh Trade Data right now."),
                       );
                     })
                     .finally(() => setRefreshingTradeData(false));
@@ -1397,9 +1396,9 @@ export function SettingsScreen() {
                     type="button"
                     disabled={authLoading}
                     onClick={() =>
-                      void setAccountOverride(accountOverrideDraft).then(() =>
-                        showToast("Updated GGG account handle override."),
-                      )
+                      void setAccountOverride(accountOverrideDraft).then((ok) => {
+                        if (ok) showToast("Updated GGG account handle override.");
+                      })
                     }
                     className="h-[30px] rounded-[3px] border border-[#4A4033] bg-[#1F1C18] px-2.5 text-[11.5px] text-[#EDE5D5] hover:border-[#6E5D42]"
                   >
@@ -1452,9 +1451,9 @@ export function SettingsScreen() {
                       type="button"
                       disabled={authLoading}
                       onClick={() =>
-                        void captureGggNow().then(() =>
-                          showToast("Signed in to Path of Exile."),
-                        )
+                        void captureGggNow().then((ok) => {
+                          if (ok) showToast("Signed in to Path of Exile.");
+                        })
                       }
                       className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#294D33] bg-[#1A3020] px-3 py-1.5 text-[12px] font-medium text-[#74DF84] hover:bg-[#223E29]"
                     >
@@ -1469,7 +1468,9 @@ export function SettingsScreen() {
                     type="button"
                     disabled={authLoading}
                     onClick={() =>
-                      void verifyGgg().then(() => showToast("GGG session verified."))
+                      void verifyGgg().then((ok) => {
+                        if (ok) showToast("GGG session verified.");
+                      })
                     }
                     className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#4A4033] bg-[#161412] px-3 py-1.5 text-[12px] text-[#EDE5D5] hover:border-[#6E5D42]"
                   >
@@ -1490,9 +1491,9 @@ export function SettingsScreen() {
                     type="button"
                     disabled={authLoading}
                     onClick={() =>
-                      void disconnectGgg().then(() =>
-                        showToast("Signed out and cleared saved session."),
-                      )
+                      void disconnectGgg().then((ok) => {
+                        if (ok) showToast("Signed out and cleared saved session.");
+                      })
                     }
                     className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#4A2B2B] bg-[#241515] px-3 py-1.5 text-[12px] text-[#E08A8A] hover:border-[#7A3A3A] hover:text-[#F5B0B0]"
                   >

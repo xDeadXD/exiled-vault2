@@ -1,5 +1,6 @@
 pub mod analytics;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -239,6 +240,9 @@ pub struct ReplayMappingStats {
 #[derive(Default)]
 pub struct MappingService {
     runtime: Mutex<LiveMappingRuntime>,
+    /// True while `Client.txt` reports a full-screen UI scene (`[SCENE] Set Source [Atlas]`,
+    /// `[Act 1..6]`, `[WorldMap]`, etc.) so stash overlay polling pauses immediately (`0% CPU`).
+    ui_scene_overlay_active: AtomicBool,
 }
 
 impl MappingService {
@@ -248,6 +252,17 @@ impl MappingService {
             Ok(rt) => (rt.location_kind, rt.game_phase, rt.current_zone_name.clone()),
             Err(_) => (None, GamePhase::Unknown, None),
         }
+    }
+
+    /// Updates the lock-free full-screen UI-scene overlay flag (`Atlas`, `Act 1..6`, `WorldMap`).
+    /// Returns `true` when the flag transitioned.
+    pub fn set_ui_scene_overlay_active(&self, active: bool) -> bool {
+        self.ui_scene_overlay_active.swap(active, Ordering::SeqCst) != active
+    }
+
+    /// Lock-free check used by `tab_detector.rs` to suspend `BitBlt` polling while Atlas/WorldMap is open.
+    pub fn is_ui_scene_overlay_active(&self) -> bool {
+        self.ui_scene_overlay_active.load(Ordering::SeqCst)
     }
 
     /// Subscribes to the live `ClientLogService` broadcast channel.
@@ -916,6 +931,9 @@ impl MappingService {
                 zone_kind,
                 timestamp,
             } => {
+                if !is_historical_replay {
+                    self.ui_scene_overlay_active.store(false, Ordering::SeqCst);
+                }
                 rt.pending_area = Some(PendingAreaGenerated {
                     area_level: *area_level,
                     area_code: area_code.clone(),
@@ -952,6 +970,9 @@ impl MappingService {
                 // BEFORE touching `rt.pending_area` so the real map name that follows 15ms later claims it!
                 if is_ignored_scene_name(zone_name) {
                     return Ok(HandleEventOutcome::default());
+                }
+                if !is_historical_replay {
+                    self.ui_scene_overlay_active.store(false, Ordering::SeqCst);
                 }
 
                 // Consume fresh AreaGenerated if it occurred within 20s before ZoneEntered
@@ -1880,5 +1901,62 @@ mod tests {
             d_resumed.selected_session.as_ref().unwrap().active_elapsed_secs,
             725
         );
+    }
+
+    #[test]
+    fn ui_scene_overlay_flag_toggles_and_clears_on_live_zone_events() {
+        let db = Database::open_in_memory().expect("in-memory db");
+        let svc = MappingService::default();
+        let league = "Conquerors of Wraeclast";
+
+        assert!(!svc.is_ui_scene_overlay_active());
+        assert!(svc.set_ui_scene_overlay_active(true));
+        assert!(svc.is_ui_scene_overlay_active());
+        assert!(!svc.set_ui_scene_overlay_active(true));
+
+        // Historical replay must NOT clear live UI-scene suppression
+        svc.handle_event(
+            &db,
+            league,
+            &ClientLogEvent::ZoneEntered {
+                zone_name: "Limestone Hideout".to_string(),
+                from_scene_fallback: false,
+                timestamp: 1_700_000_000,
+            },
+            true,
+        )
+        .unwrap();
+        assert!(svc.is_ui_scene_overlay_active());
+
+        // Live ZoneEntered clears UI-scene suppression cleanly
+        svc.handle_event(
+            &db,
+            league,
+            &ClientLogEvent::ZoneEntered {
+                zone_name: "Limestone Hideout".to_string(),
+                from_scene_fallback: false,
+                timestamp: 1_700_000_010,
+            },
+            false,
+        )
+        .unwrap();
+        assert!(!svc.is_ui_scene_overlay_active());
+
+        // Re-activating and receiving live AreaGenerated also clears it cleanly
+        assert!(svc.set_ui_scene_overlay_active(true));
+        svc.handle_event(
+            &db,
+            league,
+            &ClientLogEvent::AreaGenerated {
+                area_level: 60,
+                area_code: "HideoutLimestone".to_string(),
+                seed: Some(99),
+                zone_kind: ZoneKind::Hideout,
+                timestamp: 1_700_000_020,
+            },
+            false,
+        )
+        .unwrap();
+        assert!(!svc.is_ui_scene_overlay_active());
     }
 }

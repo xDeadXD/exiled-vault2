@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::OnceLock;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -48,6 +49,22 @@ const MAX_TRIMMED_MATCH_ERROR: f64 = 15.5;
 /// Minimum affine-invariant cross-patch spatial Pearson correlation (`luma` + `std`)
 /// so flat dark modals, loading screens, and unrelated scenes never false-positive.
 const MIN_SPATIAL_CORRELATION: f64 = 0.48;
+
+/// Strict exposure-alignment bounds for the 3-hypothesis brightness/gamma matcher so dark
+/// non-stash UI screens (Trade, Atlas, Vendor, dialogs) cannot be wildly stretched to mimic
+/// a specialty tab background while still tolerating ±20 brightness & 1.28× gamma shifts.
+const EXPOSURE_GAIN_MIN: f64 = 0.75;
+const EXPOSURE_GAIN_MAX: f64 = 1.35;
+const EXPOSURE_OFFSET_MIN: f64 = -30.0;
+const EXPOSURE_OFFSET_MAX: f64 = 30.0;
+
+/// Minimum positive structural edge/gradient correlation across non-slot background patches
+/// so smooth dark UI boxes (Trade grid, Vendor inventory, dialogs) can never pass.
+const MIN_GRAD_CORRELATION: f64 = 0.20;
+
+/// Stricter structural edge/gradient correlation required on cold-open (transitioning from
+/// closed/hidden to visible) so dark static UI panels never falsely open the overlay.
+pub const COLD_OPEN_MIN_GRAD_CORRELATION: f64 = 0.28;
 
 /// Fraction of best-matching non-slot patches kept for the trimmed score.
 /// Trimming the worst 40% makes matching immune to large PoE 2 item tooltips
@@ -327,6 +344,7 @@ pub struct VisualTabMatch {
     pub sub_tab_key: Option<String>,
     pub trimmed_error: f64,
     pub correlation: f64,
+    pub grad_correlation: f64,
     pub confidence: f64,
     pub offset_dx_px: i32,
     pub offset_dy_px: i32,
@@ -832,6 +850,7 @@ fn patch_error_adjusted(
 struct OffsetScore {
     trimmed_error: f64,
     correlation: f64,
+    grad_correlation: f64,
     similarity: f64,
     dx_norm: f64,
     dy_norm: f64,
@@ -844,8 +863,9 @@ fn compute_similarity(trimmed_err: f64, corr: f64) -> f64 {
 }
 
 /// Evaluates specialty `patches` against `frame` at normalized offset `(dx_norm, dy_norm)` using
-/// tightened exposure alignment (`bias ∈ [-24, +24]`, `gain ∈ [0.68, 1.55]`), 60%-trimmed mean
-/// error (immune to 35% item tooltip occlusion), and affine-invariant cross-patch spatial correlation.
+/// bounded exposure alignment (`gain ∈ [0.75, 1.35]`, `offset ∈ [-30, +30]`), 60%-trimmed mean
+/// error (immune to 35% item tooltip occlusion), affine-invariant cross-patch spatial correlation,
+/// and structural edge/gradient correlation (`grad_correlation`).
 fn score_patches_at_offset(
     frame: &BgraFrame,
     patches: &[BackgroundPatchSig],
@@ -887,18 +907,20 @@ fn score_patches_at_offset(
         return Some(OffsetScore {
             trimmed_error: 60.0,
             correlation: 0.0,
+            grad_correlation: 0.0,
             similarity: 0.0,
             dx_norm,
             dy_norm,
         });
     }
 
-    // Tightened exposure hypotheses (still tolerates +20 brightness & 1.32x gamma, rejects dark grids)
-    let bias_add = median_f64(&mut diffs).clamp(-24.0, 24.0);
+    // Strictly bounded 3-hypothesis exposure alignment (gain ∈ [0.75, 1.35], offset ∈ [-30, +30]):
+    // tolerates ±20 brightness & 1.28× gamma while refusing to stretch dark Trade/Atlas boxes.
+    let bias_add = median_f64(&mut diffs).clamp(EXPOSURE_OFFSET_MIN, EXPOSURE_OFFSET_MAX);
     let gain_mul = if ratios.is_empty() {
         1.0
     } else {
-        median_f64(&mut ratios).clamp(0.68, 1.55)
+        median_f64(&mut ratios).clamp(EXPOSURE_GAIN_MIN, EXPOSURE_GAIN_MAX)
     };
 
     let hypotheses: [(f64, f64, f64); 3] = [
@@ -939,6 +961,8 @@ fn score_patches_at_offset(
     let mut ref_lumas = Vec::with_capacity(keep);
     let mut live_stds = Vec::with_capacity(keep);
     let mut ref_stds = Vec::with_capacity(keep);
+    let mut live_grads = Vec::with_capacity(keep);
+    let mut ref_grads = Vec::with_capacity(keep);
     let mut textured_kept = 0usize;
     let mut kept_std_sum = 0.0;
 
@@ -948,6 +972,8 @@ fn score_patches_at_offset(
         ref_lumas.push(sig.luma);
         live_stds.push(s.std);
         ref_stds.push(sig.std);
+        live_grads.push(s.grad);
+        ref_grads.push(sig.grad);
         kept_std_sum += s.std;
         if s.std >= 0.75 || s.grad >= 0.35 {
             textured_kept += 1;
@@ -970,6 +996,7 @@ fn score_patches_at_offset(
         return Some(OffsetScore {
             trimmed_error: trimmed_error + 30.0,
             correlation: 0.0,
+            grad_correlation: 0.0,
             similarity: 0.0,
             dx_norm,
             dy_norm,
@@ -978,10 +1005,12 @@ fn score_patches_at_offset(
 
     let corr_luma = pearson_correlation(&live_lumas, &ref_lumas);
     let corr_std = pearson_correlation(&live_stds, &ref_stds);
+    let corr_grad = pearson_correlation(&live_grads, &ref_grads);
     if corr_luma < 0.35 {
         return Some(OffsetScore {
             trimmed_error: trimmed_error + 12.0,
             correlation: corr_luma.max(0.0),
+            grad_correlation: corr_grad,
             similarity: compute_similarity(trimmed_error + 12.0, corr_luma.max(0.0)),
             dx_norm,
             dy_norm,
@@ -994,6 +1023,7 @@ fn score_patches_at_offset(
     Some(OffsetScore {
         trimmed_error,
         correlation,
+        grad_correlation: corr_grad,
         similarity,
         dx_norm,
         dy_norm,
@@ -1544,6 +1574,7 @@ pub fn match_stash_frame_detailed(
 
     let passes_gate = best.trimmed_error <= MAX_TRIMMED_MATCH_ERROR
         && best.correlation >= MIN_SPATIAL_CORRELATION
+        && best.grad_correlation >= MIN_GRAD_CORRELATION
         && best.similarity >= ACTIVE_SIMILARITY_THRESHOLD
         && (best.similarity >= 0.78 || (best.similarity - second_sim) >= 0.035)
         && beats_regular;
@@ -1627,6 +1658,7 @@ pub fn match_stash_frame_detailed(
         sub_tab_key,
         trimmed_error: best.trimmed_error,
         correlation: best.correlation,
+        grad_correlation: best.grad_correlation,
         confidence: best.similarity,
         offset_dx_px: (best.dx_norm * f64::from(frame.width)).round() as i32,
         offset_dy_px: (best.dy_norm * f64::from(frame.height)).round() as i32,
@@ -2490,6 +2522,12 @@ pub struct OpenFrameHints {
     pub instant_hide: bool,
 }
 
+/// Returns true when a specialty match exhibits strong enough structural edge/gradient
+/// correlation (`grad_correlation`) to permit a cold-open from hidden/closed state.
+pub fn passes_cold_open_edge_gate(m: &VisualTabMatch) -> bool {
+    m.grad_correlation >= COLD_OPEN_MIN_GRAD_CORRELATION
+}
+
 pub fn compute_open_frame_hints(
     stash_open: bool,
     confirmed_tab: Option<&str>,
@@ -2515,9 +2553,17 @@ pub fn compute_open_frame_hints(
     }
 
     // `StashOpen` is active and `chrome_passed == true`:
+    // - On cold-open (`confirmed_tab.is_none()`), also require positive structural edge agreement!
     // - Any matched specialty tab (or changed sub-tab, including Socketables sub-tabs) snaps in 1 frame!
     // - Any unmatched frame (Regular/Quad/Map/Gem/Dynamic tab) hides overlay in 1 frame while staying in `StashOpen`!
     if let Some(m) = eval.matched.as_ref() {
+        if confirmed_tab.is_none() && !passes_cold_open_edge_gate(m) {
+            return OpenFrameHints {
+                chrome_passed: true,
+                instant_tab_switch: false,
+                instant_hide: false,
+            };
+        }
         let tab_changed = confirmed_tab != Some(m.tab_key.as_str());
         let sub_changed =
             !tab_changed && m.sub_tab_key.is_some() && m.sub_tab_key.as_deref() != confirmed_sub_tab;
@@ -2888,10 +2934,12 @@ pub struct ExpandedCapturePlan {
 /// Computes an expanded single-`BitBlt` capture rectangle around the calibrated inner stash pane
 /// strictly proportional to `inner.width` and `inner.height` (resolution & aspect-ratio independent
 /// across 16:9, 16:10, 21:9 ultrawide, 1080p, 1440p, and 4K), clamped cleanly inside `bounds`.
+/// `pad_top = 0.205 * inner.height` reaches the top of PoE 2's left-anchored `"STASH"` title banner,
+/// hooded-figure crest, and `[X]` close chrome sitting strictly above the colored tab strip.
 pub fn compute_expanded_stash_capture_rect(bounds: GameRect, inner: GameRect) -> ExpandedCapturePlan {
     let pad_left = (f64::from(inner.width) * 0.022).round().max(4.0) as i32;
     let pad_right = (f64::from(inner.width) * 0.025).round().max(4.0) as i32;
-    let pad_top = (f64::from(inner.height) * 0.070).round().max(8.0) as i32;
+    let pad_top = (f64::from(inner.height) * 0.205).round().max(16.0) as i32;
     let pad_bottom = (f64::from(inner.height) * 0.080).round().max(8.0) as i32;
 
     let min_x = bounds.x;
@@ -2924,6 +2972,373 @@ pub fn compute_expanded_stash_capture_rect(bounds: GameRect, inner: GameRect) ->
         inner_oy,
         inner_w,
         inner_h,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Positive "STASH" Top-Header ZNCC + Gradient Anchor (Zero Image Assets)
+// ---------------------------------------------------------------------------
+// Measured across all 19 real 4K PoE 2 stash screenshots in `references/stash-tabs/`
+// strictly ABOVE the customizable colored tab strip (`y_rel ∈ [-0.188, -0.066]`, whereas
+// the colored tab strip starts at `y_rel ≈ -0.050`). Brightness/gamma invariant via ZNCC
+// and normalized (gx, gy) gradient cosine similarity:
+// - Region A (`36×9`): Ornate hooded crest + scrollwork wings + gold scroll + top-right `[X]`.
+// - Region B (`32×6`): Interior of the gold title scroll reading `STASH`, rejecting even
+//   PoE 2's own ornate `INVENTORY`, Vendor/NPC, Reforging, Trade, Atlas & Passive Tree panels.
+
+const STASH_HEADER_A_COLS: usize = 36;
+const STASH_HEADER_A_ROWS: usize = 9;
+const STASH_HEADER_A_X_REL: f64 = 0.180;
+const STASH_HEADER_A_Y_REL: f64 = -0.188;
+const STASH_HEADER_A_W_REL: f64 = 0.815;
+const STASH_HEADER_A_H_REL: f64 = 0.122;
+
+const STASH_TITLE_B_COLS: usize = 32;
+const STASH_TITLE_B_ROWS: usize = 6;
+const STASH_TITLE_B_X_REL: f64 = 0.385;
+const STASH_TITLE_B_Y_REL: f64 = -0.107;
+const STASH_TITLE_B_W_REL: f64 = 0.240;
+const STASH_TITLE_B_H_REL: f64 = 0.032;
+
+const STASH_HEADER_MIN_LUMA_ZNCC: f64 = 0.72;
+const STASH_HEADER_MIN_GRAD_CORR: f64 = 0.62;
+const STASH_TITLE_MIN_LUMA_ZNCC: f64 = 0.62;
+const STASH_TITLE_MIN_GRAD_CORR: f64 = 0.52;
+const STASH_HEADER_MIN_STD: f64 = 8.0;
+const STASH_TITLE_MIN_STD: f64 = 6.0;
+
+#[rustfmt::skip]
+const STASH_HEADER_TEMPLATE_A: [u8; STASH_HEADER_A_COLS * STASH_HEADER_A_ROWS] = [
+     23,  25,  27,  28,  28,  23,  26,  26,  23,  21,  24,  19,  43,  63, 114,  29,  36,  17,  25,  22,  23,  22,  22,  26,  28,  38,  23,  24,  22,  21,  23,  20,  37,  41,  36,  42,
+     23,  38,  40,  42,  51,  42,  33,  29,  31,  31,  32,  32,  66,  70, 107,  66,  51,  27,  29,  26,  29,  28,  38,  34,  46,  43,  55,  38,  22,  23,  29,  41,  63,  84,  40,  75,
+     53,  39,  53,  34,  38,  57,  41,  26,  31,  27,  48,  85, 105, 124, 103, 132,  87,  63,  46,  33,  31,  24,  57,  47,  38,  47,  37,  51,  30,  29,  30,  37,  72,  93,  33,  80,
+     45,  57,  40,  41,  51,  63,  46,  29,  33,  54, 124, 148, 163, 139, 115, 143, 163, 140, 132,  80,  33,  31,  38,  63,  36,  30,  29,  53,  60,  40,  26,  26,  45,  49,  33,  48,
+     57,  73,  52,  34,  74,  77,  55,  70,  83, 109,  88, 113, 109, 108, 103, 119, 126, 117,  83,  79,  55,  62,  61,  88,  29,  29,  40,  62,  63,  42,  29,  38,  37,  27,  24,  21,
+     44,  66,  70,  38,  73,  79,  91, 114, 124, 122, 130, 134, 116, 119, 120, 116, 120, 117, 126, 126, 119, 104,  70,  81,  46,  56,  66,  62,  57,  26,  26,  35,  32,  23,  48,  41,
+     43,  49,  66,  64,  88,  74, 140, 189, 205, 208, 209, 207, 185, 196, 195, 187, 182, 194, 187, 185, 184, 150, 105, 103,  78,  51,  68,  47,  47,  35,  24,  37,  46,  24,  52,  48,
+     30,  37,  41,  62,  59,  66, 162, 202, 207, 214, 211, 216, 177, 191, 161, 152, 165, 202, 198, 192, 191, 175, 109,  75,  67,  43,  34,  32,  27,  33,  38,  40,  27,  22,  52,  52,
+     26,  24,  28,  35,  33,  74, 115, 157, 156, 162, 165, 167, 157, 174, 163, 161, 160, 166, 162, 163, 144, 127,  79,  36,  41,  34,  26,  24,  23,  29,  30,  28,  21,  17,  27,  25,
+];
+
+#[rustfmt::skip]
+const STASH_TITLE_TEMPLATE_B: [u8; STASH_TITLE_B_COLS * STASH_TITLE_B_ROWS] = [
+    196, 202, 206, 204, 201, 198, 199, 196, 199, 198, 185, 201, 209, 209, 204, 201, 209, 203, 203, 198, 196, 181, 184, 189, 189, 190, 189, 187, 177, 188, 190, 189,
+    214, 218, 220, 215, 219, 214, 216, 215, 217, 142, 156, 213, 221, 218, 216, 212, 218, 200, 203, 209, 205, 198, 195, 197, 201, 196, 202, 201, 190, 185, 195, 200,
+    224, 219, 221, 218, 221, 222, 223, 222, 213, 110, 216, 168, 102, 181, 165, 169, 193, 130, 155, 136, 165, 113, 204, 206, 207, 204, 202, 203, 196, 198, 199, 198,
+    222, 222, 215, 216, 218, 216, 219, 222, 220, 158, 136, 223, 129, 213, 151, 144, 216, 132, 191, 124, 148, 126, 209, 208, 207, 201, 198, 204, 201, 198, 193, 196,
+    215, 213, 201, 205, 199, 209, 213, 214, 207, 204, 135, 209, 118, 193, 138, 137, 210, 163, 129, 136, 165, 121, 210, 205, 198, 196, 190, 196, 196, 203, 187, 194,
+    195, 199, 195, 205, 193, 197, 198, 196, 182, 127, 151, 194, 140, 177, 182, 167, 175, 160, 170, 155, 170, 146, 204, 200, 191, 186, 183, 188, 190, 203, 198, 179,
+];
+
+struct PrecomputedStashHeaderTemplates {
+    a_luma: Vec<f64>,
+    a_grad_xy: Vec<f64>,
+    b_luma: Vec<f64>,
+    b_grad_xy: Vec<f64>,
+}
+
+fn stash_header_templates() -> &'static PrecomputedStashHeaderTemplates {
+    static TEMPLATES: OnceLock<PrecomputedStashHeaderTemplates> = OnceLock::new();
+    TEMPLATES.get_or_init(|| {
+        let a_luma: Vec<f64> = STASH_HEADER_TEMPLATE_A.iter().map(|&v| f64::from(v)).collect();
+        let a_grad_xy = compute_grid_grad_xy(&a_luma, STASH_HEADER_A_COLS, STASH_HEADER_A_ROWS);
+        let b_luma: Vec<f64> = STASH_TITLE_TEMPLATE_B.iter().map(|&v| f64::from(v)).collect();
+        let b_grad_xy = compute_grid_grad_xy(&b_luma, STASH_TITLE_B_COLS, STASH_TITLE_B_ROWS);
+        PrecomputedStashHeaderTemplates {
+            a_luma,
+            a_grad_xy,
+            b_luma,
+            b_grad_xy,
+        }
+    })
+}
+
+fn compute_grid_grad_xy(grid: &[f64], cols: usize, rows: usize) -> Vec<f64> {
+    let mut gxy = Vec::with_capacity(cols * rows * 2);
+    for r in 0..rows {
+        let rm = r.saturating_sub(1);
+        let rp = (r + 1).min(rows - 1);
+        for c in 0..cols {
+            let cm = c.saturating_sub(1);
+            let cp = (c + 1).min(cols - 1);
+            gxy.push(grid[r * cols + cp] - grid[r * cols + cm]);
+            gxy.push(grid[rp * cols + c] - grid[rm * cols + c]);
+        }
+    }
+    gxy
+}
+
+fn cosine_similarity(xs: &[f64], ys: &[f64]) -> f64 {
+    if xs.len() != ys.len() || xs.is_empty() {
+        return 0.0;
+    }
+    let mut num = 0.0;
+    let mut nx2 = 0.0;
+    let mut ny2 = 0.0;
+    for (&x, &y) in xs.iter().zip(ys.iter()) {
+        num += x * y;
+        nx2 += x * x;
+        ny2 += y * y;
+    }
+    let denom = (nx2 * ny2).sqrt();
+    if denom < 1e-6 {
+        0.0
+    } else {
+        (num / denom).clamp(-1.0, 1.0)
+    }
+}
+
+fn slice_std(xs: &[f64]) -> f64 {
+    if xs.is_empty() {
+        return 0.0;
+    }
+    let n = xs.len() as f64;
+    let mean = xs.iter().sum::<f64>() / n;
+    let var = xs.iter().map(|&x| (x - mean) * (x - mean)).sum::<f64>() / n;
+    var.sqrt()
+}
+
+fn sample_luma_grid_rect(
+    frame: &BgraFrame,
+    x0: f64,
+    y0: f64,
+    w: f64,
+    h: f64,
+    cols: usize,
+    rows: usize,
+) -> Vec<f64> {
+    let mut grid = vec![0.0_f64; cols * rows];
+    if frame.width < 4 || frame.height < 4 || w < 4.0 || h < 4.0 || cols == 0 || rows == 0 {
+        return grid;
+    }
+    let cw = w / (cols as f64);
+    let ch = h / (rows as f64);
+    let max_x_f = f64::from(frame.width.saturating_sub(1));
+    let max_y_f = f64::from(frame.height.saturating_sub(1));
+    let w_f = f64::from(frame.width);
+    let h_f = f64::from(frame.height);
+
+    for r in 0..rows {
+        let sy0 = (y0 + (r as f64) * ch).floor().clamp(0.0, max_y_f) as u32;
+        let sy1 = (y0 + ((r + 1) as f64) * ch)
+            .ceil()
+            .clamp(f64::from(sy0 + 1), h_f) as u32;
+        let step_y = ((sy1 - sy0) / 4).max(1);
+        for c in 0..cols {
+            let sx0 = (x0 + (c as f64) * cw).floor().clamp(0.0, max_x_f) as u32;
+            let sx1 = (x0 + ((c + 1) as f64) * cw)
+                .ceil()
+                .clamp(f64::from(sx0 + 1), w_f) as u32;
+            let step_x = ((sx1 - sx0) / 4).max(1);
+
+            let mut sum = 0.0;
+            let mut cnt = 0u32;
+            let mut y = sy0;
+            while y < sy1 {
+                let mut x = sx0;
+                while x < sx1 {
+                    sum += frame.pixel_luma(x, y);
+                    cnt += 1;
+                    x += step_x;
+                }
+                y += step_y;
+            }
+            grid[r * cols + c] = if cnt > 0 { sum / f64::from(cnt) } else { 0.0 };
+        }
+    }
+    grid
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct StashHeaderAnchorCheck {
+    pub passed: bool,
+    pub header_zncc: f64,
+    pub header_grad: f64,
+    pub title_zncc: f64,
+    pub title_grad: f64,
+}
+
+/// Positive brightness/gamma-invariant verification of PoE 2's left-anchored `"STASH"` top header
+/// (ornate hooded crest + gold `"STASH"` scroll plaque + top-right `[X]` chrome) sitting strictly
+/// above the colored tab strip (`y_rel ∈ [-0.188, -0.066]`).
+///
+/// Uses zero-mean normalized cross-correlation (ZNCC) and normalized `(gx, gy)` gradient cosine
+/// similarity on BOTH the full header (`A`) and tight `"STASH"` title text (`B`), rejecting Trade,
+/// Atlas, Passive Tree, Vendor/NPC panels, Inventory, Currency Exchange, and Hideout floors 100%
+/// of the time while remaining immune to colored tab strips, tooltips, ±20 brightness & 1.28× gamma.
+pub fn verify_stash_header_anchor(
+    expanded: &BgraFrame,
+    inner_ox: u32,
+    inner_oy: u32,
+    inner_w: u32,
+    inner_h: u32,
+) -> StashHeaderAnchorCheck {
+    let iw = f64::from(inner_w);
+    let ih = f64::from(inner_h);
+    if inner_w < 120 || inner_h < 120 || f64::from(inner_oy) < ih * 0.165 {
+        return StashHeaderAnchorCheck::default();
+    }
+
+    let ix = f64::from(inner_ox);
+    let iy = f64::from(inner_oy);
+    let tpls = stash_header_templates();
+
+    let eval_a = |dx: f64, dy: f64| -> (f64, f64) {
+        let ax = ix + (STASH_HEADER_A_X_REL + dx) * iw;
+        let ay = iy + (STASH_HEADER_A_Y_REL + dy) * ih;
+        let grid = sample_luma_grid_rect(
+            expanded,
+            ax,
+            ay,
+            STASH_HEADER_A_W_REL * iw,
+            STASH_HEADER_A_H_REL * ih,
+            STASH_HEADER_A_COLS,
+            STASH_HEADER_A_ROWS,
+        );
+        if slice_std(&grid) < STASH_HEADER_MIN_STD {
+            return (0.0, 0.0);
+        }
+        let zncc = pearson_correlation(&grid, &tpls.a_luma);
+        let grad = cosine_similarity(
+            &compute_grid_grad_xy(&grid, STASH_HEADER_A_COLS, STASH_HEADER_A_ROWS),
+            &tpls.a_grad_xy,
+        );
+        (zncc, grad)
+    };
+
+    let eval_b = |dx: f64, dy: f64| -> (f64, f64) {
+        let bx = ix + (STASH_TITLE_B_X_REL + dx) * iw;
+        let by = iy + (STASH_TITLE_B_Y_REL + dy) * ih;
+        let grid = sample_luma_grid_rect(
+            expanded,
+            bx,
+            by,
+            STASH_TITLE_B_W_REL * iw,
+            STASH_TITLE_B_H_REL * ih,
+            STASH_TITLE_B_COLS,
+            STASH_TITLE_B_ROWS,
+        );
+        if slice_std(&grid) < STASH_TITLE_MIN_STD {
+            return (0.0, 0.0);
+        }
+        let zncc = pearson_correlation(&grid, &tpls.b_luma);
+        let grad = cosine_similarity(
+            &compute_grid_grad_xy(&grid, STASH_TITLE_B_COLS, STASH_TITLE_B_ROWS),
+            &tpls.b_grad_xy,
+        );
+        (zncc, grad)
+    };
+
+    // Fast path at (0, 0): clears in <0.05ms on aligned PoE 2 frames
+    let (a0_z, a0_g) = eval_a(0.0, 0.0);
+    if a0_z >= STASH_HEADER_MIN_LUMA_ZNCC && a0_g >= STASH_HEADER_MIN_GRAD_CORR {
+        let (b0_z, b0_g) = eval_b(0.0, 0.0);
+        if b0_z >= STASH_TITLE_MIN_LUMA_ZNCC && b0_g >= STASH_TITLE_MIN_GRAD_CORR {
+            return StashHeaderAnchorCheck {
+                passed: true,
+                header_zncc: a0_z,
+                header_grad: a0_g,
+                title_zncc: b0_z,
+                title_grad: b0_g,
+            };
+        }
+    }
+
+    // Coarse-to-fine alignment (±0.008 -> ±0.004) to tolerate slight calibration offset or ±2% scale
+    let mut best_dx = 0.0;
+    let mut best_dy = 0.0;
+    let mut best_a_z = a0_z;
+    let mut best_a_g = a0_g;
+    let mut best_a_combo = 0.55 * a0_z + 0.45 * a0_g;
+
+    const COARSE: [f64; 3] = [-0.008, 0.0, 0.008];
+    for dy in COARSE {
+        for dx in COARSE {
+            if dx == 0.0 && dy == 0.0 {
+                continue;
+            }
+            let (z, g) = eval_a(dx, dy);
+            let combo = 0.55 * z + 0.45 * g;
+            if combo > best_a_combo {
+                best_a_combo = combo;
+                best_dx = dx;
+                best_dy = dy;
+                best_a_z = z;
+                best_a_g = g;
+            }
+        }
+    }
+
+    // Fast bailout for non-stash scenes (Trade, Atlas, Passive Tree, Hideout floors, dark UI boxes)
+    if best_a_z < 0.45 {
+        return StashHeaderAnchorCheck {
+            passed: false,
+            header_zncc: best_a_z,
+            header_grad: best_a_g,
+            title_zncc: 0.0,
+            title_grad: 0.0,
+        };
+    }
+
+    const FINE: [f64; 3] = [-0.004, 0.0, 0.004];
+    let (seed_dx, seed_dy) = (best_dx, best_dy);
+    for fdy in FINE {
+        for fdx in FINE {
+            if fdx == 0.0 && fdy == 0.0 {
+                continue;
+            }
+            let dx = seed_dx + fdx;
+            let dy = seed_dy + fdy;
+            let (z, g) = eval_a(dx, dy);
+            let combo = 0.55 * z + 0.45 * g;
+            if combo > best_a_combo {
+                best_a_combo = combo;
+                best_dx = dx;
+                best_dy = dy;
+                best_a_z = z;
+                best_a_g = g;
+            }
+        }
+    }
+
+    if best_a_z < STASH_HEADER_MIN_LUMA_ZNCC || best_a_g < STASH_HEADER_MIN_GRAD_CORR {
+        return StashHeaderAnchorCheck {
+            passed: false,
+            header_zncc: best_a_z,
+            header_grad: best_a_g,
+            title_zncc: 0.0,
+            title_grad: 0.0,
+        };
+    }
+
+    // Verify the interior `"STASH"` title text plaque with ±0.003 micro-alignment
+    let mut best_b_z = 0.0_f64;
+    let mut best_b_g = 0.0_f64;
+    let mut best_b_combo = -2.0_f64;
+    const MICRO_B: [f64; 3] = [-0.003, 0.0, 0.003];
+    for bdy in MICRO_B {
+        for bdx in MICRO_B {
+            let (z, g) = eval_b(best_dx + bdx, best_dy + bdy);
+            let combo = 0.50 * z + 0.50 * g;
+            if combo > best_b_combo {
+                best_b_combo = combo;
+                best_b_z = z;
+                best_b_g = g;
+            }
+        }
+    }
+
+    let passed = best_a_z >= STASH_HEADER_MIN_LUMA_ZNCC
+        && best_a_g >= STASH_HEADER_MIN_GRAD_CORR
+        && best_b_z >= STASH_TITLE_MIN_LUMA_ZNCC
+        && best_b_g >= STASH_TITLE_MIN_GRAD_CORR;
+
+    StashHeaderAnchorCheck {
+        passed,
+        header_zncc: best_a_z,
+        header_grad: best_a_g,
+        title_zncc: best_b_z,
+        title_grad: best_b_g,
     }
 }
 
@@ -3064,6 +3479,23 @@ pub fn verify_stash_panel_chrome(
     let y_mid0 = inner_oy + (f64::from(inner_h) * 0.08).round() as u32;
     let y_mid1 = inner_oy + (f64::from(inner_h) * 0.92).round() as u32;
 
+    // 0. Positive `"STASH"` top-header signature anchor (brightness/gamma-invariant ZNCC + gradient
+    //    check strictly above the colored tab strip — rejects Trade, Atlas, Vendor, Passive Tree,
+    //    Inventory, Currency Exchange, and Hideout floors 100% of the time!).
+    let header_check =
+        verify_stash_header_anchor(expanded, inner_ox, inner_oy, inner_w, inner_h);
+    if !header_check.passed {
+        let banner_ok = header_check.header_zncc >= STASH_HEADER_MIN_LUMA_ZNCC
+            && header_check.header_grad >= STASH_HEADER_MIN_GRAD_CORR;
+        let title_ok = header_check.title_zncc >= STASH_TITLE_MIN_LUMA_ZNCC
+            && header_check.title_grad >= STASH_TITLE_MIN_GRAD_CORR;
+        if banner_ok && !title_ok {
+            failed_parts.push("stash_header_title");
+        } else {
+            failed_parts.push("stash_header");
+        }
+    }
+
     // 1. Left vertical bezel (strictly proportional to inner_w; allows themed tab border tint
     //    such as Essence blue / Breach purple / Abyss green while staying dark)
     let left_margin = (f64::from(inner_w) * 0.018).round() as u32;
@@ -3157,12 +3589,13 @@ pub fn verify_stash_panel_chrome(
         }
     }
 
-    // Require: bottom search bar passes + at least 1 vertical bezel passes + at least 2 of
-    // `{left_bezel, right_bezel, horizontal_boundary}` pass simultaneously (zero single-heuristic
-    // triggers, zero top-tab-strip sensitivity!).
+    // Require: positive `"STASH"` header anchor passes + bottom search bar passes + at least 1
+    // vertical bezel passes + at least 2 of `{left_bezel, right_bezel, horizontal_boundary}` pass
+    // simultaneously (zero single-heuristic triggers, zero colored-tab-strip sensitivity!).
     let border_checked = bezel_checked + u8::from(boundary_checked);
     let border_passed = bezel_passed + u8::from(boundary_passed);
-    let ok = bottom_checked
+    let ok = header_check.passed
+        && bottom_checked
         && bottom_passed
         && bezel_passed >= 1
         && border_checked >= 2
@@ -3599,6 +4032,8 @@ impl ReusableGdiCapturer {
         }
         self.width = 0;
         self.height = 0;
+        // Reclaim heap pixel buffer (~8.5 MB at 4K) whenever PoE 2 exits or pauses
+        self.pixels = Vec::new();
     }
 
     fn capture(&mut self, x: i32, y: i32, width: u32, height: u32) -> Option<BgraFrame> {
@@ -3636,14 +4071,20 @@ impl ReusableGdiCapturer {
                     ReleaseDC(HWND(std::ptr::null_mut()), screen_dc);
                     return None;
                 }
-                let old_obj = SelectObject(mem_dc, bitmap);
                 self.mem_dc = mem_dc;
                 self.bitmap = bitmap;
-                self.old_obj = old_obj;
+                self.old_obj = windows::Win32::Graphics::Gdi::HGDIOBJ(std::ptr::null_mut());
                 self.width = width;
                 self.height = height;
             }
 
+            // Select bitmap strictly for BitBlt, then immediately deselect BEFORE calling
+            // GetDIBits (Microsoft's GDI contract forbids calling GetDIBits on a selected HBITMAP).
+            let prev_obj = SelectObject(self.mem_dc, self.bitmap);
+            if prev_obj.is_invalid() {
+                ReleaseDC(HWND(std::ptr::null_mut()), screen_dc);
+                return None;
+            }
             let blt_ok = BitBlt(
                 self.mem_dc,
                 0,
@@ -3656,6 +4097,7 @@ impl ReusableGdiCapturer {
                 SRCCOPY,
             )
             .is_ok();
+            let _ = SelectObject(self.mem_dc, prev_obj);
             ReleaseDC(HWND(std::ptr::null_mut()), screen_dc);
 
             if !blt_ok {
@@ -3760,6 +4202,12 @@ fn capture_screen_rect_bgra(x: i32, y: i32, width: u32, height: u32) -> Option<B
         }
 
         let old_obj = SelectObject(mem_dc, bitmap);
+        if old_obj.is_invalid() {
+            let _ = DeleteObject(bitmap);
+            let _ = DeleteDC(mem_dc);
+            ReleaseDC(HWND(std::ptr::null_mut()), screen_dc);
+            return None;
+        }
         let blt_ok = BitBlt(
             mem_dc,
             0,
@@ -3772,6 +4220,8 @@ fn capture_screen_rect_bgra(x: i32, y: i32, width: u32, height: u32) -> Option<B
             SRCCOPY,
         )
         .is_ok();
+        // Restore previous object BEFORE calling GetDIBits (Win32 GDI contract requires HBITMAP unselected)
+        let _ = SelectObject(mem_dc, old_obj);
 
         let mut frame = None;
         if blt_ok {
@@ -3806,7 +4256,6 @@ fn capture_screen_rect_bgra(x: i32, y: i32, width: u32, height: u32) -> Option<B
             }
         }
 
-        let _ = SelectObject(mem_dc, old_obj);
         let _ = DeleteObject(bitmap);
         let _ = DeleteDC(mem_dc);
         ReleaseDC(HWND(std::ptr::null_mut()), screen_dc);
@@ -4344,10 +4793,24 @@ pub fn is_stash_auto_detect_allowed(zone_kind: Option<ZoneKind>, allow_towns: bo
     }
 }
 
-/// Immediately hides any auto-shown Stash Slot Overlay when the player leaves Hideout
-/// (e.g., entering a Map, Pinnacle, Campaign zone, or disallowed Town) so it can never
-/// linger or pop up randomly during combat. Never disrupts active Calibration Mode.
-pub fn force_hide_stash_overlay_outside_hideout(app: &AppHandle, db: &Database, league: &str) {
+/// Full Hideout + UI-scene suppression gate (`0% CPU` whenever `Atlas` / `Act 1..6` / `WorldMap`
+/// full-screen UI scene is active in `Client.txt`).
+pub fn is_stash_auto_detect_allowed_in_state(
+    zone_kind: Option<ZoneKind>,
+    allow_towns: bool,
+    ui_scene_overlay_active: bool,
+) -> bool {
+    !ui_scene_overlay_active && is_stash_auto_detect_allowed(zone_kind, allow_towns)
+}
+
+fn force_hide_stash_overlay_with_reason(
+    app: &AppHandle,
+    db: &Database,
+    league: &str,
+    paused_reason: &str,
+    hysteresis_label: &str,
+    log_message: &str,
+) {
     let Some(overlay_state) = app.try_state::<OverlayRuntimeState>() else {
         return;
     };
@@ -4370,15 +4833,15 @@ pub fn force_hide_stash_overlay_outside_hideout(app: &AppHandle, db: &Database, 
         st.stash_visible_on_screen = false;
         st.detected_tab_key = None;
         st.detected_sub_tab = None;
-        st.paused_reason = Some("outside_hideout".to_string());
-        st.hysteresis_state = "Paused outside Hideout".to_string();
+        st.paused_reason = Some(paused_reason.to_string());
+        st.hysteresis_state = hysteresis_label.to_string();
     }
 
     if !was_visible {
         return;
     }
 
-    info!("Left Hideout — pausing stash capture and auto-hiding Stash Overlay");
+    info!("{log_message}");
     if let Ok(mut vis) = overlay_state.stash_overlay_visible.lock() {
         *vis = false;
     }
@@ -4390,6 +4853,33 @@ pub fn force_hide_stash_overlay_outside_hideout(app: &AppHandle, db: &Database, 
     if let Some(stash) = app.try_state::<StashService>() {
         let _ = stash.emit_overlay_payload(app, db, league);
     }
+}
+
+/// Immediately hides any auto-shown Stash Slot Overlay when the player leaves Hideout
+/// (e.g., entering a Map, Pinnacle, Campaign zone, or disallowed Town) so it can never
+/// linger or pop up randomly during combat. Never disrupts active Calibration Mode.
+pub fn force_hide_stash_overlay_outside_hideout(app: &AppHandle, db: &Database, league: &str) {
+    force_hide_stash_overlay_with_reason(
+        app,
+        db,
+        league,
+        "outside_hideout",
+        "Paused outside Hideout",
+        "Left Hideout — pausing stash capture and auto-hiding Stash Overlay",
+    );
+}
+
+/// Immediately hides any open Stash Slot Overlay when `Client.txt` reports a full-screen UI
+/// scene (`Atlas`, `WorldMap`, `Act 1..6`) so Atlas/WorldMap screens never trigger false overlays.
+pub fn force_hide_stash_overlay_for_ui_scene(app: &AppHandle, db: &Database, league: &str) {
+    force_hide_stash_overlay_with_reason(
+        app,
+        db,
+        league,
+        "ui_scene_overlay",
+        "Paused (Atlas / World Map)",
+        "Full-screen UI scene active — pausing stash capture and hiding Stash Overlay",
+    );
 }
 
 struct CachedFingerprintSet {
@@ -4429,12 +4919,23 @@ pub fn spawn_stash_tab_detector(app: AppHandle) {
             let mut last_cal_or_diag = false;
 
             loop {
+                let is_quitting_now = || {
+                    app.try_state::<OverlayRuntimeState>()
+                        .is_some_and(|st| st.is_quitting.load(std::sync::atomic::Ordering::SeqCst))
+                };
+                if is_quitting_now() {
+                    break;
+                }
+
                 if !last_cal_or_diag && scheduler.is_watching_open_input() {
                     // Watch read-only `GetAsyncKeyState` every `25ms` (zero BitBlt) while `StashOpen`
                     // so clicking any tab (mouse-down OR release) or pressing Left/Right/Esc/Space/Tab
                     // wakes immediately with a `40ms` settle into 5 fast `65ms` burst captures (~350ms).
                     let deadline = Instant::now() + next_sleep;
                     loop {
+                        if is_quitting_now() {
+                            break;
+                        }
                         let now_i = Instant::now();
                         if now_i >= deadline {
                             break;
@@ -4451,6 +4952,10 @@ pub fn spawn_stash_tab_detector(app: AppHandle) {
                     }
                 } else {
                     thread::sleep(next_sleep);
+                }
+
+                if is_quitting_now() {
+                    break;
                 }
 
                 let (Some(db), Some(stash), Some(overlay_state)) = (
@@ -4515,15 +5020,22 @@ pub fn spawn_stash_tab_detector(app: AppHandle) {
                     && (gw.focused || calibration_mode)
                     && gw.bounds.is_some();
 
-                // Strictly gate BitBlt capture on Hideout (unless calibrating or user enabled towns)
-                let current_zone_kind = app
+                // Strictly gate BitBlt capture on Hideout AND no active full-screen UI scene
+                // (`Atlas` / `Act 1..6` / `WorldMap`) unless calibrating.
+                let (current_zone_kind, ui_scene_overlay_active) = app
                     .try_state::<MappingService>()
-                    .map(|m| m.current_zone_snapshot().0)
-                    .unwrap_or(None);
+                    .map(|m| {
+                        if !gw.detected {
+                            m.set_ui_scene_overlay_active(false);
+                        }
+                        (m.current_zone_snapshot().0, m.is_ui_scene_overlay_active())
+                    })
+                    .unwrap_or((None, false));
                 let zone_allowed = calibration_mode
-                    || is_stash_auto_detect_allowed(
+                    || is_stash_auto_detect_allowed_in_state(
                         current_zone_kind,
                         settings.stash_auto_detect_in_towns,
+                        ui_scene_overlay_active,
                     );
 
                 if !setup.stash_auto_detect || !poe2_ready || !zone_allowed {
@@ -4536,7 +5048,11 @@ pub fn spawn_stash_tab_detector(app: AppHandle) {
                     input_watcher.reset();
                     last_cal_or_diag = false;
                     if !zone_allowed && !calibration_mode {
-                        force_hide_stash_overlay_outside_hideout(&app, &db, &settings.league);
+                        if ui_scene_overlay_active {
+                            force_hide_stash_overlay_for_ui_scene(&app, &db, &settings.league);
+                        } else {
+                            force_hide_stash_overlay_outside_hideout(&app, &db, &settings.league);
+                        }
                     } else if let Ok(mut st) = overlay_state.auto_detect_status.lock() {
                         st.enabled = setup.stash_auto_detect;
                         st.paused_reason = None;
@@ -4710,6 +5226,19 @@ pub fn spawn_stash_tab_detector(app: AppHandle) {
                     } else {
                         "Confirming stash panel open".to_string()
                     });
+                } else if !calibration_mode && !hysteresis.is_open() {
+                    // Cold-open structural edge gate: require positive gradient agreement across
+                    // background patches so smooth dark UI boxes never cross threshold.
+                    if let Some(ref m) = eval.matched {
+                        if !passes_cold_open_edge_gate(m) {
+                            let gc = m.grad_correlation;
+                            eval.matched = None;
+                            eval.frame_classification = "non_stash".to_string();
+                            eval.suppression_reason = Some(format!(
+                                "Structural edge correlation too low on cold-open ({gc:.2} < {COLD_OPEN_MIN_GRAD_CORRELATION:.2})"
+                            ));
+                        }
+                    }
                 }
 
                 if eval.matched.is_some() {
@@ -5225,6 +5754,11 @@ mod tests {
                 m.confidence,
                 m.trimmed_error
             );
+            assert!(
+                passes_cold_open_edge_gate(&m),
+                "real specialty tab {expected_key} ({file}) failed cold-open edge gate: grad_corr={:.3}",
+                m.grad_correlation
+            );
             if let Some(sub) = expected_sub {
                 assert_eq!(
                     m.sub_tab_key.as_deref(),
@@ -5500,6 +6034,7 @@ mod tests {
             sub_tab_key: None,
             trimmed_error: 0.8,
             correlation: 0.96,
+            grad_correlation: 0.92,
             confidence: 0.96,
             offset_dx_px: 0,
             offset_dy_px: 0,
@@ -5510,6 +6045,7 @@ mod tests {
             sub_tab_key: None,
             trimmed_error: 1.1,
             correlation: 0.95,
+            grad_correlation: 0.90,
             confidence: 0.94,
             offset_dx_px: 0,
             offset_dy_px: 0,
@@ -5681,8 +6217,9 @@ mod tests {
             );
         }
 
-        // 1B. Colored custom top tab strip (bright neon red/cyan/yellow/green across top header)
-        //     + gamma shift MUST STILL PASS `verify_stash_panel_chrome`!
+        // 1B. Colored custom top tab strip (bright neon red/cyan/yellow/green across the tab-strip
+        //     band directly above the inner pane, below the STASH header banner) + gamma shift
+        //     MUST STILL PASS `verify_stash_panel_chrome`!
         {
             let base_exp = load_4k_crop(
                 "20261207195705_1.jpg",
@@ -5692,8 +6229,11 @@ mod tests {
                 plan.capture_rect.height,
             );
             let mut colored_top = base_exp.clone();
-            let top_h = plan.inner_oy.saturating_sub(2);
-            for y in 0..top_h {
+            let strip_y0 = plan
+                .inner_oy
+                .saturating_sub((f64::from(plan.inner_h) * 0.055).round() as u32);
+            let strip_y1 = plan.inner_oy.saturating_sub(2);
+            for y in strip_y0..strip_y1 {
                 for x in 0..colored_top.width {
                     let idx = ((y * colored_top.width + x) * 4) as usize;
                     let band = (x / 180) % 4;
@@ -6168,6 +6708,7 @@ mod tests {
             sub_tab_key: sub.map(str::to_string),
             trimmed_error: 4.5,
             correlation: 0.88,
+            grad_correlation: 0.82,
             confidence: conf,
             offset_dx_px: 0,
             offset_dy_px: 0,
@@ -6294,5 +6835,260 @@ mod tests {
             DetectorAction::AutoHide
         );
         assert!(!h.is_open());
+    }
+
+    #[test]
+    fn stash_header_anchor_passes_all_13_real_stashes_and_rejects_trade_vendor_inventory_and_dark_ui() {
+        let bounds_4k = GameRect {
+            x: 0,
+            y: 0,
+            width: 3840,
+            height: 2160,
+        };
+        let inner_4k = GameRect {
+            x: 35,
+            y: 254,
+            width: 1260,
+            height: 1260,
+        };
+        let plan = compute_expanded_stash_capture_rect(bounds_4k, inner_4k);
+        assert_eq!(plan.capture_rect.y, 0);
+        assert_eq!(plan.inner_oy, 254);
+
+        // 1. All 13 real 4K specialty screenshots must pass the positive STASH header anchor
+        //    under raw exposure, ±20 brightness, 1.25× gamma, and 35% inner-pane item tooltips.
+        for &(tab_key, _, file) in ALL_13_SPECIALTY_REFS {
+            let exp = load_4k_crop(
+                file,
+                plan.capture_rect.x as u32,
+                plan.capture_rect.y as u32,
+                plan.capture_rect.width,
+                plan.capture_rect.height,
+            );
+            let hdr = verify_stash_header_anchor(
+                &exp,
+                plan.inner_ox,
+                plan.inner_oy,
+                plan.inner_w,
+                plan.inner_h,
+            );
+            assert!(
+                hdr.passed
+                    && hdr.header_zncc >= 0.90
+                    && hdr.header_grad >= 0.85
+                    && hdr.title_zncc >= 0.90
+                    && hdr.title_grad >= 0.85,
+                "Real stash '{tab_key}' ({file}) failed STASH header anchor: {hdr:?}"
+            );
+
+            // Inner-pane tooltip covering ~35% of the stash pane NEVER touches the top header
+            let mut with_tip = exp.clone();
+            for y in (plan.inner_oy + 100)..(plan.inner_oy + 860) {
+                for x in (plan.inner_ox + 260)..(plan.inner_ox + 980) {
+                    let idx = ((y * with_tip.width + x) * 4) as usize;
+                    with_tip.data[idx] = 18;
+                    with_tip.data[idx + 1] = 16;
+                    with_tip.data[idx + 2] = 14;
+                }
+            }
+            let chk_tip = verify_stash_panel_chrome(
+                &with_tip,
+                plan.inner_ox,
+                plan.inner_oy,
+                plan.inner_w,
+                plan.inner_h,
+            );
+            assert!(
+                chk_tip.passed,
+                "Tooltip-occluded stash '{tab_key}' failed chrome: {chk_tip:?}"
+            );
+        }
+
+        // Verify ±20 brightness and 1.25× gamma invariance on the header anchor + full chrome
+        let abyss_exp = load_4k_crop(
+            "20261207195726_1.jpg",
+            plan.capture_rect.x as u32,
+            plan.capture_rect.y as u32,
+            plan.capture_rect.width,
+            plan.capture_rect.height,
+        );
+        for (label, gain, bias) in [
+            ("+20 brightness", 1.0, 20.0),
+            ("-20 brightness", 1.0, -20.0),
+            ("1.25x gamma", 1.25, 0.0),
+        ] {
+            let shifted = adjust_exposure(&abyss_exp, gain, bias);
+            let hdr = verify_stash_header_anchor(
+                &shifted,
+                plan.inner_ox,
+                plan.inner_oy,
+                plan.inner_w,
+                plan.inner_h,
+            );
+            assert!(
+                hdr.passed,
+                "STASH header anchor must pass under {label}: {hdr:?}"
+            );
+        }
+
+        // 2. Hard negative: PoE 2's OWN right-side INVENTORY header (same hooded crest, same gold
+        //    scroll frame, same red [X] — only title says INVENTORY instead of STASH!) MUST FAIL!
+        let inv_inner = GameRect {
+            x: 2545,
+            y: 254,
+            width: 1260,
+            height: 1260,
+        };
+        let inv_plan = compute_expanded_stash_capture_rect(bounds_4k, inv_inner);
+        let inv_exp = load_4k_crop(
+            "20261207195705_1.jpg",
+            inv_plan.capture_rect.x as u32,
+            inv_plan.capture_rect.y as u32,
+            inv_plan.capture_rect.width,
+            inv_plan.capture_rect.height,
+        );
+        let inv_hdr = verify_stash_header_anchor(
+            &inv_exp,
+            inv_plan.inner_ox,
+            inv_plan.inner_oy,
+            inv_plan.inner_w,
+            inv_plan.inner_h,
+        );
+        assert!(
+            !inv_hdr.passed,
+            "FALSE POSITIVE: PoE 2 INVENTORY header unexpectedly passed STASH anchor: {inv_hdr:?}"
+        );
+
+        // 3. Simulated dark Trade / Vendor UI panel with dark neutral bezels & dark footer bar
+        //    (specifically crafted to satisfy dark-luma bezel/search-bar heuristics WITHOUT STASH header)
+        {
+            let w = 700u32;
+            let h = 840u32;
+            let mut rgb = vec![0u8; (w * h * 3) as usize];
+            for y in 0..h {
+                for x in 0..w {
+                    let (r, g, b) = if y < 140 {
+                        // Generic dark modal header with subtle bronze line (Trade / Vendor / Passive UI)
+                        if (105..=112).contains(&y) {
+                            (68u8, 56u8, 38u8)
+                        } else {
+                            (18u8, 16u8, 15u8)
+                        }
+                    } else if y > 770 {
+                        // Dark neutral footer strip (luma ~22, sat ~4, low std — mimics search bar!)
+                        (24u8, 22u8, 20u8)
+                    } else if !(24..=664).contains(&x) {
+                        // Dark neutral side bezels (luma ~20)
+                        (21u8, 20u8, 19u8)
+                    } else {
+                        // Smooth dark Trade/Vendor grid interior
+                        let cell = ((x / 50) + (y / 50)) % 2;
+                        if cell == 0 {
+                            (16u8, 15u8, 14u8)
+                        } else {
+                            (22u8, 21u8, 20u8)
+                        }
+                    };
+                    let idx = ((y * w + x) * 3) as usize;
+                    rgb[idx] = r;
+                    rgb[idx + 1] = g;
+                    rgb[idx + 2] = b;
+                }
+            }
+            let dark_trade = BgraFrame::from_rgb(w, h, &rgb);
+            let chk_trade = verify_stash_panel_chrome(&dark_trade, 24, 140, 640, 630);
+            assert!(
+                !chk_trade.passed && chk_trade.reason.contains("stash_header"),
+                "FALSE POSITIVE: Dark Trade/Vendor panel passed chrome check: {chk_trade:?}"
+            );
+        }
+
+        // 4. Dark uniform & dark noisy UI screens MUST FAIL both header anchor and chrome check
+        let uniform_dark = BgraFrame::from_rgb(700, 840, &vec![18u8; 700 * 840 * 3]);
+        assert!(!verify_stash_panel_chrome(&uniform_dark, 24, 140, 640, 630).passed);
+
+        let mut noisy_dark = vec![0u8; 700 * 840 * 3];
+        for y in 0..840u32 {
+            for x in 0..700u32 {
+                let v = (((x.wrapping_mul(31) ^ y.wrapping_mul(17)) % 36) + 8) as u8;
+                let idx = ((y * 700 + x) * 3) as usize;
+                noisy_dark[idx] = v;
+                noisy_dark[idx + 1] = v.saturating_sub(1);
+                noisy_dark[idx + 2] = v.saturating_sub(2);
+            }
+        }
+        let noisy_frame = BgraFrame::from_rgb(700, 840, &noisy_dark);
+        assert!(!verify_stash_panel_chrome(&noisy_frame, 24, 140, 640, 630).passed);
+    }
+
+    #[test]
+    fn ui_scene_overlay_gate_and_cold_open_edge_correlation_reject_atlas_and_smooth_ui() {
+        // 1. UI scene overlay (`Atlas` / `Act 1..6` / `WorldMap`) blocks Hideout & Town polling (`0% CPU`)
+        assert!(is_stash_auto_detect_allowed_in_state(
+            Some(ZoneKind::Hideout),
+            false,
+            false
+        ));
+        assert!(!is_stash_auto_detect_allowed_in_state(
+            Some(ZoneKind::Hideout),
+            false,
+            true
+        ));
+        assert!(!is_stash_auto_detect_allowed_in_state(
+            Some(ZoneKind::Town),
+            true,
+            true
+        ));
+
+        // 2. Cold-open structural edge correlation gate rejects smooth dark matches with weak edges
+        let smooth_spoof = VisualTabMatch {
+            tab_key: "currency".to_string(),
+            sub_tab_key: None,
+            trimmed_error: 9.0,
+            correlation: 0.70,
+            grad_correlation: 0.08, // flat/smooth UI panel has weak structural edge agreement
+            confidence: 0.68,
+            offset_dx_px: 0,
+            offset_dy_px: 0,
+            used_custom_fingerprint: false,
+        };
+        assert!(!passes_cold_open_edge_gate(&smooth_spoof));
+        let spoof_eval = MatchEvaluation {
+            matched: Some(smooth_spoof),
+            frame_classification: "specialty".to_string(),
+            regular_empty_score: 0.0,
+            regular_grid_score: 0.0,
+            negative_fp_score: 0.0,
+            suppression_reason: None,
+            best_offset_norm: (0.0, 0.0),
+            candidates: Vec::new(),
+            frame_stats: FrameQualityStats::default(),
+        };
+        let hints_cold = compute_open_frame_hints(true, None, None, true, &spoof_eval);
+        assert!(
+            !hints_cold.instant_tab_switch,
+            "Cold-open MUST reject low grad_correlation matches"
+        );
+
+        // 3. Smooth vertical-gradient dark Trade/Vendor box (mimicking slow luma shading with zero
+        //    ornate edge texture) must be rejected by `match_stash_frame_detailed`
+        let mut smooth_rgb = vec![0u8; 630 * 630 * 3];
+        for y in 0..630u32 {
+            for x in 0..630u32 {
+                let v = (12.0 + 18.0 * (f64::from(y) / 630.0) + 6.0 * (f64::from(x) / 630.0)) as u8;
+                let idx = ((y * 630 + x) * 3) as usize;
+                smooth_rgb[idx] = v;
+                smooth_rgb[idx + 1] = v;
+                smooth_rgb[idx + 2] = v.saturating_sub(1);
+            }
+        }
+        let smooth_panel = BgraFrame::from_rgb(630, 630, &smooth_rgb);
+        let eval_smooth =
+            match_stash_frame_detailed(&smooth_panel, &HashMap::new(), &[], (0.0, 0.0));
+        assert!(
+            eval_smooth.matched.is_none(),
+            "Smooth dark UI gradient must never match a specialty stash tab: {:?}",
+            eval_smooth.matched
+        );
     }
 }

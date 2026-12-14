@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Check, Code2, Copy, Download, Upload, X } from "lucide-react";
+import { sanitizeUserError } from "@/lib/errors";
 import { copyTextToClipboard } from "@/lib/priceCheck";
 
 interface RawJsonModalProps {
@@ -63,7 +64,7 @@ export function RawJsonModal({
       await onImport(draft);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(sanitizeUserError(err, "Invalid Trade JSON."));
     } finally {
       setApplying(false);
     }

@@ -1,3 +1,4 @@
+import { sanitizeUserError } from "@/lib/errors";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
@@ -405,13 +406,16 @@ export function StashSlotOverlay({
   const applyAutoCalResult = (res: AutoCalibrationResult) => {
     setDraft(res.afterRect);
     const fmtD = (v: number) => (v >= 0 ? `+${v}` : `${v}`);
+    const pct = Math.round(res.similarity * 100);
     setFingerprintFeedback({
       kind: "ok",
-      text: `Auto-Calibrated on ${res.matchedTabName}${
-        res.matchedSubTabKey ? ` (${res.matchedSubTabKey})` : ""
-      } · ${Math.round(res.similarity * 100)}% · Δ(${fmtD(res.pixelDeltaX)}, ${fmtD(
-        res.pixelDeltaY,
-      )}, ${fmtD(res.pixelDeltaW)}, ${fmtD(res.pixelDeltaH)}px) in ${res.elapsedMs}ms.`,
+      text: developerMode
+        ? `Auto-Calibrated on ${res.matchedTabName}${
+            res.matchedSubTabKey ? ` (${res.matchedSubTabKey})` : ""
+          } · ${pct}% · Δ(${fmtD(res.pixelDeltaX)}, ${fmtD(res.pixelDeltaY)}, ${fmtD(
+            res.pixelDeltaW,
+          )}, ${fmtD(res.pixelDeltaH)}px) in ${res.elapsedMs}ms.`
+        : `Auto-aligned to ${res.matchedTabName} (${pct}% match).`,
     });
     onAutoCalibrated?.(res);
   };
@@ -425,7 +429,7 @@ export function StashSlotOverlay({
     } catch (err) {
       setFingerprintFeedback({
         kind: "err",
-        text: err instanceof Error ? err.message : String(err),
+        text: sanitizeUserError(err, "Auto-alignment could not detect an open specialty stash tab."),
       });
     } finally {
       setAutoCalibrating(false);
@@ -456,7 +460,7 @@ export function StashSlotOverlay({
     } catch (err) {
       setFingerprintFeedback({
         kind: "err",
-        text: err instanceof Error ? err.message : String(err),
+        text: sanitizeUserError(err, "Could not save visual calibration sample."),
       });
     } finally {
       setCapturingFingerprint(false);
@@ -852,6 +856,7 @@ export function StashSlotOverlay({
               }
               selectable={payload.calibrationMode && nudgePanelOpen}
               selected={selectedSlotId === slot.slotId}
+              developerMode={developerMode}
               onSelect={() => selectSlotForNudge(slot)}
             />
           );
@@ -864,6 +869,7 @@ export function StashSlotOverlay({
               onPointerDown={(e) => startDrag(e, "move")}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerUp}
               title="Drag anywhere inside the stash pane to align over PoE 2"
               className="absolute inset-0 cursor-move"
             />
@@ -873,6 +879,7 @@ export function StashSlotOverlay({
               onPointerDown={(e) => startDrag(e, "resize-e")}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerUp}
               title="Resize width"
               className="absolute top-1/2 -right-1.5 h-10 w-3 -translate-y-1/2 cursor-ew-resize rounded-[2px] border border-[#EDE5D5] bg-[#D99B38]"
             />
@@ -882,6 +889,7 @@ export function StashSlotOverlay({
               onPointerDown={(e) => startDrag(e, "resize-s")}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerUp}
               title="Resize height"
               className="absolute -bottom-1.5 left-1/2 h-3 w-10 -translate-x-1/2 cursor-ns-resize rounded-[2px] border border-[#EDE5D5] bg-[#D99B38]"
             />
@@ -891,6 +899,7 @@ export function StashSlotOverlay({
               onPointerDown={(e) => startDrag(e, "resize-se")}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerUp}
               title="Resize stash pane box"
               className="absolute -right-2 -bottom-2 h-4 w-4 cursor-nwse-resize rounded-[2px] border-2 border-[#EDE5D5] bg-[#D99B38] shadow"
             />
@@ -938,7 +947,7 @@ export function StashSlotOverlay({
             <option value="">Select slot…</option>
             {slotsToRender.map((s) => (
               <option key={s.slotId} value={s.slotId}>
-                {s.name} ({s.slotId})
+                {developerMode ? `${s.name} (${s.slotId})` : s.name}
               </option>
             ))}
           </select>
@@ -955,7 +964,11 @@ export function StashSlotOverlay({
               ).map(({ key, label }) => (
                 <div key={key} className="flex items-center justify-between gap-2">
                   <span className="w-5 font-semibold text-[#A48B62]">{label}</span>
-                  <span className="text-[#EDE5D5]">{slotDraft[key].toFixed(4)}</span>
+                  <span className="text-[#EDE5D5]">
+                    {developerMode
+                      ? slotDraft[key].toFixed(4)
+                      : `${(slotDraft[key] * 100).toFixed(1)}%`}
+                  </span>
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
@@ -1165,7 +1178,7 @@ export function StashSlotOverlay({
               className="inline-flex items-center justify-center gap-1.5 rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-2.5 py-1 text-[11px] text-[#C5BCB0] hover:border-[#4A4033] hover:text-[#EDE5D5]"
             >
               <RotateCcw className="h-3 w-3" />
-              <span>Reset {activeTabObj.tabName} Overrides</span>
+              <span>Reset {activeTabObj.tabName} Layout</span>
             </button>
           )}
         </div>
@@ -1218,10 +1231,20 @@ export function StashSlotOverlay({
                 ? "Capture blocked — use Windowed Fullscreen"
                 : autoDetect.enabled
                   ? autoDetect.detectedTabKey
-                    ? `Matched ${autoDetect.detectedTabKey}${
-                        autoDetect.detectedSubTab ? ` / ${autoDetect.detectedSubTab}` : ""
-                      } (${Math.round(autoDetect.confidence * 100)}%)`
-                    : `${payload.resolutionKey} · Armed`
+                    ? (() => {
+                        const matchedTab = payload.tabs.find(
+                          (t) => t.tabKey === autoDetect.detectedTabKey,
+                        );
+                        const tabLabel = developerMode
+                          ? `${autoDetect.detectedTabKey}${
+                              autoDetect.detectedSubTab ? ` / ${autoDetect.detectedSubTab}` : ""
+                            }`
+                          : matchedTab?.tabName ?? autoDetect.detectedTabKey;
+                        return `Matched ${tabLabel} (${Math.round(autoDetect.confidence * 100)}%)`;
+                      })()
+                    : developerMode
+                      ? `${payload.resolutionKey} · Armed`
+                      : "Auto-Detect Ready"
                   : "Manual Hotkeys"}
             </span>
           </span>
@@ -1339,7 +1362,7 @@ export function StashSlotOverlay({
               <span>{capturingFingerprint ? "Learning…" : "Learn Tab"}</span>
               {hasCustomFingerprintForActive && (
                 <span
-                  title="Custom live fingerprint saved for this tab"
+                  title="Custom visual sample saved for this tab"
                   className="h-1.5 w-1.5 rounded-full bg-[#74DF84]"
                 />
               )}
@@ -1408,6 +1431,7 @@ function SlotPriceBadge({
   showOutline,
   selectable,
   selected,
+  developerMode,
   onSelect,
 }: {
   slot: StashOverlaySlotBadge;
@@ -1421,6 +1445,7 @@ function SlotPriceBadge({
   showOutline: boolean;
   selectable: boolean;
   selected: boolean;
+  developerMode: boolean;
   onSelect: () => void;
 }) {
   let left: number;
@@ -1474,7 +1499,7 @@ function SlotPriceBadge({
         height: `${height}px`,
       }}
       onClick={selectable ? onSelect : undefined}
-      title={selectable ? `${slot.name} (${slot.slotId})` : undefined}
+      title={selectable ? (developerMode ? `${slot.name} (${slot.slotId})` : slot.name) : undefined}
       className={`absolute overflow-hidden rounded-[2px] ${
         selectable ? "pointer-events-auto cursor-pointer hover:border-[#D99B38]" : "pointer-events-none"
       } ${frameClass}`}

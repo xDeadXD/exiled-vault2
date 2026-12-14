@@ -235,7 +235,14 @@ pub fn dismiss_overlay_to_game(
         changed
     };
 
-    if was_hud_interactive {
+    let was_dragging = state
+        .hud_pointer_dragging
+        .swap(false, std::sync::atomic::Ordering::SeqCst);
+    state
+        .hud_cursor_over_widget
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+
+    if was_hud_interactive || was_dragging {
         if let Some(trade) = app.try_state::<crate::trade::TradeService>() {
             trade.cancel_active_search();
         }
@@ -391,17 +398,18 @@ pub fn assets_clear_cache(assets: State<'_, AssetCacheService>) -> AppResult<()>
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
-pub async fn updater_check_for_updates() -> AppResult<crate::updater::UpdateCheckResult> {
-    crate::updater::check_for_updates().await
+pub async fn updater_check_for_updates(
+    updater: State<'_, crate::updater::UpdaterService>,
+) -> AppResult<crate::updater::UpdateCheckResult> {
+    crate::updater::check_for_updates(Some(&updater)).await
 }
 
 #[tauri::command]
 pub async fn updater_download_and_install(
     app: AppHandle,
-    installer_url: String,
-    installer_name: String,
+    updater: State<'_, crate::updater::UpdaterService>,
 ) -> AppResult<()> {
-    crate::updater::download_and_launch_installer(&app, &installer_url, &installer_name).await
+    crate::updater::download_and_launch_verified_update(&app, &updater).await
 }
 
 #[tauri::command]

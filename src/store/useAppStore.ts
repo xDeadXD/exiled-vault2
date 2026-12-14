@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import campaignSeed from "../../data/campaign_poe2.json";
+import { setErrorDeveloperMode } from "@/lib/errors";
 import {
   DEFAULT_HUD_LAYOUTS,
   DEFAULT_SETTINGS,
@@ -103,37 +104,56 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   rewardFilter: "all",
 
   hydrate: async () => {
-    const [settings, hudLayouts, overlayStatus] = await Promise.all([
-      loadSettings(),
-      loadHudLayouts(),
-      fetchOverlayStatus(),
-    ]);
-    set({
-      initialized: true,
-      settings,
-      hudLayouts,
-      overlayStatus,
-    });
+    try {
+      const [settings, hudLayouts, overlayStatus] = await Promise.all([
+        loadSettings().catch(() => DEFAULT_SETTINGS),
+        loadHudLayouts().catch(() => DEFAULT_HUD_LAYOUTS),
+        fetchOverlayStatus().catch(() => get().overlayStatus),
+      ]);
+      setErrorDeveloperMode(Boolean(settings.developerMode));
+      set({
+        initialized: true,
+        settings,
+        hudLayouts,
+        overlayStatus,
+      });
+    } catch {
+      set({ initialized: true });
+    }
   },
 
   setActiveRoute: (route) => set({ activeRoute: route }),
   toggleRightDock: () => set((s) => ({ rightDockOpen: !s.rightDockOpen })),
 
   updateSettings: async (patch) => {
+    const prev = get().settings;
     const merged: AppSettings = {
-      ...get().settings,
+      ...prev,
       ...patch,
       hotkeys: {
-        ...get().settings.hotkeys,
+        ...prev.hotkeys,
         ...(patch.hotkeys ?? {}),
       },
     };
+    setErrorDeveloperMode(Boolean(merged.developerMode));
     set({ settings: merged });
-    const saved = await persistSettings(merged);
-    set({ settings: saved });
+    try {
+      const saved = await persistSettings(merged);
+      setErrorDeveloperMode(Boolean(saved.developerMode));
+      set({ settings: saved });
+    } catch (err) {
+      setErrorDeveloperMode(Boolean(prev.developerMode));
+      set({ settings: prev });
+      if (patch.hotkeys) {
+        throw err;
+      }
+    }
   },
 
-  setSettingsDirect: (settings) => set({ settings }),
+  setSettingsDirect: (settings) => {
+    setErrorDeveloperMode(Boolean(settings.developerMode));
+    set({ settings });
+  },
 
   updateHudLayout: async (layout) => {
     set((s) => ({
@@ -141,25 +161,37 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         ? s.hudLayouts.map((w) => (w.widgetId === layout.widgetId ? layout : w))
         : [...s.hudLayouts, layout],
     }));
-    await persistHudLayout(layout);
+    try {
+      await persistHudLayout(layout);
+    } catch {
+      // Keep local layout state; avoid unhandled rejection on transient disk lock
+    }
   },
 
   setHudLayoutsDirect: (layouts) => set({ hudLayouts: layouts }),
 
   resetHudLayouts: async () => {
-    const reset = await resetAllHudLayouts();
-    set({ hudLayouts: reset });
+    try {
+      const reset = await resetAllHudLayouts();
+      set({ hudLayouts: reset });
+    } catch {
+      // Avoid unhandled rejection
+    }
   },
 
   toggleHudEditMode: async (enabled) => {
     const next = enabled ?? !get().overlayStatus.hudEditMode;
-    const confirmed = await setNativeHudEditMode(next);
-    set((s) => ({
-      overlayStatus: {
-        ...s.overlayStatus,
-        hudEditMode: confirmed,
-      },
-    }));
+    try {
+      const confirmed = await setNativeHudEditMode(next);
+      set((s) => ({
+        overlayStatus: {
+          ...s.overlayStatus,
+          hudEditMode: confirmed,
+        },
+      }));
+    } catch {
+      // Avoid unhandled rejection
+    }
   },
 
   setOverlayStatus: (overlayStatus) => set({ overlayStatus }),

@@ -27,10 +27,12 @@ pub const SNAPSHOT_TTL_SECS: i64 = 30 * 60;
 /// In-memory league discovery cache TTL: 60 minutes.
 const LEAGUES_TTL_SECS: i64 = 60 * 60;
 
-/// Categories aggregated for Home Screen Top/Bottom Movers.
+/// Categories aggregated for Home Screen Top/Bottom Movers (also passively warms core
+/// specialty stash categories including Abyssal Bones on launch).
 const HOME_MOVER_CATEGORIES: &[&str] = &[
     "currency",
     "fragments",
+    "abyss",
     "essences",
     "breach",
     "ritual",

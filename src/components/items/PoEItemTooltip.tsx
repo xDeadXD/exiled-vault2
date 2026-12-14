@@ -202,7 +202,7 @@ export function PoEItemTooltip({
   return (
     <div
       ref={triggerRef}
-      className="inline-flex min-w-0 items-center"
+      className="inline-flex max-w-full min-w-0 items-center"
       onMouseEnter={() => {
         updatePosition();
         setOpen(true);
