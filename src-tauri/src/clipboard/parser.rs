@@ -313,10 +313,10 @@ pub fn parse_full_poe2_item(
         }
     }
 
-    let mut trade_category = resolved_base
-        .as_ref()
-        .map(|rb| rb.trade_category.clone())
-        .or_else(|| infer_trade_category(&item_class, &rarity, &name, &base_type));
+    let inferred_tc = infer_trade_category(&item_class, &rarity, &name, &base_type);
+    let resolved_tc = resolved_base.as_ref().map(|rb| rb.trade_category.clone());
+    let mut trade_category =
+        pick_more_specific_trade_category(inferred_tc, resolved_tc, !item_class.trim().is_empty());
 
     if item_class.is_empty() {
         if let Some(ref tc) = trade_category {
@@ -390,14 +390,6 @@ pub fn parse_full_poe2_item(
                 }
                 continue;
             }
-            if let Some(tier_opt) = parse_unidentified_line(line) {
-                item.unidentified = true;
-                if let Some(t) = tier_opt {
-                    item.unidentified_tier = Some(t);
-                }
-                item.properties.push(line.to_string());
-                continue;
-            }
             if line.eq_ignore_ascii_case("Mirrored") {
                 item.mirrored = true;
                 item.properties.push("Mirrored".to_string());
@@ -428,6 +420,9 @@ pub fn parse_full_poe2_item(
                 let count = count_poe2_sockets(rest);
                 if count > 0 {
                     item.sockets = Some(count);
+                    if item.rarity.eq_ignore_ascii_case("Gem") && item.gem_sockets.is_none() {
+                        item.gem_sockets = Some(count);
+                    }
                 }
                 item.properties.push(line.to_string());
                 continue;
@@ -489,7 +484,7 @@ pub fn parse_full_poe2_item(
         }
 
         // 5. Property blocks (Weapons, Armours, Waystones, Tablets, Flasks, Charms, Jewels, Gems, Stacks)
-        if is_property_section(section) {
+        if is_property_section(section, &item.rarity) {
             for line in section {
                 if let Some(rest) = line.strip_prefix("Stack Size:") {
                     let (cur, max) = parse_stack_size(rest.trim());
@@ -504,7 +499,11 @@ pub fn parse_full_poe2_item(
                     if let Ok(ilvl) = parse_leading_i32(rest) {
                         item.item_level = Some(ilvl);
                     }
-                } else if let Some(rest) = line.strip_prefix("Area Level:") {
+                } else if let Some(rest) = line
+                    .strip_prefix("Area Level:")
+                    .or_else(|| line.strip_prefix("Monster Level:"))
+                    .or_else(|| line.strip_prefix("Waystone Area Level:"))
+                {
                     if let Ok(alvl) = parse_leading_i32(rest) {
                         item.area_level = Some(alvl);
                     }
@@ -512,6 +511,9 @@ pub fn parse_full_poe2_item(
                     let count = count_poe2_sockets(rest);
                     if count > 0 {
                         item.sockets = Some(count);
+                        if item.rarity.eq_ignore_ascii_case("Gem") && item.gem_sockets.is_none() {
+                            item.gem_sockets = Some(count);
+                        }
                     }
                 } else if let Some(rest) = line.strip_prefix("Level:") {
                     if let Ok(lvl) = parse_leading_i32(rest) {
@@ -562,7 +564,10 @@ pub fn parse_full_poe2_item(
                     waystone.revives = parse_leading_i32(rest).ok().map(|v| v.max(0) as u32);
                 } else if let Some(rest) = line.strip_prefix("Item Rarity:") {
                     waystone.item_rarity = parse_first_f64(rest);
-                } else if let Some(rest) = line.strip_prefix("Monster Pack Size:") {
+                } else if let Some(rest) = line
+                    .strip_prefix("Monster Pack Size:")
+                    .or_else(|| line.strip_prefix("Pack Size:"))
+                {
                     waystone.pack_size = parse_first_f64(rest);
                 } else if let Some(rest) = line.strip_prefix("Waystone Drop Chance:") {
                     waystone.waystone_drop_chance = parse_first_f64(rest);
@@ -594,6 +599,30 @@ pub fn parse_full_poe2_item(
             continue;
         }
 
+        // 5B. Currency / Socketable / Omen / Abyssal Bone / Verisium Alloy / Forgemark descriptive
+        // prose blocks are NEVER Trade2 affix modifiers (keep them in flavour_text for tooltips only).
+        let is_stackable_exchange_item = item.rarity.eq_ignore_ascii_case("Currency")
+            || item.item_class.to_ascii_lowercase().contains("currency")
+            || matches!(
+                item.category.as_str(),
+                "Verisium & Alloys" | "Forgemarks"
+            );
+        if is_stackable_exchange_item {
+            let has_explicit_mod_tag = section.iter().any(|l| {
+                let (pre, _) = strip_unscalable_suffix(l);
+                matches!(
+                    strip_known_mod_tag(&pre).1,
+                    Some("implicit" | "enchant" | "rune" | "fractured" | "desecrated" | "crafted")
+                )
+            });
+            if !has_explicit_mod_tag {
+                for line in section {
+                    item.flavour_text.push((*line).to_string());
+                }
+                continue;
+            }
+        }
+
         // 6. Unique flavour text detection (strictly poetic/quoted prose after explicit mods)
         if looks_like_unique_flavour(&item.rarity, seen_explicit_mod_section, section) {
             for line in section {
@@ -603,6 +632,10 @@ pub fn parse_full_poe2_item(
         }
 
         // 7. Modifier section (supports both Ctrl+C and Ctrl+Alt+C advanced header blocks)
+        // Propagate dedicated section group (`implicit` / `enchant` / `rune`) across untagged
+        // lines of a multi-line mod in that dedicated section (e.g. PoE 2 1.0 Tablets:
+        // "Adds a Kalguuran Expedition to a Map\n10 uses remaining (implicit)").
+        let section_propagated_group = detect_dedicated_section_group(section);
         let mut pending_header: Option<PendingAdvancedHeader> = None;
         let mut section_had_explicit_like = false;
 
@@ -650,7 +683,20 @@ pub fn parse_full_poe2_item(
                         .as_ref()
                         .and_then(|h| h.header_group.clone())
                 })
+                .or_else(|| section_propagated_group.map(str::to_string))
                 .unwrap_or_else(|| "explicit".to_string());
+
+            // Capture Tablet implicit "N uses remaining" into structured metadata
+            if waystone.remaining_uses.is_none() {
+                let low_line = raw_without_tag.to_ascii_lowercase();
+                if low_line.ends_with("uses remaining") || low_line.ends_with("use remaining") {
+                    if let Ok(uses) = parse_leading_i32(&raw_without_tag) {
+                        if uses > 0 {
+                            waystone.remaining_uses = Some(uses as u32);
+                        }
+                    }
+                }
+            }
 
             if matches!(
                 group.as_str(),
@@ -737,7 +783,17 @@ pub fn parse_full_poe2_item(
                     if item.item_class.is_empty() && !rb.item_class.is_empty() {
                         item.item_class = rb.item_class.clone();
                     }
-                    trade_category = Some(rb.trade_category.clone());
+                    let inferred = infer_trade_category(
+                        &item.item_class,
+                        &item.rarity,
+                        &item.name,
+                        &item.base_type,
+                    );
+                    trade_category = pick_more_specific_trade_category(
+                        inferred,
+                        Some(rb.trade_category.clone()),
+                        !item.item_class.trim().is_empty(),
+                    );
                     item.trade_category = trade_category.clone();
                     if !item.rarity.eq_ignore_ascii_case("Unique") {
                         item.category = rb.ui_category.clone();
@@ -838,6 +894,21 @@ pub fn parse_full_poe2_item(
                 || defense.runic_ward_q20.is_some();
         }
         item.defense_stats = Some(defense);
+    }
+
+    // Derive PoE 2 1.0 Waystone tier from base type (`Waystone (Tier 15)`) or `Monster Level`
+    // when the explicit `Waystone Tier:` property line is absent.
+    let is_waystone_item = trade_category.as_deref() == Some("map.waystone")
+        || item.item_class.to_ascii_lowercase().contains("waystone")
+        || item.base_type.to_ascii_lowercase().contains("waystone");
+    if is_waystone_item && waystone.tier.is_none() {
+        if let (_, Some(t)) = strip_trailing_item_tier(&item.base_type) {
+            waystone.tier = Some(t);
+        } else if let Some(alvl) = item.area_level {
+            if alvl >= 65 {
+                waystone.tier = Some((alvl - 64).clamp(1, 16) as u32);
+            }
+        }
     }
 
     // Finalize waystone/tablet stats
@@ -1098,63 +1169,144 @@ fn is_instructional_section(section: &[&str]) -> bool {
     })
 }
 
-fn is_property_section(section: &[&str]) -> bool {
-    section.iter().all(|line| {
-        let lower = line.to_ascii_lowercase();
-        line.starts_with("Stack Size:")
-            || line.starts_with("Quality:")
-            || line.starts_with("Quality (")
-            || line.starts_with("Sockets:")
-            || line.starts_with("Item Level:")
-            || line.starts_with("Area Level:")
-            || line.starts_with("Level:")
-            || line.starts_with("Gem Sockets:")
-            || line.starts_with("Support Gem Sockets:")
-            || line.starts_with("Armour:")
-            || line.starts_with("Evasion Rating:")
-            || line.starts_with("Energy Shield:")
-            || line.starts_with("Runic Ward:")
-            || line.starts_with("Physical Damage:")
-            || line.starts_with("Elemental Damage:")
-            || line.starts_with("Fire Damage:")
-            || line.starts_with("Cold Damage:")
-            || line.starts_with("Lightning Damage:")
-            || line.starts_with("Chaos Damage:")
-            || line.starts_with("Critical Hit Chance:")
-            || line.starts_with("Attacks per Second:")
-            || line.starts_with("Reload Time:")
-            || line.starts_with("Weapon Range:")
-            || lower.starts_with("block chance:")
-            || line.starts_with("Spirit:")
-            || line.starts_with("Charm Slots:")
-            || line.starts_with("Waystone Tier:")
-            || line.starts_with("Waystone Drop Chance:")
-            || line.starts_with("Revives Available:")
-            || line.starts_with("Waystone Revives:")
-            || line.starts_with("Item Rarity:")
-            || line.starts_with("Monster Pack Size:")
-            || line.starts_with("Magic Monsters:")
-            || line.starts_with("Rare Monsters:")
-            || line.starts_with("Remaining Uses:")
-            || line.starts_with("Maps in Range:")
-            || line.starts_with("Limited to:")
-            || line.starts_with("Limit:")
-            || line.starts_with("Radius:")
-            || line.starts_with("Lasts ")
-            || line.starts_with("Consumes ")
-            || line.starts_with("Currently has ")
-            || line.starts_with("Recovers ")
-            || line.starts_with("Cost:")
-            || line.starts_with("Mana Cost:")
-            || line.starts_with("Reservation:")
-            || line.starts_with("Cast Time:")
-            || line.starts_with("Cooldown Time:")
-            || line.starts_with("Attack Speed:")
-            || line.starts_with("Attack Damage:")
-            || line.starts_with("Experience:")
-            || line.starts_with("Tier:")
-            || lower.starts_with("unidentified tier:")
+fn detect_dedicated_section_group(section: &[&str]) -> Option<&'static str> {
+    if section.len() < 2 {
+        return None;
+    }
+    if section.iter().any(|l| parse_advanced_mod_header(l).is_some()) {
+        return None;
+    }
+    let mut found: Option<&'static str> = None;
+    let mut has_untagged = false;
+    for line in section {
+        let (pre, _) = strip_unscalable_suffix(line);
+        let (_, tag_opt) = strip_known_mod_tag(&pre);
+        match tag_opt {
+            Some(grp @ ("implicit" | "enchant" | "rune")) => {
+                if let Some(prev) = found {
+                    if prev != grp {
+                        return None;
+                    }
+                } else {
+                    found = Some(grp);
+                }
+            }
+            Some(_) => return None,
+            None => has_untagged = true,
+        }
+    }
+    if has_untagged {
+        found
+    } else {
+        None
+    }
+}
+
+fn looks_like_gem_tag_line(line: &str) -> bool {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.contains(':') || trimmed.contains('%') || trimmed.chars().any(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    let parts: Vec<&str> = trimmed.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+    if parts.is_empty() {
+        return false;
+    }
+    parts.iter().all(|part| {
+        let words: Vec<&str> = part.split_whitespace().collect();
+        !words.is_empty()
+            && words.len() <= 3
+            && words.iter().all(|w| {
+                let first = w.chars().next().unwrap_or(' ');
+                (first.is_ascii_uppercase() || *w == "of")
+                    && w.chars().all(|c| c.is_ascii_alphabetic() || c == '-')
+            })
     })
+}
+
+fn is_property_line(line: &str, is_gem: bool) -> bool {
+    let lower = line.to_ascii_lowercase();
+    if is_gem && looks_like_gem_tag_line(line) {
+        return true;
+    }
+    matches!(
+        lower.as_str(),
+        "soul core" | "rune" | "idol" | "talisman" | "channelled" | "support" | "meta" | "skill gem" | "spirit gem"
+    ) || line.starts_with("Stack Size:")
+        || line.starts_with("Quality:")
+        || line.starts_with("Quality (")
+        || line.starts_with("Sockets:")
+        || line.starts_with("Item Level:")
+        || line.starts_with("Area Level:")
+        || line.starts_with("Monster Level:")
+        || line.starts_with("Waystone Area Level:")
+        || line.starts_with("Minimum Modifier Level:")
+        || line.starts_with("Level:")
+        || line.starts_with("Gem Sockets:")
+        || line.starts_with("Support Gem Sockets:")
+        || line.starts_with("Armour:")
+        || line.starts_with("Evasion Rating:")
+        || line.starts_with("Energy Shield:")
+        || line.starts_with("Runic Ward:")
+        || line.starts_with("Physical Damage:")
+        || line.starts_with("Elemental Damage:")
+        || line.starts_with("Fire Damage:")
+        || line.starts_with("Cold Damage:")
+        || line.starts_with("Lightning Damage:")
+        || line.starts_with("Chaos Damage:")
+        || line.starts_with("Critical Hit Chance:")
+        || line.starts_with("Attacks per Second:")
+        || line.starts_with("Reload Time:")
+        || line.starts_with("Weapon Range:")
+        || lower.starts_with("block chance:")
+        || line.starts_with("Spirit:")
+        || line.starts_with("Charm Slots:")
+        || line.starts_with("Waystone Tier:")
+        || line.starts_with("Waystone Drop Chance:")
+        || line.starts_with("Revives Available:")
+        || line.starts_with("Waystone Revives:")
+        || line.starts_with("Item Rarity:")
+        || line.starts_with("Item Quantity:")
+        || line.starts_with("Monster Rarity:")
+        || line.starts_with("Monster Effectiveness:")
+        || line.starts_with("Monster Pack Size:")
+        || line.starts_with("Pack Size:")
+        || line.starts_with("Gold:")
+        || line.starts_with("Magic Monsters:")
+        || line.starts_with("Rare Monsters:")
+        || line.starts_with("Remaining Uses:")
+        || line.starts_with("Maps in Range:")
+        || line.starts_with("Limited to:")
+        || line.starts_with("Limit:")
+        || line.starts_with("Radius:")
+        || line.starts_with("Lasts ")
+        || line.starts_with("Consumes ")
+        || line.starts_with("Currently has ")
+        || line.starts_with("Recovers ")
+        || line.starts_with("Cost:")
+        || line.starts_with("Mana Cost:")
+        || line.starts_with("Reservation:")
+        || line.starts_with("Cast Time:")
+        || line.starts_with("Cooldown Time:")
+        || line.starts_with("Attack Speed:")
+        || line.starts_with("Attack Damage:")
+        || line.starts_with("Attack Time:")
+        || line.starts_with("Effectiveness of Added Damage:")
+        || line.starts_with("Projectile Speed:")
+        || line.starts_with("Experience:")
+        || line.starts_with("Tier:")
+        || lower.starts_with("unidentified tier:")
+}
+
+fn is_property_section(section: &[&str], rarity: &str) -> bool {
+    let is_gem = rarity.eq_ignore_ascii_case("Gem");
+    if section.is_empty() {
+        return false;
+    }
+    // Single-line gem tag block without any colon property isn't a property block on its own
+    if is_gem && section.len() == 1 && !section[0].contains(':') {
+        return false;
+    }
+    section.iter().all(|line| is_property_line(line, is_gem))
 }
 
 /// Parses PoE 2 `Unidentified`, `Unidentified (Tier N)`, `Unidentified Tier N`, or
@@ -1685,6 +1837,41 @@ fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
+/// Returns `true` for a leaf/specific Trade2 category (`weapon.onesword`, `armour.chest`,
+/// `jewel`, `map.waystone`, `gem.activegem`, etc.) rather than a coarse parent (`weapon`, `armour`).
+pub fn is_specific_trade_category(tc: &str) -> bool {
+    let t = tc.trim();
+    !t.is_empty() && (t.contains('.') || t.eq_ignore_ascii_case("jewel"))
+}
+
+/// Picks the most specific Trade2 category between clipboard-inferred (`Item Class:` / base)
+/// and static-items-resolved category so coarse `"weapon"` / `"armour"` fallbacks NEVER overwrite
+/// an exact `Item Class:` like `"One Hand Swords"` -> `"weapon.onesword"`.
+pub fn pick_more_specific_trade_category(
+    inferred: Option<String>,
+    resolved: Option<String>,
+    has_item_class: bool,
+) -> Option<String> {
+    match (inferred, resolved) {
+        (Some(inf), Some(res)) => {
+            let inf_spec = is_specific_trade_category(&inf);
+            let res_spec = is_specific_trade_category(&res);
+            if inf_spec && !res_spec {
+                Some(inf)
+            } else if res_spec && !inf_spec {
+                Some(res)
+            } else if has_item_class && inf_spec {
+                Some(inf)
+            } else {
+                Some(res)
+            }
+        }
+        (Some(inf), None) => Some(inf),
+        (None, Some(res)) => Some(res),
+        (None, None) => None,
+    }
+}
+
 /// Curated fallback mapping when `trade2/data/items` hasn't been synced yet (or in offline tests).
 pub fn infer_trade_category(
     item_class: &str,
@@ -1708,43 +1895,84 @@ pub fn infer_trade_category(
     if cls.contains("bow") || base.ends_with(" bow") {
         return Some("weapon.bow".to_string());
     }
-    if cls.contains("quarterstaff") || base.contains("quarterstaff") {
+    if cls.contains("quartersta") || base.contains("quarterstaff") {
         return Some("weapon.warstaff".to_string());
     }
-    if cls.contains("staff") || base.ends_with(" staff") {
+    if cls.contains("staff") || cls.contains("staves") || base.ends_with(" staff") {
         return Some("weapon.staff".to_string());
     }
     if cls.contains("wand") || base.ends_with(" wand") {
         return Some("weapon.wand".to_string());
     }
-    if cls.contains("two hand sword") || cls.contains("two-handed sword") {
+    if cls.contains("two hand sword")
+        || cls.contains("two-handed sword")
+        || base.contains("greatsword")
+        || base.contains("claymore")
+        || base.contains("zweihander")
+    {
         return Some("weapon.twosword".to_string());
     }
-    if cls.contains("sword") {
+    if cls.contains("sword")
+        || base.ends_with(" sword")
+        || base.ends_with(" blade")
+        || base.ends_with(" rapier")
+        || base.ends_with(" sabre")
+        || base.ends_with(" falchion")
+        || base.ends_with(" cutlass")
+        || base.ends_with(" foil")
+    {
         return Some("weapon.onesword".to_string());
     }
-    if cls.contains("two hand axe") || cls.contains("two-handed axe") {
+    if cls.contains("two hand axe")
+        || cls.contains("two-handed axe")
+        || base.contains("greataxe")
+        || base.contains("halberd")
+    {
         return Some("weapon.twoaxe".to_string());
     }
-    if cls.contains("axe") {
+    if cls.contains("axe") || base.ends_with(" axe") || base.ends_with(" hatchet") || base.ends_with(" cleaver") {
         return Some("weapon.oneaxe".to_string());
     }
-    if cls.contains("two hand mace") || cls.contains("two-handed mace") {
+    if cls.contains("two hand mace")
+        || cls.contains("two-handed mace")
+        || base.contains("greatmace")
+        || base.contains("maul")
+        || base.ends_with(" greatclub")
+        || base.ends_with(" greathammer")
+    {
         return Some("weapon.twomace".to_string());
     }
-    if cls.contains("mace") {
+    if cls.contains("mace")
+        || base.ends_with(" mace")
+        || base.ends_with(" hammer")
+        || base.ends_with(" club")
+        || base.ends_with(" morningstar")
+    {
         return Some("weapon.onemace".to_string());
     }
-    if cls.contains("dagger") {
+    if cls.contains("dagger")
+        || base.ends_with(" dagger")
+        || base.ends_with(" knife")
+        || base.ends_with(" kris")
+        || base.ends_with(" shank")
+        || base.ends_with(" dirk")
+        || base.ends_with(" stiletto")
+    {
         return Some("weapon.dagger".to_string());
     }
-    if cls.contains("claw") {
+    if cls.contains("claw") || base.ends_with(" claw") || base.ends_with(" claws") || base.ends_with(" talons") {
         return Some("weapon.claw".to_string());
     }
-    if cls.contains("flail") {
+    if cls.contains("flail") || base.ends_with(" flail") || base.ends_with(" censer") {
         return Some("weapon.flail".to_string());
     }
-    if cls == "traps" || (cls.contains("trap") && !cls.contains("gem")) {
+    if cls.contains("talisman") || base.ends_with(" talisman") {
+        return Some("weapon.talisman".to_string());
+    }
+    if cls == "traps"
+        || (cls.contains("trap") && !cls.contains("gem"))
+        || base.ends_with(" trap")
+    {
         return Some("weapon.trap".to_string());
     }
     if cls.contains("ring") || base.ends_with(" ring") {
@@ -1753,7 +1981,11 @@ pub fn infer_trade_category(
     if cls.contains("amulet") || base.ends_with(" amulet") {
         return Some("accessory.amulet".to_string());
     }
-    if cls.contains("belt") || base.ends_with(" belt") || base.ends_with(" sash") {
+    if (cls.contains("belt") && !cls.contains("body armour"))
+        || base.ends_with(" belt")
+        || base.ends_with(" sash")
+        || base.ends_with(" obi")
+    {
         return Some("accessory.belt".to_string());
     }
     if cls.contains("charm") || base.ends_with(" charm") {
@@ -1796,6 +2028,11 @@ pub fn infer_trade_category(
         || base.contains("crown")
         || base.contains("mask")
         || base.contains("circlet")
+        || base.ends_with(" cap")
+        || base.ends_with(" coif")
+        || base.ends_with(" casque")
+        || base.ends_with(" bascinet")
+        || base.ends_with(" visage")
     {
         return Some("armour.helmet".to_string());
     }
@@ -1807,6 +2044,17 @@ pub fn infer_trade_category(
         || base.contains("jacket")
         || base.contains("coat")
         || base.contains("plate")
+        || base.contains("raiment")
+        || base.contains("garb")
+        || base.contains("mantle")
+        || base.contains("tunic")
+        || base.contains("brigandine")
+        || base.contains("doublet")
+        || base.contains("hauberk")
+        || base.contains("jerkin")
+        || base.contains("shroud")
+        || base.ends_with(" mail")
+        || base.ends_with(" armour")
     {
         return Some("armour.chest".to_string());
     }
@@ -1816,6 +2064,8 @@ pub fn infer_trade_category(
         || base.contains("greaves")
         || base.contains("sandals")
         || base.contains("slippers")
+        || base.contains("sabatons")
+        || base.contains("leggings")
     {
         return Some("armour.boots".to_string());
     }
@@ -1825,6 +2075,7 @@ pub fn infer_trade_category(
         || base.contains("mitts")
         || base.contains("bracers")
         || base.contains("wraps")
+        || base.contains("cuffs")
     {
         return Some("armour.gloves".to_string());
     }
@@ -1837,11 +2088,17 @@ pub fn infer_trade_category(
     if cls.contains("shield") || base.contains("shield") {
         return Some("armour.shield".to_string());
     }
-    if cls.contains("focus") || base.ends_with(" focus") {
+    if cls.contains("focus") || cls.contains("foci") || base.ends_with(" focus") {
         return Some("armour.focus".to_string());
     }
     if cls.contains("support gem") {
         return Some("gem.supportgem".to_string());
+    }
+    if cls.contains("meta gem") {
+        return Some("gem.metagem".to_string());
+    }
+    if cls.contains("skill gem") || cls.contains("spirit gem") {
+        return Some("gem.activegem".to_string());
     }
     if cls.contains("gem") || rarity.eq_ignore_ascii_case("Gem") {
         return Some("gem".to_string());
@@ -1943,7 +2200,6 @@ pub fn relax_filter_min(value: f64, pct: f64) -> f64 {
     }
 }
 
-#[allow(dead_code)]
 pub fn relax_filter_max(value: f64, pct: f64) -> f64 {
     if !value.is_finite() {
         return value;

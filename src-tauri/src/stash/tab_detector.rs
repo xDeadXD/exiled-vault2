@@ -5504,20 +5504,39 @@ mod tests {
             .expect("decode image")
             .to_rgb8();
 
-        let (px, py, pw, ph) = (35u32, 254u32, 1260u32, 1260u32);
+        // Resolution-agnostic canonical 7/12 pane crop + bilinear resample to 630x630
+        // (supports both legacy 3840x2160 and 1.0 1024x576 16:9 screenshots identically).
+        let ih = f64::from(img.height());
+        let px = CANONICAL_NORM_X_BY_H * ih;
+        let py = CANONICAL_NORM_Y_BY_H * ih;
+        let ps = CANONICAL_NORM_H_BY_H * ih;
         let out_w = 630u32;
         let out_h = 630u32;
         let mut rgb = Vec::with_capacity((out_w * out_h * 3) as usize);
+        let max_x = img.width().saturating_sub(1);
+        let max_y = img.height().saturating_sub(1);
         for oy in 0..out_h {
-            let sy = py + oy * 2;
+            let sy_f = py + ((f64::from(oy) + 0.5) / f64::from(out_h)) * ps - 0.5;
+            let y0 = (sy_f.floor().max(0.0) as u32).min(max_y);
+            let y1 = (y0 + 1).min(max_y);
+            let fy = (sy_f - f64::from(y0)).clamp(0.0, 1.0);
             for ox in 0..out_w {
-                let sx = px + ox * 2;
-                let p = img.get_pixel(sx.min(img.width() - 1), sy.min(img.height() - 1));
-                rgb.extend_from_slice(&p.0);
+                let sx_f = px + ((f64::from(ox) + 0.5) / f64::from(out_w)) * ps - 0.5;
+                let x0 = (sx_f.floor().max(0.0) as u32).min(max_x);
+                let x1 = (x0 + 1).min(max_x);
+                let fx = (sx_f - f64::from(x0)).clamp(0.0, 1.0);
+                let p00 = img.get_pixel(x0, y0).0;
+                let p10 = img.get_pixel(x1, y0).0;
+                let p01 = img.get_pixel(x0, y1).0;
+                let p11 = img.get_pixel(x1, y1).0;
+                for c in 0..3 {
+                    let top = f64::from(p00[c]) * (1.0 - fx) + f64::from(p10[c]) * fx;
+                    let bot = f64::from(p01[c]) * (1.0 - fx) + f64::from(p11[c]) * fx;
+                    let val = (top * (1.0 - fy) + bot * fy).round().clamp(0.0, 255.0) as u8;
+                    rgb.push(val);
+                }
             }
         }
-        assert_eq!(pw / 2, out_w);
-        assert_eq!(ph / 2, out_h);
         BgraFrame::from_rgb(out_w, out_h, &rgb)
     }
 
@@ -5534,13 +5553,33 @@ mod tests {
             .decode()
             .expect("decode image")
             .to_rgb8();
-        let out_w = rw.min(img.width().saturating_sub(rx));
-        let out_h = rh.min(img.height().saturating_sub(ry));
+        let scale_x = f64::from(img.width()) / 3840.0;
+        let scale_y = f64::from(img.height()) / 2160.0;
+        let out_w = rw.min(3840u32.saturating_sub(rx));
+        let out_h = rh.min(2160u32.saturating_sub(ry));
         let mut rgb = Vec::with_capacity((out_w * out_h * 3) as usize);
+        let max_x = img.width().saturating_sub(1);
+        let max_y = img.height().saturating_sub(1);
         for oy in 0..out_h {
+            let sy_f = (f64::from(ry + oy) + 0.5) * scale_y - 0.5;
+            let y0 = (sy_f.floor().max(0.0) as u32).min(max_y);
+            let y1 = (y0 + 1).min(max_y);
+            let fy = (sy_f - f64::from(y0)).clamp(0.0, 1.0);
             for ox in 0..out_w {
-                let p = img.get_pixel(rx + ox, ry + oy);
-                rgb.extend_from_slice(&p.0);
+                let sx_f = (f64::from(rx + ox) + 0.5) * scale_x - 0.5;
+                let x0 = (sx_f.floor().max(0.0) as u32).min(max_x);
+                let x1 = (x0 + 1).min(max_x);
+                let fx = (sx_f - f64::from(x0)).clamp(0.0, 1.0);
+                let p00 = img.get_pixel(x0, y0).0;
+                let p10 = img.get_pixel(x1, y0).0;
+                let p01 = img.get_pixel(x0, y1).0;
+                let p11 = img.get_pixel(x1, y1).0;
+                for c in 0..3 {
+                    let top = f64::from(p00[c]) * (1.0 - fx) + f64::from(p10[c]) * fx;
+                    let bot = f64::from(p01[c]) * (1.0 - fx) + f64::from(p11[c]) * fx;
+                    let val = (top * (1.0 - fy) + bot * fy).round().clamp(0.0, 255.0) as u8;
+                    rgb.push(val);
+                }
             }
         }
         BgraFrame::from_rgb(out_w, out_h, &rgb)
@@ -5700,21 +5739,21 @@ mod tests {
         BgraFrame::from_rgb(size, size, &rgb)
     }
 
-    /// All 13 real 4K specialty tab screenshots (including Ritual, Fragments, and all 5 Socketables sub-tabs).
+    /// All 13 real specialty tab screenshots (including Ritual, Fragments, Expedition 1.0, and all 5 Socketables sub-tabs).
     const ALL_13_SPECIALTY_REFS: &[(&str, Option<&str>, &str)] = &[
         ("currency", None, "20261207195705_1.jpg"),
         ("fragments", Some("fragments"), "20261207195707_1.jpg"),
         ("essence", None, "20261207195710_1.jpg"),
-        ("socketables", Some("runes"), "20261207195712_1.jpg"),
-        ("socketables", Some("kalguuran_runes"), "20261207195713_1.jpg"),
-        ("socketables", Some("soul_cores"), "20261207195715_1.jpg"),
+        ("socketables", Some("runes"), "v1_0_socketables_runes.jpg"),
+        ("socketables", Some("kalguuran_runes"), "v1_0_socketables_kalguuran_runes.jpg"),
+        ("socketables", Some("soul_cores"), "v1_0_socketables_soul_cores.jpg"),
         ("socketables", Some("idols"), "20261207195716_1.jpg"),
         ("socketables", Some("ancient_augments"), "20261207195718_1.jpg"),
         ("ritual", None, "20261207195722_1.jpg"),
         ("abyss", None, "20261207195726_1.jpg"),
         ("delirium", None, "20261207195728_1.jpg"),
         ("breach", Some("catalysts"), "20261207195731_1.jpg"),
-        ("expedition", None, "20261207195734_1.jpg"),
+        ("expedition", None, "v1_0_expedition.jpg"),
     ];
 
     /// All 6 real 4K non-overlay screenshots in `references/stash-tabs/empty-examples/`.
@@ -5998,7 +6037,7 @@ mod tests {
         let db = Database::open_in_memory().expect("open db");
         let ritual_frame = load_canonical_pane_from_4k("20261207195722_1.jpg");
         let ritual_layout = find_specialty_layout("ritual").expect("ritual layout");
-        let patches = extract_live_fingerprint_patches(&ritual_frame, ritual_layout);
+        let patches = extract_live_fingerprint_patches(&ritual_frame, &ritual_layout);
         assert!(patches.len() >= 20);
 
         db.upsert_stash_tab_fingerprint(&StoredStashTabFingerprint {

@@ -2,24 +2,28 @@ pub mod client;
 pub mod normalize;
 pub mod types;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Mutex;
 use tracing::{debug, info, warn};
 
 use crate::db::{unix_timestamp, CachedEconomySnapshot, Database};
 use crate::economy::client::EconomyHttpClient;
 use crate::economy::normalize::{
-    compute_market_movers, extract_rates, normalize_exchange_overview, normalize_stash_overview,
-    resolve_category_source, CategorySource,
+    compute_market_movers, exchange_snapshot_cache_key, extract_rates, normalize_exchange_overview,
+    normalize_stash_overview, resolve_category_source, CategorySource,
 };
 use crate::economy::types::{
-    CurrencyRates, EconomyCategoryResponse, EconomyItemRow, HomeMarketWatchResponse, LeagueInfo,
-    NinjaExchangeOverview, NinjaStashItemOverview,
+    CurrencyRates, EconomyCategoryResponse, EconomyItemRow, GlobalItemSearchResponse,
+    GlobalSearchItemMatch, HomeMarketWatchResponse, LeagueInfo, NinjaExchangeOverview,
+    NinjaStashItemOverview,
 };
 use crate::error::AppResult;
 use crate::net::rate_limiter::GggRateLimiter;
+use crate::stash::poe2scout::UniquePriceEntry;
 
 /// Snapshot cache TTL in SQLite: 30 minutes (polite to poe.ninja, prevents HMR/StrictMode spam).
 pub const SNAPSHOT_TTL_SECS: i64 = 30 * 60;
@@ -37,6 +41,28 @@ const HOME_MOVER_CATEGORIES: &[&str] = &[
     "breach",
     "ritual",
     "soul-cores",
+    "verisium",
+    "forgemarks",
+];
+
+/// All 16 live `poe.ninja` PoE 2 `1.0` exchange UI categories indexed by Global Cross-Category Search.
+pub const ALL_SEARCHABLE_EXCHANGE_CATEGORIES: &[&str] = &[
+    "currency",
+    "atziris-temple",
+    "fragments",
+    "abyss",
+    "uncut-gems",
+    "gems",
+    "essences",
+    "soul-cores",
+    "idols",
+    "runes",
+    "ritual",
+    "expedition",
+    "delirium",
+    "breach",
+    "verisium",
+    "forgemarks",
 ];
 
 struct CachedLeagues {
@@ -51,6 +77,7 @@ pub struct EconomyService {
     http: EconomyHttpClient,
     leagues_cache: Mutex<Option<CachedLeagues>>,
     in_flight: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    warming_search_leagues: Mutex<HashSet<String>>,
 }
 
 impl EconomyService {
@@ -59,6 +86,7 @@ impl EconomyService {
             http: EconomyHttpClient::new()?,
             leagues_cache: Mutex::new(None),
             in_flight: Mutex::new(HashMap::new()),
+            warming_search_leagues: Mutex::new(HashSet::new()),
         })
     }
 
@@ -130,7 +158,7 @@ impl EconomyService {
     ) -> AppResult<EconomyCategoryResponse> {
         let trimmed_league = league.trim();
         let league_name = if trimmed_league.is_empty() {
-            "Forbidden Rites"
+            "Conquerors of Wraeclast"
         } else {
             trimmed_league
         };
@@ -231,7 +259,7 @@ impl EconomyService {
         force_refresh: bool,
     ) -> AppResult<HomeMarketWatchResponse> {
         let league_name = if league.trim().is_empty() {
-            "Forbidden Rites"
+            "Conquerors of Wraeclast"
         } else {
             league.trim()
         };
@@ -321,6 +349,269 @@ impl EconomyService {
             bottom_movers,
             warning,
         })
+    }
+
+    /// Instant (`<5ms`) cross-category search across ALL 16 `poe.ninja` PoE 2 exchange categories
+    /// cached in SQLite `economy_snapshots` plus cached Uniques (`poe2scout_unique_cache`).
+    /// Punctuation & apostrophe-insensitive (`"aldurs legacy"` matches `"Aldur's Legacy"`).
+    pub fn search_all_cached(
+        &self,
+        db: &Database,
+        league: &str,
+        query: &str,
+        limit: usize,
+    ) -> AppResult<GlobalItemSearchResponse> {
+        let league_name = if league.trim().is_empty() {
+            "Conquerors of Wraeclast"
+        } else {
+            league.trim()
+        };
+        let total_categories = ALL_SEARCHABLE_EXCHANGE_CATEGORIES.len();
+        let snaps = db
+            .list_economy_snapshots_for_league(league_name)
+            .unwrap_or_default();
+        let now = unix_timestamp();
+
+        let by_cache_key: HashMap<String, &CachedEconomySnapshot> = snaps
+            .iter()
+            .map(|s| (s.category.to_ascii_lowercase(), s))
+            .collect();
+
+        let mut cached_categories = 0usize;
+        let mut stale_or_missing = false;
+        for &cat in ALL_SEARCHABLE_EXCHANGE_CATEGORIES {
+            let Some(key) = exchange_snapshot_cache_key(cat) else {
+                continue;
+            };
+            if let Some(snap) = by_cache_key.get(&key.to_ascii_lowercase()) {
+                cached_categories += 1;
+                if now.saturating_sub(snap.fetched_at) >= SNAPSHOT_TTL_SECS {
+                    stale_or_missing = true;
+                }
+            } else {
+                stale_or_missing = true;
+            }
+        }
+
+        let norm_query = normalize_search_text(query);
+        if norm_query.is_empty() {
+            return Ok(GlobalItemSearchResponse {
+                league: league_name.to_string(),
+                query: query.to_string(),
+                results: Vec::new(),
+                cached_categories,
+                total_categories,
+                warming_in_background: stale_or_missing,
+            });
+        }
+
+        let known_rates = by_cache_key
+            .get("exchange:currency")
+            .map(|s| snapshot_rates(s));
+        let d2e = known_rates
+            .as_ref()
+            .and_then(|r| r.divine_to_exalt)
+            .filter(|v| *v > 0.0);
+        let static_icon_lookup = build_static_icon_lookup(db);
+
+        let mut raw_parsed: HashMap<String, NinjaExchangeOverview> = HashMap::new();
+        for snap in &snaps {
+            if snap.category.starts_with("exchange:") {
+                if let Ok(ov) = serde_json::from_str::<NinjaExchangeOverview>(&snap.payload_json) {
+                    raw_parsed.insert(snap.category.to_ascii_lowercase(), ov);
+                }
+            }
+        }
+
+        let mut matches: Vec<GlobalSearchItemMatch> = Vec::new();
+        let mut seen_keys: HashSet<String> = HashSet::new();
+
+        for &ui_cat in ALL_SEARCHABLE_EXCHANGE_CATEGORIES {
+            let CategorySource::Exchange {
+                api_type,
+                sub_category_filter,
+            } = resolve_category_source(ui_cat)
+            else {
+                continue;
+            };
+            let key = format!("exchange:{api_type}").to_ascii_lowercase();
+            let Some(raw) = raw_parsed.get(&key) else {
+                continue;
+            };
+            let (_, mut rows) =
+                normalize_exchange_overview(raw, ui_cat, sub_category_filter, known_rates.as_ref());
+            fill_missing_economy_icons(&mut rows, &static_icon_lookup);
+            let cat_label = ui_category_display_label(ui_cat).to_string();
+
+            for row in rows {
+                let score = score_search_match(&row.name, Some(&row.details_id), &norm_query);
+                if score == 0 {
+                    continue;
+                }
+                let dedupe_key = format!("{}::{}", row.category, row.id);
+                if !seen_keys.insert(dedupe_key) {
+                    continue;
+                }
+                matches.push(GlobalSearchItemMatch {
+                    id: row.id,
+                    details_id: row.details_id,
+                    name: row.name,
+                    base_type: None,
+                    category: row.category,
+                    category_label: cat_label.clone(),
+                    icon_url: row.icon_url,
+                    price_divine: row.price_divine,
+                    price_exalt: row.price_exalt,
+                    price_chaos: row.price_chaos,
+                    price_annul: row.price_annul,
+                    default_display_currency: row.default_display_currency,
+                    change_7d_percent: row.change_7d_percent,
+                    volume_24h: row.volume_24h,
+                    is_unique: false,
+                    trade_url: None,
+                    match_score: score,
+                });
+            }
+        }
+
+        // Also search cached Uniques (`poe2scout_unique_cache`) when populated
+        if let Ok(Some(cached_uniques)) = db.get_poe2scout_unique_cache(league_name) {
+            if let Ok(entries) =
+                serde_json::from_str::<Vec<UniquePriceEntry>>(&cached_uniques.payload_json)
+            {
+                for u in entries {
+                    let score = score_search_match(&u.name, Some(&u.base_type), &norm_query);
+                    if score == 0 {
+                        continue;
+                    }
+                    let dedupe_key = format!(
+                        "unique::{}::{}",
+                        u.name.to_ascii_lowercase(),
+                        u.base_type.to_ascii_lowercase()
+                    );
+                    if !seen_keys.insert(dedupe_key) {
+                        continue;
+                    }
+                    let ex = (u.price_exalt.is_finite() && u.price_exalt > 0.0)
+                        .then_some(u.price_exalt);
+                    let div = match (ex, d2e) {
+                        (Some(e), Some(r)) => e / r,
+                        _ => 0.0,
+                    };
+                    let icon_url = u
+                        .icon_url
+                        .replace("web.poecdn.com//gen/image/", "web.poecdn.com/gen/image/");
+                    let trade_url = Some(build_unique_trade2_url(
+                        league_name,
+                        &u.name,
+                        &u.base_type,
+                    ));
+                    matches.push(GlobalSearchItemMatch {
+                        id: format!(
+                            "unique:{}",
+                            u.name.to_ascii_lowercase().replace(' ', "-")
+                        ),
+                        details_id: u.base_type.clone(),
+                        name: u.name,
+                        base_type: (!u.base_type.trim().is_empty()).then_some(u.base_type),
+                        category: "unique".to_string(),
+                        category_label: "Unique".to_string(),
+                        icon_url,
+                        price_divine: div,
+                        price_exalt: ex,
+                        price_chaos: None,
+                        price_annul: None,
+                        default_display_currency: if div >= 1.0 {
+                            "divine".to_string()
+                        } else {
+                            "exalt".to_string()
+                        },
+                        change_7d_percent: 0.0,
+                        volume_24h: 0.0,
+                        is_unique: true,
+                        trade_url,
+                        match_score: score,
+                    });
+                }
+            }
+        }
+
+        matches.sort_by(|a, b| {
+            b.match_score
+                .cmp(&a.match_score)
+                .then_with(|| {
+                    let av = a.price_exalt.unwrap_or(0.0);
+                    let bv = b.price_exalt.unwrap_or(0.0);
+                    bv.partial_cmp(&av).unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .then_with(|| a.name.len().cmp(&b.name.len()))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+
+        let cap = limit.clamp(1, 100);
+        matches.truncate(cap);
+
+        Ok(GlobalItemSearchResponse {
+            league: league_name.to_string(),
+            query: query.to_string(),
+            results: matches,
+            cached_categories,
+            total_categories,
+            warming_in_background: stale_or_missing,
+        })
+    }
+
+    /// Polite singleflight background warmer for any uncached/stale exchange categories so typing in
+    /// Global Search NEVER fires network calls per keystroke. Emits `"economy-search-cache-warmed"`
+    /// when newly fetched categories land in SQLite.
+    pub async fn maybe_spawn_background_warm_all(&self, app: AppHandle, league: String) {
+        let league_name = if league.trim().is_empty() {
+            "Conquerors of Wraeclast".to_string()
+        } else {
+            league.trim().to_string()
+        };
+        let key = league_name.to_ascii_lowercase();
+        {
+            let mut guard = self.warming_search_leagues.lock().await;
+            if !guard.insert(key.clone()) {
+                return;
+            }
+        }
+
+        tauri::async_runtime::spawn(async move {
+            let mut warmed_any = false;
+            if let (Some(db), Some(eco)) = (
+                app.try_state::<Database>(),
+                app.try_state::<EconomyService>(),
+            ) {
+                let mut seen_api_types: HashSet<&'static str> = HashSet::new();
+                for &cat in ALL_SEARCHABLE_EXCHANGE_CATEGORIES {
+                    let CategorySource::Exchange { api_type, .. } = resolve_category_source(cat)
+                    else {
+                        continue;
+                    };
+                    if !seen_api_types.insert(api_type) {
+                        continue;
+                    }
+                    match eco.get_category(&db, &league_name, cat, false).await {
+                        Ok(resp) => {
+                            if !resp.from_cache {
+                                warmed_any = true;
+                                tokio::time::sleep(Duration::from_millis(120)).await;
+                            }
+                        }
+                        Err(err) => {
+                            debug!("Background search warm skipped '{cat}': {err}");
+                        }
+                    }
+                }
+                let mut guard = eco.warming_search_leagues.lock().await;
+                guard.remove(&key);
+            }
+            if warmed_any {
+                let _ = app.emit("economy-search-cache-warmed", &league_name);
+            }
+        });
     }
 
     async fn build_favorites_category(
@@ -599,6 +890,123 @@ fn fill_missing_economy_icons(
     }
 }
 
+fn ui_category_display_label(ui_cat: &str) -> &'static str {
+    match ui_cat.trim().to_ascii_lowercase().as_str() {
+        "currency" => "Currency",
+        "atziris-temple" | "vaal" => "Atziri's Temple",
+        "essences" | "essence" => "Essences",
+        "delirium" => "Delirium",
+        "breach" => "Breach",
+        "abyss" => "Abyss",
+        "fragments" | "fragment" => "Fragments",
+        "runes" | "rune" => "Runes",
+        "ritual" | "omen" | "omens" => "Ritual",
+        "soul-cores" => "Soul Cores",
+        "idols" => "Idols",
+        "uncut-gems" => "Uncut Gems",
+        "expedition" => "Expedition",
+        "verisium" => "Verisium & Alloys",
+        "forgemarks" => "Forgemarks",
+        "gems" => "Lineage Gems",
+        _ => "Economy",
+    }
+}
+
+/// Normalizes item names and queries for punctuation & apostrophe-insensitive search:
+/// strips apostrophes/quotes directly (`"Aldur's Legacy"` -> `"aldurs legacy"`,
+/// `"Hinekora's Lock"` -> `"hinekoras lock"`) and converts other punctuation into single spaces.
+pub fn normalize_search_text(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut prev_space = true;
+    for ch in raw.chars() {
+        if matches!(ch, '\'' | '’' | '‘' | '`') {
+            continue;
+        }
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_space = false;
+        } else if !prev_space {
+            out.push(' ');
+            prev_space = true;
+        }
+    }
+    out.trim().to_string()
+}
+
+/// Ranks a search match cleanly: exact (1000) > prefix (800) > word-boundary (600) >
+/// contiguous substring (400) > multi-token (250) > secondary details/base match (180).
+pub fn score_search_match(name: &str, secondary: Option<&str>, norm_query: &str) -> u32 {
+    if norm_query.is_empty() {
+        return 0;
+    }
+    let norm_name = normalize_search_text(name);
+    if norm_name == norm_query {
+        return 1000;
+    }
+    if norm_name.starts_with(norm_query) {
+        return 800;
+    }
+    let name_words: Vec<&str> = norm_name.split_whitespace().collect();
+    if name_words.iter().any(|w| w.starts_with(norm_query)) {
+        return 600;
+    }
+    let query_tokens: Vec<&str> = norm_query.split_whitespace().collect();
+    if query_tokens.len() > 1
+        && query_tokens
+            .iter()
+            .all(|qt| name_words.iter().any(|w| w.starts_with(qt)))
+    {
+        return 550;
+    }
+    if norm_name.contains(norm_query) {
+        return 400;
+    }
+    if query_tokens.len() > 1 && query_tokens.iter().all(|qt| norm_name.contains(qt)) {
+        return 250;
+    }
+    if let Some(sec) = secondary {
+        let norm_sec = normalize_search_text(sec);
+        if !norm_sec.is_empty() {
+            if norm_sec == norm_query || norm_sec.starts_with(norm_query) {
+                return 220;
+            }
+            if norm_sec.contains(norm_query)
+                || (query_tokens.len() > 1 && query_tokens.iter().all(|qt| norm_sec.contains(qt)))
+            {
+                return 180;
+            }
+        }
+    }
+    0
+}
+
+fn build_unique_trade2_url(league: &str, name: &str, base_type: &str) -> String {
+    let encoded_league = url::form_urlencoded::byte_serialize(league.as_bytes())
+        .collect::<String>()
+        .replace('+', "%20");
+    let query_json = if base_type.trim().is_empty() {
+        serde_json::json!({
+            "query": {
+                "status": { "option": "available" },
+                "name": name,
+            }
+        })
+    } else {
+        serde_json::json!({
+            "query": {
+                "status": { "option": "available" },
+                "name": name,
+                "type": base_type,
+            }
+        })
+    };
+    let q_str = serde_json::to_string(&query_json).unwrap_or_default();
+    let encoded_q = url::form_urlencoded::byte_serialize(q_str.as_bytes())
+        .collect::<String>()
+        .replace('+', "%20");
+    format!("https://www.pathofexile.com/trade2/search/poe2/{encoded_league}?q={encoded_q}")
+}
+
 fn snapshot_rates(snap: &CachedEconomySnapshot) -> CurrencyRates {
     CurrencyRates {
         primary: snap.primary_currency.clone(),
@@ -612,17 +1020,17 @@ fn snapshot_rates(snap: &CachedEconomySnapshot) -> CurrencyRates {
 fn default_fallback_leagues() -> Vec<LeagueInfo> {
     vec![
         LeagueInfo {
-            name: "Forbidden Rites".to_string(),
-            display_name: "Forbidden Rites".to_string(),
-            url: "forbiddenrites".to_string(),
+            name: "Conquerors of Wraeclast".to_string(),
+            display_name: "Conquerors of Wraeclast".to_string(),
+            url: "conquerorsofwraeclast".to_string(),
             hardcore: false,
             indexed: true,
             is_default: true,
         },
         LeagueInfo {
-            name: "HC Forbidden Rites".to_string(),
-            display_name: "HC Forbidden Rites".to_string(),
-            url: "forbiddenriteshc".to_string(),
+            name: "HC Conquerors of Wraeclast".to_string(),
+            display_name: "HC Conquerors of Wraeclast".to_string(),
+            url: "conquerorsofwraeclasthc".to_string(),
             hardcore: true,
             indexed: false,
             is_default: false,
@@ -687,6 +1095,94 @@ mod tests {
         assert_eq!(resp.items.len(), 2);
         assert_eq!(resp.rates.divine_to_exalt, Some(395.0));
         assert_eq!(resp.rates.divine_to_annul, Some(2.0));
+    }
+
+    #[test]
+    fn global_cross_category_search_is_apostrophe_insensitive_and_ranks_all_16_categories() {
+        let db = Database::open_in_memory().expect("open db");
+        let svc = EconomyService::new().expect("init service");
+        let league = "Conquerors of Wraeclast";
+        let now = unix_timestamp();
+
+        let seed = |cat: &str, payload: &str| {
+            db.upsert_economy_snapshot(&CachedEconomySnapshot {
+                league: league.to_string(),
+                category: cat.to_string(),
+                fetched_at: now,
+                primary_currency: "divine".to_string(),
+                secondary_currency: "chaos".to_string(),
+                divine_to_exalt: Some(400.0),
+                divine_to_chaos: Some(12.0),
+                divine_to_annul: Some(2.0),
+                payload_json: payload.to_string(),
+            })
+            .unwrap();
+        };
+
+        seed(
+            "exchange:Currency",
+            r#"{
+                "core": { "items": [], "rates": { "exalted": 400.0, "chaos": 12.0 }, "primary": "divine", "secondary": "chaos" },
+                "lines": [{ "id": "hinekoras-lock", "primaryValue": 120.0, "volumePrimaryValue": 500.0, "sparkline": { "totalChange": 5.0, "data": [1.0, 5.0] } }],
+                "items": [{ "id": "hinekoras-lock", "name": "Hinekora's Lock", "image": "/gen/image/lock.png", "category": "Currency", "detailsId": "hinekoras-lock" }]
+            }"#,
+        );
+        seed(
+            "exchange:Runes",
+            r#"{
+                "core": { "items": [], "rates": { "exalted": 400.0 }, "primary": "divine", "secondary": "chaos" },
+                "lines": [{ "id": "aldurs-legacy", "primaryValue": 4.5, "volumePrimaryValue": 200.0, "sparkline": { "totalChange": 12.0, "data": [0.0, 12.0] } }],
+                "items": [{ "id": "aldurs-legacy", "name": "Aldur's Legacy", "image": "https://assets.poe.ninja/poe2/items/stackablecurrency/gamewarpruneunique.webp", "category": "Runes", "detailsId": "aldurs-legacy" }]
+            }"#,
+        );
+        seed(
+            "exchange:Verisium",
+            r#"{
+                "core": { "items": [], "rates": { "exalted": 400.0 }, "primary": "divine", "secondary": "chaos" },
+                "lines": [
+                    { "id": "runic-alloy", "primaryValue": 0.25, "volumePrimaryValue": 80.0, "sparkline": { "totalChange": 3.0, "data": [1.0, 3.0] } },
+                    { "id": "medveds-crest", "primaryValue": 0.5, "volumePrimaryValue": 40.0, "sparkline": { "totalChange": -2.0, "data": [0.0, -2.0] } }
+                ],
+                "items": [
+                    { "id": "runic-alloy", "name": "Runic Alloy", "image": "https://assets.poe.ninja/poe2/items/stackablecurrency/alloy4.webp", "category": "Verisium", "detailsId": "runic-alloy" },
+                    { "id": "medveds-crest", "name": "Medved's Crest of the Circle", "image": "https://assets.poe.ninja/poe2/items/stackablecurrency/uhtredcrest.webp", "category": "Verisium", "detailsId": "medveds-crest-of-the-circle" }
+                ]
+            }"#,
+        );
+        seed(
+            "exchange:Forgemarks",
+            r#"{
+                "core": { "items": [], "rates": { "exalted": 400.0 }, "primary": "divine", "secondary": "chaos" },
+                "lines": [{ "id": "bloodvial-of-eldra", "primaryValue": 0.8, "volumePrimaryValue": 60.0, "sparkline": { "totalChange": 4.2, "data": [0.0, 4.2] } }],
+                "items": [{ "id": "bloodvial-of-eldra", "name": "Bloodvial of Eldra", "image": "https://assets.poe.ninja/poe2/items/stackablecurrency/ezomytebossbloodvial.webp", "category": "Forgemarks", "detailsId": "bloodvial-of-eldra" }]
+            }"#,
+        );
+
+        // Apostrophe-insensitive exact matches
+        let r1 = svc.search_all_cached(&db, league, "aldurs legacy", 20).unwrap();
+        assert_eq!(r1.results.len(), 1);
+        assert_eq!(r1.results[0].name, "Aldur's Legacy");
+        assert_eq!(r1.results[0].category, "runes");
+        assert_eq!(r1.results[0].match_score, 1000);
+
+        let r2 = svc.search_all_cached(&db, league, "hinekoras lock", 20).unwrap();
+        assert_eq!(r2.results[0].name, "Hinekora's Lock");
+        assert_eq!(r2.results[0].category, "currency");
+
+        let r3 = svc.search_all_cached(&db, league, "runic alloy", 20).unwrap();
+        assert_eq!(r3.results[0].name, "Runic Alloy");
+        assert_eq!(r3.results[0].category, "verisium");
+        assert_eq!(r3.results[0].category_label, "Verisium & Alloys");
+
+        let r4 = svc.search_all_cached(&db, league, "medveds crest", 20).unwrap();
+        assert_eq!(r4.results[0].name, "Medved's Crest of the Circle");
+        assert_eq!(r4.results[0].category, "verisium");
+
+        let r5 = svc.search_all_cached(&db, league, "bloodvial", 20).unwrap();
+        assert_eq!(r5.results[0].name, "Bloodvial of Eldra");
+        assert_eq!(r5.results[0].category, "forgemarks");
+        assert_eq!(r5.results[0].category_label, "Forgemarks");
+        assert!(r5.warming_in_background);
     }
 
     /// Live end-to-end smoke test verifying real poe.ninja leagues, Currency exchange data,

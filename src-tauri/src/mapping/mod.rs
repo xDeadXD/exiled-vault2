@@ -10,8 +10,8 @@ use tokio::sync::broadcast;
 use tracing::debug;
 
 use crate::client_log::parser::{
-    classify_zone_name, humanize_area_code, is_endgame_town, is_ignored_scene_name,
-    ClientLogEvent, ZoneKind,
+    classify_zone_name, humanize_area_code, is_confirmed_campaign_area_code, is_endgame_town,
+    is_ignored_scene_name, ClientLogEvent, ZoneKind,
 };
 use crate::client_log::PlayerDiedEvent;
 use crate::db::{
@@ -83,16 +83,17 @@ pub enum GamePhase {
 
 /// Resolves whether the player is currently in PoE 2's Campaign Acts 1-6 or Endgame.
 ///
-/// Key PoE 2 rules:
-/// - Hideouts log `level 60` (`Generating level 60 area "Hideout..."`). When briefly visiting a Hideout
-///   mid-campaign (`prev == Campaign` and character level `< 65`), keep `Campaign` sticky so Act Tracker
-///   HUD stays visible; otherwise (Endgame / unknown / `Lv 65+`) Hideouts resolve to `Endgame`.
-///   (Note: Hideout Stash auto-detection checks `ZoneKind::Hideout` directly, never `GamePhase`.)
-/// - Maps, Pinnacles, and Endgame Towns (`The Ziggurat Refuge` / `area_level >= 65`) are `Endgame`.
-/// - Campaign zones (`ZoneKind::Campaign` with `area_level < 65`) AND Campaign Towns (`ZoneKind::Town`
-///   with `area_level < 65` and not an Endgame Town) are `Campaign` (cleanly returning to `Campaign`
-///   when switching to a leveling alt!).
-/// - Detected character level `>= 65` resolves to `Endgame` unless actively inside a `< 65` Campaign zone/town.
+/// Key PoE 2 `1.0` rules:
+/// - Hideouts log `level 60` or `level 65` (`Generating level 65 area "Hideout..."`). When briefly
+///   visiting a Hideout mid-campaign (`prev == Campaign` and character level `< 65`), keep `Campaign`
+///   sticky so Act Tracker HUD stays visible; otherwise (Endgame / unknown / `Lv 65+`) Hideouts
+///   resolve to `Endgame`.
+/// - Maps, Pinnacles, Endgame Towns (`The Ziggurat Refuge`), and `area_level >= 65` zones resolve
+///   immediately to `Endgame`.
+/// - **NEVER** revert a `Lv >= 65` player or active `Endgame` session back to `Campaign` on Hideout,
+///   generic `[SCENE]` lines with `area_level == None`, or Town visits — ONLY switch back to `Campaign`
+///   when entering a confirmed low-level Campaign zone (`G1_..G6_` / `C_G*` / `I1_..I3_` / `P1_..P3_`
+///   with confirmed `area_level < 65`, e.g., logging into a low-level leveling alt).
 pub fn classify_game_phase(
     prev: GamePhase,
     zone_kind: Option<ZoneKind>,
@@ -101,6 +102,7 @@ pub fn classify_game_phase(
     area_code: Option<&str>,
     detected_char_level: Option<u32>,
 ) -> GamePhase {
+    let is_high_level_char = detected_char_level.is_some_and(|lvl| lvl >= 65);
     if is_endgame_town(zone_name, area_code) {
         return GamePhase::Endgame;
     }
@@ -108,7 +110,7 @@ pub fn classify_game_phase(
     match zone_kind {
         Some(ZoneKind::Map | ZoneKind::Pinnacle) => GamePhase::Endgame,
         Some(ZoneKind::Hideout) => {
-            if prev == GamePhase::Campaign && detected_char_level.is_none_or(|lvl| lvl < 65) {
+            if prev == GamePhase::Campaign && !is_high_level_char {
                 GamePhase::Campaign
             } else {
                 GamePhase::Endgame
@@ -116,26 +118,32 @@ pub fn classify_game_phase(
         }
         Some(ZoneKind::Campaign) => {
             if area_level.is_some_and(|lvl| lvl >= 65) {
-                GamePhase::Endgame
+                return GamePhase::Endgame;
+            }
+            if is_high_level_char || prev == GamePhase::Endgame {
+                let confirmed_low_campaign = area_level.is_some_and(|lvl| lvl < 65)
+                    && area_code.is_some_and(is_confirmed_campaign_area_code);
+                if confirmed_low_campaign {
+                    GamePhase::Campaign
+                } else {
+                    GamePhase::Endgame
+                }
             } else {
                 GamePhase::Campaign
             }
         }
         Some(ZoneKind::Town) => {
-            if area_level.is_some_and(|lvl| lvl >= 65) {
+            if area_level.is_some_and(|lvl| lvl >= 65)
+                || is_high_level_char
+                || prev == GamePhase::Endgame
+            {
                 GamePhase::Endgame
             } else {
-                // Sitting in Clearfell Encampment / Ardura Caravan / Ziggurat Encampment / Kingsmarch
-                // / The Hideaway / All That Remains activates Campaign phase unless char is lv>=65 with no low area level
-                if area_level.is_none() && detected_char_level.is_some_and(|lvl| lvl >= 65) {
-                    GamePhase::Endgame
-                } else {
-                    GamePhase::Campaign
-                }
+                GamePhase::Campaign
             }
         }
         None => {
-            if detected_char_level.is_some_and(|lvl| lvl >= 65) {
+            if is_high_level_char {
                 GamePhase::Endgame
             } else {
                 prev
@@ -246,6 +254,36 @@ pub struct MappingService {
 }
 
 impl MappingService {
+    /// Hydrates `detected_character_name`, `detected_class_name`, `detected_level`, and initial
+    /// `game_phase` from SQLite `leveling_events` on startup so high-level mappers (e.g. Lv 92)
+    /// whose last `LevelUp` line fell outside the 128 KB `Client.txt` startup tail never boot into
+    /// `Campaign` / `Unknown` phase.
+    pub fn hydrate_character_from_db(&self, db: &Database, league: &str) {
+        let Ok(Some(profile)) = db.get_latest_detected_character(league) else {
+            return;
+        };
+        let Ok(mut rt) = self.runtime.lock() else {
+            return;
+        };
+        if rt.detected_character_name.is_none() && !profile.character_name.trim().is_empty() {
+            rt.detected_character_name = Some(profile.character_name);
+        }
+        if rt.detected_class_name.is_none() {
+            rt.detected_class_name = profile.class_name;
+        }
+        if rt.detected_level.is_none() {
+            rt.detected_level = profile.level;
+        }
+        rt.game_phase = classify_game_phase(
+            rt.game_phase,
+            rt.location_kind,
+            rt.current_area_level,
+            rt.current_zone_name.as_deref(),
+            rt.current_area_code.as_deref(),
+            rt.detected_level,
+        );
+    }
+
     /// Lightweight synchronous snapshot for `tab_detector.rs` Hideout-only gating.
     pub fn current_zone_snapshot(&self) -> (Option<ZoneKind>, GamePhase, Option<String>) {
         match self.runtime.lock() {
@@ -728,10 +766,31 @@ impl MappingService {
 
         let db_char = db.get_latest_detected_character(league)?;
         let (live_state, character_profile) = {
-            let rt = self
+            let mut rt = self
                 .runtime
                 .lock()
                 .map_err(|e| AppError::StateLock(e.to_string()))?;
+
+            if let Some(ref existing) = db_char {
+                if rt.detected_character_name.is_none() && !existing.character_name.trim().is_empty()
+                {
+                    rt.detected_character_name = Some(existing.character_name.clone());
+                }
+                if rt.detected_class_name.is_none() {
+                    rt.detected_class_name = existing.class_name.clone();
+                }
+                if rt.detected_level.is_none() && existing.level.is_some() {
+                    rt.detected_level = existing.level;
+                    rt.game_phase = classify_game_phase(
+                        rt.game_phase,
+                        rt.location_kind,
+                        rt.current_area_level,
+                        rt.current_zone_name.as_deref(),
+                        rt.current_area_code.as_deref(),
+                        rt.detected_level,
+                    );
+                }
+            }
 
             let profile = match (&rt.detected_character_name, db_char) {
                 (Some(name), existing) => Some(DetectedCharacterProfile {
@@ -902,6 +961,23 @@ impl MappingService {
                 }
                 if let Some(lvl) = state.detected_level {
                     rt.detected_level = Some(lvl);
+                }
+                // Fallback to persisted SQLite `leveling_events` when the 128 KB Client.txt tail
+                // contains no recent LevelUp line (normal for Lv 90+ endgame characters).
+                if rt.detected_level.is_none() {
+                    if let Ok(Some(db_char)) = db.get_latest_detected_character(league) {
+                        if rt.detected_character_name.is_none()
+                            && !db_char.character_name.trim().is_empty()
+                        {
+                            rt.detected_character_name = Some(db_char.character_name);
+                        }
+                        if rt.detected_class_name.is_none() {
+                            rt.detected_class_name = db_char.class_name;
+                        }
+                        if rt.detected_level.is_none() {
+                            rt.detected_level = db_char.level;
+                        }
+                    }
                 }
                 if state.has_zone() {
                     rt.location_kind = state.zone_kind;
@@ -1115,7 +1191,15 @@ impl MappingService {
                     };
                     (resolved_kind, a.area_code, a.area_level, a.seed)
                 } else {
-                    let k = classify_zone_name(zone_name, None);
+                    let mut k = classify_zone_name(zone_name, None);
+                    // Unpaired `[SCENE]` transitions without `AreaGenerated` have no area_level/code:
+                    // for a Lv 65+ / Endgame character, never misclassify an endgame map scene as Campaign.
+                    if k == ZoneKind::Campaign
+                        && (rt.game_phase == GamePhase::Endgame
+                            || rt.detected_level.is_some_and(|lvl| lvl >= 65))
+                    {
+                        k = ZoneKind::Map;
+                    }
                     (k, String::new(), 0, None)
                 };
 
@@ -1958,5 +2042,124 @@ mod tests {
         )
         .unwrap();
         assert!(!svc.is_ui_scene_overlay_active());
+    }
+
+    #[test]
+    fn lv92_mapper_hydrates_from_sqlite_and_stays_endgame_across_hideout_1_0_maps_towns_and_scene_lines() {
+        use crate::client_log::parser::{
+            classify_area_code, parse_client_log_line, HydratedLogState,
+        };
+
+        let db = Database::open_in_memory().expect("in-memory db");
+        let league = "Conquerors of Wraeclast";
+
+        // Seed SQLite `leveling_events` with historical Lv 92 level-up (hours before Client.txt tail)
+        db.upsert_leveling_event(
+            league,
+            "xDeadonuyom",
+            "Master at Arms",
+            92,
+            "Quarry Camp",
+            0,
+            1_760_000_000,
+        )
+        .expect("seed lv92 event");
+
+        // Verify PoE 2 1.0 endgame area codes never fall through to Campaign
+        assert_eq!(
+            classify_area_code("Conquerors_QuarryCamp_Endgame", 80),
+            ZoneKind::Map
+        );
+        assert_eq!(
+            classify_area_code("Conquerors_FaridunGates_Endgame", 79),
+            ZoneKind::Map
+        );
+        assert_eq!(
+            classify_area_code("Conquerors_Castle_Vampire", 82),
+            ZoneKind::Pinnacle
+        );
+        assert_eq!(
+            classify_area_code("Conquerors_Castle_Vampire_Arena", 82),
+            ZoneKind::Pinnacle
+        );
+        assert_eq!(
+            classify_area_code("ExpeditionLogBook_Tundra", 81),
+            ZoneKind::Map
+        );
+        assert_eq!(
+            classify_area_code("IncursionHubEndgame", 65),
+            ZoneKind::Map
+        );
+        // Low-level campaign Conquerors zone (no `_Endgame`, lv 55) stays Campaign
+        assert_eq!(
+            classify_area_code("Conquerors_QuarryCamp", 55),
+            ZoneKind::Campaign
+        );
+
+        let svc = MappingService::default();
+        // 1. Startup hydration from SQLite sets Endgame immediately even before Client.txt events!
+        svc.hydrate_character_from_db(&db, league);
+        assert_eq!(svc.current_zone_snapshot().1, GamePhase::Endgame);
+
+        // 2. Client.txt 128 KB tail hydration with NO LevelUp line & Hideout lv 65 (or lv 60) stays Endgame
+        svc.handle_event(
+            &db,
+            league,
+            &ClientLogEvent::Hydrated(HydratedLogState {
+                current_zone_name: Some("Maze Hideout".to_string()),
+                current_area_code: Some("HideoutMaze".to_string()),
+                current_area_level: Some(65),
+                zone_kind: Some(ZoneKind::Hideout),
+                detected_character_name: None,
+                detected_class_name: None,
+                detected_level: None,
+                last_event_timestamp: Some(1_760_010_000),
+            }),
+            false,
+        )
+        .unwrap();
+        assert_eq!(svc.current_zone_snapshot().1, GamePhase::Endgame);
+
+        // 3. Real PoE 2 1.0 mapping sequence: Conquerors Endgame map -> unpaired [SCENE] ->
+        //    Castle Pinnacle -> Hideout lv 60 -> Act 6 Town visit -> Expedition Logbook -> stays Endgame 100%!
+        let lines = [
+            r#"2026/12/16 03:10:00 1000 2caa [DEBUG Client 4616] Generating level 80 area "Conquerors_QuarryCamp_Endgame" with seed 777"#,
+            r#"2026/12/16 03:10:01 1001 775a [INFO Client 4616] [SCENE] Set Source [Quarry Camp]"#,
+            // Unpaired `[SCENE]` line >20s later with NO AreaGenerated (`area_level == None`)
+            r#"2026/12/16 03:12:30 1002 775a [INFO Client 4616] [SCENE] Set Source [Noble Cemetery]"#,
+            r#"2026/12/16 03:15:00 1003 2caa [DEBUG Client 4616] Generating level 82 area "Conquerors_Castle_Vampire" with seed 888"#,
+            r#"2026/12/16 03:15:01 1004 775a [INFO Client 4616] [SCENE] Set Source [Vampire Castle]"#,
+            r#"2026/12/16 03:18:00 1005 2caa [DEBUG Client 4616] Generating level 60 area "HideoutLimestone" with seed 1"#,
+            r#"2026/12/16 03:18:01 1006 775a [INFO Client 4616] [SCENE] Set Source [Limestone Hideout]"#,
+            // Visiting Act 6 Town (`G6_town`, lv 64) as Lv 92 must NEVER revert to Campaign!
+            r#"2026/12/16 03:19:00 1007 2caa [DEBUG Client 4616] Generating level 64 area "G6_town" with seed 1"#,
+            r#"2026/12/16 03:19:01 1008 775a [INFO Client 4616] [SCENE] Set Source [All That Remains]"#,
+            r#"2026/12/16 03:20:00 1009 2caa [DEBUG Client 4616] Generating level 81 area "ExpeditionLogBook_Tundra" with seed 999"#,
+            r#"2026/12/16 03:20:01 1010 775a [INFO Client 4616] [SCENE] Set Source [Tundra]"#,
+        ];
+
+        for line in lines {
+            if let Some(ev) = parse_client_log_line(line, &[]) {
+                svc.handle_event(&db, league, &ev, false).unwrap();
+                assert_eq!(
+                    svc.current_zone_snapshot().1,
+                    GamePhase::Endgame,
+                    "Lv 92 mapper unexpectedly left Endgame after line: {line}"
+                );
+            }
+        }
+
+        // 4. Logging into a low-level alt entering confirmed Campaign Act 1 (`G1_2`, lv 2)
+        //    cleanly switches back to Campaign!
+        let alt_lines = [
+            r#"2026/12/16 03:30:00 1011 2caa [DEBUG Client 4616] Generating level 2 area "G1_2" with seed 1234"#,
+            r#"2026/12/16 03:30:01 1012 775a [INFO Client 4616] [SCENE] Set Source [Clearfell]"#,
+        ];
+        for line in alt_lines {
+            if let Some(ev) = parse_client_log_line(line, &[]) {
+                svc.handle_event(&db, league, &ev, false).unwrap();
+            }
+        }
+        assert_eq!(svc.current_zone_snapshot().1, GamePhase::Campaign);
     }
 }

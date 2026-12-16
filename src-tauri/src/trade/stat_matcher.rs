@@ -249,9 +249,17 @@ impl StatMatcher {
                     && matches!(
                         group.as_str(),
                         "fractured" | "desecrated" | "crafted" | "implicit" | "enchant"
-                    ) {
-                    self.lookup_with_variants("explicit", &skeleton, &mod_numbers, trade_category)
-                        .map(|(s, _)| s.id.clone())
+                    )
+                {
+                    let exact_suffix_explicit = stat
+                        .id
+                        .split_once('.')
+                        .map(|(_, suf)| format!("explicit.{suf}"))
+                        .filter(|cand| self.known_stat_ids.contains(cand));
+                    exact_suffix_explicit.or_else(|| {
+                        self.lookup_with_variants("explicit", &skeleton, &mod_numbers, trade_category)
+                            .map(|(s, _)| s.id.clone())
+                    })
                 } else {
                     None
                 };
@@ -371,15 +379,107 @@ impl StatMatcher {
 
         let pref = preferred_scopes_for_stat(skeleton, trade_category);
         for wanted in pref {
-            if let Some(&idx) = top_literal
+            let matching_scope: Vec<usize> = top_literal
                 .iter()
-                .find(|&&i| self.stats[i].scope == *wanted)
-            {
-                return self.stats.get(idx);
+                .copied()
+                .filter(|&i| self.stats[i].scope == *wanted)
+                .collect();
+            if matching_scope.is_empty() {
+                continue;
             }
+            if matching_scope.len() == 1 {
+                return self.stats.get(matching_scope[0]);
+            }
+            if let Some(chosen) = disambiguate_unlabelled_duplicate_stat(
+                &self.stats,
+                &matching_scope,
+                skeleton,
+                trade_category,
+            ) {
+                return Some(chosen);
+            }
+            return self.stats.get(matching_scope[0]);
+        }
+        if let Some(chosen) = disambiguate_unlabelled_duplicate_stat(
+            &self.stats,
+            &top_literal,
+            skeleton,
+            trade_category,
+        ) {
+            return Some(chosen);
         }
         self.stats.get(top_literal[0])
     }
+}
+
+/// Resolves live PoE 2 `1.0` `trade2/data/stats` entries that share identical display text
+/// WITHOUT `(Local)` / `(Global)` scope suffixes (verified against live GGG `extended.hashes`).
+fn disambiguate_unlabelled_duplicate_stat<'a>(
+    stats: &'a [CompiledStat],
+    candidates: &[usize],
+    skeleton: &str,
+    trade_category: &str,
+) -> Option<&'a CompiledStat> {
+    let tc = trade_category.trim().to_ascii_lowercase();
+    let is_weapon = tc.starts_with("weapon");
+    let is_sceptre = tc == "weapon.sceptre";
+    let is_armour = tc.starts_with("armour") && tc != "armour.quiver";
+
+    let preferred_suffix: Option<&str> = match skeleton.trim() {
+        // Local Weapon Crit (`stat_2375316951`) vs Global Crit (`stat_587431675`)
+        "#% increased critical hit chance" => {
+            if is_weapon && !matches!(tc.as_str(), "weapon.wand" | "weapon.staff" | "weapon.sceptre")
+            {
+                Some("stat_2375316951")
+            } else {
+                Some("stat_587431675")
+            }
+        }
+        // Global Spirit (`stat_3981240776` on Amulet/Chest) vs Local Sceptre Spirit (`stat_2704225257`)
+        "# to spirit" => {
+            if is_sceptre {
+                Some("stat_2704225257")
+            } else {
+                Some("stat_3981240776")
+            }
+        }
+        // Sceptre local #% increased Spirit (`stat_3984865854`) vs global (`stat_1416406066`)
+        "#% increased spirit" => {
+            if is_sceptre {
+                Some("stat_3984865854")
+            } else {
+                Some("stat_1416406066")
+            }
+        }
+        // Belt Charm Slots (`stat_1416292992` verified on live Heavy Belt & Ingenuity)
+        "has # charm slot" | "has # charm slots" => Some("stat_1416292992"),
+        // Local Armour Runic Ward (`stat_774059442`) vs Global (`stat_3336230913`)
+        "# to maximum runic ward" => {
+            if is_armour {
+                Some("stat_774059442")
+            } else {
+                Some("stat_3336230913")
+            }
+        }
+        // Standard All Attributes (`stat_1379411836` verified on live Amulet)
+        "# to all attributes" => Some("stat_1379411836"),
+        // Crafted/Explicit #% more Spell Damage on Staves/Wands (`stat_2886964002` verified on live Staff)
+        "#% more spell damage" => Some("stat_2886964002"),
+        _ => None,
+    };
+
+    if let Some(sfx) = preferred_suffix {
+        if let Some(&idx) = candidates.iter().find(|&&i| {
+            stats[i]
+                .id
+                .split_once('.')
+                .map(|(_, s)| s == sfx)
+                .unwrap_or(false)
+        }) {
+            return stats.get(idx);
+        }
+    }
+    None
 }
 
 fn literal_numbers_match(stat: &CompiledStat, mod_numbers: &[f64]) -> bool {

@@ -28,6 +28,7 @@ import {
   refocusGameWindow,
   setHudInteractiveRects,
   setHudPointerDragging,
+  type HudInteractiveRect,
 } from "@/lib/tauri";
 import { subscribeSaleModeStorage } from "@/lib/tradePrefs";
 import { useAppStore } from "@/store/useAppStore";
@@ -82,6 +83,11 @@ export function HudApp() {
   const [priceCheckAnchor, setPriceCheckAnchor] =
     useState<PriceCheckAnchorPayload | null>(null);
   const [priceCheckNonce, setPriceCheckNonce] = useState(0);
+  const priceCheckOpenRef = useRef(false);
+  const priceCheckDraggingRef = useRef(false);
+  const floatingRectsRef = useRef<HudInteractiveRect[]>([]);
+  const priceCheckRectsRef = useRef<HudInteractiveRect[]>([]);
+  const lastCombinedRectsSigRef = useRef("");
   const [hudToast, setHudToast] = useState<string | null>(null);
   const hudToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [liveAlertToast, setLiveAlertToast] = useState<LiveSearchAlertRecord | null>(null);
@@ -148,6 +154,12 @@ export function HudApp() {
       }),
       listenTauriEvent<void>("price-check-closed", () => {
         usePriceCheckStore.getState().cancelSearch();
+        priceCheckOpenRef.current = false;
+        priceCheckDraggingRef.current = false;
+        priceCheckRectsRef.current = [];
+        lastCombinedRectsSigRef.current = "";
+        void setHudPointerDragging(false).catch(() => {});
+        void setHudInteractiveRects([...floatingRectsRef.current]).catch(() => {});
         setPriceCheckAnchor(null);
       }),
       listenTauriEvent<PriceCheckToastPayload>("price-check-toast", (payload) => {
@@ -221,14 +233,39 @@ export function HudApp() {
     };
   }, [hydrate, setSettingsDirect, setHudLayoutsDirect, setOverlayStatus]);
 
+  const syncCombinedInteractiveRects = useCallback(() => {
+    const combined = [...floatingRectsRef.current, ...priceCheckRectsRef.current];
+    const sig = combined
+      .map((r) => `${r.widgetId}:${r.x},${r.y},${r.width},${r.height}`)
+      .join("|");
+    if (sig !== lastCombinedRectsSigRef.current) {
+      lastCombinedRectsSigRef.current = sig;
+      void setHudInteractiveRects(combined).catch(() => {});
+    }
+  }, []);
+
   const handleInteractiveRectsChange = useCallback(
-    (rects: Parameters<typeof setHudInteractiveRects>[0]) => {
-      void setHudInteractiveRects(rects).catch(() => {});
+    (rects: HudInteractiveRect[]) => {
+      floatingRectsRef.current = rects;
+      syncCombinedInteractiveRects();
     },
-    [],
+    [syncCombinedInteractiveRects],
+  );
+
+  const handlePriceCheckInteractiveRectsChange = useCallback(
+    (rects: HudInteractiveRect[]) => {
+      priceCheckRectsRef.current = rects;
+      syncCombinedInteractiveRects();
+    },
+    [syncCombinedInteractiveRects],
   );
 
   const handlePointerDraggingChange = useCallback((dragging: boolean) => {
+    void setHudPointerDragging(dragging).catch(() => {});
+  }, []);
+
+  const handlePriceCheckPointerDraggingChange = useCallback((dragging: boolean) => {
+    priceCheckDraggingRef.current = dragging;
     void setHudPointerDragging(dragging).catch(() => {});
   }, []);
 
@@ -236,12 +273,41 @@ export function HudApp() {
     void refocusGameWindow().catch(() => {});
   }, []);
 
+  useEffect(() => {
+    priceCheckOpenRef.current = Boolean(priceCheckAnchor);
+    if (!priceCheckAnchor) {
+      priceCheckDraggingRef.current = false;
+      priceCheckRectsRef.current = [];
+      syncCombinedInteractiveRects();
+    }
+  }, [priceCheckAnchor, syncCombinedInteractiveRects]);
+
+  // Dismiss Price Check immediately on HUD window blur (user clicked outside straight into PoE 2
+  // or another window) without stealing focus back from where the user clicked.
+  useEffect(() => {
+    const onWindowBlur = () => {
+      if (!priceCheckOpenRef.current || priceCheckDraggingRef.current) return;
+      usePriceCheckStore.getState().cancelSearch();
+      priceCheckOpenRef.current = false;
+      priceCheckRectsRef.current = [];
+      syncCombinedInteractiveRects();
+      setPriceCheckAnchor(null);
+      void closePriceCheckDrawer(false).catch(() => {});
+    };
+    window.addEventListener("blur", onWindowBlur);
+    return () => window.removeEventListener("blur", onWindowBlur);
+  }, [syncCombinedInteractiveRects]);
+
   // Safe focused HUD WebView Escape keydown handler (never hijacks PoE 2 Esc)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
         usePriceCheckStore.getState().cancelSearch();
+        priceCheckOpenRef.current = false;
+        priceCheckDraggingRef.current = false;
+        priceCheckRectsRef.current = [];
+        syncCombinedInteractiveRects();
         setPriceCheckAnchor(null);
         setPurchaseCapture(null);
         void dismissOverlayToGame("hud").catch(() => {});
@@ -249,7 +315,7 @@ export function HudApp() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [syncCombinedInteractiveRects]);
 
   const activeAct =
     campaignState.data.acts.find((a) => a.id === campaignState.selectedActId) ??
@@ -375,9 +441,16 @@ export function HudApp() {
           hotkeyLabel={settings.hotkeys.priceCheck}
           initialRawText={priceCheckAnchor.rawClipboardText ?? null}
           triggerNonce={priceCheckNonce}
+          onInteractiveRectsChange={handlePriceCheckInteractiveRectsChange}
+          onPointerDraggingChange={handlePriceCheckPointerDraggingChange}
           onClose={() => {
+            priceCheckOpenRef.current = false;
+            priceCheckDraggingRef.current = false;
+            priceCheckRectsRef.current = [];
+            syncCombinedInteractiveRects();
             setPriceCheckAnchor(null);
-            void closePriceCheckDrawer();
+            void setHudPointerDragging(false).catch(() => {});
+            void closePriceCheckDrawer(true);
           }}
         />
       )}

@@ -7,7 +7,7 @@ use crate::trade::combined_mods::{
     synthesize_combined_mods_with_known_stats, CombinedModFilter,
 };
 use crate::trade::search::PriceCheckFilterState;
-use crate::trade::QuickValuation;
+use crate::trade::{is_exceptional_crafting_base, relaxed_bounds_for_mod, QuickValuation};
 
 /// Maximum combined non-redundant filters (aggregate properties + combined rows + modifiers)
 /// auto-selected on open. Zero junk filler: if 0 mods clear the market-value bar, 0 are selected!
@@ -499,14 +499,25 @@ pub fn score_and_select_item_with_known_stats(
     let score = raw_score.round().clamp(0.0, 100.0) as u8;
 
     // Classify transparent tier
-    let is_crafting_base = !item.corrupted
-        && (item.rarity.eq_ignore_ascii_case("Normal")
-            || item.rarity.eq_ignore_ascii_case("Magic")
-            || (has_strong_fracture && strong_mod_count <= 2))
-        && (has_high_ilvl || has_strong_fracture || extra_sockets);
+    let is_exceptional = is_exceptional_crafting_base(item);
+    let is_crafting_base = is_exceptional
+        || (!item.corrupted
+            && (item.rarity.eq_ignore_ascii_case("Normal")
+                || item.rarity.eq_ignore_ascii_case("Magic")
+                || (has_strong_fracture && strong_mod_count <= 2))
+            && (has_high_ilvl || has_strong_fracture || extra_sockets));
+
+    let score = if is_exceptional {
+        score.max(66)
+    } else {
+        score
+    };
 
     let tier = if is_crafting_base && score < 72 {
         if reasons_with_priority.is_empty() {
+            if let Some(q) = item.quality.filter(|&q| q > 20) {
+                reasons_with_priority.push((68.0, format!("Exceptional +{q}% Quality Base")));
+            }
             if let Some(ilvl) = item.item_level {
                 reasons_with_priority.push((60.0, format!("iLvl {ilvl} Uncorrupted Base")));
             }
@@ -613,13 +624,15 @@ pub fn apply_could_value_to_filters(
         };
         if detail.auto_selected && !covered_members.contains(&detail.mod_index) {
             mf.enabled = true;
-            if let Some(raw_val) = item.mods[detail.mod_index].primary_value {
-                mf.min = if detail.discrete_exact_min {
-                    Some(raw_val)
-                } else {
-                    Some(relax_filter_min(raw_val, relax_pct))
-                };
-            }
+            let src_mod = &item.mods[detail.mod_index];
+            let (min_b, max_b) = relaxed_bounds_for_mod(
+                src_mod.primary_value,
+                src_mod.negated,
+                detail.discrete_exact_min,
+                relax_pct,
+            );
+            mf.min = min_b;
+            mf.max = max_b;
         } else if covered_members.contains(&detail.mod_index) {
             mf.enabled = false;
         }
@@ -716,22 +729,112 @@ fn score_unique_item(
     quick_val: Option<&QuickValuation>,
     filter_idx_by_mod: &[Option<usize>],
 ) -> CouldValueSignal {
+    let slot = classify_poe2_slot(item);
     let mut selected_mod_indices = Vec::new();
+    let mut selected_properties: Vec<AutoSelectPropertySuggestion> = Vec::new();
+    let mut property_scores: HashMap<String, f64> = HashMap::new();
     let mut mod_scores = Vec::with_capacity(item.mods.len());
     let mut reasons: Vec<String> = Vec::new();
     let mut score: f64 = 45.0; // Uniques start at Niche / Check — never falsely "Likely Low Value" unless verified cheap!
 
+    // High-socket Uniques (e.g. 4/5-socket Morior Invictus, 2-socket Tangletongue/Helmets/Gloves)
+    let is_high_socket_unique = match slot {
+        Poe2ItemSlot::BodyArmour => item.sockets.unwrap_or(0) >= 3,
+        Poe2ItemSlot::AttackWeapon | Poe2ItemSlot::CasterWeapon => {
+            let tc = item.trade_category.as_deref().unwrap_or("");
+            let is_2h = matches!(
+                tc,
+                "weapon.bow"
+                    | "weapon.crossbow"
+                    | "weapon.warstaff"
+                    | "weapon.staff"
+                    | "weapon.twosword"
+                    | "weapon.twoaxe"
+                    | "weapon.twomace"
+                    | "weapon.talisman"
+            );
+            if is_2h {
+                item.sockets.unwrap_or(0) >= 3
+            } else {
+                item.sockets.unwrap_or(0) >= 2
+            }
+        }
+        Poe2ItemSlot::Helmet
+        | Poe2ItemSlot::Gloves
+        | Poe2ItemSlot::Boots
+        | Poe2ItemSlot::Shield
+        | Poe2ItemSlot::Focus => item.sockets.unwrap_or(0) >= 2,
+        _ => false,
+    };
+    if is_high_socket_unique {
+        if let Some(s) = item.sockets {
+            selected_properties.push(AutoSelectPropertySuggestion {
+                key: "sockets".to_string(),
+                label: "Augment Sockets".to_string(),
+                min_value: s as f64,
+                reason: format!("{s} Sockets"),
+            });
+            property_scores.insert("sockets".to_string(), if s >= 4 { 4.8 } else { 4.0 });
+        }
+    }
+
+    let mut per_socket_selected = 0usize;
+    let mut standout_roll_selected = 0usize;
+
     for (idx, m) in item.mods.iter().enumerate() {
+        let low = m.text.to_ascii_lowercase();
+        let val = m.primary_value.unwrap_or(0.0);
         let is_pipe_variant = m.stat_id.as_deref().map(|s| s.contains('|')).unwrap_or(false);
         let is_desecrated = m.group == "desecrated";
-        let auto_sel = is_pipe_variant || (is_desecrated && selected_mod_indices.len() < 2);
+        let is_per_socket_variant = low.contains("per socket filled") && m.group != "rune";
+        let has_variable_range = m.roll_ranges.iter().any(|r| (r.max - r.min).abs() > 1e-6);
+        let is_high_roll_pct = has_variable_range
+            && m.roll_percentile.is_some_and(|p| p >= 70.0)
+            && !matches!(m.group.as_str(), "rune" | "enchant" | "skill");
+        let is_key_unique_spread = !matches!(m.group.as_str(), "rune" | "enchant" | "skill")
+            && ((low.contains("bonuses gained from") && low.contains("equipped ring") && val >= 25.0)
+                || (slot == Poe2ItemSlot::AttackWeapon
+                    && low.contains("to critical hit chance")
+                    && val >= 3.5)
+                || (slot == Poe2ItemSlot::Belt
+                    && low.contains("charm slot")
+                    && val >= 3.0));
+
+        let mut auto_sel = false;
+        let mut discrete_exact = false;
+        let mut reason = None;
         let weight = if is_pipe_variant {
+            auto_sel = true;
+            reason = Some("Variant-defining Unique mod".to_string());
             92.0
-        } else if is_desecrated {
+        } else if is_per_socket_variant && per_socket_selected < 3 {
+            auto_sel = true;
+            per_socket_selected += 1;
+            reason = Some("Random per-socket Unique mod".to_string());
+            88.0
+        } else if is_desecrated && selected_mod_indices.len() < 2 {
+            auto_sel = true;
+            reason = Some("Desecrated Unique mod".to_string());
             76.0
+        } else if (is_key_unique_spread || is_high_roll_pct)
+            && standout_roll_selected < 2
+            && selected_mod_indices.len() < 3
+        {
+            auto_sel = true;
+            standout_roll_selected += 1;
+            if low.contains("charm slot") {
+                discrete_exact = true;
+            }
+            reason = Some(if is_high_roll_pct {
+                format!("High Unique roll ({:.0}%)", m.roll_percentile.unwrap_or(0.0))
+            } else {
+                "Key high-variance Unique roll".to_string()
+            });
+            78.0
         } else {
             40.0
         };
+
         if auto_sel {
             selected_mod_indices.push(idx);
         }
@@ -739,18 +842,12 @@ fn score_unique_item(
             mod_index: idx,
             filter_index: filter_idx_by_mod[idx],
             weight,
-            score_5: 0.0,
+            score_5: weight_to_score_5(weight),
             auto_selected: auto_sel,
-            reason: if is_pipe_variant {
-                Some("Variant-defining Unique mod".to_string())
-            } else if is_desecrated {
-                Some("Desecrated Unique mod".to_string())
-            } else {
-                None
-            },
+            reason,
             is_redundant_with_aggregate: false,
             is_dead_mod: false,
-            discrete_exact_min: false,
+            discrete_exact_min: discrete_exact,
         });
     }
 
@@ -808,10 +905,10 @@ fn score_unique_item(
         score: final_score,
         reasons,
         selected_mod_indices,
-        selected_properties: Vec::new(),
+        selected_properties,
         mod_scores,
         combined_mods: Vec::new(),
-        property_scores: HashMap::new(),
+        property_scores,
     }
 }
 
@@ -832,18 +929,36 @@ fn select_aggregate_properties(
     let mut bonus = 0.0;
 
     // Attack Weapons -> score DPS / APS / Crit transparently using Q20-normalized pDPS/Total DPS
+    // with separate 1H vs 2H thresholds so 1H Swords/Daggers/Traps/Maces/Axes select pDPS cleanly.
     if slot == Poe2ItemSlot::AttackWeapon {
         if let Some(ref ws) = item.weapon_stats {
+            let tc = item.trade_category.as_deref().unwrap_or("");
+            let is_one_hand = matches!(
+                tc,
+                "weapon.onesword"
+                    | "weapon.oneaxe"
+                    | "weapon.onemace"
+                    | "weapon.dagger"
+                    | "weapon.claw"
+                    | "weapon.flail"
+                    | "weapon.trap"
+            );
+            let (pdps_thresh, edps_thresh, total_thresh, scale_ref) = if is_one_hand {
+                (170.0, 170.0, 210.0, 420.0)
+            } else {
+                (250.0, 250.0, 300.0, 620.0)
+            };
+
             let eff_pdps = ws.effective_physical_dps();
             let eff_total = ws.effective_total_dps();
-            if eff_pdps >= 250.0 {
-                prop_scores.insert("pdps".to_string(), (((eff_pdps / 620.0) * 5.0).clamp(2.2, 5.0) * 10.0).round() / 10.0);
+            if eff_pdps >= pdps_thresh {
+                prop_scores.insert("pdps".to_string(), (((eff_pdps / scale_ref) * 5.0).clamp(2.2, 5.0) * 10.0).round() / 10.0);
             }
-            if ws.elemental_dps >= 250.0 {
-                prop_scores.insert("edps".to_string(), (((ws.elemental_dps / 620.0) * 5.0).clamp(2.2, 5.0) * 10.0).round() / 10.0);
+            if ws.elemental_dps >= edps_thresh {
+                prop_scores.insert("edps".to_string(), (((ws.elemental_dps / scale_ref) * 5.0).clamp(2.2, 5.0) * 10.0).round() / 10.0);
             }
-            if eff_total >= 300.0 {
-                prop_scores.insert("dps".to_string(), (((eff_total / 680.0) * 5.0).clamp(2.4, 5.0) * 10.0).round() / 10.0);
+            if eff_total >= total_thresh {
+                prop_scores.insert("dps".to_string(), (((eff_total / (scale_ref + 60.0)) * 5.0).clamp(2.4, 5.0) * 10.0).round() / 10.0);
             }
             if ws.attacks_per_second >= 1.9 {
                 let aps_s = if ws.attacks_per_second >= 2.5 { 5.0 } else if ws.attacks_per_second >= 2.2 { 4.5 } else if ws.attacks_per_second >= 2.0 { 3.9 } else { 3.2 };
@@ -855,7 +970,7 @@ fn select_aggregate_properties(
                     prop_scores.insert("crit".to_string(), cs);
                 }
             }
-            if eff_pdps >= 250.0 && eff_pdps >= eff_total * 0.65 {
+            if eff_pdps >= pdps_thresh && eff_pdps >= eff_total * 0.65 {
                 props.push(AutoSelectPropertySuggestion {
                     key: "pdps".to_string(),
                     label: "Physical DPS".to_string(),
@@ -863,14 +978,14 @@ fn select_aggregate_properties(
                     reason: format!("{:.0} pDPS", eff_pdps),
                 });
                 suppress_local_weapon_dmg = true;
-                bonus += if eff_pdps >= 600.0 {
+                bonus += if eff_pdps >= scale_ref * 0.95 {
                     38.0
-                } else if eff_pdps >= 420.0 {
+                } else if eff_pdps >= scale_ref * 0.68 {
                     26.0
                 } else {
                     15.0
                 };
-            } else if ws.elemental_dps >= 250.0 && ws.elemental_dps >= eff_total * 0.65 {
+            } else if ws.elemental_dps >= edps_thresh && ws.elemental_dps >= eff_total * 0.65 {
                 props.push(AutoSelectPropertySuggestion {
                     key: "edps".to_string(),
                     label: "Elemental DPS".to_string(),
@@ -878,14 +993,14 @@ fn select_aggregate_properties(
                     reason: format!("{:.0} eDPS", ws.elemental_dps),
                 });
                 suppress_local_weapon_dmg = true;
-                bonus += if ws.elemental_dps >= 600.0 {
+                bonus += if ws.elemental_dps >= scale_ref * 0.95 {
                     36.0
-                } else if ws.elemental_dps >= 420.0 {
+                } else if ws.elemental_dps >= scale_ref * 0.68 {
                     24.0
                 } else {
                     14.0
                 };
-            } else if eff_total >= 300.0 {
+            } else if eff_total >= total_thresh {
                 props.push(AutoSelectPropertySuggestion {
                     key: "dps".to_string(),
                     label: "Total DPS".to_string(),
@@ -893,9 +1008,9 @@ fn select_aggregate_properties(
                     reason: format!("{:.0} Total DPS", eff_total),
                 });
                 suppress_local_weapon_dmg = true;
-                bonus += if eff_total >= 650.0 {
+                bonus += if eff_total >= scale_ref * 1.05 {
                     36.0
-                } else if eff_total >= 450.0 {
+                } else if eff_total >= scale_ref * 0.72 {
                     24.0
                 } else {
                     14.0
@@ -924,10 +1039,10 @@ fn select_aggregate_properties(
     ) {
         if let Some(ref d) = item.defense_stats {
             let (es_thresh, ev_thresh, ar_thresh, ward_thresh) = match slot {
-                Poe2ItemSlot::BodyArmour => (380.0, 900.0, 1000.0, 260.0),
-                Poe2ItemSlot::Helmet => (220.0, 420.0, 460.0, 150.0),
-                Poe2ItemSlot::Shield | Poe2ItemSlot::Focus => (220.0, 420.0, 500.0, 140.0),
-                Poe2ItemSlot::Gloves | Poe2ItemSlot::Boots => (140.0, 280.0, 320.0, 130.0),
+                Poe2ItemSlot::BodyArmour => (380.0, 900.0, 1000.0, 220.0),
+                Poe2ItemSlot::Helmet => (220.0, 420.0, 460.0, 120.0),
+                Poe2ItemSlot::Shield | Poe2ItemSlot::Focus => (220.0, 420.0, 500.0, 90.0),
+                Poe2ItemSlot::Gloves | Poe2ItemSlot::Boots => (140.0, 280.0, 320.0, 100.0),
                 _ => (9999.0, 9999.0, 9999.0, 9999.0),
             };
 
@@ -1228,9 +1343,10 @@ fn is_local_weapon_damage_mod(low: &str) -> bool {
     if low.contains("to attacks") || low.contains("for spells") || low.contains("as extra") {
         return false;
     }
+    // Note: `#% increased Elemental Damage with Attacks` is GLOBAL (verified via live PoE 2 1.0
+    // `extended.edps`), NEVER local weapon DPS!
     (low.starts_with("adds ") && low.contains(" damage"))
         || (low.contains("increased physical damage") && !low.contains("global"))
-        || low.contains("increased elemental damage with attacks")
 }
 
 fn is_local_armour_defense_mod(low: &str) -> bool {
@@ -1256,8 +1372,8 @@ fn is_dead_or_low_impact_mod(low: &str, val: f64, slot: Poe2ItemSlot) -> bool {
         || low.contains("stun recovery")
         || (low.contains("life per enemy killed") && val < 8.0)
         || (low.contains("mana per enemy killed") && val < 8.0)
-        || (low.contains("regenerate")
-            && low.contains("life per second")
+        || ((low.contains("regenerate") && low.contains("life per second")
+            || low.contains("life regeneration per second"))
             && !low.contains('%')
             && val < 12.0)
         || (low.contains("to accuracy rating")
@@ -1300,7 +1416,7 @@ fn classify_mod_for_slot(low: &str, val: f64, slot: Poe2ItemSlot) -> (f64, Optio
         return (base_w, Some(format!("+{lvl} Skill Levels")), true);
     }
 
-    // 2. Movement Speed on Boots (absolute #1 priority!)
+    // 2. Movement Speed on Boots (absolute #1 priority — discrete 5% tiers, keep exact!)
     if slot == Poe2ItemSlot::Boots && low.contains("increased movement speed") && !low.contains("while sprinting") {
         let w = if val >= 35.0 {
             96.0
@@ -1313,7 +1429,7 @@ fn classify_mod_for_slot(low: &str, val: f64, slot: Poe2ItemSlot) -> (f64, Optio
         } else {
             42.0
         };
-        return (w, Some(format!("{:.0}% Movement Speed", val)), false);
+        return (w, Some(format!("{:.0}% Movement Speed", val)), true);
     }
 
     // 3. Charm Slots on Belts
@@ -1507,16 +1623,25 @@ fn classify_mod_for_slot(low: &str, val: f64, slot: Poe2ItemSlot) -> (f64, Optio
         return (w, Some(format!("{:.0}% Cast Speed", val)), false);
     }
 
-    // 10. Spell / Elemental / Chaos Damage on Caster Weapons & Focus
+    // 10. Spell / Elemental / Chaos Damage (including PoE 2 1.0 `more Spell Damage` crafted/essence mods)
     if matches!(slot, Poe2ItemSlot::CasterWeapon | Poe2ItemSlot::Focus)
-        && (low.contains("increased spell damage")
+        && (low.contains("more spell")
+            || low.contains("increased spell damage")
             || low.contains("increased fire damage")
             || low.contains("increased cold damage")
             || low.contains("increased lightning damage")
             || low.contains("increased chaos damage")
             || low.contains("increased elemental damage"))
     {
-        let w = if val >= 80.0 {
+        let w = if low.contains("more spell") {
+            if val >= 50.0 {
+                86.0
+            } else if val >= 30.0 {
+                76.0
+            } else {
+                66.0
+            }
+        } else if val >= 80.0 {
             80.0
         } else if val >= 55.0 {
             70.0
@@ -1528,19 +1653,31 @@ fn classify_mod_for_slot(low: &str, val: f64, slot: Poe2ItemSlot) -> (f64, Optio
         return (w, Some(format!("{:.0}% Spell/Ele Damage", val)), false);
     }
 
+    // 10B. Global Elemental Damage with Attacks on Attack Weapons / Rings / Belts / Gloves / Quivers
+    if low.contains("increased elemental damage with attacks") {
+        let w = if val >= 65.0 {
+            76.0
+        } else if val >= 40.0 {
+            66.0
+        } else {
+            48.0
+        };
+        return (w, Some(format!("{:.0}% Ele Damage with Attacks", val)), false);
+    }
+
     // 11. High Flat Added Damage on Rings / Gloves / Quivers
     if low.starts_with("adds ")
         && low.contains(" damage")
         && matches!(slot, Poe2ItemSlot::Ring | Poe2ItemSlot::Gloves | Poe2ItemSlot::Quiver | Poe2ItemSlot::Amulet)
     {
-        let w = if val >= 30.0 {
-            78.0
+        let w = if val >= 28.0 {
+            80.0
         } else if val >= 18.0 {
-            68.0
+            70.0
         } else if val >= 10.0 {
-            56.0
+            58.0
         } else {
-            36.0
+            38.0
         };
         return (w, Some(format!("Flat Added Damage ({:.0} avg)", val)), false);
     }
@@ -1548,7 +1685,8 @@ fn classify_mod_for_slot(low: &str, val: f64, slot: Poe2ItemSlot) -> (f64, Optio
     // 12. Maximum Life & % Maximum Energy Shield
     if low.contains("to maximum life") && !low.contains("per ") {
         let (high_t, med_t) = match slot {
-            Poe2ItemSlot::BodyArmour | Poe2ItemSlot::Belt => (130.0, 90.0),
+            Poe2ItemSlot::BodyArmour => (130.0, 90.0),
+            Poe2ItemSlot::Belt => (120.0, 75.0),
             Poe2ItemSlot::Helmet | Poe2ItemSlot::Boots | Poe2ItemSlot::Gloves | Poe2ItemSlot::Shield => (95.0, 65.0),
             _ => (75.0, 50.0),
         };
@@ -1618,9 +1756,9 @@ fn classify_mod_for_slot(low: &str, val: f64, slot: Poe2ItemSlot) -> (f64, Optio
         let w = if val >= 23.0 {
             80.0
         } else if val >= 17.0 {
-            70.0
-        } else if val >= 11.0 {
-            58.0
+            72.0
+        } else if val >= 12.0 {
+            65.0
         } else {
             38.0
         };
@@ -1683,15 +1821,62 @@ fn classify_mod_for_slot(low: &str, val: f64, slot: Poe2ItemSlot) -> (f64, Optio
         return (w, Some(format!("+{:.0} Attribute", val)), false);
     }
 
-    // 16. Special Jewel / Time-Lost / PoE 2 Endgame Modifiers
+    // 16. Special Jewel / Time-Lost / Precursor Tablet PoE 2 Endgame Modifiers
     if slot == Poe2ItemSlot::Jewel {
         if low.contains("notable passive skills in radius") || low.contains("upgrades radius") {
-            return (80.0, Some("Time-Lost Radius Notable".to_string()), false);
+            return (82.0, Some("Time-Lost Radius Notable".to_string()), false);
         }
-        if low.contains("increased effect of") || low.contains("increased attack damage") || low.contains("increased damage") {
-            let w = if val >= 12.0 { 66.0 } else { 56.0 };
+        if low.contains("small passive skills in radius also grant") {
+            let w = if low.contains("damage")
+                || low.contains("critical")
+                || low.contains("speed")
+                || low.contains("energy shield")
+                || low.contains("evasion")
+                || low.contains("armour")
+                || low.contains("resistance")
+                || low.contains("attribute")
+            {
+                72.0
+            } else {
+                64.0
+            };
+            return (w, Some("Time-Lost Small Passive".to_string()), false);
+        }
+        if low.contains("increased ")
+            && (low.contains("damage")
+                || low.contains("magnitude of")
+                || low.contains("chance to inflict")
+                || low.contains("energy shield")
+                || low.contains("evasion")
+                || low.contains("armour")
+                || low.contains("block")
+                || low.contains("effect of")
+                || low.contains("area of effect")
+                || low.contains("minion"))
+        {
+            let w = if val >= 12.0 {
+                72.0
+            } else if val >= 8.0 {
+                66.0
+            } else {
+                58.0
+            };
             return (w, Some("Jewel Damage / Synergy".to_string()), false);
         }
+    }
+
+    if slot == Poe2ItemSlot::Tablet
+        && (low.contains("duplicate")
+            || low.contains("additional")
+            || low.contains("quantity")
+            || low.contains("rarity of items")
+            || low.contains("pack size")
+            || low.contains("rare monsters")
+            || low.contains("splinter")
+            || low.contains("boss")
+            || low.contains("waystone"))
+    {
+        return (72.0, Some("High-Value Tablet Mod".to_string()), false);
     }
 
     // 17. Skill Quality / Explicit Modifier Magnitudes / Augment Effect / Weapon Accuracy / Life on Kill

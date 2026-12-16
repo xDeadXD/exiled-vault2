@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use reqwest::header::HeaderMap;
@@ -28,9 +28,13 @@ pub struct GggRateLimiter {
     state: Mutex<LimiterInner>,
 }
 
+const MAX_TRACKED_TIMESTAMPS: usize = 1024;
+const MAX_TRACKED_WINDOW_SECS: u64 = 21_600;
+
 struct ScopeState {
     rules: HashMap<String, RuleBucketState>,
     next_allowed_at: Instant,
+    recent_sent: VecDeque<Instant>,
 }
 
 impl ScopeState {
@@ -38,6 +42,23 @@ impl ScopeState {
         Self {
             rules: HashMap::new(),
             next_allowed_at: Instant::now(),
+            recent_sent: VecDeque::new(),
+        }
+    }
+
+    fn record_sent(&mut self, scheduled: Instant) {
+        self.recent_sent.push_back(scheduled);
+        if let Some(cutoff) = scheduled.checked_sub(Duration::from_secs(MAX_TRACKED_WINDOW_SECS)) {
+            while let Some(&front) = self.recent_sent.front() {
+                if front < cutoff {
+                    self.recent_sent.pop_front();
+                } else {
+                    break;
+                }
+            }
+        }
+        while self.recent_sent.len() > MAX_TRACKED_TIMESTAMPS {
+            self.recent_sent.pop_front();
         }
     }
 }
@@ -98,6 +119,7 @@ impl GggRateLimiter {
             }
             let scheduled = now + wait;
             bucket_scope.next_allowed_at = scheduled + min_spacing;
+            bucket_scope.record_sent(scheduled);
             wait
         };
 
@@ -127,6 +149,7 @@ impl GggRateLimiter {
             let wait = compute_required_wait(bucket_scope, now);
             let scheduled = now + wait;
             bucket_scope.next_allowed_at = scheduled + min_spacing;
+            bucket_scope.record_sent(scheduled);
             wait
         };
 
@@ -267,6 +290,7 @@ fn compute_required_wait(bucket_scope: &ScopeState, now: Instant) -> Duration {
     for bucket in bucket_scope.rules.values() {
         let elapsed = now.saturating_duration_since(bucket.updated_at);
         for win in &bucket.windows {
+            // 1. Always honor explicit GGG active penalties faithfully.
             if win.active_penalty_secs > 0 {
                 let penalty_end =
                     bucket.updated_at + Duration::from_secs(win.active_penalty_secs + 1);
@@ -274,15 +298,91 @@ fn compute_required_wait(bucket_scope: &ScopeState, now: Instant) -> Duration {
                     target = penalty_end;
                 }
             }
-            // Keep a 1-hit safety margin whenever max_hits >= 2
-            let threshold = win.max_hits.saturating_sub(1).max(1);
-            if win.current_hits >= threshold && elapsed < Duration::from_secs(win.period_secs) {
-                let reset_at = bucket.updated_at
-                    + Duration::from_secs(win.period_secs)
-                    + Duration::from_millis(150);
-                if reset_at > target {
-                    target = reset_at;
+
+            if win.period_secs == 0 || win.max_hits == 0 {
+                continue;
+            }
+
+            let period = Duration::from_secs(win.period_secs);
+            if elapsed >= period {
+                continue;
+            }
+
+            // 2. Ultra-long rolling windows (e.g., 600:21600:3600 = 6 hours):
+            // Never proactively lock out before exhaustion, and never compute a multi-hour
+            // lockout unless GGG returned an explicit active penalty or Retry-After header.
+            if win.period_secs >= 3600 {
+                if win.current_hits >= win.max_hits {
+                    let cap_until = bucket.updated_at + Duration::from_secs(30);
+                    if cap_until > target {
+                        target = cap_until;
+                    }
                 }
+                continue;
+            }
+
+            // 3. Sliding-window calculation for interactive windows (4s, 10s, 12s, 60s, 300s).
+            // Keep a 1-hit safety margin whenever max_hits >= 2.
+            let threshold = win.max_hits.saturating_sub(1).max(1);
+
+            // Reconcile our local recorded sends against GGG's `current_hits` at `bucket.updated_at`:
+            // - `pre_update`: our requests within `[updated_at - period, updated_at]`
+            // - If we sent fewer than GGG reported, the remainder are external IP hits (e.g. browser tabs)
+            // - If we sent more than GGG reported (e.g. local network timeout), keep only the latest `current_hits`
+            let mut pre_update: Vec<Instant> = bucket_scope
+                .recent_sent
+                .iter()
+                .copied()
+                .filter(|&t| {
+                    t <= bucket.updated_at && bucket.updated_at.saturating_duration_since(t) < period
+                })
+                .collect();
+            let own_at_update = pre_update.len() as u32;
+            let external_hits = win.current_hits.saturating_sub(own_at_update);
+            if own_at_update > win.current_hits {
+                let drop_n = (own_at_update - win.current_hits) as usize;
+                pre_update.drain(0..drop_n);
+            }
+
+            let mut active_own: Vec<Instant> = pre_update
+                .into_iter()
+                .filter(|&t| t + period > now)
+                .collect();
+            for &t in &bucket_scope.recent_sent {
+                if t > bucket.updated_at && t + period > now {
+                    active_own.push(t);
+                }
+            }
+            active_own.sort_unstable();
+
+            let estimated_active = (active_own.len() as u32).saturating_add(external_hits);
+            if estimated_active < threshold {
+                continue;
+            }
+
+            let need_to_expire = (estimated_active - threshold + 1) as usize;
+            let reset_at = if need_to_expire <= active_own.len() {
+                // Exact sliding-window slot expiry of the oldest request that frees headroom.
+                let exact = active_own[need_to_expire - 1] + period + Duration::from_millis(250);
+                // When external hits on long windows (e.g. 300s) may already be older than our own,
+                // cap proactive wait at 60s so we still fast-fail interactive callers without over-locking.
+                if external_hits > 0 && win.period_secs > 60 {
+                    exact.min(bucket.updated_at + Duration::from_secs(60))
+                } else {
+                    exact
+                }
+            } else {
+                // External IP hits alone saturate the window — fall back cleanly without multi-hour locks.
+                let fallback_period = if win.period_secs > 60 {
+                    Duration::from_secs(60)
+                } else {
+                    period + Duration::from_millis(150)
+                };
+                bucket.updated_at + fallback_period
+            };
+
+            if reset_at > target {
+                target = reset_at;
             }
         }
     }
@@ -385,5 +485,96 @@ mod tests {
             .try_acquire_scoped("trade2:fetch", Duration::from_secs(4))
             .await
             .is_ok());
+    }
+
+    #[test]
+    fn sliding_window_computes_exact_slot_expiry_instead_of_full_period() {
+        let now = Instant::now();
+        let mut scope = ScopeState::new();
+        scope.next_allowed_at = now;
+        // Simulate 4 requests sent 7s, 5s, 3s, 1s ago on a 5:10:60 window
+        scope.recent_sent.push_back(now - Duration::from_secs(7));
+        scope.recent_sent.push_back(now - Duration::from_secs(5));
+        scope.recent_sent.push_back(now - Duration::from_secs(3));
+        scope.recent_sent.push_back(now - Duration::from_secs(1));
+        scope.rules.insert(
+            "ip".to_string(),
+            RuleBucketState {
+                windows: vec![RateLimitWindow {
+                    max_hits: 5,
+                    period_secs: 10,
+                    penalty_secs: 60,
+                    current_hits: 4,
+                    active_penalty_secs: 0,
+                }],
+                updated_at: now - Duration::from_millis(200),
+            },
+        );
+
+        let wait = compute_required_wait(&scope, now);
+        // Oldest hit was 7s ago -> frees in ~3.25s, NOT 10.15s!
+        assert!(
+            wait >= Duration::from_millis(3100) && wait <= Duration::from_millis(3400),
+            "expected ~3.25s sliding-window wait, got {:?}",
+            wait
+        );
+    }
+
+    #[test]
+    fn ultra_long_window_never_triggers_multi_hour_lockout_without_penalty() {
+        let now = Instant::now();
+        let mut scope = ScopeState::new();
+        scope.next_allowed_at = now;
+        // 599/600 on 6-hour rule -> 0s proactive lock
+        scope.rules.insert(
+            "ip".to_string(),
+            RuleBucketState {
+                windows: vec![RateLimitWindow {
+                    max_hits: 600,
+                    period_secs: 21_600,
+                    penalty_secs: 3_600,
+                    current_hits: 599,
+                    active_penalty_secs: 0,
+                }],
+                updated_at: now,
+            },
+        );
+        assert_eq!(compute_required_wait(&scope, now), Duration::ZERO);
+
+        // Even at 600/600 without explicit penalty, wait is capped at <= 30s (never 21600s)
+        scope.rules.get_mut("ip").unwrap().windows[0].current_hits = 600;
+        let wait = compute_required_wait(&scope, now);
+        assert!(
+            wait > Duration::from_secs(4) && wait <= Duration::from_secs(31),
+            "expected capped fast-fail <= 30s, got {:?}",
+            wait
+        );
+    }
+
+    #[test]
+    fn external_ip_hits_on_300s_window_fall_back_cleanly_without_5min_lock() {
+        let now = Instant::now();
+        let mut scope = ScopeState::new();
+        scope.next_allowed_at = now;
+        // External browser tabs consumed 29/30 on 300s window; our recent_sent is empty
+        scope.rules.insert(
+            "ip".to_string(),
+            RuleBucketState {
+                windows: vec![RateLimitWindow {
+                    max_hits: 30,
+                    period_secs: 300,
+                    penalty_secs: 1800,
+                    current_hits: 29,
+                    active_penalty_secs: 0,
+                }],
+                updated_at: now,
+            },
+        );
+        let wait = compute_required_wait(&scope, now);
+        assert!(
+            wait > Duration::from_secs(4) && wait <= Duration::from_secs(61),
+            "expected bounded <=60s fallback for external 300s hits, got {:?}",
+            wait
+        );
     }
 }

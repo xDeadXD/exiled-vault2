@@ -25,6 +25,8 @@ pub const VALUATION_EXCHANGE_CATEGORIES: &[&str] = &[
     "idols",
     "uncut-gems",
     "expedition",
+    "verisium",
+    "forgemarks",
     "gems",
 ];
 
@@ -33,14 +35,14 @@ pub const VALUATION_EXCHANGE_CATEGORIES: &[&str] = &[
 pub fn required_economy_categories_for_stash_tab(tab_key: &str) -> &'static [&'static str] {
     match tab_key.trim().to_ascii_lowercase().as_str() {
         "abyss" => &["currency", "abyss", "ritual", "fragments"],
-        "currency" => &["currency"],
+        "currency" => &["currency", "forgemarks"],
         "socketables" => &["currency", "runes", "soul-cores", "idols"],
         "essence" | "essences" => &["currency", "essences"],
         "delirium" => &["currency", "delirium"],
         "breach" => &["currency", "breach"],
         "fragments" | "fragment" => &["currency", "fragments"],
         "ritual" | "omens" => &["currency", "ritual", "fragments"],
-        "expedition" => &["currency", "expedition"],
+        "expedition" => &["currency", "expedition", "verisium"],
         _ => VALUATION_EXCHANGE_CATEGORIES,
     }
 }
@@ -579,6 +581,8 @@ fn pretty_exchange_category(slug: &str) -> &'static str {
         "idol" | "idols" => "Idols",
         "uncut-gems" | "uncut_gems" | "uncutgems" | "gems" | "lineagesupportgems" => "Gems",
         "expedition" => "Expedition",
+        "verisium" | "alloys" | "verisium-alloys" => "Verisium & Alloys",
+        "forgemarks" | "forgemark" | "bloodvials" => "Forgemarks",
         _ => "Other",
     }
 }

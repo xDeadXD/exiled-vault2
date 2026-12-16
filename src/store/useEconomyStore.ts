@@ -31,8 +31,13 @@ interface EconomyStoreState {
   errorHomeWatch: Record<string, string | null>;
   favorites: EconomyFavoriteRecord[];
   selectedCategory: string;
+  globalSearchOpen: boolean;
+  searchFocusQuery: string;
+  searchFocusNonce: number;
 
   setSelectedCategory: (category: string) => void;
+  setGlobalSearchOpen: (open: boolean) => void;
+  jumpToItem: (category: string, itemName: string) => void;
   bootstrap: (activeLeague: string, onDefaultLeagueResolved?: (league: string) => void) => Promise<void>;
   loadCategory: (league: string, category: string, forceRefresh?: boolean) => Promise<void>;
   loadHomeWatch: (league: string, forceRefresh?: boolean) => Promise<void>;
@@ -56,8 +61,19 @@ export const useEconomyStore = create<EconomyStoreState>((set, get) => ({
   errorHomeWatch: {},
   favorites: [],
   selectedCategory: "currency",
+  globalSearchOpen: false,
+  searchFocusQuery: "",
+  searchFocusNonce: 0,
 
   setSelectedCategory: (selectedCategory) => set({ selectedCategory }),
+  setGlobalSearchOpen: (globalSearchOpen) => set({ globalSearchOpen }),
+  jumpToItem: (category, itemName) =>
+    set((s) => ({
+      selectedCategory: category,
+      searchFocusQuery: itemName,
+      searchFocusNonce: s.searchFocusNonce + 1,
+      globalSearchOpen: false,
+    })),
 
   bootstrap: async (activeLeague, onDefaultLeagueResolved) => {
     const [leagues, favorites] = await Promise.all([

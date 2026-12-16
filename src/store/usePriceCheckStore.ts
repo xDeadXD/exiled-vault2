@@ -1,5 +1,10 @@
 import { create } from "zustand";
-import { relaxFilterMax, relaxFilterMin } from "@/lib/clipboardParser";
+import {
+  isValueBearingBaseType,
+  relaxFilterMax,
+  relaxFilterMin,
+  relaxedBoundsForMod,
+} from "@/lib/clipboardParser";
 import { sanitizeUserError } from "@/lib/errors";
 import {
   cancelPriceCheckSearch,
@@ -28,8 +33,20 @@ export type PriceCheckPresetId = "exact_match" | "broad_10" | "crafting_base";
 
 let activeParseSeq = 0;
 let activeSearchSeq = 0;
+let debouncedSearchTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearDebouncedSearchTimer(): void {
+  if (debouncedSearchTimer !== null) {
+    clearTimeout(debouncedSearchTimer);
+    debouncedSearchTimer = null;
+  }
+}
+
+export const TOGGLE_AUTO_SEARCH_DEBOUNCE_MS = 550;
+export const RANGE_AUTO_SEARCH_DEBOUNCE_MS = 750;
 
 interface PriceCheckStoreState {
+  activeLeague: string;
   rawText: string;
   parsedItem: ParsedPoe2Item | null;
   couldValue: CouldValueSignal | null;
@@ -64,17 +81,29 @@ interface PriceCheckStoreState {
     rawText?: string | null,
     allowAutoSearch?: boolean,
   ) => Promise<void>;
-  updateFilters: (patch: Partial<PriceCheckFilterState>) => void;
+  updateFilters: (
+    patch: Partial<PriceCheckFilterState>,
+    autoSearchDelayMs?: number | null,
+  ) => void;
   updateFiltersAndSearch: (
     league: string,
     patch: Partial<PriceCheckFilterState>,
   ) => Promise<void>;
-  updateModFilter: (index: number, patch: Partial<PriceCheckModFilter>) => void;
+  updateModFilter: (
+    index: number,
+    patch: Partial<PriceCheckModFilter>,
+    autoSearchDelayMs?: number | null,
+  ) => void;
   toggleCombinedMod: (combinedId: string) => void;
-  updateCombinedMod: (combinedId: string, patch: Partial<CombinedModFilter>) => void;
+  updateCombinedMod: (
+    combinedId: string,
+    patch: Partial<CombinedModFilter>,
+    autoSearchDelayMs?: number | null,
+  ) => void;
   setAllModsEnabled: (enabled: boolean) => void;
   relaxSingleMod: (index: number, pct?: number) => void;
-  relaxAllFilters: (pct?: number) => void;
+  relaxAllFilters: (pct?: number, autoSearchDelayMs?: number | null) => void;
+  scheduleDebouncedSearch: (league?: string, delayMs?: number) => void;
   applyPreset: (league: string, preset: PriceCheckPresetId) => Promise<void>;
   selectUnidentifiedUnique: (
     league: string,
@@ -334,17 +363,18 @@ function applyScoredSelections(
     const fIdx = detail.filterIndex;
     if (fIdx === null || fIdx === undefined || !next.mods[fIdx]) continue;
     if (detail.autoSelected && !coveredFilterIndices.has(fIdx)) {
-      const rawVal = item.mods[detail.modIndex]?.primaryValue ?? null;
+      const mod = item.mods[detail.modIndex];
+      const bounds = relaxedBoundsForMod(
+        mod?.primaryValue ?? null,
+        Boolean(mod?.negated),
+        Boolean(detail.discreteExactMin),
+        relaxPct,
+      );
       next.mods[fIdx] = {
         ...next.mods[fIdx],
         enabled: true,
-        min:
-          rawVal === null
-            ? null
-            : relaxPct <= 0 || detail.discreteExactMin
-              ? rawVal
-              : relaxFilterMin(rawVal, relaxPct),
-        max: null,
+        min: bounds.min,
+        max: bounds.max,
       };
     } else if (coveredFilterIndices.has(fIdx)) {
       next.mods[fIdx] = { ...next.mods[fIdx], enabled: false };
@@ -355,6 +385,7 @@ function applyScoredSelections(
 }
 
 export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
+  activeLeague: "",
   rawText: "",
   parsedItem: null,
   couldValue: null,
@@ -381,6 +412,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
   historyError: null,
 
   resetSession: () => {
+    clearDebouncedSearchTimer();
     activeParseSeq += 1;
     activeSearchSeq += 1;
     void cancelPriceCheckSearch();
@@ -408,12 +440,49 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
   },
 
   cancelSearch: () => {
+    clearDebouncedSearchTimer();
     activeSearchSeq += 1;
     void cancelPriceCheckSearch();
     set({
       searching: false,
       searchStartedAtMs: null,
     });
+  },
+
+  scheduleDebouncedSearch: (league, delayMs = TOGGLE_AUTO_SEARCH_DEBOUNCE_MS) => {
+    clearDebouncedSearchTimer();
+    const st = get();
+    const targetLeague = league || st.activeLeague;
+    if (!targetLeague || !st.parsedItem || !st.filters) return;
+    // Do not auto-search while Unidentified Unique artwork picker is awaiting user choice
+    if (
+      st.parsedItem.rarity === "Unique" &&
+      st.parsedItem.unidentified &&
+      st.unidentifiedCandidates.length > 1 &&
+      !st.selectedUnidentifiedUnique &&
+      !st.unidentifiedSearchAny
+    ) {
+      return;
+    }
+    // Skip auto-fire while rate-limited (preserve dirty state & manual Search button)
+    if (st.rateLimitUntilMs !== null && st.rateLimitUntilMs > Date.now()) {
+      return;
+    }
+    // Cancel any in-flight search so stale responses never overwrite new filter edits
+    if (st.searching) {
+      activeSearchSeq += 1;
+      void cancelPriceCheckSearch();
+      set({ searching: false, searchStartedAtMs: null });
+    }
+    const scheduledParseSeq = activeParseSeq;
+    debouncedSearchTimer = setTimeout(() => {
+      debouncedSearchTimer = null;
+      if (scheduledParseSeq !== activeParseSeq) return;
+      const cur = get();
+      if (!cur.parsedItem || !cur.filters) return;
+      if (cur.rateLimitUntilMs !== null && cur.rateLimitUntilMs > Date.now()) return;
+      void cur.runSearch(targetLeague);
+    }, Math.max(50, delayMs));
   },
 
   clearRateLimit: () => set({ rateLimitUntilMs: null }),
@@ -430,10 +499,12 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
   },
 
   parseAndCheck: async (league, rawText, allowAutoSearch = true) => {
+    clearDebouncedSearchTimer();
     const parseSeq = ++activeParseSeq;
     activeSearchSeq += 1;
     void cancelPriceCheckSearch();
     set({
+      activeLeague: league,
       parsing: true,
       searching: false,
       searchStartedAtMs: null,
@@ -491,7 +562,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
     }
   },
 
-  updateFilters: (patch) => {
+  updateFilters: (patch, autoSearchDelayMs = TOGGLE_AUTO_SEARCH_DEBOUNCE_MS) => {
     if (patch.saleMode) {
       const clean = normalizeSaleMode(patch.saleMode);
       saveSaleMode(clean);
@@ -508,9 +579,13 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
         dirtyFilters: true,
       };
     });
+    if (autoSearchDelayMs !== null && get().filters) {
+      get().scheduleDebouncedSearch(undefined, autoSearchDelayMs);
+    }
   },
 
   updateFiltersAndSearch: async (league, patch) => {
+    clearDebouncedSearchTimer();
     if (patch.saleMode) {
       const clean = normalizeSaleMode(patch.saleMode);
       saveSaleMode(clean);
@@ -519,6 +594,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
     const cur = get().filters;
     if (!cur) return;
     set({
+      activeLeague: league,
       ...(patch.saleMode ? { preferredSaleMode: patch.saleMode } : {}),
       filters: { ...cur, ...patch },
       dirtyFilters: true,
@@ -526,7 +602,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
     await get().runSearch(league);
   },
 
-  updateModFilter: (index, patch) =>
+  updateModFilter: (index, patch, autoSearchDelayMs = TOGGLE_AUTO_SEARCH_DEBOUNCE_MS) => {
     set((s) => {
       if (!s.filters) return s;
       const nextMods = s.filters.mods.map((m, idx) =>
@@ -549,15 +625,19 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
         activePreset: null,
         dirtyFilters: true,
       };
-    }),
+    });
+    if (autoSearchDelayMs !== null && get().filters) {
+      get().scheduleDebouncedSearch(undefined, autoSearchDelayMs);
+    }
+  },
 
   toggleCombinedMod: (combinedId) => {
     const cur = get().filters?.combinedMods?.find((c) => c.id === combinedId);
     if (!cur) return;
-    get().updateCombinedMod(combinedId, { enabled: !cur.enabled });
+    get().updateCombinedMod(combinedId, { enabled: !cur.enabled }, TOGGLE_AUTO_SEARCH_DEBOUNCE_MS);
   },
 
-  updateCombinedMod: (combinedId, patch) =>
+  updateCombinedMod: (combinedId, patch, autoSearchDelayMs = TOGGLE_AUTO_SEARCH_DEBOUNCE_MS) => {
     set((s) => {
       if (!s.filters) return s;
       const curList = cloneCombined(s.filters.combinedMods);
@@ -599,9 +679,13 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
         activePreset: null,
         dirtyFilters: true,
       };
-    }),
+    });
+    if (autoSearchDelayMs !== null && get().filters) {
+      get().scheduleDebouncedSearch(undefined, autoSearchDelayMs);
+    }
+  },
 
-  setAllModsEnabled: (enabled) =>
+  setAllModsEnabled: (enabled) => {
     set((s) => {
       if (!s.filters) return s;
       return {
@@ -616,9 +700,13 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
         activePreset: null,
         dirtyFilters: true,
       };
-    }),
+    });
+    if (get().filters) {
+      get().scheduleDebouncedSearch(undefined, TOGGLE_AUTO_SEARCH_DEBOUNCE_MS);
+    }
+  },
 
-  relaxSingleMod: (index, pct = 0.1) =>
+  relaxSingleMod: (index, pct = 0.1) => {
     set((s) => {
       if (!s.filters) return s;
       const nextMods = s.filters.mods.map((m, idx) => {
@@ -634,9 +722,13 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
         activePreset: null,
         dirtyFilters: true,
       };
-    }),
+    });
+    if (get().filters) {
+      get().scheduleDebouncedSearch(undefined, TOGGLE_AUTO_SEARCH_DEBOUNCE_MS);
+    }
+  },
 
-  relaxAllFilters: (pct = 0.1) =>
+  relaxAllFilters: (pct = 0.1, autoSearchDelayMs = TOGGLE_AUTO_SEARCH_DEBOUNCE_MS) => {
     set((s) => {
       if (!s.filters) return s;
       const f = s.filters;
@@ -677,13 +769,20 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
               : c,
           ),
         },
+        activePreset: null,
         dirtyFilters: true,
       };
-    }),
+    });
+    if (autoSearchDelayMs !== null && get().filters) {
+      get().scheduleDebouncedSearch(undefined, autoSearchDelayMs);
+    }
+  },
 
   applyPreset: async (league, preset) => {
+    clearDebouncedSearchTimer();
     const { parsedItem, filters, initialSuggestedFilters, couldValue, preferredSaleMode } = get();
     if (!parsedItem || !filters) return;
+    set({ activeLeague: league });
 
     const baseTemplate = initialSuggestedFilters
       ? cloneFilters(initialSuggestedFilters)
@@ -700,15 +799,18 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
       clean.minUnidentifiedTier = parsedItem.unidentified
         ? (parsedItem.unidentifiedTier ?? null)
         : null;
-      if (parsedItem.itemLevel && parsedItem.rarity !== "Unique") {
-        clean.minItemLevel = parsedItem.itemLevel;
-      }
-      if (parsedItem.sockets && parsedItem.sockets > 0) {
+      // Only lock sockets when sockets are genuinely extra/high-value (never over-lock regular 0-2S rares)
+      if (hasExtraAugmentSockets(parsedItem) && parsedItem.sockets) {
         clean.minSockets = parsedItem.sockets;
-        clean.maxSockets = parsedItem.sockets;
+      }
+      if (parsedItem.rarity === "Gem") {
+        clean.minGemLevel = parsedItem.gemLevel ?? null;
+        clean.minGemSockets = parsedItem.gemSockets ?? null;
+        clean.minQuality =
+          parsedItem.quality !== null && parsedItem.quality >= 15 ? parsedItem.quality : null;
       }
       if (parsedItem.rarity === "Unique") {
-        // Exact match on Uniques checks variable intrinsic rolls at exact values
+        // Exact match on Uniques checks variable intrinsic rolls at exact polarity-correct values
         const { modIdxToFilterIdx } = buildModIndexMaps(parsedItem, clean.mods);
         parsedItem.mods.forEach((m, modIdx) => {
           if (m.group === "rune" || m.group === "skill") return;
@@ -718,18 +820,19 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
             m.rollRanges.some((r) => Math.abs(r.max - r.min) > 1e-6) ||
             Boolean(m.statId?.includes("|"));
           if (isVariable) {
+            const bounds = relaxedBoundsForMod(m.primaryValue, Boolean(m.negated), true, 0);
             clean.mods[fIdx] = {
               ...clean.mods[fIdx],
               enabled: true,
-              min: m.primaryValue,
-              max: null,
+              min: bounds.min,
+              max: bounds.max,
             };
           }
         });
         set({ activePreset: "exact_match", dirtyFilters: true, filters: clean });
       } else {
         const next = couldValue
-          ? applyScoredSelections(parsedItem, couldValue, clean, 0, true)
+          ? applyScoredSelections(parsedItem, couldValue, clean, 0, false)
           : clean;
         set({ activePreset: "exact_match", dirtyFilters: true, filters: next });
       }
@@ -739,14 +842,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
 
     if (preset === "broad_10") {
       const clean = clearNumericProperties(baseTemplate);
-      if (
-        parsedItem.rarity !== "Unique" &&
-        parsedItem.rarity !== "Currency" &&
-        parsedItem.rarity !== "Gem" &&
-        parsedItem.tradeCategory
-      ) {
-        clean.matchBaseType = false;
-      }
+      clean.matchBaseType = isValueBearingBaseType(parsedItem);
       clean.corrupted = parsedItem.corrupted ? "any" : "no";
       clean.twiceCorrupted = parsedItem.twiceCorrupted ? "yes" : "any";
       clean.identified = parsedItem.unidentified ? "no" : "any";
@@ -755,6 +851,12 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
         : null;
       if (parsedItem.tradeCategory === "map.waystone" && parsedItem.waystoneStats?.tier) {
         clean.minWaystoneTier = parsedItem.waystoneStats.tier;
+      }
+      if (parsedItem.rarity === "Gem") {
+        clean.minGemLevel = parsedItem.gemLevel ?? null;
+        clean.minGemSockets = parsedItem.gemSockets ?? null;
+        clean.minQuality =
+          parsedItem.quality !== null && parsedItem.quality >= 15 ? parsedItem.quality : null;
       }
       const next = couldValue
         ? applyScoredSelections(parsedItem, couldValue, clean, 0.1, false)
@@ -766,7 +868,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
           couldValue.selectedProperties.length > 0 ||
           (couldValue.combinedMods ?? []).some((c) => c.enabled));
       if (!hasAnySelected) {
-        get().relaxAllFilters(0.1);
+        get().relaxAllFilters(0.1, null);
       }
       await get().runSearch(league);
       return;
@@ -855,8 +957,10 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
   },
 
   selectUnidentifiedUnique: async (league, candidate) => {
+    clearDebouncedSearchTimer();
     const { parsedItem, filters, preferredSaleMode, iconUrl } = get();
     if (!parsedItem || !filters) return;
+    set({ activeLeague: league });
 
     const nextItem: ParsedPoe2Item = {
       ...parsedItem,
@@ -908,8 +1012,10 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
   },
 
   searchAnyUnidentifiedUnique: async (league) => {
+    clearDebouncedSearchTimer();
     const { parsedItem, filters, preferredSaleMode } = get();
     if (!parsedItem || !filters) return;
+    set({ activeLeague: league });
 
     const nextItem: ParsedPoe2Item = {
       ...parsedItem,
@@ -945,6 +1051,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
   },
 
   reopenUnidentifiedPicker: () => {
+    clearDebouncedSearchTimer();
     activeSearchSeq += 1;
     void cancelPriceCheckSearch();
     set((s) => {
@@ -971,10 +1078,12 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
   },
 
   runSearch: async (league) => {
+    clearDebouncedSearchTimer();
     const { parsedItem, filters } = get();
     if (!parsedItem || !filters) return;
     const seq = ++activeSearchSeq;
     set({
+      activeLeague: league,
       searching: true,
       searchStartedAtMs: Date.now(),
       error: null,

@@ -42,7 +42,7 @@ pub struct ClipboardStashScanPayload {
     pub message: String,
 }
 
-const DRAWER_DEFAULT_PHYSICAL_W: i32 = 520;
+const DRAWER_DEFAULT_PHYSICAL_W: i32 = 736;
 const DRAWER_DEFAULT_PHYSICAL_H: i32 = 660;
 const DRAWER_MARGIN_PX: i32 = 16;
 
@@ -184,6 +184,9 @@ pub fn open_price_check_in_hud_with_text(
     let _ = hud.set_focus();
     let _ = hud.emit("price-check-opened", &payload);
     emit_overlay_status(app)?;
+    // Keep `Ctrl+D` hotkey active immediately while HUD is focused over PoE 2 so pressing
+    // `Ctrl+D` over another item re-checks cleanly without first closing the popup.
+    sync_runtime_hotkeys(app, false, true);
 
     Ok(payload)
 }
@@ -217,13 +220,42 @@ fn emit_non_focus_price_check_toast(app: &AppHandle, message: &str, duration_ms:
 /// never stalls the global shortcut callback thread.
 fn spawn_price_check_hotkey_flow(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
+        let was_price_check_open = app
+            .try_state::<OverlayRuntimeState>()
+            .and_then(|st| st.price_check_open.lock().ok().map(|g| *g))
+            .unwrap_or(false);
+
         // Re-query live Win32 foreground state immediately so a <250ms Alt-Tab to CS2, browser,
         // or desktop NEVER receives synthetic Ctrl+Alt+C or a focus-stealing HUD popup.
-        let live_gw = tokio::task::spawn_blocking(crate::win32::query_game_window_state)
-            .await
-            .unwrap_or_default();
-        if !(live_gw.detected && live_gw.focused && !live_gw.minimized) {
+        let (live_gw, ev_focused) = tokio::task::spawn_blocking(|| {
+            (
+                crate::win32::query_game_window_state(),
+                crate::win32::is_current_process_foreground(),
+            )
+        })
+        .await
+        .unwrap_or_default();
+
+        if !live_gw.detected || live_gw.minimized {
             return;
+        }
+
+        let mut recheck_from_open_popup = false;
+        if !live_gw.focused {
+            // Strict CS2/desktop safety: only allow re-check when ExileVault's Price Check popup
+            // is open AND ExileVault itself is the foreground process (no unrelated app focused).
+            if !(was_price_check_open && ev_focused) {
+                return;
+            }
+            recheck_from_open_popup = true;
+            let _ = tokio::task::spawn_blocking(crate::win32::focus_game_window).await;
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            let after_gw = tokio::task::spawn_blocking(crate::win32::query_game_window_state)
+                .await
+                .unwrap_or_default();
+            if !(after_gw.detected && after_gw.focused && !after_gw.minimized) {
+                return;
+            }
         }
 
         let auto_copy = app
@@ -240,19 +272,27 @@ fn spawn_price_check_hotkey_flow(app: AppHandle) {
                     }
                 }
                 Ok(Ok(GameCopyOutcome::NoItemUnderCursor)) => {
-                    emit_non_focus_price_check_toast(
-                        &app,
-                        "Hover an item in PoE 2 before pressing Ctrl+D",
-                        1500,
-                    );
+                    if recheck_from_open_popup {
+                        let _ = close_price_check_in_hud(&app, true);
+                    } else {
+                        emit_non_focus_price_check_toast(
+                            &app,
+                            "Hover an item in PoE 2 before pressing Ctrl+D",
+                            1500,
+                        );
+                    }
                 }
                 Ok(Err(e)) => {
                     warn!("Auto-copy clipboard read failed: {e}");
-                    emit_non_focus_price_check_toast(
-                        &app,
-                        "Hover an item in PoE 2 before pressing Ctrl+D",
-                        1500,
-                    );
+                    if recheck_from_open_popup {
+                        let _ = close_price_check_in_hud(&app, true);
+                    } else {
+                        emit_non_focus_price_check_toast(
+                            &app,
+                            "Hover an item in PoE 2 before pressing Ctrl+D",
+                            1500,
+                        );
+                    }
                 }
                 Err(e) => {
                     warn!("Auto-copy task join failed: {e}");
@@ -697,8 +737,26 @@ pub fn sync_runtime_hotkeys(app: &AppHandle, poe2_focused: bool, overlay_control
         push_unique("toggle_hud_edit", &cfg.toggle_hud_edit);
     }
 
-    if poe2_focused {
+    let allow_price_check_recheck = overlay_controls_active
+        && app
+            .try_state::<OverlayRuntimeState>()
+            .map(|st| {
+                let pc = st.price_check_open.lock().ok().map(|g| *g).unwrap_or(false);
+                let gw_ok = st
+                    .game_window
+                    .lock()
+                    .ok()
+                    .map(|gw| gw.detected && !gw.minimized)
+                    .unwrap_or(false);
+                pc && gw_ok
+            })
+            .unwrap_or(false);
+
+    if poe2_focused || allow_price_check_recheck {
         push_unique("price_check", &cfg.price_check);
+    }
+
+    if poe2_focused {
         push_unique("purchase_capture", &cfg.purchase_capture);
         push_unique("stash_clipboard_scan", &cfg.stash_clipboard_scan);
         push_unique("toggle_stash_overlay", &cfg.toggle_stash_overlay);

@@ -4,6 +4,7 @@ import {
   Download,
   Minus,
   PanelRight,
+  Search,
   Square,
   UserCircle2,
   X,
@@ -24,8 +25,8 @@ import { useTradeCompanionStore } from "@/store/useTradeCompanionStore";
 import { useUpdaterStore } from "@/store/useUpdaterStore";
 
 const FALLBACK_LEAGUES = [
-  { name: "Forbidden Rites", displayName: "Forbidden Rites", hardcore: false },
-  { name: "HC Forbidden Rites", displayName: "HC Forbidden Rites", hardcore: true },
+  { name: "Conquerors of Wraeclast", displayName: "Conquerors of Wraeclast", hardcore: false },
+  { name: "HC Conquerors of Wraeclast", displayName: "HC Conquerors of Wraeclast", hardcore: true },
   { name: "Standard", displayName: "Standard", hardcore: false },
   { name: "Hardcore", displayName: "Hardcore", hardcore: true },
 ];
@@ -56,6 +57,7 @@ export function TopBar() {
   const rates = useEconomyStore((s) => s.ratesByLeague[settings.league]);
   const homeWatch = useEconomyStore((s) => s.homeWatchByLeague[settings.league]);
   const loadHomeWatch = useEconomyStore((s) => s.loadHomeWatch);
+  const setGlobalSearchOpen = useEconomyStore((s) => s.setGlobalSearchOpen);
 
   const [leagueMenuOpen, setLeagueMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -125,8 +127,22 @@ export function TopBar() {
         )}
       </div>
 
-      {/* Right: Live Ratio Ticker + League Selector + Account + Dock Toggle + Window Controls */}
+      {/* Right: Global Search + Live Ratio Ticker + League Selector + Account + Dock Toggle + Window Controls */}
       <div className="flex items-center gap-2.5">
+        {/* Global Cross-Category Item Search Button (`Ctrl+K` inside focused app) */}
+        <button
+          type="button"
+          onClick={() => setGlobalSearchOpen(true)}
+          title="Search all Economy categories & Uniques (Ctrl+K)"
+          className="flex items-center gap-1.5 rounded-[3px] border border-[#2A251F] bg-[#161412] px-2 py-0.5 text-[11.5px] text-[#C5BCB0] transition-colors hover:border-[#6E5D42] hover:bg-[#1F1C18] hover:text-[#EDE5D5]"
+        >
+          <Search className="h-3 w-3 text-[#C2A677]" />
+          <span>Search</span>
+          <kbd className="hidden rounded-[2px] border border-[#2A251F] bg-[#110F0D] px-1 py-0.2 text-[9.5px] font-medium text-[#857C6E] md:inline">
+            Ctrl+K
+          </kbd>
+        </button>
+
         {/* Live 1x Divine <-> Nx Exalt ticker from poe.ninja */}
         <button
           type="button"

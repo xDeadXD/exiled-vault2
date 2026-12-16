@@ -595,8 +595,8 @@ fn spawn_hud_hittest_tracker(app: AppHandle) {
                     continue;
                 }
 
+                let price_check_open = st.price_check_open.lock().map(|g| *g).unwrap_or(false);
                 let modal_interactive = st.hud_edit_mode.lock().map(|g| *g).unwrap_or(false)
-                    || st.price_check_open.lock().map(|g| *g).unwrap_or(false)
                     || st.stash_calibration_mode.lock().map(|g| *g).unwrap_or(false)
                     || st.purchase_capture_open.lock().map(|g| *g).unwrap_or(false);
 
@@ -641,7 +641,8 @@ fn spawn_hud_hittest_tracker(app: AppHandle) {
                                 .and_then(|gw| gw.bounds.map(|b| (b.x, b.y)))
                         });
                     if let Some((ox, oy)) = origin {
-                        cursor_hits_any_widget_rect(cx, cy, ox, oy, &rects, 4.0)
+                        let pad = if price_check_open { 6.0 } else { 4.0 };
+                        cursor_hits_any_widget_rect(cx, cy, ox, oy, &rects, pad)
                     } else {
                         false
                     }
@@ -652,7 +653,13 @@ fn spawn_hud_hittest_tracker(app: AppHandle) {
                 st.hud_cursor_over_widget.store(hit, Ordering::SeqCst);
                 let _ = crate::state::sync_hud_interactivity_if_changed(&app);
 
-                let sleep_ms = if !dragging && rects.is_empty() { 200 } else { 35 };
+                let sleep_ms = if price_check_open {
+                    20
+                } else if !dragging && rects.is_empty() {
+                    200
+                } else {
+                    35
+                };
                 thread::sleep(Duration::from_millis(sleep_ms));
             }
         })
@@ -808,6 +815,7 @@ pub fn spawn_game_window_tracker(app: AppHandle) {
         .spawn(move || {
             let mut last_state = GameWindowState::default();
             let mut unfocused_transient_modal_ticks: u8 = 0;
+            let mut price_check_seen_focused = false;
             loop {
                 if app
                     .try_state::<OverlayRuntimeState>()
@@ -858,18 +866,31 @@ pub fn spawn_game_window_tracker(app: AppHandle) {
                     overlay_controls_active,
                 );
 
-                // Auto-dismiss transient click-blocking modals (Price Check / Purchase Capture)
-                // if the user Alt-Tabs away to CS2, Chrome, Desktop, or back to PoE 2 so the
-                // full-screen always-on-top HUD can NEVER swallow clicks underneath another window.
+                // Auto-dismiss transient HUD overlays (Price Check / Purchase Capture)
+                // if the user clicks outside back into PoE 2 or Alt-Tabs away to another app.
+                // Once Price Check has received focus at least once, dismiss on the very first
+                // unfocused tick (on top of the 0ms webview blur dismissal) for zero-lag UX.
                 let mut price_check_open = price_check_open;
                 let mut purchase_capture_open = purchase_capture_open;
+                if !price_check_open {
+                    price_check_seen_focused = false;
+                } else if exilevault_focused {
+                    price_check_seen_focused = true;
+                }
                 if (price_check_open || purchase_capture_open) && !exilevault_focused {
                     unfocused_transient_modal_ticks =
                         unfocused_transient_modal_ticks.saturating_add(1);
-                    if unfocused_transient_modal_ticks >= 2 {
+                    let dismiss_threshold =
+                        if price_check_open && !purchase_capture_open && price_check_seen_focused {
+                            1
+                        } else {
+                            2
+                        };
+                    if unfocused_transient_modal_ticks >= dismiss_threshold {
                         auto_dismiss_transient_hud_modals(&app);
                         price_check_open = false;
                         purchase_capture_open = false;
+                        price_check_seen_focused = false;
                         unfocused_transient_modal_ticks = 0;
                     }
                 } else {

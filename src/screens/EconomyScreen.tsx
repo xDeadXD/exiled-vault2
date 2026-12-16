@@ -4,6 +4,7 @@ import {
   ArrowDown,
   ArrowUp,
   Bookmark,
+  ExternalLink,
   Gem,
   RefreshCw,
   Search,
@@ -13,15 +14,22 @@ import { AssetImage } from "@/components/ui/AssetImage";
 import { CurrencyGlyph } from "@/components/ui/CurrencyPill";
 import { SparklinePlaceholder } from "@/components/ui/SparklinePlaceholder";
 import { POE2_ECONOMY_CATEGORY_ICONS } from "@/lib/assets";
+import { normalizeSearchText, searchAllEconomyItems } from "@/lib/economy";
 import {
   formatCompactNumber,
   formatSyncTimestamp,
   formatVolume24h,
   resolveEconomyRowPrice,
 } from "@/lib/formatPrice";
+import { openTradeUrlExternal } from "@/lib/priceCheck";
+import { isTauriRuntime, listenTauriEvent } from "@/lib/tauri";
 import { useAppStore } from "@/store/useAppStore";
 import { categoryCacheKey, useEconomyStore } from "@/store/useEconomyStore";
-import type { CurrencyDenominator, EconomyItemRow } from "@/types/app";
+import type {
+  CurrencyDenominator,
+  EconomyItemRow,
+  GlobalSearchItemMatch,
+} from "@/types/app";
 
 interface CategoryDef {
   id: string;
@@ -44,6 +52,8 @@ export const ECONOMY_CATEGORIES: CategoryDef[] = [
   { id: "idols", label: "Idols", section: "general" },
   { id: "uncut-gems", label: "Uncut Gems", section: "general" },
   { id: "expedition", label: "Expedition", section: "general" },
+  { id: "verisium", label: "Verisium & Alloys", section: "general" },
+  { id: "forgemarks", label: "Forgemarks", section: "general" },
   { id: "gems", label: "Gems", section: "general" },
 ];
 
@@ -59,11 +69,74 @@ export function EconomyScreen() {
   const favorites = useEconomyStore((s) => s.favorites);
   const loadCategory = useEconomyStore((s) => s.loadCategory);
   const toggleFavorite = useEconomyStore((s) => s.toggleFavorite);
+  const searchFocusQuery = useEconomyStore((s) => s.searchFocusQuery);
+  const searchFocusNonce = useEconomyStore((s) => s.searchFocusNonce);
+  const jumpToItem = useEconomyStore((s) => s.jumpToItem);
 
   const [denominator, setDenominator] = useState<CurrencyDenominator>("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [crossCategoryMatches, setCrossCategoryMatches] = useState<GlobalSearchItemMatch[]>([]);
+  const [crossWarming, setCrossWarming] = useState(false);
   const [sortCol, setSortCol] = useState<SortColumn>("price");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+
+  // Apply focus query when jumping from Global Item Search or cross-category matches
+  useEffect(() => {
+    if (searchFocusNonce > 0) {
+      setSearchQuery(searchFocusQuery);
+    }
+  }, [searchFocusNonce, searchFocusQuery]);
+
+  // Cross-category fallback search when typing in EconomyScreen's search box
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (trimmed.length < 2) {
+      setCrossCategoryMatches([]);
+      setCrossWarming(false);
+      return;
+    }
+
+    let cancelled = false;
+    const runCross = async () => {
+      try {
+        const res = await searchAllEconomyItems(league, trimmed, 24);
+        if (cancelled) return;
+        const other = res.results.filter((m) => m.category !== selectedCategory);
+        setCrossCategoryMatches(other.slice(0, 10));
+        setCrossWarming(res.warmingInBackground);
+      } catch {
+        if (!cancelled) {
+          setCrossCategoryMatches([]);
+          setCrossWarming(false);
+        }
+      }
+    };
+
+    const timer = window.setTimeout(() => {
+      void runCross();
+    }, 110);
+
+    let unlistenTauri: (() => void) | null = null;
+    if (isTauriRuntime()) {
+      void listenTauriEvent<string>("economy-search-cache-warmed", () => {
+        if (!cancelled) void runCross();
+      }).then((fn) => {
+        if (cancelled) fn();
+        else unlistenTauri = fn;
+      });
+    }
+    const onDevWarmed = () => {
+      if (!cancelled) void runCross();
+    };
+    window.addEventListener("ev-dev-economy-search-warmed", onDevWarmed);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      unlistenTauri?.();
+      window.removeEventListener("ev-dev-economy-search-warmed", onDevWarmed);
+    };
+  }, [league, searchQuery, selectedCategory]);
 
   const cacheKey = categoryCacheKey(league, selectedCategory);
   const snapshot = categories[cacheKey];
@@ -109,13 +182,22 @@ export function EconomyScreen() {
   const filteredAndSorted = useMemo(() => {
     const list = snapshot?.items ?? [];
     const q = searchQuery.trim().toLowerCase();
+    const normQ = normalizeSearchText(searchQuery);
     const filtered = q
-      ? list.filter(
-          (row) =>
+      ? list.filter((row) => {
+          if (
             row.name.toLowerCase().includes(q) ||
             row.detailsId.toLowerCase().includes(q) ||
-            row.subCategory.toLowerCase().includes(q),
-        )
+            row.subCategory.toLowerCase().includes(q)
+          ) {
+            return true;
+          }
+          return (
+            normQ.length > 0 &&
+            (normalizeSearchText(row.name).includes(normQ) ||
+              normalizeSearchText(row.detailsId).includes(normQ))
+          );
+        })
       : list;
 
     const dir = sortDir === "desc" ? -1 : 1;
@@ -388,31 +470,49 @@ export function EconomyScreen() {
                 </div>
               ))
             ) : filteredAndSorted.length === 0 ? (
-              <div className="mt-2 flex min-h-[260px] flex-col items-center justify-center rounded-[4px] border border-[#2A251F] bg-[#161412]/90 px-6 text-center">
-                <h2 className="font-display text-[16px] font-semibold text-[#EDE5D5]">
-                  {selectedCategory === "favorites"
-                    ? "No Favorited Items Yet"
-                    : searchQuery.trim()
-                      ? `No Matches for "${searchQuery}"`
-                      : `No Live Listings in ${activeCategory.label}`}
-                </h2>
-                <p className="mt-1.5 max-w-[430px] text-[12.5px] leading-relaxed text-[#857C6E]">
-                  {selectedCategory === "favorites"
-                    ? "Bookmark any currency, fragment, rune, or gem in the Economy table to pin it here and on your Home screen."
-                    : searchQuery.trim()
-                      ? "Try clearing your search query or switching to another category."
-                      : `poe.ninja currently reports 0 active exchange listings for ${activeCategory.label} in ${league}.`}
-                </p>
-                {selectedCategory === "favorites" && (
+              crossCategoryMatches.length > 0 && searchQuery.trim() ? (
+                <div className="mt-1 flex items-center justify-between rounded-[4px] border border-[#2A251F] bg-[#161412]/90 px-3.5 py-2.5 text-[12px] text-[#C5BCB0]">
+                  <span>
+                    No matches for <strong className="text-[#EDE5D5]">&ldquo;{searchQuery.trim()}&rdquo;</strong> in{" "}
+                    <span className="text-[#EDE5D5]">{activeCategory.label}</span>.
+                  </span>
                   <button
                     type="button"
-                    onClick={() => setSelectedCategory("currency")}
-                    className="mt-3.5 rounded-[3px] border border-[#6E5D42] bg-[#1F1C18] px-3.5 py-1.5 text-[12px] font-medium text-[#EDE5D5] transition-colors hover:bg-[#3E362A]/70"
+                    onClick={() => setSearchQuery("")}
+                    className="rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-2 py-0.5 text-[11px] text-[#857C6E] transition-colors hover:border-[#4A4033] hover:text-[#EDE5D5]"
                   >
-                    Browse Currency
+                    Clear filter
                   </button>
-                )}
-              </div>
+                </div>
+              ) : (
+                <div className="mt-2 flex min-h-[260px] flex-col items-center justify-center rounded-[4px] border border-[#2A251F] bg-[#161412]/90 px-6 text-center">
+                  <h2 className="font-display text-[16px] font-semibold text-[#EDE5D5]">
+                    {selectedCategory === "favorites"
+                      ? "No Favorited Items Yet"
+                      : searchQuery.trim()
+                        ? `No Matches for "${searchQuery}"`
+                        : `No Live Listings in ${activeCategory.label}`}
+                  </h2>
+                  <p className="mt-1.5 max-w-[430px] text-[12.5px] leading-relaxed text-[#857C6E]">
+                    {selectedCategory === "favorites"
+                      ? "Bookmark any currency, fragment, rune, or gem in the Economy table to pin it here and on your Home screen."
+                      : searchQuery.trim()
+                        ? crossWarming
+                          ? "Scanning other market categories for matches..."
+                          : "Try clearing your search query or switching to another category."
+                        : `poe.ninja currently reports 0 active exchange listings for ${activeCategory.label} in ${league}.`}
+                  </p>
+                  {selectedCategory === "favorites" && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCategory("currency")}
+                      className="mt-3.5 rounded-[3px] border border-[#6E5D42] bg-[#1F1C18] px-3.5 py-1.5 text-[12px] font-medium text-[#EDE5D5] transition-colors hover:bg-[#3E362A]/70"
+                    >
+                      Browse Currency
+                    </button>
+                  )}
+                </div>
+              )
             ) : (
               filteredAndSorted.map((row) => {
                 const formatted = resolveEconomyRowPrice(row, denominator);
@@ -529,6 +629,103 @@ export function EconomyScreen() {
                   </div>
                 );
               })
+            )}
+
+            {/* Cross-Category Fallback Section (never a dead end when searching on another tab) */}
+            {searchQuery.trim().length >= 2 && crossCategoryMatches.length > 0 && (
+              <div className="mt-4 rounded-[4px] border border-[#4A4033] bg-[#141210] p-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-display text-[12.5px] font-semibold tracking-wide text-[#EDE5D5]">
+                      Matches in Other Categories
+                    </span>
+                    <span className="rounded-[2px] border border-[#2A251F] bg-[#161412] px-1.5 py-0.2 text-[10.5px] text-[#C2A677] tabular-nums">
+                      {crossCategoryMatches.length}
+                    </span>
+                  </div>
+                  {crossWarming && (
+                    <span className="text-[11px] text-[#857C6E]">
+                      Scanning remaining categories...
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 gap-1.5 lg:grid-cols-2">
+                  {crossCategoryMatches.map((m, idx) => {
+                    const useDiv = m.priceDivine >= 1;
+                    const priceText = useDiv
+                      ? m.priceDivine >= 100
+                        ? formatCompactNumber(m.priceDivine)
+                        : m.priceDivine.toFixed(m.priceDivine >= 10 ? 1 : 2).replace(/\.00$/, "")
+                      : m.priceExalt && m.priceExalt > 0
+                        ? m.priceExalt >= 100
+                          ? formatCompactNumber(m.priceExalt)
+                          : m.priceExalt.toFixed(m.priceExalt >= 10 ? 1 : 2).replace(/\.00$/, "")
+                        : null;
+                    const hasDelta = !m.isUnique && Math.abs(m.change7dPercent) >= 0.05;
+                    const posDelta = m.change7dPercent > 0;
+
+                    return (
+                      <button
+                        key={`${m.category}::${m.id}::${idx}`}
+                        type="button"
+                        onClick={() => {
+                          if (m.isUnique) {
+                            if (m.tradeUrl) void openTradeUrlExternal(m.tradeUrl);
+                            return;
+                          }
+                          jumpToItem(m.category, m.name);
+                        }}
+                        className="flex items-center justify-between gap-2.5 rounded-[4px] border border-[#2A251F] bg-[#161412] px-2.5 py-1.5 text-left transition-colors hover:border-[#6E5D42] hover:bg-[#1F1C18]"
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[3px] bg-[#221F1B]">
+                            <AssetImage
+                              src={m.iconUrl}
+                              alt={m.name}
+                              width={22}
+                              height={22}
+                              className="h-[22px] w-[22px] object-contain"
+                              fallback={<Gem className="h-3.5 w-3.5 text-[#6E5D42]" />}
+                            />
+                          </div>
+                          <div className="min-w-0">
+                            <div
+                              className={`truncate text-[12.5px] font-medium ${
+                                m.isUnique ? "text-[#AF6025]" : "text-[#EDE5D5]"
+                              }`}
+                            >
+                              {m.name}
+                            </div>
+                            <div className="text-[10.5px] text-[#857C6E]">{m.categoryLabel}</div>
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-2 tabular-nums">
+                          {hasDelta && (
+                            <span
+                              className={`text-[11px] font-medium ${
+                                posDelta ? "text-[#74DF84]" : "text-[#E05A5A]"
+                              }`}
+                            >
+                              {posDelta ? "+" : ""}
+                              {m.change7dPercent.toFixed(1)}%
+                            </span>
+                          )}
+                          {priceText && (
+                            <span className="flex items-center gap-1 text-[12px] font-semibold text-[#EDE5D5]">
+                              <span>{priceText}</span>
+                              <CurrencyGlyph kind={useDiv ? "divine" : "exalt"} size={14} />
+                            </span>
+                          )}
+                          {m.isUnique && m.tradeUrl && (
+                            <ExternalLink className="h-3 w-3 text-[#C2A677]" />
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             )}
           </div>
         </div>

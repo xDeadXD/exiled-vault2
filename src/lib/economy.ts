@@ -5,6 +5,8 @@ import type {
   EconomyCategoryResponse,
   EconomyFavoriteRecord,
   EconomyItemRow,
+  GlobalItemSearchResponse,
+  GlobalSearchItemMatch,
   HomeMarketWatchResponse,
   LeagueInfo,
   StaticTradeIcon,
@@ -74,6 +76,81 @@ export async function fetchHomeMarketWatch(
     }
     return devFetchHomeWatch(league, forceRefresh);
   });
+}
+
+export const ECONOMY_CATEGORY_LABELS: Record<string, string> = {
+  currency: "Currency",
+  "atziris-temple": "Atziri's Temple",
+  essences: "Essences",
+  delirium: "Delirium",
+  breach: "Breach",
+  abyss: "Abyss",
+  fragments: "Fragments",
+  runes: "Runes",
+  ritual: "Ritual",
+  "soul-cores": "Soul Cores",
+  idols: "Idols",
+  "uncut-gems": "Uncut Gems",
+  expedition: "Expedition",
+  verisium: "Verisium & Alloys",
+  forgemarks: "Forgemarks",
+  gems: "Lineage Gems",
+  unique: "Unique",
+};
+
+/**
+ * Punctuation & apostrophe-insensitive search normalizer matching Rust `normalize_search_text`:
+ * `"Aldur's Legacy"` -> `"aldurs legacy"`, `"Hinekora's Lock"` -> `"hinekoras lock"`.
+ */
+export function normalizeSearchText(raw: string): string {
+  return raw
+    .replace(/['’‘`]/g, "")
+    .replace(/[^A-Za-z0-9]+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+export function scoreSearchMatch(
+  name: string,
+  secondary: string | null | undefined,
+  normQuery: string,
+): number {
+  if (!normQuery) return 0;
+  const normName = normalizeSearchText(name);
+  if (normName === normQuery) return 1000;
+  if (normName.startsWith(normQuery)) return 800;
+  const words = normName.split(" ").filter(Boolean);
+  if (words.some((w) => w.startsWith(normQuery))) return 600;
+  const qTokens = normQuery.split(" ").filter(Boolean);
+  if (qTokens.length > 1 && qTokens.every((qt) => words.some((w) => w.startsWith(qt)))) {
+    return 550;
+  }
+  if (normName.includes(normQuery)) return 400;
+  if (qTokens.length > 1 && qTokens.every((qt) => normName.includes(qt))) return 250;
+  if (secondary) {
+    const normSec = normalizeSearchText(secondary);
+    if (normSec) {
+      if (normSec === normQuery || normSec.startsWith(normQuery)) return 220;
+      if (normSec.includes(normQuery)) return 180;
+      if (qTokens.length > 1 && qTokens.every((qt) => normSec.includes(qt))) return 180;
+    }
+  }
+  return 0;
+}
+
+export async function searchAllEconomyItems(
+  league: string,
+  query: string,
+  limit = 30,
+): Promise<GlobalItemSearchResponse> {
+  if (isTauriRuntime()) {
+    return tauriInvoke<GlobalItemSearchResponse>("economy_search_all", {
+      league,
+      query,
+      limit,
+    });
+  }
+  return devSearchAllEconomyItems(league, query, limit);
 }
 
 export async function listEconomyFavorites(): Promise<EconomyFavoriteRecord[]> {
@@ -179,6 +256,139 @@ interface RawItemMeta {
 
 const devRawCache = new Map<string, { fetchedAt: number; data: RawExchangeOverview }>();
 let devLeaguesCache: { fetchedAt: number; leagues: LeagueInfo[] } | null = null;
+const devWarmingSearchLeagues = new Set<string>();
+
+function triggerDevBackgroundWarmAll(league: string): void {
+  const key = league.toLowerCase();
+  if (devWarmingSearchLeagues.has(key)) return;
+  devWarmingSearchLeagues.add(key);
+  void (async () => {
+    let warmedAny = false;
+    try {
+      const seenTypes = new Set<string>();
+      for (const [slug, meta] of Object.entries(CATEGORY_TO_API)) {
+        if (seenTypes.has(meta.apiType)) continue;
+        seenTypes.add(meta.apiType);
+        const cacheKey = `${league}::${meta.apiType}`;
+        const existing = devRawCache.get(cacheKey);
+        if (existing && nowSecs() - existing.fetchedAt < DEV_TTL_SECS) continue;
+        try {
+          await devFetchCategory(league, slug, false);
+          warmedAny = true;
+          await new Promise((r) => window.setTimeout(r, 90));
+        } catch {
+          // ignore individual category error in dev preview
+        }
+      }
+    } finally {
+      devWarmingSearchLeagues.delete(key);
+      if (warmedAny && typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("ev-dev-economy-search-warmed", { detail: league }),
+        );
+      }
+    }
+  })();
+}
+
+function devSearchAllEconomyItems(
+  league: string,
+  query: string,
+  limit: number,
+): GlobalItemSearchResponse {
+  const allCats = Object.keys(CATEGORY_TO_API);
+  const totalCategories = allCats.length;
+  let cachedCategories = 0;
+  let staleOrMissing = false;
+  const now = nowSecs();
+
+  for (const slug of allCats) {
+    const meta = CATEGORY_TO_API[slug];
+    const cached = devRawCache.get(`${league}::${meta.apiType}`);
+    if (cached) {
+      cachedCategories += 1;
+      if (now - cached.fetchedAt >= DEV_TTL_SECS) staleOrMissing = true;
+    } else {
+      staleOrMissing = true;
+    }
+  }
+
+  if (staleOrMissing) {
+    triggerDevBackgroundWarmAll(league);
+  }
+
+  const normQuery = normalizeSearchText(query);
+  if (!normQuery) {
+    return {
+      league,
+      query,
+      results: [],
+      cachedCategories,
+      totalCategories,
+      warmingInBackground: staleOrMissing,
+    };
+  }
+
+  const currencyCached = devRawCache.get(`${league}::Currency`);
+  const knownRates = currencyCached
+    ? devNormalizeOverview(currencyCached.data, "currency", "excludeVaal").rates
+    : undefined;
+
+  const matches: GlobalSearchItemMatch[] = [];
+  const seen = new Set<string>();
+
+  for (const slug of allCats) {
+    const meta = CATEGORY_TO_API[slug];
+    const cached = devRawCache.get(`${league}::${meta.apiType}`);
+    if (!cached) continue;
+    const { items } = devNormalizeOverview(cached.data, slug, meta.filter, knownRates);
+    const categoryLabel = ECONOMY_CATEGORY_LABELS[slug] ?? slug;
+    for (const row of items) {
+      const score = scoreSearchMatch(row.name, row.detailsId, normQuery);
+      if (score === 0) continue;
+      const dedupeKey = `${row.category}::${row.id}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      matches.push({
+        id: row.id,
+        detailsId: row.detailsId,
+        name: row.name,
+        baseType: null,
+        category: row.category,
+        categoryLabel,
+        iconUrl: row.iconUrl,
+        priceDivine: row.priceDivine,
+        priceExalt: row.priceExalt,
+        priceChaos: row.priceChaos,
+        priceAnnul: row.priceAnnul,
+        defaultDisplayCurrency: row.defaultDisplayCurrency,
+        change7dPercent: row.change7dPercent,
+        volume24h: row.volume24h,
+        isUnique: false,
+        tradeUrl: null,
+        matchScore: score,
+      });
+    }
+  }
+
+  matches.sort((a, b) => {
+    if (b.matchScore !== a.matchScore) return b.matchScore - a.matchScore;
+    const aEx = a.priceExalt ?? 0;
+    const bEx = b.priceExalt ?? 0;
+    if (bEx !== aEx) return bEx - aEx;
+    if (a.name.length !== b.name.length) return a.name.length - b.name.length;
+    return a.name.localeCompare(b.name);
+  });
+
+  return {
+    league,
+    query,
+    results: matches.slice(0, Math.max(1, Math.min(100, limit))),
+    cachedCategories,
+    totalCategories,
+    warmingInBackground: staleOrMissing,
+  };
+}
 
 const CATEGORY_TO_API: Record<
   string,
@@ -197,10 +407,21 @@ const CATEGORY_TO_API: Record<
   idols: { apiType: "Idols", filter: "all" },
   "uncut-gems": { apiType: "UncutGems", filter: "all" },
   expedition: { apiType: "Expedition", filter: "all" },
+  verisium: { apiType: "Verisium", filter: "all" },
+  forgemarks: { apiType: "Forgemarks", filter: "all" },
   gems: { apiType: "LineageSupportGems", filter: "all" },
 };
 
-const HOME_MOVER_CATS = ["currency", "fragments", "essences", "breach", "ritual", "soul-cores"];
+const HOME_MOVER_CATS = [
+  "currency",
+  "fragments",
+  "essences",
+  "breach",
+  "ritual",
+  "soul-cores",
+  "verisium",
+  "forgemarks",
+];
 
 function nowSecs(): number {
   return Math.floor(Date.now() / 1000);

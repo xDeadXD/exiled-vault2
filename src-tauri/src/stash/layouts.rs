@@ -1,11 +1,25 @@
-use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, OnceLock, RwLock};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use tracing::{info, warn};
 
-use crate::db::StashLayoutOverrideRecord;
+use crate::db::{unix_timestamp, Database, StashLayoutOverrideRecord, TradeStaticCacheRecord};
 
 const RAW_LAYOUTS_JSON: &str = include_str!("../../../data/stash_tab_layouts.json");
+
+/// Polite remote layout manifest URL so future league stash tweaks can ship without an `.exe` rebuild.
+pub const REMOTE_STASH_LAYOUTS_URL: &str =
+    "https://raw.githubusercontent.com/xDeadXD/exiled-vault2/main/data/stash_tab_layouts.json";
+/// SQLite `trade_static_cache` key (keeps schema cleanly at v11 with zero migration risk).
+pub const REMOTE_STASH_LAYOUTS_CACHE_KEY: &str = "remote_stash_tab_layouts";
+/// 24-hour refresh TTL for remote stash tab layouts.
+pub const REMOTE_STASH_LAYOUTS_TTL_SECS: i64 = 24 * 60 * 60;
+/// Hard response size cap (2 MB) to protect memory against malformed remote payloads.
+const REMOTE_STASH_LAYOUTS_MAX_BYTES: usize = 2 * 1024 * 1024;
+const REMOTE_LAYOUTS_USER_AGENT: &str =
+    "ExileVaultII/1.1.4 (https://github.com/xDeadXD/exiled-vault2; stash-layouts-sync)";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -121,22 +135,318 @@ pub struct StashTabLayoutRegistry {
     pub tabs: Vec<SpecialtyTabLayout>,
 }
 
-static REGISTRY: OnceLock<StashTabLayoutRegistry> = OnceLock::new();
+static BUNDLED_REGISTRY: OnceLock<Arc<StashTabLayoutRegistry>> = OnceLock::new();
+static ACTIVE_REGISTRY: OnceLock<RwLock<Arc<StashTabLayoutRegistry>>> = OnceLock::new();
 
-pub fn get_layout_registry() -> &'static StashTabLayoutRegistry {
-    REGISTRY.get_or_init(|| {
-        serde_json::from_str::<StashTabLayoutRegistry>(RAW_LAYOUTS_JSON)
-            .expect("embedded data/stash_tab_layouts.json must be valid JSON")
-    })
+pub fn get_bundled_layout_registry() -> Arc<StashTabLayoutRegistry> {
+    Arc::clone(BUNDLED_REGISTRY.get_or_init(|| {
+        Arc::new(
+            serde_json::from_str::<StashTabLayoutRegistry>(RAW_LAYOUTS_JSON)
+                .expect("embedded data/stash_tab_layouts.json must be valid JSON"),
+        )
+    }))
+}
+
+fn active_registry_lock() -> &'static RwLock<Arc<StashTabLayoutRegistry>> {
+    ACTIVE_REGISTRY.get_or_init(|| RwLock::new(get_bundled_layout_registry()))
+}
+
+pub fn get_layout_registry() -> Arc<StashTabLayoutRegistry> {
+    match active_registry_lock().read() {
+        Ok(guard) => Arc::clone(&guard),
+        Err(poisoned) => Arc::clone(&poisoned.into_inner()),
+    }
+}
+
+/// Parses a `major.minor` or `major.minor.patch` version string into a comparable tuple.
+pub fn parse_semver_tuple(raw: &str) -> Option<(u32, u32, u32)> {
+    let trimmed = raw.trim().trim_start_matches('v').trim_start_matches('V');
+    if trimmed.is_empty() {
+        return None;
+    }
+    let core = trimmed.split(['-', '+']).next().unwrap_or("");
+    let parts: Vec<&str> = core.split('.').collect();
+    if parts.is_empty() || parts.len() > 3 {
+        return None;
+    }
+    let major = parts[0].parse::<u32>().ok()?;
+    let minor = parts.get(1).copied().unwrap_or("0").parse::<u32>().ok()?;
+    let patch = parts.get(2).copied().unwrap_or("0").parse::<u32>().ok()?;
+    Some((major, minor, patch))
+}
+
+/// Strict version monotonicity check: returns `true` ONLY when `candidate > baseline`.
+/// Prevents older GitHub `main` files or stale SQLite caches from ever downgrading a newer bundled layout.
+pub fn is_strictly_newer_layout_version(candidate: &str, baseline: &str) -> bool {
+    match (parse_semver_tuple(candidate), parse_semver_tuple(baseline)) {
+        (Some(cand), Some(base)) => cand > base,
+        _ => false,
+    }
+}
+
+/// Strict schema validator applied to every cached/remote `stash_tab_layouts.json` before persisting
+/// or hot-swapping into memory.
+pub fn validate_layout_registry(reg: &StashTabLayoutRegistry) -> Result<(), String> {
+    if parse_semver_tuple(&reg.version).is_none() {
+        return Err(format!("invalid layout semver '{}'", reg.version));
+    }
+    let frame = reg
+        .canonical_frame
+        .as_ref()
+        .ok_or_else(|| "missing canonicalFrame".to_string())?;
+    if frame.reference_width == 0
+        || frame.reference_height == 0
+        || frame.pane_width == 0
+        || frame.pane_height == 0
+        || (frame.aspect_ratio - 1.0).abs() > 0.05
+    {
+        return Err("invalid canonicalFrame geometry".to_string());
+    }
+    if reg.tabs.is_empty() {
+        return Err("tabs list must not be empty".to_string());
+    }
+
+    let required_core = ["currency", "socketables", "expedition"];
+    for req in required_core {
+        if !reg
+            .tabs
+            .iter()
+            .any(|t| t.tab_key.eq_ignore_ascii_case(req))
+        {
+            return Err(format!("missing required specialty tab '{req}'"));
+        }
+    }
+
+    for tab in &reg.tabs {
+        if tab.tab_key.trim().is_empty() || tab.display_name.trim().is_empty() {
+            return Err("tab_key and display_name must be non-empty".to_string());
+        }
+        if !tab.aspect_ratio.is_finite() || tab.aspect_ratio <= 0.1 {
+            return Err(format!("invalid aspectRatio on tab '{}'", tab.tab_key));
+        }
+
+        for sub in &tab.sub_tabs {
+            let mut seen_ids = HashSet::new();
+            for slot in &sub.slots {
+                if slot.slot_id.is_empty()
+                    || !slot
+                        .slot_id
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+                {
+                    return Err(format!(
+                        "invalid slotId '{}' in {}:{}",
+                        slot.slot_id, tab.tab_key, sub.sub_tab_key
+                    ));
+                }
+                if !seen_ids.insert(slot.slot_id.as_str()) {
+                    return Err(format!(
+                        "duplicate slotId '{}' in {}:{}",
+                        slot.slot_id, tab.tab_key, sub.sub_tab_key
+                    ));
+                }
+                if !(slot.nx.is_finite()
+                    && slot.ny.is_finite()
+                    && slot.nw.is_finite()
+                    && slot.nh.is_finite()
+                    && slot.nx >= 0.0
+                    && slot.ny >= 0.0
+                    && slot.nw > 0.0
+                    && slot.nh > 0.0
+                    && slot.nx + slot.nw <= 1.005
+                    && slot.ny + slot.nh <= 1.005)
+                {
+                    return Err(format!(
+                        "slot '{}' out of [0..1] pane bounds in {}:{}",
+                        slot.slot_id, tab.tab_key, sub.sub_tab_key
+                    ));
+                }
+            }
+
+            for patch in &sub.fingerprint_patches {
+                if !(patch.nx.is_finite()
+                    && patch.ny.is_finite()
+                    && patch.nw.is_finite()
+                    && patch.nh.is_finite()
+                    && patch.nx >= 0.0
+                    && patch.ny >= 0.0
+                    && patch.nw > 0.0
+                    && patch.nh > 0.0
+                    && patch.nx + patch.nw <= 1.005
+                    && patch.ny + patch.nh <= 1.005)
+                {
+                    return Err(format!(
+                        "sub-tab patch out of bounds in {}:{}",
+                        tab.tab_key, sub.sub_tab_key
+                    ));
+                }
+                for slot in &sub.slots {
+                    let overlap = patch.nx < (slot.nx + slot.nw)
+                        && (patch.nx + patch.nw) > slot.nx
+                        && patch.ny < (slot.ny + slot.nh)
+                        && (patch.ny + patch.nh) > slot.ny;
+                    if overlap {
+                        return Err(format!(
+                            "sub-tab patch overlaps slot '{}' in {}:{}",
+                            slot.slot_id, tab.tab_key, sub.sub_tab_key
+                        ));
+                    }
+                }
+            }
+        }
+
+        if let Some(primary) = tab.sub_tabs.first() {
+            for patch in &tab.fingerprint_patches {
+                for slot in &primary.slots {
+                    let overlap = patch.nx < (slot.nx + slot.nw)
+                        && (patch.nx + patch.nw) > slot.nx
+                        && patch.ny < (slot.ny + slot.nh)
+                        && (patch.ny + patch.nh) > slot.ny;
+                    if overlap {
+                        return Err(format!(
+                            "tab patch overlaps primary slot '{}' in {}",
+                            slot.slot_id, tab.tab_key
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Attempts to parse, schema-validate, and strictly-monotonically apply a candidate JSON layout
+/// against the bundled layout version. Returns `Ok(Some(reg))` if strictly newer than bundled,
+/// `Ok(None)` if valid but `<= bundled.version` (bundled wins cleanly), or `Err(...)` if invalid.
+pub fn parse_and_validate_remote_layout_json(
+    raw_json: &str,
+) -> Result<Option<StashTabLayoutRegistry>, String> {
+    if raw_json.len() > REMOTE_STASH_LAYOUTS_MAX_BYTES {
+        return Err("remote stash_tab_layouts.json exceeds 2 MB cap".to_string());
+    }
+    let parsed: StashTabLayoutRegistry = serde_json::from_str(raw_json)
+        .map_err(|e| format!("invalid stash_tab_layouts.json syntax: {e}"))?;
+    validate_layout_registry(&parsed)?;
+
+    let bundled = get_bundled_layout_registry();
+    if !is_strictly_newer_layout_version(&parsed.version, &bundled.version) {
+        return Ok(None);
+    }
+    Ok(Some(parsed))
+}
+
+fn swap_active_registry_if_newer(candidate: StashTabLayoutRegistry) -> bool {
+    let bundled = get_bundled_layout_registry();
+    if !is_strictly_newer_layout_version(&candidate.version, &bundled.version) {
+        return false;
+    }
+    let mut guard = match active_registry_lock().write() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    if !is_strictly_newer_layout_version(&candidate.version, &guard.version) {
+        return false;
+    }
+    *guard = Arc::new(candidate);
+    true
+}
+
+/// Synchronously hydrates a validated, strictly-newer cached remote layout from SQLite
+/// `trade_static_cache` on startup. Never downgrades bundled layouts.
+pub fn load_cached_remote_layouts_from_db(db: &Database) -> bool {
+    let Ok(Some(rec)) = db.get_trade_static_cache(REMOTE_STASH_LAYOUTS_CACHE_KEY) else {
+        return false;
+    };
+    match parse_and_validate_remote_layout_json(&rec.payload_json) {
+        Ok(Some(valid_newer)) => {
+            let ver = valid_newer.version.clone();
+            if swap_active_registry_if_newer(valid_newer) {
+                info!("Loaded cached remote stash_tab_layouts.json v{ver} from SQLite");
+                return true;
+            }
+            false
+        }
+        Ok(None) => false,
+        Err(err) => {
+            warn!("Ignoring invalid cached remote stash_tab_layouts.json: {err}");
+            false
+        }
+    }
+}
+
+pub fn is_remote_layout_cache_fresh(db: &Database, now_ts: i64) -> bool {
+    db.get_trade_static_cache(REMOTE_STASH_LAYOUTS_CACHE_KEY)
+        .ok()
+        .flatten()
+        .is_some_and(|rec| now_ts.saturating_sub(rec.fetched_at) < REMOTE_STASH_LAYOUTS_TTL_SECS)
+}
+
+/// Politely fetches `stash_tab_layouts.json` from GitHub `main` at most once per 24h (SQLite TTL),
+/// validates schema & strict semver monotonicity (`remote.version > bundled.version`), persists to
+/// `trade_static_cache`, and hot-swaps the active registry. Returns `Ok(true)` if active layouts changed.
+pub async fn sync_remote_layouts_if_stale(db: &Database) -> Result<bool, String> {
+    let now = unix_timestamp();
+    if is_remote_layout_cache_fresh(db, now) {
+        return Ok(false);
+    }
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .user_agent(REMOTE_LAYOUTS_USER_AGENT)
+        .build()
+        .map_err(|e| format!("http client build failed: {e}"))?;
+
+    let resp = client
+        .get(REMOTE_STASH_LAYOUTS_URL)
+        .send()
+        .await
+        .map_err(|e| format!("remote layout fetch failed: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("remote layout HTTP {}", resp.status()));
+    }
+    let body = resp
+        .text()
+        .await
+        .map_err(|e| format!("remote layout read failed: {e}"))?;
+
+    match parse_and_validate_remote_layout_json(&body)? {
+        Some(valid_newer) => {
+            let ver = valid_newer.version.clone();
+            let _ = db.upsert_trade_static_cache(&TradeStaticCacheRecord {
+                endpoint_key: REMOTE_STASH_LAYOUTS_CACHE_KEY.to_string(),
+                league: String::new(),
+                fetched_at: now,
+                payload_json: body,
+            });
+            let swapped = swap_active_registry_if_newer(valid_newer);
+            if swapped {
+                info!("Hot-swapped remote stash_tab_layouts.json v{ver}");
+            }
+            Ok(swapped)
+        }
+        None => {
+            // Remote file is valid JSON but older or equal to bundled version: record check
+            // timestamp with bundled payload so we honor the 24h TTL without ever downgrading.
+            let _ = db.upsert_trade_static_cache(&TradeStaticCacheRecord {
+                endpoint_key: REMOTE_STASH_LAYOUTS_CACHE_KEY.to_string(),
+                league: String::new(),
+                fetched_at: now,
+                payload_json: RAW_LAYOUTS_JSON.to_string(),
+            });
+            Ok(false)
+        }
+    }
 }
 
 #[cfg(test)]
-pub fn find_specialty_layout(tab_key: &str) -> Option<&'static SpecialtyTabLayout> {
+pub fn find_specialty_layout(tab_key: &str) -> Option<SpecialtyTabLayout> {
     let key = tab_key.trim().to_ascii_lowercase();
     get_layout_registry()
         .tabs
         .iter()
         .find(|t| t.tab_key.eq_ignore_ascii_case(&key))
+        .cloned()
 }
 
 #[derive(Debug, Clone)]
@@ -273,7 +583,8 @@ mod tests {
     #[test]
     fn embedded_stash_layouts_validate_canonical_v2_bounds_ascii_ids_and_non_slot_fingerprints() {
         let reg = get_layout_registry();
-        assert_eq!(reg.version, "2.0");
+        assert_eq!(reg.version, "3.0.0");
+        assert!(validate_layout_registry(&reg).is_ok());
         assert_eq!(reg.tabs.len(), 10, "expected 10 canonical PoE 2 specialty tabs");
 
         let frame = reg
@@ -410,12 +721,21 @@ mod tests {
             }
         }
 
-        // Exact pixel-verified counts across all specialty tabs & sub-tabs
+        // Exact pixel-verified counts across all specialty tabs & sub-tabs (PoE 2 1.0)
         assert_eq!(find_specialty_layout("abyss").unwrap().sub_tabs[0].slots.len(), 21);
         assert_eq!(find_specialty_layout("currency").unwrap().sub_tabs[0].slots.len(), 37);
         assert_eq!(find_specialty_layout("essence").unwrap().sub_tabs[0].slots.len(), 82);
         assert_eq!(find_specialty_layout("delirium").unwrap().sub_tabs[0].slots.len(), 29);
-        assert_eq!(find_specialty_layout("expedition").unwrap().sub_tabs[0].slots.len(), 32);
+        assert_eq!(find_specialty_layout("expedition").unwrap().sub_tabs[0].slots.len(), 31);
+
+        // Expedition 1.0 holds Verisium, Crests, and Alloys cleanly
+        let exp = find_specialty_layout("expedition").expect("expedition layout");
+        assert!(exp.sub_tabs[0].slots.iter().any(|s| s.item_name == "Verisium"));
+        assert!(exp.sub_tabs[0].slots.iter().any(|s| s.item_name == "Runic Alloy"));
+        assert!(exp.sub_tabs[0]
+            .slots
+            .iter()
+            .any(|s| s.item_name == "Medved's Crest of the Circle"));
 
         // Ritual: 33 measured slots
         let ritual = find_specialty_layout("ritual").expect("ritual layout");
@@ -438,12 +758,12 @@ mod tests {
         assert!(!breach.sub_tab_buttons[0].suppress_overlay);
         assert!(breach.sub_tab_buttons[1].suppress_overlay);
 
-        // Socketables: all 5 real sub-tabs with zero placeholder counts
+        // Socketables: all 5 real PoE 2 1.0 sub-tabs with zero placeholder counts
         let sock = find_specialty_layout("socketables").expect("socketables layout");
         assert_eq!(sock.sub_tabs.len(), 5);
         assert_eq!(sock.sub_tab_buttons.len(), 5);
         let sock_counts: Vec<usize> = sock.sub_tabs.iter().map(|st| st.slots.len()).collect();
-        assert_eq!(sock_counts, vec![70, 58, 47, 31, 17]);
+        assert_eq!(sock_counts, vec![67, 61, 48, 31, 17]);
         for st in &sock.sub_tabs {
             assert!(
                 st.fingerprint_patches.len() >= 20,
@@ -481,11 +801,86 @@ mod tests {
                 updated_at: 100,
             },
         ];
-        let resolved = resolve_sub_tab_slots(ritual, Some("default"), &ov);
+        let resolved = resolve_sub_tab_slots(&ritual, Some("default"), &ov);
         assert!((resolved.visible_slots[0].nx - 0.42).abs() < 1e-6);
         assert!((resolved.visible_slots[0].ny - 0.11).abs() < 1e-6);
         assert_eq!(resolved.visible_slots.len(), 32);
         assert_eq!(resolved.hidden_slots.len(), 1);
         assert_eq!(resolved.hidden_slots[0].slot_id, second_ritual_id);
+    }
+
+    #[test]
+    fn remote_layout_enforces_strict_semver_monotonicity_validation_and_24h_sqlite_ttl() {
+        assert_eq!(parse_semver_tuple("2.0"), Some((2, 0, 0)));
+        assert_eq!(parse_semver_tuple("3.0.0"), Some((3, 0, 0)));
+        assert_eq!(parse_semver_tuple("v3.1.2"), Some((3, 1, 2)));
+        assert!(parse_semver_tuple("not-a-version").is_none());
+
+        // Strict monotonicity: only strictly greater semver wins over bundled 3.0.0
+        assert!(is_strictly_newer_layout_version("3.0.1", "3.0.0"));
+        assert!(is_strictly_newer_layout_version("3.1.0", "3.0.0"));
+        assert!(!is_strictly_newer_layout_version("3.0.0", "3.0.0"));
+        assert!(!is_strictly_newer_layout_version("2.0", "3.0.0"));
+        assert!(!is_strictly_newer_layout_version("2.9.9", "3.0.0"));
+
+        // Older valid JSON ("2.0") must NEVER replace bundled "3.0.0"
+        let mut older = (*get_bundled_layout_registry()).clone();
+        older.version = "2.0".to_string();
+        let older_json = serde_json::to_string(&older).unwrap();
+        assert!(parse_and_validate_remote_layout_json(&older_json)
+            .expect("valid older json")
+            .is_none());
+
+        // Equal version ("3.0.0") also returns None (no redundant swap)
+        assert!(parse_and_validate_remote_layout_json(RAW_LAYOUTS_JSON)
+            .expect("equal bundled json")
+            .is_none());
+
+        // Strictly newer valid JSON ("3.1.0") passes validation
+        let mut newer = (*get_bundled_layout_registry()).clone();
+        newer.version = "3.1.0".to_string();
+        let newer_json = serde_json::to_string(&newer).unwrap();
+        let accepted = parse_and_validate_remote_layout_json(&newer_json)
+            .expect("valid newer json")
+            .expect("should accept strictly newer layout");
+        assert_eq!(accepted.version, "3.1.0");
+
+        // Malformed / invalid-bounds / empty-tabs JSON is rejected cleanly
+        assert!(parse_and_validate_remote_layout_json("{not json").is_err());
+        let mut bad_bounds = newer.clone();
+        bad_bounds.tabs[0].sub_tabs[0].slots[0].nx = 1.5;
+        assert!(
+            parse_and_validate_remote_layout_json(&serde_json::to_string(&bad_bounds).unwrap())
+                .is_err()
+        );
+        let mut empty_tabs = newer.clone();
+        empty_tabs.tabs.clear();
+        assert!(
+            parse_and_validate_remote_layout_json(&serde_json::to_string(&empty_tabs).unwrap())
+                .is_err()
+        );
+
+        // SQLite trade_static_cache 24h TTL check + older cache never downgrades bundled
+        let db = Database::open_in_memory().expect("open db");
+        let now = 1_760_100_000i64;
+        assert!(!is_remote_layout_cache_fresh(&db, now));
+
+        db.upsert_trade_static_cache(&TradeStaticCacheRecord {
+            endpoint_key: REMOTE_STASH_LAYOUTS_CACHE_KEY.to_string(),
+            league: String::new(),
+            fetched_at: now - 3600,
+            payload_json: older_json,
+        })
+        .unwrap();
+        assert!(is_remote_layout_cache_fresh(&db, now));
+        assert!(!is_remote_layout_cache_fresh(
+            &db,
+            now + REMOTE_STASH_LAYOUTS_TTL_SECS
+        ));
+        assert!(
+            !load_cached_remote_layouts_from_db(&db),
+            "Older v2.0 SQLite cache must NEVER downgrade bundled v3.0.0!"
+        );
+        assert_eq!(get_layout_registry().version, "3.0.0");
     }
 }

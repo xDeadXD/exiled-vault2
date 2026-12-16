@@ -1,24 +1,32 @@
 mod assets;
-mod auth;
+#[doc(hidden)]
+pub mod auth;
 mod campaign;
 mod cheatsheets;
 mod client_log;
-mod clipboard;
+#[doc(hidden)]
+pub mod clipboard;
 mod commands;
-mod db;
-mod economy;
-mod error;
+#[doc(hidden)]
+pub mod db;
+#[doc(hidden)]
+pub mod economy;
+#[doc(hidden)]
+pub mod error;
 mod hotkeys;
 mod mapping;
 mod merchant;
-mod net;
+#[doc(hidden)]
+pub mod net;
 mod obs;
 mod stash;
 mod state;
-mod trade;
+#[doc(hidden)]
+pub mod trade;
 mod trade_companion;
 mod updater;
-mod waystone;
+#[doc(hidden)]
+pub mod waystone;
 mod win32;
 
 use std::sync::atomic::Ordering;
@@ -324,6 +332,9 @@ pub fn run() {
             let campaign_log_rx = client_log_service.subscribe();
             let companion_log_rx = client_log_service.subscribe();
 
+            let mapping_service = MappingService::default();
+            mapping_service.hydrate_character_from_db(&database, &settings.league);
+            crate::stash::layouts::load_cached_remote_layouts_from_db(&database);
             app.manage(database);
             app.manage(GggRateLimiter::default());
             app.manage(ggg_http_client);
@@ -333,7 +344,7 @@ pub fn run() {
             app.manage(TradeService::default());
             app.manage(LiveSearchManager::default());
             app.manage(client_log_service);
-            app.manage(MappingService::default());
+            app.manage(mapping_service);
             app.manage(campaign_service);
             app.manage(TradeCompanionService);
             app.manage(waystone_service);
@@ -390,6 +401,19 @@ pub fn run() {
                 {
                     warn!("Background trade2 static data warm skipped: {err}");
                 }
+                match crate::stash::layouts::sync_remote_layouts_if_stale(&db).await {
+                    Ok(true) => {
+                        if let (Some(stash), Ok(cur_settings)) =
+                            (warm_handle.try_state::<StashService>(), db.get_settings())
+                        {
+                            let _ = stash.emit_overlay_payload(&warm_handle, &db, &cur_settings.league);
+                        }
+                    }
+                    Ok(false) => {}
+                    Err(err) => {
+                        warn!("Background remote stash_tab_layouts sync skipped: {err}");
+                    }
+                }
             });
             info!(
                 "ExileVault II native core initialized (db={:?}, assets={:?})",
@@ -445,6 +469,7 @@ pub fn run() {
             commands::economy_get_leagues,
             commands::economy_get_category,
             commands::economy_get_home_watch,
+            commands::economy_search_all,
             commands::economy_list_favorites,
             commands::economy_toggle_favorite,
             commands::assets_sync_static_icons,

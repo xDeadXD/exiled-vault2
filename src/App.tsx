@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { GlobalItemSearchModal } from "@/components/economy/GlobalItemSearchModal";
 import { FloatingHudLayer } from "@/components/hud/FloatingHudLayer";
 import { StashSlotOverlay } from "@/components/hud/StashSlotOverlay";
 import { LeftRail } from "@/components/layout/LeftRail";
@@ -268,12 +269,24 @@ export function App() {
     };
   }, [hydrate, setSettingsDirect, setHudLayoutsDirect, setOverlayStatus]);
 
-  // Safe focused WebView Escape keydown handler (no permanent global Esc hook).
+  // Safe focused WebView keyboard handler (Escape + Ctrl+K Global Search strictly inside
+  // the focused `main` WebView — NEVER registered as a global OS hotkey).
   // Also enables browser preview hotkeys (F8 / Ctrl+D / Ctrl+Shift+B) when running outside Tauri QA.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        const eco = useEconomyStore.getState();
+        eco.setGlobalSearchOpen(!eco.globalSearchOpen);
+        return;
+      }
       if (e.key === "Escape") {
         const st = useAppStore.getState();
+        if (useEconomyStore.getState().globalSearchOpen) {
+          e.preventDefault();
+          useEconomyStore.getState().setGlobalSearchOpen(false);
+          return;
+        }
         if (useMerchantStore.getState().purchaseBarOpen) {
           e.preventDefault();
           closePurchaseBar();
@@ -509,6 +522,7 @@ export function App() {
       )}
 
       <UpdateModal />
+      <GlobalItemSearchModal />
 
       {previewPriceCheckOpen && (
         <PriceCheckPopup

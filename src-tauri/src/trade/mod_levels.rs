@@ -130,10 +130,32 @@ pub fn normalize_item_class_for_mod_levels(item: &ParsedPoe2Item) -> &'static st
     if tc == "weapon.spear" || cls.contains("spear") {
         return "spear";
     }
-    if tc == "weapon.twomace" || cls.contains("two hand mace") {
+    if tc == "weapon.twomace"
+        || tc == "weapon.twosword"
+        || tc == "weapon.twoaxe"
+        || tc == "weapon.talisman"
+        || cls.contains("two hand mace")
+        || cls.contains("two hand sword")
+        || cls.contains("two hand axe")
+        || cls.contains("talisman")
+    {
         return "two_hand_mace";
     }
-    if tc == "weapon.onemace" || cls.contains("mace") {
+    if tc == "weapon.onemace"
+        || tc == "weapon.onesword"
+        || tc == "weapon.oneaxe"
+        || tc == "weapon.dagger"
+        || tc == "weapon.claw"
+        || tc == "weapon.flail"
+        || tc == "weapon.trap"
+        || cls.contains("mace")
+        || cls.contains("sword")
+        || cls.contains("axe")
+        || cls.contains("dagger")
+        || cls.contains("claw")
+        || cls.contains("flail")
+        || (cls.contains("trap") && !cls.contains("gem"))
+    {
         return "one_hand_mace";
     }
     if tc == "weapon.wand" || cls.contains("wand") {

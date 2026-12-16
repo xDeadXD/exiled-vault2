@@ -777,7 +777,14 @@ export function StashSlotOverlay({
             aria-label={`${activeTabObj.tabName} canonical reference stash backdrop`}
             className="pointer-events-none absolute inset-0 h-full w-full select-none"
           >
-            <image href={devBackdropUrl} width="3840" height="2160" />
+            <image
+              href={devBackdropUrl}
+              x="0"
+              y="0"
+              width="3840"
+              height="2160"
+              preserveAspectRatio="none"
+            />
           </svg>
         )}
 

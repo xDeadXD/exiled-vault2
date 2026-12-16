@@ -79,6 +79,16 @@ pub fn resolve_category_source(ui_category: &str) -> CategorySource {
             api_type: "Expedition",
             sub_category_filter: SubCategoryFilter::All,
         },
+        "verisium" | "alloys" | "runic-alloys" | "verisium-alloys" => CategorySource::Exchange {
+            api_type: "Verisium",
+            sub_category_filter: SubCategoryFilter::All,
+        },
+        "forgemarks" | "forgemark" | "bloodvials" | "bloodvial" | "bloodmarks" => {
+            CategorySource::Exchange {
+                api_type: "Forgemarks",
+                sub_category_filter: SubCategoryFilter::All,
+            }
+        }
         "gems" | "lineagesupportgems" => CategorySource::Exchange {
             api_type: "LineageSupportGems",
             sub_category_filter: SubCategoryFilter::All,
@@ -771,5 +781,77 @@ mod tests {
         assert_eq!(top[0].id, "mirror");
         assert_eq!(bottom.len(), 2);
         assert_eq!(bottom[0].id, "divine");
+    }
+
+    #[test]
+    fn resolves_and_normalizes_poe2_1_0_verisium_and_forgemarks_categories() {
+        assert_eq!(
+            resolve_category_source("verisium"),
+            CategorySource::Exchange {
+                api_type: "Verisium",
+                sub_category_filter: SubCategoryFilter::All,
+            }
+        );
+        assert_eq!(
+            resolve_category_source("alloys"),
+            CategorySource::Exchange {
+                api_type: "Verisium",
+                sub_category_filter: SubCategoryFilter::All,
+            }
+        );
+        assert_eq!(
+            resolve_category_source("forgemarks"),
+            CategorySource::Exchange {
+                api_type: "Forgemarks",
+                sub_category_filter: SubCategoryFilter::All,
+            }
+        );
+        assert_eq!(
+            exchange_snapshot_cache_key("verisium").as_deref(),
+            Some("exchange:Verisium")
+        );
+        assert_eq!(
+            exchange_snapshot_cache_key("forgemarks").as_deref(),
+            Some("exchange:Forgemarks")
+        );
+
+        let sample_verisium = r#"{
+            "core": {
+                "items": [],
+                "rates": { "exalted": 400.0, "chaos": 12.0 },
+                "primary": "divine",
+                "secondary": "chaos"
+            },
+            "lines": [
+                {
+                    "id": "runic-alloy",
+                    "primaryValue": 0.25,
+                    "volumePrimaryValue": 50.0,
+                    "maxVolumeCurrency": "divine",
+                    "maxVolumeRate": 4.0,
+                    "sparkline": { "totalChange": 18.4, "data": [0.0, 5.0, 18.4] }
+                }
+            ],
+            "items": [
+                {
+                    "id": "runic-alloy",
+                    "name": "Runic Alloy",
+                    "image": "https://assets.poe.ninja/poe2/items/stackablecurrency/alloy4.webp",
+                    "category": "Verisium",
+                    "detailsId": "runic-alloy"
+                }
+            ]
+        }"#;
+        let parsed: NinjaExchangeOverview = serde_json::from_str(sample_verisium).unwrap();
+        let (_, rows) =
+            normalize_exchange_overview(&parsed, "verisium", SubCategoryFilter::All, None);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "Runic Alloy");
+        assert_eq!(rows[0].price_exalt, Some(100.0));
+        assert_eq!(
+            rows[0].icon_url,
+            "https://assets.poe.ninja/poe2/items/stackablecurrency/alloy4.webp"
+        );
+        assert_eq!(rows[0].sparkline_points, vec![100.0, 100.0, 105.0, 118.4]);
     }
 }

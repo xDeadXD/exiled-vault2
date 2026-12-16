@@ -1,7 +1,8 @@
 import {
   extractNumbers,
+  isValueBearingBaseType,
   parseFullPoe2ClipboardText,
-  relaxFilterMin,
+  relaxedBoundsForMod,
   type TsBaseInfo,
   type TsItemBaseResolver,
 } from "@/lib/clipboardParser";
@@ -1106,46 +1107,147 @@ async function ensureDevCurrencyRatesLoaded(league: string): Promise<void> {
   }
 }
 
+function inferDevExchangeCategory(item: ParsedPoe2Item): string | null {
+  const n = item.name.trim().toLowerCase();
+  const b = item.baseType.trim().toLowerCase();
+  const cls = item.itemClass.trim().toLowerCase();
+
+  if (n.startsWith("uncut ") || b.startsWith("uncut ")) return "uncut-gems";
+  if (item.rarity === "Gem" && cls.includes("support")) return "gems";
+  if (
+    n.includes("verisium") ||
+    b.includes("verisium") ||
+    n.includes("alloy") ||
+    b.includes("alloy") ||
+    n.includes("starlit ore") ||
+    b.includes("starlit ore") ||
+    n.includes("crest of the ") ||
+    b.includes("crest of the ")
+  ) {
+    return "verisium";
+  }
+  if (
+    n.includes("bloodvial") ||
+    b.includes("bloodvial") ||
+    n.includes("bloodstone") ||
+    b.includes("bloodstone") ||
+    n.includes("forgemark") ||
+    n.includes("crimson iron") ||
+    n.includes("sanguine iron") ||
+    n.includes("sovereign iron") ||
+    n.includes("crimson copper") ||
+    n.includes("crimson silver") ||
+    n.includes("crimson leather") ||
+    n.includes("scarlet hide") ||
+    n.includes("incurable hide") ||
+    n.includes("undying hide") ||
+    n.includes("vermilion gold") ||
+    n.includes("auric gold") ||
+    n.includes("eternal gold")
+  ) {
+    return "forgemarks";
+  }
+  if (n.includes("soul core") || b.includes("soul core")) return "soul-cores";
+  if (n.includes("idol") || cls.includes("idol")) return "idols";
+  if (n.includes("rune") || cls.includes("socketable") || cls.includes("rune")) return "runes";
+  if (n.includes("essence")) return "essences";
+  if (n.includes("distilled ") || n.includes("simulacrum splinter")) return "delirium";
+  if (n.includes("catalyst") || n.includes("breach splinter")) return "breach";
+  if (n.startsWith("omen ") || n.includes("omen of ") || cls.includes("omen")) return "ritual";
+  if (
+    n.includes("artifact") ||
+    n.includes("exotic coinage") ||
+    n.includes("logbook") ||
+    n.includes("blazing flux") ||
+    n.includes("chilling flux") ||
+    n.includes("crackling flux") ||
+    n.includes("void flux") ||
+    n.includes("perfect flux") ||
+    n.includes("thaumaturgic flux")
+  ) {
+    return "expedition";
+  }
+  if (n.includes("abyss") || n.includes("preserved ")) return "abyss";
+  if (
+    n.includes("fragment") ||
+    n.includes("reliquary key") ||
+    n.includes("breachstone") ||
+    n.includes("audience with the king") ||
+    n.includes("splinter")
+  ) {
+    return "fragments";
+  }
+  if (item.rarity === "Currency" || item.category === "Currency") return "currency";
+  return null;
+}
+
+async function ensureDevExchangeCategoryLoaded(league: string, cat: string): Promise<void> {
+  const econ = useEconomyStore.getState();
+  const key = categoryCacheKey(league, cat);
+  if (!econ.categories[key] && !econ.loadingCategories[key]) {
+    await econ.loadCategory(league, cat, false);
+  }
+}
+
 async function resolveDevFastValuation(
   league: string,
   item: ParsedPoe2Item,
 ): Promise<QuickValuation | null> {
-  if (item.rarity === "Currency" || item.category === "Currency") {
-    await ensureDevCurrencyRatesLoaded(league);
+  const inferredCat = inferDevExchangeCategory(item);
+  if (!inferredCat) return null;
+
+  await ensureDevCurrencyRatesLoaded(league);
+  if (inferredCat !== "currency") {
+    await ensureDevExchangeCategoryLoaded(league, inferredCat);
   }
-  const econ = useEconomyStore.getState();
+
+  let econ = useEconomyStore.getState();
   const stack = Math.max(1, item.stackSize);
-  const nameLow = item.name.trim().toLowerCase();
+  const nameLow = normalizeLookupName(item.name);
   const rates = econ.ratesByLeague[league];
   const d2e = rates?.divineToExalt && rates.divineToExalt > 0 ? rates.divineToExalt : 0;
+  const d2c = rates?.divineToChaos && rates.divineToChaos > 0 ? rates.divineToChaos : null;
+  const d2a = rates?.divineToAnnul && rates.divineToAnnul > 0 ? rates.divineToAnnul : null;
 
-  if (item.rarity === "Currency" || item.category === "Currency") {
-    if (nameLow === "divine orb" && d2e > 0) {
-      return {
-        source: "poe.ninja",
-        unitExalt: d2e,
-        unitDivine: 1,
-        stackExalt: d2e * stack,
-        stackDivine: stack,
-        iconUrl: "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQ3VycmVuY3lNb2RWYWx1ZXMiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/2986e220b3/CurrencyModValues.png",
-        isExchangeFastPath: true,
-      };
-    }
-    if (nameLow === "exalted orb" && d2e > 0) {
-      return {
-        source: "poe.ninja",
-        unitExalt: 1,
-        unitDivine: 1 / d2e,
-        stackExalt: stack,
-        stackDivine: stack / d2e,
-        iconUrl: "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQ3VycmVuY3lBZGRNb2RUb1JhcmUiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/ad7c366789/CurrencyAddModToRare.png",
-        isExchangeFastPath: true,
-      };
-    }
-    // Search loaded EconomyStore snapshots
+  if (nameLow === "divine orb" && d2e > 0) {
+    return {
+      source: "poe.ninja",
+      unitExalt: d2e,
+      unitDivine: 1,
+      unitChaos: d2c,
+      unitAnnul: d2a,
+      exaltPerDivine: d2e,
+      stackSize: stack,
+      stackExalt: d2e * stack,
+      stackDivine: stack,
+      category: "Currency",
+      iconUrl:
+        "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQ3VycmVuY3lNb2RWYWx1ZXMiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/2986e220b3/CurrencyModValues.png",
+      isExchangeFastPath: true,
+    };
+  }
+  if (nameLow === "exalted orb" && d2e > 0) {
+    return {
+      source: "poe.ninja",
+      unitExalt: 1,
+      unitDivine: 1 / d2e,
+      unitChaos: d2c ? d2c / d2e : null,
+      unitAnnul: d2a ? d2a / d2e : null,
+      exaltPerDivine: d2e,
+      stackSize: stack,
+      stackExalt: stack,
+      stackDivine: stack / d2e,
+      category: "Currency",
+      iconUrl:
+        "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvQ3VycmVuY3kvQ3VycmVuY3lBZGRNb2RUb1JhcmUiLCJzY2FsZSI6MSwicmVhbG0iOiJwb2UyIn1d/ad7c366789/CurrencyAddModToRare.png",
+      isExchangeFastPath: true,
+    };
+  }
+
+  const findInLoaded = () => {
     for (const snap of Object.values(econ.categories)) {
       if (snap.league !== league) continue;
-      const hit = snap.items.find((r) => r.name.toLowerCase() === nameLow);
+      const hit = snap.items.find((r) => normalizeLookupName(r.name) === nameLow);
       if (hit) {
         const uEx = hit.priceExalt ?? (d2e > 0 ? hit.priceDivine * d2e : 0);
         if (uEx > 0) {
@@ -1153,38 +1255,55 @@ async function resolveDevFastValuation(
             source: "poe.ninja",
             unitExalt: uEx,
             unitDivine: hit.priceDivine,
+            unitChaos: hit.priceChaos ?? (d2c ? hit.priceDivine * d2c : null),
+            unitAnnul: hit.priceAnnul ?? (d2a ? hit.priceDivine * d2a : null),
+            exaltPerDivine: d2e > 0 ? d2e : null,
+            stackSize: stack,
             stackExalt: uEx * stack,
             stackDivine: hit.priceDivine * stack,
+            sparkline7d: hit.sparklinePoints,
+            change7dPercent: hit.change7dPercent,
+            volume24h: hit.volume24h > 0 ? hit.volume24h : null,
+            fetchedAt: snap.fetchedAt,
+            category: hit.category,
             iconUrl: hit.iconUrl,
             isExchangeFastPath: true,
-          };
+          } satisfies QuickValuation;
         }
       }
     }
+    return null;
+  };
+
+  let hit = findInLoaded();
+  if (!hit && inferredCat === "currency") {
+    await ensureDevExchangeCategoryLoaded(league, "verisium");
+    await ensureDevExchangeCategoryLoaded(league, "forgemarks");
+    econ = useEconomyStore.getState();
+    hit = findInLoaded();
   }
-  return null;
+  return hit;
 }
 
 function buildDevSuggestedFilters(item: ParsedPoe2Item): PriceCheckFilterState {
   const isUnique = item.rarity === "Unique";
   const isWaystone = item.tradeCategory === "map.waystone";
   const isGem = item.rarity === "Gem";
-  const isJewel = item.tradeCategory === "jewel";
 
   const mods: PriceCheckModFilter[] = [];
   const twins: PriceCheckModFilter[] = [];
   item.mods.forEach((m, modIdx) => {
     if (!m.statId) return;
     const hasExplicitEq = Boolean(m.explicitStatId);
-    const minVal = m.primaryValue !== null ? relaxFilterMin(m.primaryValue, 0.1) : null;
+    const bounds = relaxedBoundsForMod(m.primaryValue, Boolean(m.negated), false, 0.1);
     mods.push({
       statId: m.statId,
       explicitStatId: m.explicitStatId,
       useExplicitStat:
         hasExplicitEq && ["fractured", "desecrated", "crafted"].includes(m.group),
       enabled: isUnique && m.statId.includes("|"),
-      min: minVal,
-      max: null,
+      min: bounds.min,
+      max: bounds.max,
       sourceModIndex: modIdx,
       isFracturedTwin: false,
     });
@@ -1194,8 +1313,8 @@ function buildDevSuggestedFilters(item: ParsedPoe2Item): PriceCheckFilterState {
         explicitStatId: null,
         useExplicitStat: false,
         enabled: false,
-        min: minVal,
-        max: null,
+        min: bounds.min,
+        max: bounds.max,
         sourceModIndex: modIdx,
         isFracturedTwin: true,
       });
@@ -1204,13 +1323,7 @@ function buildDevSuggestedFilters(item: ParsedPoe2Item): PriceCheckFilterState {
   mods.push(...twins);
 
   return {
-    matchBaseType:
-      isUnique ||
-      isGem ||
-      isJewel ||
-      item.rarity === "Currency" ||
-      item.rarity === "Normal" ||
-      (item.unidentified && !isWaystone),
+    matchBaseType: isValueBearingBaseType(item),
     rarityFilter:
       isUnique && item.unidentified && !item.name.trim()
         ? "unique"
@@ -2007,6 +2120,7 @@ function computeDevStats(exPrices: number[], d2e: number | null): PriceCheckStat
       meanDivine: null,
       divineToExalt: validD2e,
       pricedCount: 0,
+      excludedOutlierCount: 0,
     };
   }
   const pct = (p: number) => {
@@ -2039,6 +2153,7 @@ function computeDevStats(exPrices: number[], d2e: number | null): PriceCheckStat
     meanDivine: toDiv(meanEx),
     divineToExalt: validD2e,
     pricedCount: sorted.length,
+    excludedOutlierCount: 0,
   };
 }
 

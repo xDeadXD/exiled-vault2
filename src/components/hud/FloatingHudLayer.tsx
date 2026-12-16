@@ -359,7 +359,12 @@ export function FloatingHudLayer({
   const surfaceBg = `rgba(18, 16, 14, ${bgAlpha.toFixed(2)})`;
   const headerBg = `rgba(26, 22, 18, ${Math.min(1, bgAlpha + 0.04).toFixed(2)})`;
 
-  const gamePhase: GamePhase = mappingDashboard?.liveState.gamePhase ?? "unknown";
+  const rawGamePhase: GamePhase = mappingDashboard?.liveState.gamePhase ?? "unknown";
+  const detectedCharLevel = mappingDashboard?.characterProfile?.level ?? null;
+  const gamePhase: GamePhase =
+    rawGamePhase === "unknown" && detectedCharLevel !== null && detectedCharLevel >= 65
+      ? "endgame"
+      : rawGamePhase;
 
   const shouldRenderWidget = useCallback(
     (widget: HudWidgetLayout): boolean => {

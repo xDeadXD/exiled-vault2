@@ -42,6 +42,79 @@ export function relaxFilterMax(value: number, pct = 0.1): number {
 }
 
 /**
+ * Polarity-correct filter bounds mirroring Rust `trade::relaxed_bounds_for_mod`:
+ * negated negative rolls (e.g. "reduced Attribute Requirements" / "reduced Duration" stored
+ * as negative values against an "increased" stat) set `max` (loosening upward via `relaxFilterMax`)
+ * instead of `min`.
+ */
+export function relaxedBoundsForMod(
+  primaryValue: number | null | undefined,
+  negated: boolean,
+  discreteExact: boolean,
+  relaxPct = 0.1,
+): { min: number | null; max: number | null } {
+  if (primaryValue === null || primaryValue === undefined || !Number.isFinite(primaryValue)) {
+    return { min: null, max: null };
+  }
+  if (negated && primaryValue < 0) {
+    const bound =
+      relaxPct <= 0 || discreteExact ? primaryValue : relaxFilterMax(primaryValue, relaxPct);
+    return { min: null, max: bound };
+  }
+  const bound =
+    relaxPct <= 0 || discreteExact ? primaryValue : relaxFilterMin(primaryValue, relaxPct);
+  return { min: bound, max: null };
+}
+
+/**
+ * Mirrors Rust `trade::is_value_bearing_base_type`: returns `true` when an item's exact
+ * base type carries distinct market value and should default to Base-locked searches.
+ */
+export function isValueBearingBaseType(item: ParsedPoe2Item): boolean {
+  const tc = (item.tradeCategory ?? "").toLowerCase();
+  if (tc === "map.waystone") return false;
+  const rarity = item.rarity.toLowerCase();
+  if (
+    rarity === "unique" ||
+    rarity === "gem" ||
+    rarity === "currency" ||
+    rarity === "normal" ||
+    item.unidentified
+  ) {
+    return true;
+  }
+  if (tc === "jewel" || tc.startsWith("jewel.") || tc === "map.tablet") {
+    return true;
+  }
+  if (
+    !item.corrupted &&
+    (rarity === "normal" || rarity === "magic") &&
+    ((item.quality !== null && item.quality > 20) ||
+      item.name.toLowerCase().startsWith("exceptional ") ||
+      item.baseType.toLowerCase().startsWith("exceptional "))
+  ) {
+    return true;
+  }
+  const baseLow = item.baseType.trim().toLowerCase();
+  if (
+    baseLow === "breach ring" ||
+    baseLow === "stellar amulet" ||
+    baseLow === "solar amulet" ||
+    baseLow === "gold ring" ||
+    baseLow === "gold amulet" ||
+    baseLow === "heavy belt" ||
+    baseLow === "utility belt" ||
+    baseLow === "gemini bow" ||
+    baseLow === "dualstring bow" ||
+    baseLow.startsWith("runeforged ") ||
+    baseLow.startsWith("runemastered ")
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * Full TypeScript mirror of `src-tauri/src/clipboard/parser.rs` for instant Vite browser QA
  * and client-side preview (handles Ctrl+C and Ctrl+Alt+C PoE 2 items, Twice Corrupted,
  * Runic Ward, Catalyst Quality, Bonded runes, single-line Requires, Charms/Flasks, Waystones).
@@ -389,6 +462,29 @@ export function parseFullPoe2ClipboardText(
         item.properties.push(line);
       }
       continue;
+    }
+
+    const isStackableExchange =
+      item.rarity === "Currency" ||
+      item.itemClass.toLowerCase().includes("currency") ||
+      item.category === "Verisium & Alloys" ||
+      item.category === "Forgemarks";
+    if (isStackableExchange) {
+      const hasExplicitModTag = section.some((l) => {
+        const tag = stripKnownModTag(l).tagGroup;
+        return (
+          tag === "implicit" ||
+          tag === "enchant" ||
+          tag === "rune" ||
+          tag === "fractured" ||
+          tag === "desecrated" ||
+          tag === "crafted"
+        );
+      });
+      if (!hasExplicitModTag) {
+        item.flavourText.push(...section);
+        continue;
+      }
     }
 
     if (looksLikeFlavour(item.rarity, seenExplicit, section)) {
@@ -1089,7 +1185,44 @@ function inferCategory(cls: string, rarity: string, name: string, base: string):
   if (n.includes("splinter") || n.includes("fragment") || n.includes("reliquary key")) {
     return "Fragments";
   }
-  if (n.includes("logbook") || n.includes("artifact") || n.includes("coinage")) {
+  if (
+    n.includes("verisium") ||
+    n.includes("alloy") ||
+    n.includes("starlit ore") ||
+    n.includes("crest of the ")
+  ) {
+    return "Verisium & Alloys";
+  }
+  if (
+    n.includes("bloodvial") ||
+    n.includes("bloodstone") ||
+    n.includes("forgemark") ||
+    n.includes("crimson iron") ||
+    n.includes("sanguine iron") ||
+    n.includes("sovereign iron") ||
+    n.includes("crimson copper") ||
+    n.includes("crimson silver") ||
+    n.includes("crimson leather") ||
+    n.includes("scarlet hide") ||
+    n.includes("incurable hide") ||
+    n.includes("undying hide") ||
+    n.includes("vermilion gold") ||
+    n.includes("auric gold") ||
+    n.includes("eternal gold")
+  ) {
+    return "Forgemarks";
+  }
+  if (
+    n.includes("logbook") ||
+    n.includes("artifact") ||
+    n.includes("coinage") ||
+    n.includes("blazing flux") ||
+    n.includes("chilling flux") ||
+    n.includes("crackling flux") ||
+    n.includes("void flux") ||
+    n.includes("perfect flux") ||
+    n.includes("thaumaturgic flux")
+  ) {
     return "Expedition";
   }
   if (c.includes("currency") || rarity === "Currency") return "Currency";

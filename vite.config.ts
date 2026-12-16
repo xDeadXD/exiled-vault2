@@ -6,15 +6,15 @@ import { defineConfig, type Plugin } from "vite";
 
 const host = process.env.TAURI_DEV_HOST;
 const DEV_UA =
-  "ExileVaultII/1.1.2 (https://github.com/exilevault/exile-vault-2; dev-preview)";
+  "ExileVaultII/1.1.4 (https://github.com/exilevault/exile-vault-2; dev-preview)";
 
 const DEV_STASH_REF_FILES: Record<string, string> = {
   abyss: "20261207195726_1.jpg",
   currency: "20261207195705_1.jpg",
-  socketables: "20261207195712_1.jpg",
-  "socketables:runes": "20261207195712_1.jpg",
-  "socketables:kalguuran_runes": "20261207195713_1.jpg",
-  "socketables:soul_cores": "20261207195715_1.jpg",
+  socketables: "v1_0_socketables_runes.jpg",
+  "socketables:runes": "v1_0_socketables_runes.jpg",
+  "socketables:kalguuran_runes": "v1_0_socketables_kalguuran_runes.jpg",
+  "socketables:soul_cores": "v1_0_socketables_soul_cores.jpg",
   "socketables:idols": "20261207195716_1.jpg",
   "socketables:ancient_augments": "20261207195718_1.jpg",
   essence: "20261207195710_1.jpg",
@@ -26,7 +26,7 @@ const DEV_STASH_REF_FILES: Record<string, string> = {
   "fragments:fragments": "20261207195707_1.jpg",
   "fragments:tablets": "empty-examples/20261207195952_1.jpg",
   "fragments:trials": "empty-examples/20261207195954_1.jpg",
-  expedition: "20261207195734_1.jpg",
+  expedition: "v1_0_expedition.jpg",
 };
 
 /** Dev-only read-only backdrop + sample items + in-memory trade2 static data cache (prevents GGG spam on reloads). */

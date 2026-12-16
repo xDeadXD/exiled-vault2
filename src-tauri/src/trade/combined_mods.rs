@@ -209,56 +209,56 @@ pub fn synthesize_combined_mods_with_known_stats(
         if matches!(m.group.as_str(), "rune" | "enchant" | "skill") {
             continue;
         }
-        let lower = m.text.to_ascii_lowercase();
-        let val = m.primary_value.unwrap_or(0.0).abs();
-        if val <= 0.0 {
+        let Some(val) = m.primary_value.filter(|v| v.is_finite() && *v != 0.0) else {
             continue;
-        }
+        };
+        let skel = canonical_mod_skeleton(&m.text);
+        let skel = skel.trim();
 
-        // 1. Flat Added Damage to Attacks (skip local weapon damage which is captured by pDPS/eDPS)
-        if lower.contains("to attacks") && lower.starts_with("adds ") && lower.contains(" damage") {
-            if lower.contains("fire") || lower.contains("cold") || lower.contains("lightning") {
-                ele_atk_members.push((idx, val));
-            } else if lower.contains("physical") {
-                phys_atk_members.push((idx, val));
-            }
-            continue;
-        }
-
-        // 2. Elemental Resistances (single + all ele weighted 3x)
-        if lower.contains("resistance") && !lower.contains("chaos") && !lower.contains("maximum") {
-            if lower.contains("to all elemental resistances") {
-                ele_res_members.push((idx, val * 3.0));
-            } else if lower.contains("to fire resistance")
-                || lower.contains("to cold resistance")
-                || lower.contains("to lightning resistance")
+        // 1. Flat Added Damage to Attacks (strict skeleton: skip local weapon damage which is captured by pDPS/eDPS)
+        match skel {
+            "adds # to # fire damage to attacks"
+            | "adds # to # cold damage to attacks"
+            | "adds # to # lightning damage to attacks"
+                if val > 0.0 =>
             {
-                ele_res_members.push((idx, val));
+                ele_atk_members.push((idx, val));
+                continue;
             }
-            continue;
-        }
-
-        // 3. Attributes (Str/Dex/Int + All Attributes weighted 3x)
-        if lower.ends_with("to all attributes") {
-            attr_members.push((idx, val * 3.0));
-            continue;
-        }
-        if lower.ends_with("to strength")
-            || lower.ends_with("to dexterity")
-            || lower.ends_with("to intelligence")
-        {
-            attr_members.push((idx, val));
-            continue;
-        }
-
-        // 4. Gain % of Damage as Extra Fire/Cold/Lightning Damage
-        if lower.contains("as extra ")
-            && lower.contains("damage")
-            && (lower.contains("extra fire")
-                || lower.contains("extra cold")
-                || lower.contains("extra lightning"))
-        {
-            extra_ele_members.push((idx, val));
+            "adds # to # physical damage to attacks" if val > 0.0 => {
+                phys_atk_members.push((idx, val));
+                continue;
+            }
+            // 2. Player Elemental Resistances ONLY (strict skeleton prevents Allies/Minions/Totems/Conditional leaks!)
+            "#% to all elemental resistances" => {
+                ele_res_members.push((idx, val * 3.0));
+                continue;
+            }
+            "#% to fire resistance"
+            | "#% to cold resistance"
+            | "#% to lightning resistance" => {
+                ele_res_members.push((idx, val));
+                continue;
+            }
+            // 3. Player Attributes ONLY (strict skeleton prevents Allies/Minions/Conditional leaks!)
+            "# to all attributes" => {
+                attr_members.push((idx, val * 3.0));
+                continue;
+            }
+            "# to strength" | "# to dexterity" | "# to intelligence" => {
+                attr_members.push((idx, val));
+                continue;
+            }
+            // 4. Gain % of Damage as Extra Fire/Cold/Lightning Damage
+            "gain #% of damage as extra fire damage"
+            | "gain #% of damage as extra cold damage"
+            | "gain #% of damage as extra lightning damage"
+                if val > 0.0 =>
+            {
+                extra_ele_members.push((idx, val));
+                continue;
+            }
+            _ => {}
         }
     }
 
@@ -270,12 +270,12 @@ pub fn synthesize_combined_mods_with_known_stats(
             .map(|(_, v)| *v)
             .fold(f64::INFINITY, f64::min);
         let count_min = ele_atk_members.len() as u32;
-        let score = if total >= 55.0 {
+        let score = if total >= 50.0 {
             86.0
-        } else if total >= 38.0 {
+        } else if total >= 34.0 {
             76.0
-        } else if total >= 26.0 {
-            66.0
+        } else if total >= 19.0 {
+            68.0
         } else {
             48.0
         };
@@ -357,12 +357,12 @@ pub fn synthesize_combined_mods_with_known_stats(
             .map(|(_, v)| *v)
             .fold(f64::INFINITY, f64::min);
         let count_min = all_atk.len() as u32;
-        let score = if total >= 55.0 {
+        let score = if total >= 50.0 {
             87.0
-        } else if total >= 38.0 {
+        } else if total >= 34.0 {
             77.0
-        } else if total >= 26.0 {
-            66.0
+        } else if total >= 19.0 {
+            68.0
         } else {
             46.0
         };
@@ -447,6 +447,7 @@ pub fn synthesize_combined_mods_with_known_stats(
     // which requires all 3 elements and breaks single-resistance searches).
     if !ele_res_members.is_empty() {
         let total: f64 = ele_res_members.iter().map(|(_, v)| *v).sum();
+        if total > 0.0 {
         let min_member = ele_res_members
             .iter()
             .map(|(_, v)| *v)
@@ -480,9 +481,11 @@ pub fn synthesize_combined_mods_with_known_stats(
         } else if total >= 100.0 {
             84.0
         } else if total >= 72.0 {
-            74.0
+            75.0
         } else if total >= 55.0 {
-            58.0
+            68.0
+        } else if total >= 42.0 {
+            54.0
         } else {
             38.0
         };
@@ -580,11 +583,13 @@ pub fn synthesize_combined_mods_with_known_stats(
             single_stat_id: None,
             pseudo_stat_id: pseudo_ele_res,
         });
+        }
     }
 
     // D. Combined Total Attributes (2+ attribute mods) -> backed by official pseudo_total_attributes
     if attr_members.len() >= 2 {
         let total: f64 = attr_members.iter().map(|(_, v)| *v).sum();
+        if total > 0.0 {
         let min_member = attr_members
             .iter()
             .map(|(_, v)| *v)
@@ -680,6 +685,7 @@ pub fn synthesize_combined_mods_with_known_stats(
             single_stat_id: None,
             pseudo_stat_id: pseudo_attrs,
         });
+        }
     }
 
     // E. Combined "Gain % as Extra Elemental Damage" (2+ extra ele mods)

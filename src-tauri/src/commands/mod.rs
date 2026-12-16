@@ -18,7 +18,9 @@ use crate::assets::{AssetCacheService, AssetCacheStats, PrefetchReport};
 use crate::db::{
     AppSettings, Database, EconomyFavoriteRecord, HudWidgetLayout, StaticTradeIcon,
 };
-use crate::economy::types::{EconomyCategoryResponse, HomeMarketWatchResponse, LeagueInfo};
+use crate::economy::types::{
+    EconomyCategoryResponse, GlobalItemSearchResponse, HomeMarketWatchResponse, LeagueInfo,
+};
 use crate::economy::EconomyService;
 use crate::error::{AppError, AppResult};
 use crate::hotkeys::{
@@ -194,8 +196,8 @@ pub fn open_price_check_drawer(app: AppHandle) -> AppResult<PriceCheckAnchorPayl
 }
 
 #[tauri::command]
-pub fn close_price_check_drawer(app: AppHandle) -> AppResult<()> {
-    close_price_check_in_hud(&app, true)
+pub fn close_price_check_drawer(app: AppHandle, refocus_game: Option<bool>) -> AppResult<()> {
+    close_price_check_in_hud(&app, refocus_game.unwrap_or(true))
 }
 
 /// Triggered safely by focused WebView `Escape` keydown handlers:
@@ -345,6 +347,22 @@ pub async fn economy_get_home_watch(
     economy
         .get_home_market_watch(&db, &league, force_refresh.unwrap_or(false))
         .await
+}
+
+#[tauri::command]
+pub async fn economy_search_all(
+    app: AppHandle,
+    db: State<'_, Database>,
+    economy: State<'_, EconomyService>,
+    league: String,
+    query: String,
+    limit: Option<usize>,
+) -> AppResult<GlobalItemSearchResponse> {
+    let resp = economy.search_all_cached(&db, &league, &query, limit.unwrap_or(30))?;
+    if resp.warming_in_background {
+        economy.maybe_spawn_background_warm_all(app, league).await;
+    }
+    Ok(resp)
 }
 
 #[tauri::command]

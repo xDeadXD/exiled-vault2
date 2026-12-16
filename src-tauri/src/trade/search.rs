@@ -16,8 +16,10 @@ use crate::trade::combined_mods::{
     build_trade2_combined_stat_group, is_unauth_weight_rejection, CombinedModFilter,
 };
 
-/// Maximum listings fetched per live price check (2 fetch chunks × 10 = polite to GGG limits).
-const MAX_PRICE_CHECK_LISTINGS: usize = 20;
+/// Maximum listings fetched per live price check when signed in (`POESESSID`: 2 fetch chunks × 10).
+const MAX_PRICE_CHECK_LISTINGS_AUTH: usize = 20;
+/// Maximum listings fetched per live price check when unauthenticated (1 fetch chunk × 10 = half latency & rate-limit burn).
+const MAX_PRICE_CHECK_LISTINGS_UNAUTH: usize = 10;
 /// Maximum rate-limit wait we silently absorb on an interactive Price Check before returning
 /// a clean player-facing countdown instead of holding `"Searching..."` open.
 const INTERACTIVE_MAX_RATE_LIMIT_WAIT: Duration = Duration::from_secs(4);
@@ -222,6 +224,8 @@ pub struct PriceCheckStats {
     pub mean_divine: Option<f64>,
     pub divine_to_exalt: Option<f64>,
     pub priced_count: usize,
+    #[serde(default)]
+    pub excluded_outlier_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -818,6 +822,27 @@ pub async fn run_live_trade2_search_with_misc_schema(
         None
     };
 
+    // Never burn `trade2:search` quota when `trade2:fetch` is already cooling down beyond
+    // our interactive wait budget — fail fast with a clean countdown before POSTing.
+    let fetch_wait = limiter.peek_wait_secs("trade2:fetch").await;
+    if fetch_wait > INTERACTIVE_MAX_RATE_LIMIT_WAIT.as_secs() {
+        let trade_url = build_trade2_query_url(&req.league, &query_json);
+        return Ok(PriceCheckSearchResponse {
+            league: req.league.clone(),
+            query_id: String::new(),
+            trade_url,
+            total_matches: 0,
+            fetched_count: 0,
+            stats: compute_price_stats(&[], rates.divine_to_exalt),
+            listings: Vec::new(),
+            resolved_icon_url: String::new(),
+            query_json,
+            warning: Some(format!("Trade API busy — ready in {fetch_wait}s")),
+            rate_limited: true,
+            retry_after_secs: Some(fetch_wait),
+        });
+    }
+
     let search_resp = match ggg_client
         .post_json_interactive(
             limiter,
@@ -954,10 +979,15 @@ pub async fn run_live_trade2_search_with_misc_schema(
         });
     }
 
+    let max_listings = if cookie_header.is_some() {
+        MAX_PRICE_CHECK_LISTINGS_AUTH
+    } else {
+        MAX_PRICE_CHECK_LISTINGS_UNAUTH
+    };
     let take_ids: Vec<String> = search_parsed
         .result
         .into_iter()
-        .take(MAX_PRICE_CHECK_LISTINGS)
+        .take(max_listings)
         .collect();
 
     let mut listings = Vec::with_capacity(take_ids.len());
@@ -1022,11 +1052,20 @@ pub async fn run_live_trade2_search_with_misc_schema(
         }
     }
 
-    let exalt_values: Vec<f64> = listings
-        .iter()
-        .filter_map(|l| l.value_exalt.filter(|v| v.is_finite() && *v > 0.0))
-        .collect();
-    let stats = compute_price_stats(&exalt_values, rates.divine_to_exalt);
+    // Stably sort listings ascending by normalized Exalt price (finite Some(v) first, None last)
+    // so mixed-currency listings (Chaos / Exalt / Divine) always align with live conversion rates.
+    listings.sort_by(|a, b| {
+        let va = a.value_exalt.filter(|v| v.is_finite() && *v > 0.0);
+        let vb = b.value_exalt.filter(|v| v.is_finite() && *v > 0.0);
+        match (va, vb) {
+            (Some(x), Some(y)) => x.total_cmp(&y),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
+        }
+    });
+
+    let stats = compute_price_stats_from_listings(&listings, rates.divine_to_exalt);
 
     Ok(PriceCheckSearchResponse {
         league: req.league.clone(),
@@ -1276,24 +1315,40 @@ fn route_trade_mod_array(
         let raw_text = if let Some(s) = entry.as_str() {
             s
         } else if let Some(obj) = entry.as_object() {
-            let flags = obj.get("flags").and_then(Value::as_object);
-            let has_flag = |k: &str| -> bool {
-                flags
-                    .and_then(|f| f.get(k))
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)
-                    || obj.get(k).and_then(Value::as_bool).unwrap_or(false)
-            };
-            if has_flag("fractured") {
-                bucket = "fractured";
-            } else if has_flag("desecrated") {
-                bucket = "desecrated";
-            } else if has_flag("crafted") {
-                bucket = "crafted";
-            } else if has_flag("rune") {
-                bucket = "rune";
-            } else if has_flag("enchant") {
-                bucket = "enchant";
+            let domain = obj
+                .get("domain")
+                .and_then(Value::as_str)
+                .map(|s| s.trim().to_ascii_lowercase());
+            match domain.as_deref() {
+                Some("fractured") => bucket = "fractured",
+                Some("desecrated") => bucket = "desecrated",
+                Some("crafted") => bucket = "crafted",
+                Some("rune") | Some("augment") | Some("socketed") => bucket = "rune",
+                Some("enchant") | Some("enchantment") => bucket = "enchant",
+                Some("implicit") => bucket = "implicit",
+                _ => {
+                    let flags = obj.get("flags").and_then(Value::as_object);
+                    let has_flag = |k: &str| -> bool {
+                        flags
+                            .and_then(|f| f.get(k))
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false)
+                            || obj.get(k).and_then(Value::as_bool).unwrap_or(false)
+                    };
+                    if has_flag("fractured") {
+                        bucket = "fractured";
+                    } else if has_flag("desecrated") {
+                        bucket = "desecrated";
+                    } else if has_flag("crafted") {
+                        bucket = "crafted";
+                    } else if has_flag("rune") || has_flag("augment") {
+                        bucket = "rune";
+                    } else if has_flag("enchant") {
+                        bucket = "enchant";
+                    } else if has_flag("implicit") {
+                        bucket = "implicit";
+                    }
+                }
             }
             obj.get("description")
                 .or_else(|| obj.get("text"))
@@ -1432,6 +1487,97 @@ fn build_rich_meta_from_trade_item(item: &Value, item_quality: Option<i32>) -> R
 /// Computes Min, P25, Median, P75, and Mean across normalized Exalt prices
 /// (with linear-interpolated quartiles) and derives Divine equivalents.
 pub fn compute_price_stats(exalt_prices: &[f64], divine_to_exalt: Option<f64>) -> PriceCheckStats {
+    compute_price_stats_with_excluded(exalt_prices, divine_to_exalt, 0)
+}
+
+/// Computes robust valuation stats from fetched Trade2 listings, trimming obvious low-tail
+/// price-fixer / whisper-bait listings from the headline summary while keeping ALL rows
+/// visible in the listings table. Never trims legitimate flat cheap markets (e.g., 10× 1 ex IB).
+pub fn compute_price_stats_from_listings(
+    listings: &[TradeListingRow],
+    divine_to_exalt: Option<f64>,
+) -> PriceCheckStats {
+    let mut priced: Vec<(f64, bool)> = listings
+        .iter()
+        .filter_map(|l| {
+            l.value_exalt
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .map(|v| (v, l.is_merchant))
+        })
+        .collect();
+    priced.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    if priced.len() < 5 {
+        let vals: Vec<f64> = priced.into_iter().map(|(v, _)| v).collect();
+        return compute_price_stats_with_excluded(&vals, divine_to_exalt, 0);
+    }
+
+    let raw_vals: Vec<f64> = priced.iter().map(|(v, _)| *v).collect();
+    let raw_min = raw_vals[0];
+    let raw_p25 = percentile_sorted(&raw_vals, 0.25);
+    let raw_med = percentile_sorted(&raw_vals, 0.50);
+    let raw_p75 = percentile_sorted(&raw_vals, 0.75);
+    let iqr = (raw_p75 - raw_p25).max(0.0);
+
+    // Guard legitimate flat cheap markets (e.g., 10× 1 ex Instant Buyout listings)
+    // while still allowing a single low-tail bait listing below a flat floor (e.g. 1 ex WH before 9× 3 ex IB).
+    let is_flat_cheap =
+        raw_min >= raw_med * 0.70 || (iqr == 0.0 && raw_min == raw_p25 && raw_p25 == raw_med);
+    if is_flat_cheap {
+        return compute_price_stats_with_excluded(&raw_vals, divine_to_exalt, 0);
+    }
+
+    let ib_vals: Vec<f64> = priced
+        .iter()
+        .filter(|(_, is_merchant)| *is_merchant)
+        .map(|(v, _)| *v)
+        .collect();
+    let ib_stats = if ib_vals.len() >= 3 {
+        Some((
+            percentile_sorted(&ib_vals, 0.25),
+            percentile_sorted(&ib_vals, 0.50),
+        ))
+    } else {
+        None
+    };
+
+    let tukey_lo = raw_p25 - 1.5 * iqr;
+    let max_trim = ((priced.len() + 2) / 4).min(priced.len().saturating_sub(4));
+
+    let mut kept: Vec<f64> = Vec::with_capacity(priced.len());
+    let mut excluded: usize = 0;
+
+    for (val, is_merchant) in priced {
+        let is_low_outlier = if excluded < max_trim {
+            let whisper_bait = !is_merchant
+                && ib_stats.is_some_and(|(ib_p25, ib_med)| {
+                    val < ib_med * 0.45 && val < ib_p25 * 0.60
+                });
+            let tukey_bait = tukey_lo > 0.0 && val < tukey_lo && val < raw_med * 0.40;
+            let cliff_bait = val < raw_med * 0.25;
+            whisper_bait || tukey_bait || cliff_bait
+        } else {
+            false
+        };
+
+        if is_low_outlier {
+            excluded += 1;
+        } else {
+            kept.push(val);
+        }
+    }
+
+    if kept.is_empty() {
+        return compute_price_stats_with_excluded(&raw_vals, divine_to_exalt, 0);
+    }
+    compute_price_stats_with_excluded(&kept, divine_to_exalt, excluded)
+}
+
+fn compute_price_stats_with_excluded(
+    exalt_prices: &[f64],
+    divine_to_exalt: Option<f64>,
+    excluded_outlier_count: usize,
+) -> PriceCheckStats {
     let mut sorted: Vec<f64> = exalt_prices
         .iter()
         .copied()
@@ -1456,6 +1602,7 @@ pub fn compute_price_stats(exalt_prices: &[f64], divine_to_exalt: Option<f64>) -
             mean_divine: None,
             divine_to_exalt: d2e,
             priced_count: 0,
+            excluded_outlier_count: 0,
         };
     }
 
@@ -1483,6 +1630,7 @@ pub fn compute_price_stats(exalt_prices: &[f64], divine_to_exalt: Option<f64>) -
         mean_divine: to_div(mean_ex),
         divine_to_exalt: d2e,
         priced_count: sorted.len(),
+        excluded_outlier_count,
     }
 }
 
@@ -2116,5 +2264,88 @@ mod tests {
             .and_then(|m| m.get("filters"))
             .and_then(|f| f.get("identified"))
             .is_none());
+    }
+
+    #[test]
+    fn outlier_trimming_blocks_price_fixers_while_preserving_flat_cheap_markets() {
+        let mk = |ex: f64, is_merchant: bool| TradeListingRow {
+            id: "id".to_string(),
+            item_name: "Item".to_string(),
+            base_type: "Base".to_string(),
+            rarity: "Rare".to_string(),
+            price_amount: ex,
+            price_currency: "exalted".to_string(),
+            value_exalt: Some(ex),
+            value_divine: None,
+            indexed_at: String::new(),
+            account_name: "acc".to_string(),
+            online_status: Some("online".to_string()),
+            is_merchant,
+            gold_fee: if is_merchant { Some(100) } else { None },
+            whisper: None,
+            item_level: Some(80),
+            item_quality: None,
+            corrupted: false,
+            twice_corrupted: false,
+            icon_url: String::new(),
+            weighted_score: None,
+            item_json: "{}".to_string(),
+        };
+
+        // 1. Classic 1-exalt price-fixer bait in a 50-80 ex market -> excluded from stats
+        let baited = vec![
+            mk(1.0, false),
+            mk(1.0, false),
+            mk(45.0, true),
+            mk(50.0, true),
+            mk(50.0, true),
+            mk(55.0, true),
+            mk(60.0, true),
+            mk(65.0, true),
+            mk(70.0, true),
+            mk(80.0, true),
+        ];
+        let s1 = compute_price_stats_from_listings(&baited, Some(200.0));
+        assert_eq!(s1.excluded_outlier_count, 2);
+        assert_eq!(s1.min_exalt, Some(45.0));
+        assert_eq!(s1.priced_count, 8);
+        assert!(s1.median_exalt.unwrap() >= 55.0);
+
+        // 2. Flat 1-exalt cheap market (10x 1 ex IB) -> NEVER trimmed!
+        let flat_cheap: Vec<TradeListingRow> = (0..10).map(|_| mk(1.0, true)).collect();
+        let s2 = compute_price_stats_from_listings(&flat_cheap, Some(200.0));
+        assert_eq!(s2.excluded_outlier_count, 0);
+        assert_eq!(s2.min_exalt, Some(1.0));
+        assert_eq!(s2.median_exalt, Some(1.0));
+        assert_eq!(s2.priced_count, 10);
+
+        // 3. Normal 1-5 ex low-end market -> NEVER trimmed!
+        let low_spread: Vec<TradeListingRow> = [1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 5.0, 5.0]
+            .into_iter()
+            .map(|v| mk(v, true))
+            .collect();
+        let s3 = compute_price_stats_from_listings(&low_spread, Some(200.0));
+        assert_eq!(s3.excluded_outlier_count, 0);
+        assert_eq!(s3.min_exalt, Some(1.0));
+        assert_eq!(s3.priced_count, 8);
+    }
+
+    #[test]
+    fn route_trade_mod_array_honors_poe2_domain_field() {
+        let item_json = json!({
+            "name": "Woe Edge",
+            "typeLine": "Gilded Sword",
+            "baseType": "Gilded Sword",
+            "frameTypeId": "rare",
+            "explicitMods": [
+                { "description": "20% increased Attack Speed", "domain": "fractured" },
+                { "description": "+40 to maximum Life", "domain": "desecrated" },
+                { "description": "Adds 10 to 20 Fire Damage", "domain": "augment" }
+            ]
+        });
+        let rich = build_rich_meta_from_trade_item(&item_json, None);
+        assert_eq!(rich.fractured_mods, vec!["20% increased Attack Speed".to_string()]);
+        assert_eq!(rich.desecrated_mods, vec!["+40 to maximum Life".to_string()]);
+        assert_eq!(rich.rune_mods, vec!["Adds 10 to 20 Fire Damage".to_string()]);
     }
 }

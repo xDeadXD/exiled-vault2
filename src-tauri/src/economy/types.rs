@@ -219,3 +219,36 @@ pub struct HomeMarketWatchResponse {
     pub bottom_movers: Vec<EconomyItemRow>,
     pub warning: Option<String>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlobalSearchItemMatch {
+    pub id: String,
+    pub details_id: String,
+    pub name: String,
+    pub base_type: Option<String>,
+    pub category: String,
+    pub category_label: String,
+    pub icon_url: String,
+    pub price_divine: f64,
+    pub price_exalt: Option<f64>,
+    pub price_chaos: Option<f64>,
+    pub price_annul: Option<f64>,
+    pub default_display_currency: String,
+    pub change_7d_percent: f64,
+    pub volume_24h: f64,
+    pub is_unique: bool,
+    pub trade_url: Option<String>,
+    pub match_score: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlobalItemSearchResponse {
+    pub league: String,
+    pub query: String,
+    pub results: Vec<GlobalSearchItemMatch>,
+    pub cached_categories: usize,
+    pub total_categories: usize,
+    pub warming_in_background: bool,
+}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   AlertCircle,
@@ -40,11 +40,12 @@ import {
   syncTradeStaticData,
   type DevSampleFixture,
 } from "@/lib/priceCheck";
-import { isTauriRuntime } from "@/lib/tauri";
+import { isTauriRuntime, type HudInteractiveRect } from "@/lib/tauri";
 import { useAppStore } from "@/store/useAppStore";
 import { useComplexQueryStore } from "@/store/useComplexQueryStore";
 import { categoryCacheKey, useEconomyStore } from "@/store/useEconomyStore";
 import {
+  RANGE_AUTO_SEARCH_DEBOUNCE_MS,
   usePriceCheckStore,
   type PriceCheckPresetId,
 } from "@/store/usePriceCheckStore";
@@ -68,6 +69,8 @@ interface PriceCheckPopupProps {
   initialRawText?: string | null;
   triggerNonce?: number;
   dimBackdrop?: boolean;
+  onInteractiveRectsChange?: (rects: HudInteractiveRect[]) => void;
+  onPointerDraggingChange?: (dragging: boolean) => void;
   onClose: () => void;
 }
 
@@ -491,6 +494,8 @@ export function PriceCheckPopup({
   initialRawText,
   triggerNonce = 0,
   dimBackdrop = false,
+  onInteractiveRectsChange,
+  onPointerDraggingChange,
   onClose,
 }: PriceCheckPopupProps) {
   const parsedItem = usePriceCheckStore((s) => s.parsedItem);
@@ -516,6 +521,7 @@ export function PriceCheckPopup({
   const updateModFilter = usePriceCheckStore((s) => s.updateModFilter);
   const toggleCombinedMod = usePriceCheckStore((s) => s.toggleCombinedMod);
   const updateCombinedMod = usePriceCheckStore((s) => s.updateCombinedMod);
+  const relaxAllFilters = usePriceCheckStore((s) => s.relaxAllFilters);
   const applyPreset = usePriceCheckStore((s) => s.applyPreset);
   const selectUnidentifiedUnique = usePriceCheckStore((s) => s.selectUnidentifiedUnique);
   const searchAnyUnidentifiedUnique = usePriceCheckStore((s) => s.searchAnyUnidentifiedUnique);
@@ -691,13 +697,95 @@ export function PriceCheckPopup({
   }, [x, y, triggerNonce]);
 
   const activePointerCleanupRef = useRef<(() => void) | null>(null);
+  const lastReportedRectsSigRef = useRef("");
+
+  const publishInteractiveRects = useCallback(() => {
+    if (!onInteractiveRectsChange) return;
+    const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+    const padCss = 6;
+    const rects: HudInteractiveRect[] = [];
+
+    const pushEl = (widgetId: string, el: HTMLElement | null) => {
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return;
+      rects.push({
+        widgetId,
+        x: Math.round((r.left - padCss) * dpr),
+        y: Math.round((r.top - padCss) * dpr),
+        width: Math.round((r.width + padCss * 2) * dpr),
+        height: Math.round((r.height + padCss * 2) * dpr),
+      });
+    };
+
+    pushEl("price_check_popup", dialogRef.current);
+    if (typeof document !== "undefined") {
+      const portals = document.querySelectorAll<HTMLElement>('[role="listbox"]');
+      portals.forEach((node, idx) => pushEl(`price_check_listbox_${idx}`, node));
+    }
+
+    const sig = rects
+      .map((r) => `${r.widgetId}:${r.x},${r.y},${r.width},${r.height}`)
+      .join("|");
+    if (sig !== lastReportedRectsSigRef.current) {
+      lastReportedRectsSigRef.current = sig;
+      onInteractiveRectsChange(rects);
+    }
+  }, [onInteractiveRectsChange]);
+
+  useLayoutEffect(() => {
+    if (!onInteractiveRectsChange) return;
+    publishInteractiveRects();
+    const rafId =
+      typeof window !== "undefined"
+        ? window.requestAnimationFrame(() => publishInteractiveRects())
+        : 0;
+    const ro =
+      typeof ResizeObserver !== "undefined" && dialogRef.current
+        ? new ResizeObserver(() => publishInteractiveRects())
+        : null;
+    if (ro && dialogRef.current) {
+      ro.observe(dialogRef.current);
+    }
+    const mo =
+      typeof MutationObserver !== "undefined" && typeof document !== "undefined"
+        ? new MutationObserver(() => publishInteractiveRects())
+        : null;
+    if (mo && typeof document !== "undefined") {
+      mo.observe(document.body, { childList: true, subtree: true });
+    }
+    return () => {
+      if (rafId && typeof window !== "undefined") window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      mo?.disconnect();
+    };
+  }, [
+    publishInteractiveRects,
+    onInteractiveRectsChange,
+    pos.left,
+    pos.top,
+    size.width,
+    size.height,
+    isExchangeCardMode,
+    showUnidentifiedPicker,
+    pasteOpen,
+    converterOpen,
+    showHiddenMods,
+    parsing,
+    result,
+  ]);
 
   useEffect(() => {
     return () => {
       activePointerCleanupRef.current?.();
       activePointerCleanupRef.current = null;
+      onPointerDraggingChange?.(false);
+      if (onInteractiveRectsChange) {
+        lastReportedRectsSigRef.current = "";
+        onInteractiveRectsChange([]);
+      }
     };
-  }, []);
+  }, [onInteractiveRectsChange, onPointerDraggingChange]);
 
   const startDragMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -706,6 +794,7 @@ export function PriceCheckPopup({
     activePointerCleanupRef.current?.();
     setHoverAnchor(null);
     setInteracting(true);
+    onPointerDraggingChange?.(true);
 
     const startClientX = e.clientX;
     const startClientY = e.clientY;
@@ -726,6 +815,7 @@ export function PriceCheckPopup({
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
       window.removeEventListener("blur", onUp);
+      onPointerDraggingChange?.(false);
       if (activePointerCleanupRef.current === cleanup) {
         activePointerCleanupRef.current = null;
       }
@@ -750,6 +840,7 @@ export function PriceCheckPopup({
     activePointerCleanupRef.current?.();
     setHoverAnchor(null);
     setInteracting(true);
+    onPointerDraggingChange?.(true);
 
     const rect = dialogRef.current?.getBoundingClientRect();
     const startW = rect ? rect.width : size.width;
@@ -803,6 +894,7 @@ export function PriceCheckPopup({
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
       window.removeEventListener("blur", onUp);
+      onPointerDraggingChange?.(false);
       if (activePointerCleanupRef.current === cleanup) {
         activePointerCleanupRef.current = null;
       }
@@ -1657,25 +1749,65 @@ export function PriceCheckPopup({
             const patch: Partial<PriceCheckFilterState> = {};
             (patch as Record<string, unknown>)[prop.minKey] =
               v !== null && prop.isInteger ? Math.round(v) : v;
-            updateFilters(patch);
+            updateFilters(patch, RANGE_AUTO_SEARCH_DEBOUNCE_MS);
           }}
           onChangeMax={(v) => {
             if (!prop.maxKey) return;
             const patch: Partial<PriceCheckFilterState> = {};
             (patch as Record<string, unknown>)[prop.maxKey] =
               v !== null && prop.isInteger ? Math.round(v) : v;
-            updateFilters(patch);
+            updateFilters(patch, RANGE_AUTO_SEARCH_DEBOUNCE_MS);
           }}
+          onSubmitEnter={() => void runSearch(league)}
         />
       </div>
     );
   };
 
+  // Auto-focus dialog on open / fresh Ctrl+D trigger so Esc and Enter respond immediately
   useEffect(() => {
-    if (showUnidentifiedPicker) {
+    if (!parsing && parsedItem && !pasteOpen) {
       dialogRef.current?.focus({ preventScroll: true });
     }
-  }, [showUnidentifiedPicker]);
+  }, [parsing, parsedItem, triggerNonce, pasteOpen, showUnidentifiedPicker]);
+
+  const enabledModFilterCount = useMemo(() => {
+    if (!filters) return 0;
+    return (
+      filters.mods.filter((m) => m.enabled).length +
+      (filters.combinedMods ?? []).filter((c) => c.enabled).length
+    );
+  }, [filters]);
+
+  const handleDropWeakestMod = useCallback(() => {
+    if (!filters) return;
+    type Candidate =
+      | { kind: "mod"; index: number; score: number }
+      | { kind: "combined"; id: string; score: number };
+    const candidates: Candidate[] = [];
+    filters.mods.forEach((mf, idx) => {
+      if (!mf.enabled) return;
+      const detail =
+        mf.sourceModIndex !== undefined && mf.sourceModIndex !== null
+          ? scoreDetailByModIndex.get(mf.sourceModIndex)
+          : undefined;
+      const score = detail ? (detail.score5 ?? detail.weight / 20) : 2.5;
+      candidates.push({ kind: "mod", index: idx, score });
+    });
+    for (const cf of filters.combinedMods ?? []) {
+      if (!cf.enabled) continue;
+      candidates.push({ kind: "combined", id: cf.id, score: cf.score5 ?? 3.0 });
+    }
+    if (candidates.length === 0) return;
+    candidates.sort((a, b) => a.score - b.score);
+    const weakest = candidates[0];
+    if (weakest.kind === "mod") {
+      updateModFilter(weakest.index, { enabled: false }, null);
+    } else {
+      updateCombinedMod(weakest.id, { enabled: false }, null);
+    }
+    void runSearch(league);
+  }, [filters, scoreDetailByModIndex, updateModFilter, updateCombinedMod, runSearch, league]);
 
   const hasListingsPane = Boolean(result || (searching && !dirtyFilters));
   const viewportMaxH =
@@ -1683,15 +1815,16 @@ export function PriceCheckPopup({
 
   return (
     <>
-      <div
-        aria-hidden="true"
-        onMouseDown={(e) => {
-          if (e.target === e.currentTarget) handleClose();
-        }}
-        className={`pointer-events-auto fixed inset-0 z-40 ${
-          dimBackdrop ? "bg-[#080705]/65 backdrop-blur-[2px]" : "bg-transparent"
-        }`}
-      />
+      {/* Full-screen backdrop ONLY in main-window modal preview; HUD mode stays click-through outside dialog */}
+      {dimBackdrop && (
+        <div
+          aria-hidden="true"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) handleClose();
+          }}
+          className="pointer-events-auto fixed inset-0 z-40 bg-[#080705]/65 backdrop-blur-[2px]"
+        />
+      )}
 
       {/* Moveable & Resizable Evaluate-Style Obsidian-Gold Card */}
       <div
@@ -2153,11 +2286,20 @@ export function PriceCheckPopup({
                             maxVal={cf.max}
                             minPlaceholder={String(cf.totalValue)}
                             onChangeMin={(v) =>
-                              updateCombinedMod(cf.id, { min: v, enabled: true })
+                              updateCombinedMod(
+                                cf.id,
+                                { min: v, enabled: true },
+                                RANGE_AUTO_SEARCH_DEBOUNCE_MS,
+                              )
                             }
                             onChangeMax={(v) =>
-                              updateCombinedMod(cf.id, { max: v, enabled: true })
+                              updateCombinedMod(
+                                cf.id,
+                                { max: v, enabled: true },
+                                RANGE_AUTO_SEARCH_DEBOUNCE_MS,
+                              )
                             }
+                            onSubmitEnter={() => void runSearch(league)}
                           />
                         </div>
                       ))}
@@ -2238,12 +2380,17 @@ export function PriceCheckPopup({
                                 minPlaceholder={String(cf.countMin)}
                                 hideMax
                                 onChangeMin={(v) =>
-                                  updateCombinedMod(cf.id, {
-                                    countMin: v !== null ? Math.max(1, Math.round(v)) : 1,
-                                    enabled: true,
-                                  })
+                                  updateCombinedMod(
+                                    cf.id,
+                                    {
+                                      countMin: v !== null ? Math.max(1, Math.round(v)) : 1,
+                                      enabled: true,
+                                    },
+                                    RANGE_AUTO_SEARCH_DEBOUNCE_MS,
+                                  )
                                 }
                                 onChangeMax={() => {}}
+                                onSubmitEnter={() => void runSearch(league)}
                               />
                             ) : (
                               <InlineRangeInputs
@@ -2252,11 +2399,20 @@ export function PriceCheckPopup({
                                 maxVal={cf.max}
                                 minPlaceholder={String(cf.totalValue)}
                                 onChangeMin={(v) =>
-                                  updateCombinedMod(cf.id, { min: v, enabled: true })
+                                  updateCombinedMod(
+                                    cf.id,
+                                    { min: v, enabled: true },
+                                    RANGE_AUTO_SEARCH_DEBOUNCE_MS,
+                                  )
                                 }
                                 onChangeMax={(v) =>
-                                  updateCombinedMod(cf.id, { max: v, enabled: true })
+                                  updateCombinedMod(
+                                    cf.id,
+                                    { max: v, enabled: true },
+                                    RANGE_AUTO_SEARCH_DEBOUNCE_MS,
+                                  )
                                 }
+                                onSubmitEnter={() => void runSearch(league)}
                               />
                             )}
                           </div>
@@ -2406,11 +2562,20 @@ export function PriceCheckPopup({
                                   }
                                   disabledNumeric={mod.primaryValue === null}
                                   onChangeMin={(v) =>
-                                    updateModFilter(filterIdx, { min: v, enabled: true })
+                                    updateModFilter(
+                                      filterIdx,
+                                      { min: v, enabled: true },
+                                      RANGE_AUTO_SEARCH_DEBOUNCE_MS,
+                                    )
                                   }
                                   onChangeMax={(v) =>
-                                    updateModFilter(filterIdx, { max: v, enabled: true })
+                                    updateModFilter(
+                                      filterIdx,
+                                      { max: v, enabled: true },
+                                      RANGE_AUTO_SEARCH_DEBOUNCE_MS,
+                                    )
                                   }
+                                  onSubmitEnter={() => void runSearch(league)}
                                 />
                               ) : (
                                 <div className="col-span-2 text-center text-[9.5px] text-[#5B554C]">
@@ -2506,11 +2671,20 @@ export function PriceCheckPopup({
                                     maxVal={cf.max}
                                     minPlaceholder={String(cf.totalValue)}
                                     onChangeMin={(v) =>
-                                      updateCombinedMod(cf.id, { min: v, enabled: true })
+                                      updateCombinedMod(
+                                        cf.id,
+                                        { min: v, enabled: true },
+                                        RANGE_AUTO_SEARCH_DEBOUNCE_MS,
+                                      )
                                     }
                                     onChangeMax={(v) =>
-                                      updateCombinedMod(cf.id, { max: v, enabled: true })
+                                      updateCombinedMod(
+                                        cf.id,
+                                        { max: v, enabled: true },
+                                        RANGE_AUTO_SEARCH_DEBOUNCE_MS,
+                                      )
                                     }
+                                    onSubmitEnter={() => void runSearch(league)}
                                   />
                                 </div>
                               ))}
@@ -2602,11 +2776,20 @@ export function PriceCheckPopup({
                                         }
                                         disabledNumeric={mod.primaryValue === null}
                                         onChangeMin={(v) =>
-                                          updateModFilter(filterIdx, { min: v, enabled: true })
+                                          updateModFilter(
+                                            filterIdx,
+                                            { min: v, enabled: true },
+                                            RANGE_AUTO_SEARCH_DEBOUNCE_MS,
+                                          )
                                         }
                                         onChangeMax={(v) =>
-                                          updateModFilter(filterIdx, { max: v, enabled: true })
+                                          updateModFilter(
+                                            filterIdx,
+                                            { max: v, enabled: true },
+                                            RANGE_AUTO_SEARCH_DEBOUNCE_MS,
+                                          )
                                         }
+                                        onSubmitEnter={() => void runSearch(league)}
                                       />
                                     ) : (
                                       <div
@@ -2624,8 +2807,8 @@ export function PriceCheckPopup({
                         </div>
                       )}
 
-                      {/* Discreet Refresh Trade Data strip when unmatched modifiers exist */}
-                      {unmatchedModCount > 0 && (
+                      {/* Discreet Refresh Trade Data strip when unmatched modifiers exist (never on Currency) */}
+                      {!isCurrency && unmatchedModCount > 0 && (
                         <div className="mt-1.5 flex items-center justify-between gap-2 rounded-[3px] border border-[#3B3328]/80 bg-[#14120F] px-2.5 py-1 text-[10.5px] text-[#A49B8D]">
                           <span>
                             {unmatchedModCount} {unmatchedModCount === 1 ? "modifier is" : "modifiers are"} not searchable on Trade yet.
@@ -2823,9 +3006,9 @@ export function PriceCheckPopup({
                   </div>
                 )}
 
-                {/* 4. Three Clean Presets: Exact Match | Broad (-10%) | Crafting Base */}
+                {/* 4. Three Clean Presets + Prominent 1-Click Base ⇄ Class Toggle */}
                 {!isCurrency && (
-                  <div className="flex shrink-0 flex-wrap items-center justify-center gap-2 border-t border-[#221E1A] bg-[#110F0D] px-2.5 py-1.5 text-[11px]">
+                  <div className="flex shrink-0 flex-wrap items-center justify-center gap-1.5 border-t border-[#221E1A] bg-[#110F0D] px-2.5 py-1.5 text-[11px]">
                     {(
                       [
                         { id: "exact_match", label: "Exact Match" },
@@ -2856,6 +3039,40 @@ export function PriceCheckPopup({
                         </button>
                       );
                     })}
+
+                    {canToggleBaseVsCat && (
+                      <>
+                        <span
+                          aria-hidden="true"
+                          className="mx-0.5 h-3.5 w-px bg-[#2C261F]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateFilters({ matchBaseType: !filters.matchBaseType })
+                          }
+                          title={
+                            filters.matchBaseType
+                              ? `Searching exact base "${parsedItem.baseType}". Click to broaden to all ${parsedItem.itemClass || "items in this class"}.`
+                              : `Searching all ${parsedItem.itemClass || "items in this class"}. Click to lock exact base "${parsedItem.baseType}".`
+                          }
+                          className={`inline-flex max-w-[200px] items-center gap-1 rounded-[2px] border px-2 py-0.5 text-[10.5px] font-medium transition-colors ${
+                            filters.matchBaseType
+                              ? "border-[#6E5D42] bg-[#221B12] text-[#E8CF96] hover:border-[#9E8458]"
+                              : "border-[#383128] bg-[#181512] text-[#C5BCB0] hover:border-[#6E5D42] hover:text-[#EDE5D5]"
+                          }`}
+                        >
+                          <span className="shrink-0 text-[9px] font-semibold tracking-wider text-[#9A8B74] uppercase">
+                            {filters.matchBaseType ? "Base" : "Class"}
+                          </span>
+                          <span className="truncate">
+                            {filters.matchBaseType
+                              ? parsedItem.baseType
+                              : parsedItem.itemClass || "Category"}
+                          </span>
+                        </button>
+                      </>
+                    )}
                   </div>
                 )}
 
@@ -2916,7 +3133,7 @@ export function PriceCheckPopup({
                       )
                     )}
 
-                    {(!result || dirtyFilters) && (
+                    {!result && (
                       <div className="flex shrink-0 items-center gap-1.5 px-2.5 pt-1.5 pb-1.5">
                         <button
                           type="button"
@@ -2959,17 +3176,22 @@ export function PriceCheckPopup({
                           <div className="flex items-center gap-1 text-[9.5px] tracking-wider text-[#857C6E] uppercase">
                             <span>Estimated Value</span>
                             <span
-                              title={
+                              title={[
                                 result?.stats.divineToExalt
                                   ? `Computed from live Path of Exile 2 trade listings normalized via poe.ninja (1 Divine = ${formatCompactNumber(result.stats.divineToExalt)} Exalt).`
-                                  : "Computed from live Path of Exile 2 trade listings."
-                              }
+                                  : "Computed from live Path of Exile 2 trade listings.",
+                                (result?.stats.excludedOutlierCount ?? 0) > 0
+                                  ? `Excluded ${result?.stats.excludedOutlierCount} extreme low-tail outlier ${result?.stats.excludedOutlierCount === 1 ? "listing" : "listings"} from the headline estimate (all listings remain shown below).`
+                                  : null,
+                              ]
+                                .filter(Boolean)
+                                .join(" ")}
                               className="inline-flex cursor-help items-center text-[#6E665A] hover:text-[#C5BCB0]"
                             >
                               <HelpCircle className="h-2.5 w-2.5" />
                             </span>
                           </div>
-                          <div className="mt-0.5 flex items-center gap-2 text-[10px] text-[#857C6E] tabular-nums">
+                          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[10px] text-[#857C6E] tabular-nums">
                             <span>
                               Range:{" "}
                               <strong className="font-medium text-[#C5BCB0]">
@@ -2983,6 +3205,21 @@ export function PriceCheckPopup({
                                 {estimatedDisplay.reliability.label}
                               </strong>
                             </span>
+                            {(result?.stats.excludedOutlierCount ?? 0) > 0 && (
+                              <>
+                                <span>·</span>
+                                <span
+                                  title="Extreme low-tail bait listings were excluded from Estimated Value while staying visible in the list below"
+                                  className="text-[#9E8B6C]"
+                                >
+                                  {result?.stats.excludedOutlierCount}{" "}
+                                  {result?.stats.excludedOutlierCount === 1
+                                    ? "outlier"
+                                    : "outliers"}{" "}
+                                  excluded
+                                </span>
+                              </>
+                            )}
                           </div>
                         </div>
 
@@ -3031,14 +3268,42 @@ export function PriceCheckPopup({
                           <span className="text-[#857C6E]">pathofexile.com/trade2</span>
                         )}
 
-                        <button
-                          type="button"
-                          onClick={() => void runSearch(league)}
-                          title="Refresh results"
-                          className="flex h-[20px] w-[20px] items-center justify-center rounded-[2px] text-[#9A9184] transition-colors hover:bg-[#1E1B17] hover:text-[#EDE5D5]"
-                        >
-                          <RefreshCw className={`h-3 w-3 ${searching ? "animate-spin" : ""}`} />
-                        </button>
+                        <div className="flex items-center gap-1">
+                          {(dirtyFilters || searching) && (
+                            <button
+                              type="button"
+                              onClick={() => void runSearch(league)}
+                              title="Search immediately with current filters"
+                              className="inline-flex h-[20px] items-center gap-1 rounded-[2px] border border-[#6E5D42] bg-[#241D12] px-2 text-[10px] font-semibold text-[#F4E7C9] transition-colors hover:border-[#A48B62] hover:bg-[#302617]"
+                            >
+                              {searching ? (
+                                <>
+                                  <Loader2 className="h-2.5 w-2.5 animate-spin text-[#DFC38E]" />
+                                  <span>Updating…</span>
+                                </>
+                              ) : (
+                                <span>Search</span>
+                              )}
+                            </button>
+                          )}
+                          {showCancelButton && (
+                            <button
+                              type="button"
+                              onClick={cancelSearch}
+                              className="inline-flex h-[20px] items-center rounded-[2px] border border-[#4A3B2E] bg-[#171310] px-1.5 text-[10px] text-[#C5BCB0] hover:border-[#8C4D4D] hover:text-[#F4B4B4]"
+                            >
+                              Cancel
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void runSearch(league)}
+                            title="Refresh results"
+                            className="flex h-[20px] w-[20px] items-center justify-center rounded-[2px] text-[#9A9184] transition-colors hover:bg-[#1E1B17] hover:text-[#EDE5D5]"
+                          >
+                            <RefreshCw className={`h-3 w-3 ${searching ? "animate-spin" : ""}`} />
+                          </button>
+                        </div>
                       </div>
 
                       <div className="mt-1.5 grid grid-cols-3 gap-1.5">
@@ -3121,16 +3386,40 @@ export function PriceCheckPopup({
                             )}
                           </div>
                         ) : result && result.listings.length === 0 ? (
-                          <div className="px-4 py-6 text-center text-[11.5px] text-[#857C6E]">
-                            No matching listings. Click{" "}
-                            <button
-                              type="button"
-                              onClick={() => void applyPreset(league, "broad_10")}
-                              className="font-semibold text-[#DFC38E] underline"
-                            >
-                              Broad (-10%)
-                            </button>{" "}
-                            to widen bounds.
+                          <div className="flex flex-col items-center justify-center gap-2 px-4 py-5 text-center text-[11.5px] text-[#857C6E]">
+                            <span>No matching listings for the current filters.</span>
+                            <div className="flex flex-wrap items-center justify-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  relaxAllFilters(0.15, null);
+                                  void runSearch(league);
+                                }}
+                                className="rounded-[2px] border border-[#6E5D42] bg-[#221B12] px-2.5 py-1 text-[10.5px] font-medium text-[#F0DFB8] transition-colors hover:border-[#A48B62] hover:bg-[#2E2518]"
+                              >
+                                Relax -15%
+                              </button>
+                              {canToggleBaseVsCat && filters.matchBaseType && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void updateFiltersAndSearch(league, { matchBaseType: false })
+                                  }
+                                  className="rounded-[2px] border border-[#4A4033] bg-[#1B1814] px-2.5 py-1 text-[10.5px] font-medium text-[#DDD4C4] transition-colors hover:border-[#6E5D42] hover:text-[#EDE5D5]"
+                                >
+                                  Switch to {parsedItem.itemClass || "Class"}
+                                </button>
+                              )}
+                              {enabledModFilterCount > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={handleDropWeakestMod}
+                                  className="rounded-[2px] border border-[#4A4033] bg-[#1B1814] px-2.5 py-1 text-[10.5px] font-medium text-[#DDD4C4] transition-colors hover:border-[#6E5D42] hover:text-[#EDE5D5]"
+                                >
+                                  Drop weakest mod
+                                </button>
+                              )}
+                            </div>
                           </div>
                         ) : (
                           (result?.listings ?? []).map((row) => {
@@ -3403,6 +3692,7 @@ function InlineRangeInputs({
   disabledNumeric = false,
   onChangeMin,
   onChangeMax,
+  onSubmitEnter,
 }: {
   active: boolean;
   minVal: number | null;
@@ -3413,7 +3703,25 @@ function InlineRangeInputs({
   disabledNumeric?: boolean;
   onChangeMin: (v: number | null) => void;
   onChangeMax: (v: number | null) => void;
+  onSubmitEnter?: () => void;
 }) {
+  const [minDraft, setMinDraft] = useState(() => (minVal === null ? "" : String(minVal)));
+  const [maxDraft, setMaxDraft] = useState(() => (maxVal === null ? "" : String(maxVal)));
+  const minFocusedRef = useRef(false);
+  const maxFocusedRef = useRef(false);
+
+  useEffect(() => {
+    if (!minFocusedRef.current) {
+      setMinDraft(minVal === null ? "" : String(minVal));
+    }
+  }, [minVal]);
+
+  useEffect(() => {
+    if (!maxFocusedRef.current) {
+      setMaxDraft(maxVal === null ? "" : String(maxVal));
+    }
+  }, [maxVal]);
+
   if (disabledNumeric) {
     return (
       <div className="col-span-2">
@@ -3434,6 +3742,18 @@ function InlineRangeInputs({
     ? "border-[#544A3C] bg-[#1C1A17] text-[#EDE5D5] placeholder-[#827A6E]"
     : "border-[#2B2620] bg-[#141210] text-[#857C6E] placeholder-[#5A544B] hover:border-[#423B33]";
 
+  const parseDraft = (raw: string): { commit: boolean; value: number | null } => {
+    const s = raw.replace(",", ".").trim();
+    if (s === "") return { commit: true, value: null };
+    // Allow in-progress negative/decimal typing ("-", ".", "-.", "1.") without stripping
+    if (s === "-" || s === "." || s === "-." || s.endsWith(".")) {
+      return { commit: false, value: null };
+    }
+    const n = Number.parseFloat(s);
+    if (Number.isFinite(n)) return { commit: true, value: n };
+    return { commit: false, value: null };
+  };
+
   return (
     <>
       <input
@@ -3441,15 +3761,45 @@ function InlineRangeInputs({
         inputMode="decimal"
         aria-label="Filter minimum"
         placeholder={minPlaceholder}
-        value={minVal === null ? "" : String(minVal)}
-        onChange={(e) => {
-          const s = e.target.value.replace(",", ".").trim();
+        value={minDraft}
+        onFocus={() => {
+          minFocusedRef.current = true;
+        }}
+        onBlur={() => {
+          minFocusedRef.current = false;
+          const s = minDraft.replace(",", ".").trim();
           if (s === "") {
-            onChangeMin(null);
+            if (minVal !== null) onChangeMin(null);
+            setMinDraft("");
           } else {
             const n = Number.parseFloat(s);
-            if (Number.isFinite(n)) onChangeMin(n);
+            if (Number.isFinite(n)) {
+              if (n !== minVal) onChangeMin(n);
+              setMinDraft(String(n));
+            } else {
+              setMinDraft(minVal === null ? "" : String(minVal));
+            }
           }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            e.stopPropagation();
+            const s = minDraft.replace(",", ".").trim();
+            if (s === "") {
+              if (minVal !== null) onChangeMin(null);
+            } else {
+              const n = Number.parseFloat(s);
+              if (Number.isFinite(n) && n !== minVal) onChangeMin(n);
+            }
+            onSubmitEnter?.();
+          }
+        }}
+        onChange={(e) => {
+          const nextRaw = e.target.value;
+          setMinDraft(nextRaw);
+          const parsed = parseDraft(nextRaw);
+          if (parsed.commit) onChangeMin(parsed.value);
         }}
         className={`h-[22px] w-full rounded-[2px] border px-1 text-center text-[11px] tabular-nums focus:border-[#8C7653] focus:outline-none ${inputCls}`}
       />
@@ -3463,15 +3813,45 @@ function InlineRangeInputs({
           inputMode="decimal"
           aria-label="Filter maximum"
           placeholder={maxPlaceholder}
-          value={maxVal === null ? "" : String(maxVal)}
-          onChange={(e) => {
-            const s = e.target.value.replace(",", ".").trim();
+          value={maxDraft}
+          onFocus={() => {
+            maxFocusedRef.current = true;
+          }}
+          onBlur={() => {
+            maxFocusedRef.current = false;
+            const s = maxDraft.replace(",", ".").trim();
             if (s === "") {
-              onChangeMax(null);
+              if (maxVal !== null) onChangeMax(null);
+              setMaxDraft("");
             } else {
               const n = Number.parseFloat(s);
-              if (Number.isFinite(n)) onChangeMax(n);
+              if (Number.isFinite(n)) {
+                if (n !== maxVal) onChangeMax(n);
+                setMaxDraft(String(n));
+              } else {
+                setMaxDraft(maxVal === null ? "" : String(maxVal));
+              }
             }
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              e.stopPropagation();
+              const s = maxDraft.replace(",", ".").trim();
+              if (s === "") {
+                if (maxVal !== null) onChangeMax(null);
+              } else {
+                const n = Number.parseFloat(s);
+                if (Number.isFinite(n) && n !== maxVal) onChangeMax(n);
+              }
+              onSubmitEnter?.();
+            }
+          }}
+          onChange={(e) => {
+            const nextRaw = e.target.value;
+            setMaxDraft(nextRaw);
+            const parsed = parseDraft(nextRaw);
+            if (parsed.commit) onChangeMax(parsed.value);
           }}
           className={`h-[22px] w-full rounded-[2px] border px-1 text-center text-[11px] tabular-nums focus:border-[#8C7653] focus:outline-none ${inputCls}`}
         />

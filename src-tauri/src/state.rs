@@ -178,15 +178,17 @@ pub fn emit_to_main_and_hud<S: Serialize>(app: &AppHandle, event: &str, payload:
 }
 
 /// Ensures the transparent `hud` window's click-through property always matches
-/// interactive modes (`hud_edit_mode`, `price_check_open`, `stash_calibration_mode`,
-/// `purchase_capture_open`), active widget dragging, and cursor hover state.
-/// Serialized through `hud_ignore_cursor_lock` so modal open/close and the 35ms
-/// hit-test tracker can never race. Normal `stash_overlay_visible` gameplay stays 100% click-through!
+/// full-screen modal modes (`hud_edit_mode`, `stash_calibration_mode`, `purchase_capture_open`),
+/// active pointer dragging, and rect-scoped cursor hover state (which covers both Floating HUD
+/// widgets AND the `Ctrl+D` Price Check popup + dropdown portals so outside clicks pass directly
+/// to PoE 2 without being eaten).
+/// Serialized through `hud_ignore_cursor_lock` so modal open/close and the hit-test tracker
+/// can never race. Normal `stash_overlay_visible` gameplay stays 100% click-through!
 pub fn sync_hud_interactivity(app: &AppHandle) -> AppResult<bool> {
     sync_hud_interactivity_inner(app, true)
 }
 
-/// Fast path used by the 35ms hit-test tracker: evaluates all interactive flags under
+/// Fast path used by the hit-test tracker: evaluates all interactive flags under
 /// `hud_ignore_cursor_lock` and only invokes `hud.set_ignore_cursor_events` when the desired
 /// click-through state actually changed.
 pub fn sync_hud_interactivity_if_changed(app: &AppHandle) -> AppResult<bool> {
@@ -204,10 +206,6 @@ fn sync_hud_interactivity_inner(app: &AppHandle, force_apply: bool) -> AppResult
         .hud_edit_mode
         .lock()
         .map_err(|e| AppError::StateLock(e.to_string()))?;
-    let price_check_open = *state
-        .price_check_open
-        .lock()
-        .map_err(|e| AppError::StateLock(e.to_string()))?;
     let stash_calibration = *state
         .stash_calibration_mode
         .lock()
@@ -217,8 +215,7 @@ fn sync_hud_interactivity_inner(app: &AppHandle, force_apply: bool) -> AppResult
         .lock()
         .map_err(|e| AppError::StateLock(e.to_string()))?;
 
-    let modal_interactive =
-        edit_mode || price_check_open || stash_calibration || purchase_capture;
+    let modal_interactive = edit_mode || stash_calibration || purchase_capture;
     let widget_interactive = state.hud_pointer_dragging.load(Ordering::SeqCst)
         || state.hud_cursor_over_widget.load(Ordering::SeqCst);
     let interactive = modal_interactive || widget_interactive;

@@ -1,7 +1,8 @@
 pub mod parser;
 pub use parser::{
     extract_numbers, infer_trade_category, item_class_from_trade_category, parse_full_poe2_item,
-    relax_filter_min, ItemBaseResolver, ParsedItemMod, ParsedPoe2Item, ResolvedBaseInfo,
+    pick_more_specific_trade_category, relax_filter_max, relax_filter_min, ItemBaseResolver,
+    ParsedItemMod, ParsedPoe2Item, ResolvedBaseInfo,
 };
 
 use serde::{Deserialize, Serialize};
@@ -378,7 +379,41 @@ pub fn infer_item_category(item_class: &str, rarity: &str, name: &str, base_type
     if lower_name.contains("splinter") || lower_name.contains("fragment") || lower_name.contains("reliquary key") || lower_name.contains("crisis fragment") {
         return "Fragments".to_string();
     }
-    if lower_name.contains("logbook") || lower_name.contains("artifact") || lower_name.contains("coinage") {
+    if lower_name.contains("verisium")
+        || lower_name.contains("alloy")
+        || lower_name.contains("starlit ore")
+        || lower_name.contains("crest of the ")
+    {
+        return "Verisium & Alloys".to_string();
+    }
+    if lower_name.contains("bloodvial")
+        || lower_name.contains("bloodstone")
+        || lower_name.contains("forgemark")
+        || lower_name.contains("crimson iron")
+        || lower_name.contains("sanguine iron")
+        || lower_name.contains("sovereign iron")
+        || lower_name.contains("crimson copper")
+        || lower_name.contains("crimson silver")
+        || lower_name.contains("crimson leather")
+        || lower_name.contains("scarlet hide")
+        || lower_name.contains("incurable hide")
+        || lower_name.contains("undying hide")
+        || lower_name.contains("vermilion gold")
+        || lower_name.contains("auric gold")
+        || lower_name.contains("eternal gold")
+    {
+        return "Forgemarks".to_string();
+    }
+    if lower_name.contains("logbook")
+        || lower_name.contains("artifact")
+        || lower_name.contains("coinage")
+        || lower_name.contains("blazing flux")
+        || lower_name.contains("chilling flux")
+        || lower_name.contains("crackling flux")
+        || lower_name.contains("void flux")
+        || lower_name.contains("perfect flux")
+        || lower_name.contains("thaumaturgic flux")
+    {
         return "Expedition".to_string();
     }
     if cls.contains("currency") || rarity.eq_ignore_ascii_case("Currency") {

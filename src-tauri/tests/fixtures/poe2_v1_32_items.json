@@ -1,0 +1,505 @@
+[
+  {
+    "id": "wep_01_1h_sword_q0",
+    "bucket": "1. Rare Weapons",
+    "clipboard": "Item Class: One Hand Swords\nRarity: Rare\nBehemoth Scratch\nImperial Sword\n--------\nPhysical Damage: 82-116 (augmented)\nCritical Hit Chance: 5.00%\nAttacks per Second: 1.73 (augmented)\n--------\nRequires: Level 78, 80 Str, 100 Dex\n--------\nItem Level: 78\n--------\nRallies for 11% of Weapon Damage (implicit)\n--------\n28% increased Physical Damage\nAdds 9 to 17 Physical Damage\n+58 to Accuracy Rating\n19% increased Attack Speed\n+3 to Level of all Melee Skills\nCauses 38% increased Stun Buildup",
+    "expectedTradeCategory": "weapon.onesword",
+    "expectedRarity": "Rare",
+    "expectedBaseType": "Imperial Sword",
+    "expectedModCount": 7,
+    "expectedTruthHashes": [
+      "implicit.stat_4196525409",
+      "explicit.stat_1509134228",
+      "explicit.stat_1940865751",
+      "explicit.stat_691932474",
+      "explicit.stat_210067635",
+      "explicit.stat_9187492",
+      "explicit.stat_791928121"
+    ]
+  },
+  {
+    "id": "wep_02_spear_runed_q20",
+    "bucket": "1. Rare Weapons",
+    "clipboard": "Item Class: Spears\nRarity: Rare\nBrimstone Edge\nSpiked Spear\n--------\nQuality: +20% (augmented)\nPhysical Damage: 196-377 (augmented)\nCritical Hit Chance: 8.58% (augmented)\nAttacks per Second: 1.50\n--------\nRequires: Level 77, 50 Str, 127 Dex\n--------\nSockets: S S\n--------\nItem Level: 78\n--------\n36% increased Physical Damage (rune)\nBonded: 40% increased effect of Fully Broken Armour (rune)\n--------\nBleeding you inflict deals damage 14% faster (implicit)\n--------\n+27 to Dexterity (fractured)\n178% increased Physical Damage\nAdds 11 to 23 Physical Damage\n+90 to Accuracy Rating\nCauses 59% increased Stun Buildup\n43% increased Critical Hit Chance\n--------\nCorrupted",
+    "expectedTradeCategory": "weapon.spear",
+    "expectedRarity": "Rare",
+    "expectedBaseType": "Spiked Spear",
+    "expectedModCount": 9,
+    "expectedTruthHashes": [
+      "rune.stat_1509134228",
+      "rune.stat_1039491398",
+      "implicit.stat_3828375170",
+      "fractured.stat_3261801346",
+      "explicit.stat_1509134228",
+      "explicit.stat_1940865751",
+      "explicit.stat_691932474",
+      "explicit.stat_791928121",
+      "explicit.stat_2375316951"
+    ]
+  },
+  {
+    "id": "wep_03_bow_hybrid_phys_ele",
+    "bucket": "1. Rare Weapons",
+    "clipboard": "Item Class: Bows\nRarity: Rare\nGlyph Mark\nGuardian Bow\n--------\nQuality: +20% (augmented)\nPhysical Damage: 107-177 (augmented)\nElemental Damage: 73-122 (fire), 1-30 (lightning)\nCritical Hit Chance: 5.00%\nAttacks per Second: 1.31 (augmented)\n--------\nRequires: Level 77, 163 Dex\n--------\nSockets: S S\n--------\nItem Level: 81\n--------\nAdds 1 to 30 Lightning Damage (rune)\n25% increased Magnitude of Poison you inflict (rune)\nBonded: 30% increased Magnitude of Shock you inflict (rune)\n--------\nProjectile Attacks have 25% chance to Chain (implicit)\n--------\nAdds 73 to 122 Fire Damage\n+277 to Accuracy Rating\nGain 36 Mana per enemy killed\n15% increased Light Radius\n68% increased Physical Damage (desecrated)\n+155 to Accuracy Rating (desecrated)\n14% increased Attack Speed (crafted)",
+    "expectedTradeCategory": "weapon.bow",
+    "expectedRarity": "Rare",
+    "expectedBaseType": "Guardian Bow",
+    "expectedModCount": 11,
+    "expectedTruthHashes": [
+      "rune.stat_3336890334",
+      "rune.stat_2487305362",
+      "rune.stat_2430860292",
+      "implicit.stat_1028592286",
+      "explicit.stat_709508406",
+      "explicit.stat_691932474",
+      "explicit.stat_1368271171",
+      "explicit.stat_1263695895",
+      "desecrated.stat_1509134228",
+      "desecrated.stat_691932474",
+      "crafted.stat_210067635"
+    ]
+  },
+  {
+    "id": "wep_04_dagger_1_0",
+    "bucket": "1. Rare Weapons",
+    "clipboard": "Item Class: Daggers\nRarity: Rare\nRage Impaler\nStorm Dagger\n--------\nPhysical Damage: 17-100 (augmented)\nLightning Damage: 4-25 (lightning)\nCritical Hit Chance: 15.00%\nAttacks per Second: 1.70\n--------\nRequires: Level 77, 98 Dex, 78 Int\n--------\nItem Level: 80\n--------\nImpales inflicted with this Weapon are Electrified (implicit)\n--------\n67% increased Physical Damage\n77% increased Elemental Damage with Attacks\n+5 to Intelligence\nGain 21 Mana per enemy killed\nCauses 22% increased Stun Buildup",
+    "expectedTradeCategory": "weapon.dagger",
+    "expectedRarity": "Rare",
+    "expectedBaseType": "Storm Dagger",
+    "expectedModCount": 6,
+    "expectedTruthHashes": [
+      "implicit.stat_1978912280",
+      "explicit.stat_1509134228",
+      "explicit.stat_387439868",
+      "explicit.stat_328541901",
+      "explicit.stat_1368271171",
+      "explicit.stat_791928121"
+    ]
+  },
+  {
+    "id": "wep_05_trap_1_0",
+    "bucket": "1. Rare Weapons",
+    "clipboard": "Item Class: Traps\nRarity: Rare\nSoul Contraption\nClamping Trap\n--------\nPhysical Damage: 11-20\nElemental Damage: 4-6 (fire), 1-9 (lightning)\nCritical Hit Chance: 11.40% (augmented)\nAttacks per Second: 1.70\n--------\nRequires: Level 11, 14 Dex, 14 Int\n--------\nItem Level: 19\n--------\nPhysical Damage is Pinning (implicit)\n--------\nAdds 4 to 6 Fire Damage\nAdds 1 to 9 Lightning Damage\nGain 6 Life per enemy killed\n14% increased Critical Hit Chance",
+    "expectedTradeCategory": "weapon.trap",
+    "expectedRarity": "Rare",
+    "expectedBaseType": "Clamping Trap",
+    "expectedModCount": 5,
+    "expectedTruthHashes": [
+      "implicit.stat_2041668411",
+      "explicit.stat_709508406",
+      "explicit.stat_3336890334",
+      "explicit.stat_3695891184",
+      "explicit.stat_2375316951"
+    ]
+  },
+  {
+    "id": "wep_07_caster_sceptre",
+    "bucket": "1. Rare Weapons",
+    "clipboard": "Item Class: Sceptres\nRarity: Rare\nMiracle Cry\nShrine Sceptre\n--------\nSpirit: 143 (augmented)\n--------\nRequires: Level 63, 17 Str, 38 Int\n--------\nItem Level: 81\n--------\nGrants Skill: Level 18 Purity of Lightning\n--------\n43% increased Spirit\n+59 to maximum Mana\nAllies in your Presence deal 6 to 10 added Attack Physical Damage\nAllies in your Presence have +14% to all Elemental Resistances\n65% increased Mana Regeneration Rate",
+    "expectedTradeCategory": "weapon.sceptre",
+    "expectedRarity": "Rare",
+    "expectedBaseType": "Shrine Sceptre",
+    "expectedModCount": 6,
+    "expectedTruthHashes": [
+      "explicit.stat_3984865854",
+      "explicit.stat_1050105434",
+      "explicit.stat_1574590649",
+      "explicit.stat_3850614073",
+      "explicit.stat_789117908",
+      "skill.purity_of_lightning"
+    ]
+  },
+  {
+    "id": "arm_01_body_armour_q0",
+    "bucket": "2. Rare Armours",
+    "clipboard": "Item Class: Body Armours\nRarity: Rare\nSkull Cloak\nFeathered Raiment\n--------\nEnergy Shield: 504 (augmented)\n--------\nRequires: Level 80, 121 Int\n--------\nItem Level: 81\n--------\n7% of Damage is taken from Mana before Life (implicit)\n--------\n+29 to maximum Energy Shield\n177% increased Energy Shield\n+28 to maximum Life\n+21% to Lightning Resistance\n+68 to Stun Threshold\n55% reduced Poison Duration on you",
+    "expectedTradeCategory": "armour.chest",
+    "expectedRarity": "Rare",
+    "expectedBaseType": "Feathered Raiment",
+    "expectedModCount": 7,
+    "expectedTruthHashes": [
+      "implicit.stat_458438597",
+      "explicit.stat_4052037485",
+      "explicit.stat_4015621042",
+      "explicit.stat_3299347043",
+      "explicit.stat_1671376347",
+      "explicit.stat_915769802",
+      "explicit.stat_3301100256"
+    ]
+  },
+  {
+    "id": "arm_02_helmet",
+    "bucket": "2. Rare Armours",
+    "clipboard": "Item Class: Helmets\nRarity: Rare\nFate Corona\nAncestral Tiara\n--------\nEnergy Shield: 294 (augmented)\n--------\nRequires: Level 80, 115 Int\n--------\nItem Level: 80\n--------\n170% increased Energy Shield\n+49 to maximum Life\n+39 to maximum Mana\n+26% to Fire Resistance",
+    "expectedTradeCategory": "armour.helmet",
+    "expectedRarity": "Rare",
+    "expectedBaseType": "Ancestral Tiara",
+    "expectedModCount": 4,
+    "expectedTruthHashes": [
+      "explicit.stat_4015621042",
+      "explicit.stat_3299347043",
+      "explicit.stat_1050105434",
+      "explicit.stat_3372524247"
+    ]
+  },
+  {
+    "id": "arm_03_gloves_as",
+    "bucket": "2. Rare Armours",
+    "clipboard": "Item Class: Gloves\nRarity: Rare\nBrimstone Palm\nWar Wraps\n--------\nEvasion Rating: 160 (augmented)\nEnergy Shield: 49 (augmented)\n--------\nRequires: Level 65, 44 Dex, 44 Int\n--------\nItem Level: 82\n--------\n70% increased Evasion and Energy Shield\nAdds 18 to 29 Fire damage to Attacks\n+90 to maximum Mana\n15% increased Attack Speed\n+35 to Dexterity\n+44% to Lightning Resistance",
+    "expectedTradeCategory": "armour.gloves",
+    "expectedRarity": "Rare",
+    "expectedBaseType": "War Wraps",
+    "expectedModCount": 6,
+    "expectedTruthHashes": [
+      "explicit.stat_1999113824",
+      "explicit.stat_1573130764",
+      "explicit.stat_1050105434",
+      "explicit.stat_681332047",
+      "explicit.stat_3261801346",
+      "explicit.stat_1671376347"
+    ]
+  },
+  {
+    "id": "arm_05_shield_runic_ward",
+    "bucket": "2. Rare Armours",
+    "clipboard": "Item Class: Shields\nRarity: Rare\nEntropy Wing\nRuneforged Blacksteel Tower Shield\n--------\nQuality: +20% (augmented)\nBlock chance: 26%\nArmour: 242 (augmented)\nRunic Ward: 100 (augmented)\n--------\nRequires: Level 61, 86 Str\n--------\nSockets: S\n--------\nItem Level: 66\n--------\n+12 to Intelligence (rune)\nBonded: +20 to maximum Life (rune)\nBonded: +20 to maximum Mana (rune)\n--------\n32% increased Armour\n+151 to maximum Life\n4% additional Physical Damage Reduction\n+29% to Cold Resistance\n+31% to Lightning Resistance\n+57 to Stun Threshold\n60 to 70 Physical Thorns damage",
+    "expectedTradeCategory": "armour.shield",
+    "expectedRarity": "Rare",
+    "expectedBaseType": "Runeforged Blacksteel Tower Shield",
+    "expectedModCount": 10,
+    "expectedTruthHashes": [
+      "rune.stat_328541901",
+      "rune.stat_2280525771",
+      "rune.stat_2926029365",
+      "explicit.stat_1062208444",
+      "explicit.stat_3299347043",
+      "explicit.stat_3771516363",
+      "explicit.stat_4220027924",
+      "explicit.stat_1671376347",
+      "explicit.stat_915769802",
+      "explicit.stat_2881298780"
+    ]
+  },
+  {
+    "id": "acc_01_breach_ring",
+    "bucket": "3. Rare Accessories",
+    "clipboard": "Item Class: Rings\nRarity: Rare\nDread Eye\nBreach Ring\n--------\nRequires: Level 43\n--------\nItem Level: 80\n--------\n+20% to Maximum Quality (implicit)\n--------\nAdds 14 to 22 Fire damage to Attacks\nAdds 1 to 2 Cold damage to Attacks\n+121 to maximum Life\n15% increased Rarity of Items found\n+24 to Dexterity\n+11% to all Elemental Resistances",
+    "expectedTradeCategory": "accessory.ring",
+    "expectedRarity": "Rare",
+    "expectedBaseType": "Breach Ring",
+    "expectedModCount": 7,
+    "expectedTruthHashes": [
+      "implicit.stat_2039822488",
+      "explicit.stat_1573130764",
+      "explicit.stat_4067062424",
+      "explicit.stat_3299347043",
+      "explicit.stat_3917489142",
+      "explicit.stat_3261801346",
+      "explicit.stat_2901986750"
+    ]
+  },
+  {
+    "id": "acc_02_ruby_gold_ring_imp_exp",
+    "bucket": "3. Rare Accessories",
+    "clipboard": "Item Class: Rings\nRarity: Rare\nWoe Coil\nRuby Ring\n--------\nRequires: Level 56\n--------\nItem Level: 80\n--------\n+25% to Fire Resistance (implicit)\n--------\nAdds 5 to 10 Physical Damage to Attacks\nAdds 10 to 16 Fire damage to Attacks\n+25 to Strength\n+40% to Fire Resistance\n9.2 Life Regeneration per second",
+    "expectedTradeCategory": "accessory.ring",
+    "expectedRarity": "Rare",
+    "expectedBaseType": "Ruby Ring",
+    "expectedModCount": 6,
+    "expectedTruthHashes": [
+      "implicit.stat_3372524247",
+      "explicit.stat_3032590688",
+      "explicit.stat_1573130764",
+      "explicit.stat_4080418644",
+      "explicit.stat_3372524247",
+      "explicit.stat_3325883026"
+    ]
+  },
+  {
+    "id": "wep_06_caster_wand",
+    "bucket": "1. Rare Weapons",
+    "clipboard": "Item Class: Wands\nRarity: Rare\nEntropy Bite\nDueling Wand\n--------\nRequires: Level 64, 108 Int\n--------\nItem Level: 80\n--------\nGrants Skill: Level 18 Spellslinger\n--------\nGain 28% of Damage as Extra Fire Damage\n+42 to maximum Mana\n42% increased Critical Hit Chance for Spells\n77% increased Flammability Magnitude\n+1 to maximum number of Elemental Infusions\n+2 to Level of all Spell Skills (crafted)",
+    "expectedTradeCategory": "weapon.wand",
+    "expectedRarity": "Rare",
+    "expectedBaseType": "Dueling Wand",
+    "expectedModCount": 7,
+    "expectedTruthHashes": [
+      "explicit.stat_3015669065",
+      "explicit.stat_1050105434",
+      "explicit.stat_737908626",
+      "explicit.stat_2968503605",
+      "explicit.stat_4097212302",
+      "crafted.stat_124131830",
+      "skill.spellslinger_invocation"
+    ]
+  },
+  {
+    "id": "arm_04_boots_ms_res",
+    "bucket": "2. Rare Armours",
+    "clipboard": "Item Class: Boots\nRarity: Rare\nDamnation Tread\nBulwark Greaves\n--------\nArmour: 244\n--------\nRequires: Level 65, 86 Str\n--------\nItem Level: 80\n--------\n30% increased Movement Speed\n+40% to Lightning Resistance\n+235 to Stun Threshold\n47% reduced Freeze Duration on you",
+    "expectedTradeCategory": "armour.boots",
+    "expectedRarity": "Rare",
+    "expectedBaseType": "Bulwark Greaves",
+    "expectedModCount": 4,
+    "expectedTruthHashes": [
+      "explicit.stat_2250533757",
+      "explicit.stat_1671376347",
+      "explicit.stat_915769802",
+      "explicit.stat_2160282525"
+    ]
+  },
+  {
+    "id": "acc_04_belt_charms",
+    "bucket": "3. Rare Accessories",
+    "clipboard": "Item Class: Belts\nRarity: Rare\nAmbush Buckle\nHeavy Belt\n--------\nRequires: Level 59\n--------\nItem Level: 80\n--------\nHas 1 Charm Slot (implicit)\n25% increased Stun Threshold (implicit)\n--------\n+79 to maximum Life\n19% increased Charm Effect Duration\n+33% to Cold Resistance\n+12% to Chaos Resistance\nMinions deal 48% increased Damage with Command Skills\nMinions have 54% increased Immobilisation buildup",
+    "expectedTradeCategory": "accessory.belt",
+    "expectedRarity": "Rare",
+    "expectedBaseType": "Heavy Belt",
+    "expectedModCount": 8,
+    "expectedTruthHashes": [
+      "implicit.stat_1416292992",
+      "implicit.stat_680068163",
+      "explicit.stat_3299347043",
+      "explicit.stat_1389754388",
+      "explicit.stat_4220027924",
+      "explicit.stat_2923486259",
+      "explicit.stat_3742865955",
+      "explicit.stat_1485480327"
+    ]
+  },
+  {
+    "id": "craft_01_fractured",
+    "bucket": "4. Special Crafting",
+    "clipboard": "Item Class: Staves\nRarity: Rare\nHate Goad\nReaping Staff\n--------\nRequires: Level 53, 68 Int\n--------\nSockets: S S\n--------\nItem Level: 80\n--------\nGrants Skill: Level 18 Reap\n--------\nGain 58% of Damage as Extra Lightning Damage (fractured)\n63% increased Critical Hit Chance for Spells\nGain 13 Life per enemy killed\nGain 33 Mana per enemy killed\nGain 49% of Damage as Extra Fire Damage (desecrated)\n68% more Spell Damage (crafted)",
+    "expectedTradeCategory": "weapon.staff",
+    "expectedRarity": "Rare",
+    "expectedBaseType": "Reaping Staff",
+    "expectedModCount": 7,
+    "expectedTruthHashes": [
+      "fractured.stat_3278136794",
+      "explicit.stat_737908626",
+      "explicit.stat_3695891184",
+      "explicit.stat_1368271171",
+      "desecrated.stat_3015669065",
+      "crafted.stat_2886964002",
+      "skill.reap"
+    ]
+  },
+  {
+    "id": "craft_02_desecrated",
+    "bucket": "4. Special Crafting",
+    "clipboard": "Item Class: Body Armours\nRarity: Rare\nStorm Salvation\nWarlord Cuirass\n--------\nArmour: 1120 (augmented)\n--------\nRequires: Level 80, 121 Str\n--------\nSockets: S\n--------\nItem Level: 82\n--------\n+23% of Armour also applies to Elemental Damage (implicit)\n--------\n+60 to Armour\n34% increased Armour\n+50 to Spirit\n+36% to Fire Resistance\n+19% to Cold Resistance\n42% reduced Duration of Bleeding on You\n+280 to Armour (desecrated)",
+    "expectedTradeCategory": "armour.chest",
+    "expectedRarity": "Rare",
+    "expectedBaseType": "Warlord Cuirass",
+    "expectedModCount": 8,
+    "expectedTruthHashes": [
+      "implicit.stat_3362812763",
+      "explicit.stat_3484657501",
+      "explicit.stat_1062208444",
+      "explicit.stat_3981240776",
+      "explicit.stat_3372524247",
+      "explicit.stat_4220027924",
+      "explicit.stat_1692879867",
+      "desecrated.stat_3484657501"
+    ]
+  },
+  {
+    "id": "craft_03_exceptional_base",
+    "bucket": "4. Special Crafting",
+    "clipboard": "Item Class: Helmets\nRarity: Normal\nExceptional Brigand Mask\n--------\nQuality: +23% (augmented)\nEvasion Rating: 200 (augmented)\nEnergy Shield: 62 (augmented)\n--------\nRequires: Level 65, 50 Dex, 50 Int\n--------\nItem Level: 82",
+    "expectedTradeCategory": "armour.helmet",
+    "expectedRarity": "Normal",
+    "expectedBaseType": "Brigand Mask",
+    "expectedModCount": 0,
+    "expectedTruthHashes": []
+  },
+  {
+    "id": "uniq_01_ingenuity",
+    "bucket": "5. High-Variance Uniques",
+    "clipboard": "Item Class: Belts\nRarity: Unique\nIngenuity\nUtility Belt\n--------\nRequires: Level 55\n--------\nItem Level: 82\n--------\nHas 2 Charm Slots (implicit)\n20% of Flask Recovery applied Instantly (implicit)\n--------\n9% increased Charm Charges gained\n6% reduced Charm Charges used\n20% increased bonuses gained from left Equipped Ring\n24% increased bonuses gained from right Equipped Ring",
+    "expectedTradeCategory": "accessory.belt",
+    "expectedRarity": "Unique",
+    "expectedBaseType": "Utility Belt",
+    "expectedModCount": 6,
+    "expectedTruthHashes": [
+      "implicit.stat_1416292992",
+      "implicit.stat_462041840",
+      "explicit.stat_3585532255",
+      "explicit.stat_1570770415",
+      "explicit.stat_513747733",
+      "explicit.stat_3885501357"
+    ]
+  },
+  {
+    "id": "uniq_02_morior_invictus",
+    "bucket": "5. High-Variance Uniques",
+    "clipboard": "Item Class: Body Armours\nRarity: Unique\nMorior Invictus\nGrand Regalia\n--------\nArmour: 839 (augmented)\nEvasion Rating: 761 (augmented)\nEnergy Shield: 230 (augmented)\n--------\nRequires: Level 65, 41 Str, 41 Dex, 41 Int\n--------\nSockets: S S S S\n--------\nItem Level: 84\n--------\n361% increased Armour, Evasion and Energy Shield\n+7 to all Attributes per Socket filled\n+52 to maximum Mana per Socket filled\n+75 to Stun Threshold per Socket filled",
+    "expectedTradeCategory": "armour.chest",
+    "expectedRarity": "Unique",
+    "expectedBaseType": "Grand Regalia",
+    "expectedModCount": 4,
+    "expectedTruthHashes": [
+      "explicit.stat_3523867985",
+      "explicit.stat_3474271079",
+      "explicit.stat_1036267537",
+      "explicit.stat_3679769182"
+    ]
+  },
+  {
+    "id": "uniq_03_from_nothing",
+    "bucket": "5. High-Variance Uniques",
+    "clipboard": "Item Class: Jewels\nRarity: Unique\nFrom Nothing\nDiamond\n--------\nLimited to: 1\nRadius: Small\n--------\nItem Level: 81\n--------\nPassives in Radius of Embrace the Night can be Allocated\nwithout being connected to your tree\n--------\nCorrupted",
+    "expectedTradeCategory": "jewel",
+    "expectedRarity": "Unique",
+    "expectedBaseType": "Diamond",
+    "expectedModCount": 1,
+    "expectedTruthHashes": [
+      "explicit.stat_2422708892|14793"
+    ]
+  },
+  {
+    "id": "uniq_04_megalomaniac_or_tangletongue",
+    "bucket": "5. High-Variance Uniques",
+    "clipboard": "Item Class: Spears\nRarity: Unique\nTangletongue\nForked Spear\n--------\nPhysical Damage: 28-67 (augmented)\nCritical Hit Chance: 9.20%, 9.20% (augmented)\nAttacks per Second: 1.55\n--------\nRequires: Level 26, 17 Str, 38 Dex\n--------\nSockets: S\n--------\nItem Level: 79\n--------\nFinal Strikes can be performed twice in succession (implicit)\n--------\nAdds 16 to 32 Physical Damage\n+4.2% to Critical Hit Chance\n+21 to Intelligence\nBifurcates Critical Hits\n10% of Skill Mana Costs Converted to Life Costs",
+    "expectedTradeCategory": "weapon.spear",
+    "expectedRarity": "Unique",
+    "expectedBaseType": "Forked Spear",
+    "expectedModCount": 6,
+    "expectedTruthHashes": [
+      "implicit.stat_2880620593",
+      "explicit.stat_1940865751",
+      "explicit.stat_518292764",
+      "explicit.stat_328541901",
+      "explicit.stat_1451444093",
+      "explicit.stat_2480498143"
+    ]
+  },
+  {
+    "id": "uniq_05_unid_diamond",
+    "bucket": "5. High-Variance Uniques",
+    "clipboard": "Item Class: Jewels\nRarity: Unique\nDiamond\n--------\nItem Level: 81\n--------\nUnidentified",
+    "expectedTradeCategory": "jewel",
+    "expectedRarity": "Unique",
+    "expectedBaseType": "Diamond",
+    "expectedModCount": 0,
+    "expectedTruthHashes": []
+  },
+  {
+    "id": "acc_03_amulet_skills_anoint",
+    "bucket": "3. Rare Accessories",
+    "clipboard": "Item Class: Amulets\nRarity: Rare\nRift Rosary\nBloodstone Amulet\n--------\nRequires: Level 38\n--------\nItem Level: 58\n--------\nAllocates Perpetual Motion (enchant)\n--------\n+40 to maximum Life (implicit)\n--------\n38% increased Evasion Rating (fractured)\n12% increased Spell Damage\n+33 to maximum Life\n+2 to Level of all Spell Skills\n+22 to Intelligence\n+30% to Fire Resistance",
+    "expectedTradeCategory": "accessory.amulet",
+    "expectedRarity": "Rare",
+    "expectedBaseType": "Bloodstone Amulet",
+    "expectedModCount": 8,
+    "expectedTruthHashes": [
+      "enchant.stat_2954116742|15435",
+      "implicit.stat_3299347043",
+      "fractured.stat_2106365538",
+      "explicit.stat_2974417149",
+      "explicit.stat_3299347043",
+      "explicit.stat_124131830",
+      "explicit.stat_328541901",
+      "explicit.stat_3372524247"
+    ]
+  },
+  {
+    "id": "non_01_rare_jewel",
+    "bucket": "6. Non-Gear Drops",
+    "clipboard": "Item Class: Jewels\nRarity: Rare\nBrood Essence\nEmerald\n--------\nItem Level: 54\n--------\n8% increased Lightning Damage\n6% increased Flask Effect Duration\n8% increased chance to inflict Ailments\n11% increased Magnitude of Poison you inflict",
+    "expectedTradeCategory": "jewel",
+    "expectedRarity": "Rare",
+    "expectedBaseType": "Emerald",
+    "expectedModCount": 4,
+    "expectedTruthHashes": [
+      "explicit.stat_2231156303",
+      "explicit.stat_3741323227",
+      "explicit.stat_1772247089",
+      "explicit.stat_2487305362"
+    ]
+  },
+  {
+    "id": "non_02_timelost_jewel",
+    "bucket": "6. Non-Gear Drops",
+    "clipboard": "Item Class: Jewels\nRarity: Rare\nLoath Creed\nTime-Lost Emerald\n--------\nRadius: Small\n--------\nItem Level: 43\n--------\nSmall Passive Skills in Radius also grant 2% increased Lightning Damage\nSmall Passive Skills in Radius also grant 3% increased Evasion Rating\nSmall Passive Skills in Radius also grant 3% increased Life Recovery from Flasks\nSmall Passive Skills in Radius also grant Mark Skills have 3% increased Skill Effect Duration",
+    "expectedTradeCategory": "jewel",
+    "expectedRarity": "Rare",
+    "expectedBaseType": "Time-Lost Emerald",
+    "expectedModCount": 4,
+    "expectedTruthHashes": [
+      "explicit.stat_2768899959",
+      "explicit.stat_1994296038",
+      "explicit.stat_980177976",
+      "explicit.stat_4162678661"
+    ]
+  },
+  {
+    "id": "non_03_waystone_t15",
+    "bucket": "6. Non-Gear Drops",
+    "clipboard": "Item Class: Waystones\nRarity: Rare\nDream Direction\nWaystone (Tier 15)\n--------\nMonster Level: 79\nRevives Available: 2 (augmented)\nItem Rarity: +24% (augmented)\nMonster Rarity: +18% (augmented)\nMonster Effectiveness: +13% (augmented)\nWaystone Drop Chance: +45% (augmented)\n--------\nItem Level: 82\n--------\n+34% Monster Elemental Resistances\nMonsters are Armoured\nMonsters have 20% chance to inflict Bleeding on Hit\n49% less effect of Curses on Monsters\n--------\nCorrupted",
+    "expectedTradeCategory": "map.waystone",
+    "expectedRarity": "Rare",
+    "expectedBaseType": "Waystone (Tier 15)",
+    "expectedModCount": 4,
+    "expectedTruthHashes": [
+      "explicit.stat_1054098949",
+      "explicit.stat_2539290279",
+      "explicit.stat_2506820610",
+      "explicit.stat_3796523155"
+    ]
+  },
+  {
+    "id": "non_04_precursor_tablet",
+    "bucket": "6. Non-Gear Drops",
+    "clipboard": "Item Class: Tablets\nRarity: Magic\nExpedition Tablet of Twins\n--------\nItem Level: 81\n--------\nAdds a Kalguuran Expedition to a Map \n10 uses remaining (implicit)\n--------\nExpeditions have +34% Surpassing chance to Duplicate Runic Monsters in Map",
+    "expectedTradeCategory": "map.tablet",
+    "expectedRarity": "Magic",
+    "expectedBaseType": "Expedition Tablet",
+    "expectedModCount": 2,
+    "expectedTruthHashes": [
+      "implicit.stat_1714888636",
+      "explicit.stat_779964546"
+    ]
+  },
+  {
+    "id": "non_05_skill_gem_hi",
+    "bucket": "6. Non-Gear Drops",
+    "clipboard": "Item Class: Skill Gems\nRarity: Gem\nGlacial Lance\n--------\nAttack, Projectile, AoE, Cold, Duration, Repeatable\nLevel: 19\nQuality: +20% (augmented)\nCost: 51 Mana\nAttack Speed: 60% of base\nAttack Damage: 386%\nGem Sockets: 4\n--------\nRequires: Level 84, 147 Dex\n--------\nSockets: S S S S\n--------\nCorrupted",
+    "expectedTradeCategory": "gem.activegem",
+    "expectedRarity": "Gem",
+    "expectedBaseType": "Glacial Lance",
+    "expectedModCount": 0,
+    "expectedTruthHashes": []
+  },
+  {
+    "id": "non_06_omen_and_abyss",
+    "bucket": "6. Non-Gear Drops",
+    "clipboard": "Item Class: Omen\nRarity: Currency\nOmen of the Sovereign\n--------\nStack Size: 10/10\n--------\nWhile this item is active in your inventory your next\nWeapon or Jewellery Desecration attempt will guarantee a random Ulaman modifier",
+    "expectedTradeCategory": "currency.omen",
+    "expectedRarity": "Currency",
+    "expectedBaseType": "Omen of the Sovereign",
+    "expectedModCount": 0,
+    "expectedTruthHashes": []
+  },
+  {
+    "id": "non_07_soul_core",
+    "bucket": "6. Non-Gear Drops",
+    "clipboard": "Item Class: Socketable\nRarity: Currency\nSoul Core of Vizoma\n--------\nStack Size: 1/10\nSoul Core\nLimited to: 1\n--------\nMartial Weapon: +150 to Accuracy Rating\nWand or Staff: 20% increased Critical Hit Chance for Spells",
+    "expectedTradeCategory": "currency.soulcore",
+    "expectedRarity": "Currency",
+    "expectedBaseType": "Soul Core of Vizoma",
+    "expectedModCount": 0,
+    "expectedTruthHashes": []
+  },
+  {
+    "id": "non_08_abyssal_bone",
+    "bucket": "6. Non-Gear Drops",
+    "clipboard": "Item Class: Stackable Currency\nRarity: Currency\nAncient Collarbone\n--------\nStack Size: 1/20\nMinimum Modifier Level: 40\n--------\nDesecrates a Rare Amulet, Ring or Belt",
+    "expectedTradeCategory": "currency",
+    "expectedRarity": "Currency",
+    "expectedBaseType": "Ancient Collarbone",
+    "expectedModCount": 0,
+    "expectedTruthHashes": []
+  }
+]

@@ -17,7 +17,8 @@ use tracing::warn;
 
 use crate::auth::AuthService;
 use crate::clipboard::{
-    parse_full_poe2_item, relax_filter_min, ParsedPoe2Item,
+    parse_full_poe2_item, pick_more_specific_trade_category, relax_filter_max, relax_filter_min,
+    ParsedPoe2Item,
 };
 use crate::db::{Database, NewPriceCheckHistory};
 use crate::economy::normalize::resolve_icon_url;
@@ -314,7 +315,11 @@ impl TradeService {
                 {
                     parsed.name = canon_name;
                     parsed.base_type = canon_base;
-                    parsed.trade_category = Some(canon_cat);
+                    parsed.trade_category = pick_more_specific_trade_category(
+                        parsed.trade_category.clone(),
+                        Some(canon_cat),
+                        !parsed.item_class.trim().is_empty(),
+                    );
                 }
             }
             c.stat_matcher.annotate_item(&mut parsed);
@@ -326,7 +331,7 @@ impl TradeService {
         let mut quick_val = lookup_fast_valuation(db, league, &price_index, &parsed);
 
         // If item is exchangeable and its category isn't cached in SQLite yet (fresh install),
-        // fetch ONLY that single poe.ninja category once (never hitting /api/trade2/search!)
+        // fetch ONLY the inferred poe.ninja category (never hitting /api/trade2/search!)
         if quick_val.is_none() {
             if let Some(cat_slug) = infer_exchange_ninja_category(&parsed) {
                 let _ = economy.get_category(db, league, "currency", false).await;
@@ -336,6 +341,16 @@ impl TradeService {
                 let (refreshed_index, _) = StashPriceIndex::build_from_cached_db(db, league);
                 price_index = refreshed_index;
                 quick_val = lookup_fast_valuation(db, league, &price_index, &parsed);
+
+                // Fallback for newly introduced PoE 2 1.0 stackable currencies whose names don't
+                // match a static keyword yet: probe Verisium & Forgemarks once (cached 30 min).
+                if quick_val.is_none() && cat_slug == "currency" {
+                    let _ = economy.get_category(db, league, "verisium", false).await;
+                    let _ = economy.get_category(db, league, "forgemarks", false).await;
+                    let (refreshed2, _) = StashPriceIndex::build_from_cached_db(db, league);
+                    price_index = refreshed2;
+                    quick_val = lookup_fast_valuation(db, league, &price_index, &parsed);
+                }
             }
         }
 
@@ -851,7 +866,7 @@ fn build_history_item_json(item: &ParsedPoe2Item, fallback_rich_json: &str) -> S
     serde_json::to_string(&val).unwrap_or_else(|_| fallback_rich_json.to_string())
 }
 
-/// Maps an exchangeable PoE 2 item across all 14 `poe.ninja` categories to its category slug
+/// Maps an exchangeable PoE 2 item across all 16 `poe.ninja` categories to its category slug
 /// for cold-start hydration if SQLite hasn't cached that category yet.
 pub fn infer_exchange_ninja_category(item: &ParsedPoe2Item) -> Option<&'static str> {
     let low_name = item.name.to_ascii_lowercase();
@@ -863,6 +878,37 @@ pub fn infer_exchange_ninja_category(item: &ParsedPoe2Item) -> Option<&'static s
     }
     if item.rarity.eq_ignore_ascii_case("Gem") && low_cls.contains("support") {
         return Some("gems");
+    }
+    if low_name.contains("verisium")
+        || low_base.contains("verisium")
+        || low_name.contains("alloy")
+        || low_base.contains("alloy")
+        || low_name.contains("starlit ore")
+        || low_base.contains("starlit ore")
+        || low_name.contains("crest of the ")
+        || low_base.contains("crest of the ")
+    {
+        return Some("verisium");
+    }
+    if low_name.contains("bloodvial")
+        || low_base.contains("bloodvial")
+        || low_name.contains("bloodstone")
+        || low_base.contains("bloodstone")
+        || low_name.contains("forgemark")
+        || low_name.contains("crimson iron")
+        || low_name.contains("sanguine iron")
+        || low_name.contains("sovereign iron")
+        || low_name.contains("crimson copper")
+        || low_name.contains("crimson silver")
+        || low_name.contains("crimson leather")
+        || low_name.contains("scarlet hide")
+        || low_name.contains("incurable hide")
+        || low_name.contains("undying hide")
+        || low_name.contains("vermilion gold")
+        || low_name.contains("auric gold")
+        || low_name.contains("eternal gold")
+    {
+        return Some("forgemarks");
     }
     if low_name.contains("soul core") || low_base.contains("soul core") {
         return Some("soul-cores");
@@ -888,6 +934,12 @@ pub fn infer_exchange_ninja_category(item: &ParsedPoe2Item) -> Option<&'static s
     if low_name.contains("artifact")
         || low_name.contains("exotic coinage")
         || low_name.contains("logbook")
+        || low_name.contains("blazing flux")
+        || low_name.contains("chilling flux")
+        || low_name.contains("crackling flux")
+        || low_name.contains("void flux")
+        || low_name.contains("perfect flux")
+        || low_name.contains("thaumaturgic flux")
     {
         return Some("expedition");
     }
@@ -910,6 +962,8 @@ pub fn infer_exchange_ninja_category(item: &ParsedPoe2Item) -> Option<&'static s
 
     match item.category.as_str() {
         "Currency" => Some("currency"),
+        "Verisium & Alloys" | "Verisium" => Some("verisium"),
+        "Forgemarks" => Some("forgemarks"),
         "Essences" => Some("essences"),
         "Delirium" => Some("delirium"),
         "Breach" => Some("breach"),
@@ -1042,12 +1096,8 @@ pub(crate) async fn load_rates_and_currency_map(
     let (cached_idx, _) = StashPriceIndex::build_from_cached_db(db, league);
     let mut rates = cached_idx.rates.clone();
 
-    if let Ok(resp) = economy.get_category(db, league, "currency", false).await {
-        if resp.rates.divine_to_exalt.is_some() {
-            rates = resp.rates.clone();
-        }
-        let d2e = rates.divine_to_exalt.filter(|r| *r > 0.0).unwrap_or(1.0);
-        for row in resp.items {
+    let mut populate_from_rows = |rows: &[crate::economy::types::EconomyItemRow], d2e: f64| {
+        for row in rows {
             let ex = row.price_exalt.unwrap_or(row.price_divine * d2e);
             if ex.is_finite() && ex > 0.0 {
                 let name_low = row.name.to_ascii_lowercase();
@@ -1057,6 +1107,29 @@ pub(crate) async fn load_rates_and_currency_map(
                     extra.insert((*alias).to_string(), ex);
                 }
             }
+        }
+    };
+
+    if let Ok(resp) = economy.get_category(db, league, "currency", false).await {
+        if resp.rates.divine_to_exalt.is_some() {
+            rates = resp.rates.clone();
+        }
+        let d2e = rates.divine_to_exalt.filter(|r| *r > 0.0).unwrap_or(1.0);
+        populate_from_rows(&resp.items, d2e);
+    } else if let Ok(Some(snap)) = db.get_economy_snapshot(league, "exchange:Currency") {
+        // Offline / cold-API fallback: still hydrate all cached currency slugs from SQLite!
+        if let Ok(raw) = serde_json::from_str::<NinjaExchangeOverview>(&snap.payload_json) {
+            let (cat_rates, rows) = crate::economy::normalize::normalize_exchange_overview(
+                &raw,
+                "currency",
+                crate::economy::normalize::SubCategoryFilter::All,
+                Some(&rates),
+            );
+            if cat_rates.divine_to_exalt.is_some() {
+                rates = cat_rates;
+            }
+            let d2e = rates.divine_to_exalt.filter(|r| *r > 0.0).unwrap_or(1.0);
+            populate_from_rows(&rows, d2e);
         }
     }
     (rates, extra)
@@ -1070,11 +1143,135 @@ fn trade2_currency_slug_aliases(name_low: &str) -> &'static [&'static str] {
         "orb of augmentation" => &["aug", "augment"],
         "orb of transmutation" => &["transmute"],
         "orb of chance" => &["chance"],
-        "artificer's orb" => &["artificer"],
+        "artificer's orb" => &["artificer", "artificers"],
         "gemcutter's prism" => &["gcp"],
         "mirror of kalandra" => &["mirror"],
-        "fracturing orb" => &["fracturing"],
+        "fracturing orb" => &["fracturing", "fracturing-orb"],
+        "greater exalted orb" => &["greater-exalted-orb", "greater-exalted"],
+        "perfect exalted orb" => &["perfect-exalted-orb", "perfect-exalted"],
+        "greater chaos orb" => &["greater-chaos-orb", "greater-chaos"],
+        "perfect chaos orb" => &["perfect-chaos-orb", "perfect-chaos"],
+        "greater regal orb" => &["greater-regal-orb", "greater-regal"],
+        "perfect regal orb" => &["perfect-regal-orb", "perfect-regal"],
+        "hinekora's lock" => &["hinekoras-lock", "hinekora-lock"],
         _ => &[],
+    }
+}
+
+/// Returns `true` when the item's exact base type itself carries distinct market value
+/// (so Trade2 should default to `type: <base_type>` rather than broadening to the whole class).
+pub fn is_value_bearing_base_type(item: &ParsedPoe2Item) -> bool {
+    let is_waystone = item.trade_category.as_deref() == Some("map.waystone");
+    if is_waystone {
+        return false;
+    }
+    if item.rarity.eq_ignore_ascii_case("Unique")
+        || item.rarity.eq_ignore_ascii_case("Gem")
+        || item.rarity.eq_ignore_ascii_case("Currency")
+        || item.rarity.eq_ignore_ascii_case("Normal")
+        || item.unidentified
+    {
+        return true;
+    }
+    if matches!(
+        item.trade_category.as_deref(),
+        Some("jewel" | "map.tablet")
+    ) {
+        return true;
+    }
+    if is_exceptional_crafting_base(item) {
+        return true;
+    }
+    let base_low = item.base_type.trim().to_ascii_lowercase();
+    matches!(
+        base_low.as_str(),
+        "breach ring"
+            | "stellar amulet"
+            | "solar amulet"
+            | "gold ring"
+            | "gold amulet"
+            | "heavy belt"
+            | "utility belt"
+            | "gemini bow"
+            | "dualstring bow"
+    ) || base_low.starts_with("runeforged ")
+        || base_low.starts_with("runemastered ")
+}
+
+/// Returns `true` for non-unique, uncorrupted Normal/Magic crafting bases carrying exceptional
+/// quality (`>20%`), extra augment sockets, or an `Exceptional ` prefix.
+pub fn is_exceptional_crafting_base(item: &ParsedPoe2Item) -> bool {
+    if item.corrupted
+        || item.twice_corrupted
+        || !matches!(item.rarity.as_str(), "Normal" | "Magic")
+    {
+        return false;
+    }
+    let has_exceptional_q = item.quality.unwrap_or(0) > 20;
+    let has_exceptional_name = item
+        .name
+        .trim()
+        .to_ascii_lowercase()
+        .starts_with("exceptional ");
+    let extra_sockets = has_extra_augment_sockets_for_base(item);
+    has_exceptional_q || has_exceptional_name || extra_sockets
+}
+
+fn has_extra_augment_sockets_for_base(item: &ParsedPoe2Item) -> bool {
+    let s = item.sockets.unwrap_or(0);
+    if s == 0 {
+        return false;
+    }
+    let tc = item.trade_category.as_deref().unwrap_or("");
+    let is_three_socket_base = matches!(
+        tc,
+        "armour.chest"
+            | "weapon.spear"
+            | "weapon.bow"
+            | "weapon.crossbow"
+            | "weapon.warstaff"
+            | "weapon.staff"
+            | "weapon.twosword"
+            | "weapon.twoaxe"
+            | "weapon.twomace"
+            | "weapon.trap"
+            | "weapon.talisman"
+    );
+    if is_three_socket_base {
+        s >= 3
+    } else {
+        s >= 2
+    }
+}
+
+/// Computes polarity-correct `(min, max)` bounds for a modifier:
+/// - Standard positive/direct mods constrain `min` (relaxed downward).
+/// - Polarity-inverted (`reduced` / `less`) mods carry a negative `primary_value` (e.g. `-55` for
+///   `55% reduced Poison Duration` matching `#% increased Poison Duration`), where a BETTER roll is
+///   more negative — so they MUST constrain `max` (relaxed upward toward 0, e.g. `-49`), NEVER `min`!
+pub fn relaxed_bounds_for_mod(
+    primary_value: Option<f64>,
+    negated: bool,
+    discrete_exact: bool,
+    relax_pct: f64,
+) -> (Option<f64>, Option<f64>) {
+    let Some(val) = primary_value.filter(|v| v.is_finite()) else {
+        return (None, None);
+    };
+    if negated && val < 0.0 {
+        let bound = if discrete_exact || relax_pct <= 0.0 {
+            val
+        } else {
+            relax_filter_max(val, relax_pct)
+        };
+        (None, Some(bound))
+    } else {
+        let bound = if discrete_exact || relax_pct <= 0.0 {
+            val
+        } else {
+            relax_filter_min(val, relax_pct)
+        };
+        (Some(bound), None)
     }
 }
 
@@ -1084,17 +1281,14 @@ pub fn build_suggested_filters(item: &ParsedPoe2Item) -> PriceCheckFilterState {
     let is_unique = item.rarity.eq_ignore_ascii_case("Unique");
     let is_waystone = item.trade_category.as_deref() == Some("map.waystone");
     let is_gem = item.rarity.eq_ignore_ascii_case("Gem");
-    let is_jewel = item.trade_category.as_deref() == Some("jewel");
+    let is_exceptional = is_exceptional_crafting_base(item);
 
     let mut f = PriceCheckFilterState {
-        match_base_type: is_unique
-            || is_gem
-            || is_jewel
-            || item.rarity.eq_ignore_ascii_case("Currency")
-            || item.rarity.eq_ignore_ascii_case("Normal")
-            || (item.unidentified && !is_waystone),
+        match_base_type: is_value_bearing_base_type(item),
         rarity_filter: if is_unique && item.unidentified && item.name.trim().is_empty() {
             Some("unique".to_string())
+        } else if is_exceptional {
+            Some("nonunique".to_string())
         } else if item.rarity.eq_ignore_ascii_case("Rare") && !is_waystone {
             Some("rare".to_string())
         } else if item.rarity.eq_ignore_ascii_case("Magic") && item.unidentified && !is_waystone {
@@ -1128,6 +1322,14 @@ pub fn build_suggested_filters(item: &ParsedPoe2Item) -> PriceCheckFilterState {
         ..Default::default()
     };
 
+    if is_exceptional {
+        f.min_quality = item.quality.filter(|&q| q > 20);
+        if has_extra_augment_sockets_for_base(item) {
+            f.min_sockets = item.sockets;
+        }
+        f.min_item_level = item.item_level.filter(|&ilvl| ilvl >= 81);
+    }
+
     if is_waystone {
         f.match_base_type = false;
         if let Some(ref w) = item.waystone_stats {
@@ -1136,8 +1338,9 @@ pub fn build_suggested_filters(item: &ParsedPoe2Item) -> PriceCheckFilterState {
     }
 
     if is_gem {
-        f.min_gem_level = item.gem_level;
-        f.min_gem_sockets = item.gem_sockets;
+        f.min_gem_level = item.gem_level.filter(|&l| l >= 15);
+        f.min_gem_sockets = item.gem_sockets.filter(|&s| s >= 3);
+        f.min_quality = item.quality.filter(|&q| q >= 15);
     }
 
     // Primary mod filters (1:1 with mod_scorer filter indices; fractured mods default to their
@@ -1148,7 +1351,7 @@ pub fn build_suggested_filters(item: &ParsedPoe2Item) -> PriceCheckFilterState {
             continue;
         };
         let is_key_unique_variant = is_unique && stat_id.contains('|');
-        let min_val = m.primary_value.map(|v| relax_filter_min(v, 0.10));
+        let (min_val, max_val) = relaxed_bounds_for_mod(m.primary_value, m.negated, false, 0.10);
         let has_explicit_eq = m.explicit_stat_id.is_some();
 
         f.mods.push(PriceCheckModFilter {
@@ -1158,7 +1361,7 @@ pub fn build_suggested_filters(item: &ParsedPoe2Item) -> PriceCheckFilterState {
                 && matches!(m.group.as_str(), "fractured" | "desecrated" | "crafted"),
             enabled: is_key_unique_variant,
             min: min_val,
-            max: None,
+            max: max_val,
             source_mod_index: Some(mod_idx),
             is_fractured_twin: false,
         });
@@ -1170,7 +1373,7 @@ pub fn build_suggested_filters(item: &ParsedPoe2Item) -> PriceCheckFilterState {
                 use_explicit_stat: false,
                 enabled: false,
                 min: min_val,
-                max: None,
+                max: max_val,
                 source_mod_index: Some(mod_idx),
                 is_fractured_twin: true,
             });
@@ -1462,5 +1665,138 @@ mod tests {
         let parsed = validate_trade2_browser_url(&long_url).expect("valid long trade2 url");
         assert_eq!(parsed.as_str(), long_url);
         assert!(parsed.path().starts_with("/trade2/"));
+    }
+
+    #[test]
+    fn poe2_1_0_verisium_alloys_forgemarks_and_flux_parse_cleanly_and_hit_exchange_card() {
+        let db = Database::open_in_memory().expect("open db");
+        let mut map = HashMap::new();
+        map.insert(
+            "runic alloy".to_string(),
+            PricedUnit {
+                unit_exalt: 85.0,
+                unit_divine: 0.2125,
+                unit_chaos: Some(2.5),
+                unit_annul: Some(0.5),
+                sparkline_7d: vec![78.0, 80.0, 85.0],
+                change_7d_percent: 8.9,
+                volume_24h: Some(1840.0),
+                fetched_at: Some(1_760_000_000),
+                category: "Verisium & Alloys".to_string(),
+                icon_url: "https://assets.poe.ninja/poe2/items/stackablecurrency/alloy4.webp"
+                    .to_string(),
+                source: "poe.ninja",
+            },
+        );
+        map.insert(
+            "bloodvial of eldra".to_string(),
+            PricedUnit {
+                unit_exalt: 320.0,
+                unit_divine: 0.8,
+                unit_chaos: Some(9.6),
+                unit_annul: None,
+                sparkline_7d: vec![300.0, 310.0, 320.0],
+                change_7d_percent: 6.7,
+                volume_24h: Some(412.0),
+                fetched_at: Some(1_760_000_000),
+                category: "Forgemarks".to_string(),
+                icon_url:
+                    "https://assets.poe.ninja/poe2/items/stackablecurrency/ezomytebossbloodvial.webp"
+                        .to_string(),
+                source: "poe.ninja",
+            },
+        );
+        map.insert(
+            "blazing flux".to_string(),
+            PricedUnit {
+                unit_exalt: 45.0,
+                unit_divine: 0.1125,
+                unit_chaos: Some(1.35),
+                unit_annul: None,
+                sparkline_7d: vec![40.0, 45.0],
+                change_7d_percent: 12.5,
+                volume_24h: Some(610.0),
+                fetched_at: Some(1_760_000_000),
+                category: "Expedition".to_string(),
+                icon_url:
+                    "https://assets.poe.ninja/poe2/items/stackablecurrency/blazingflux.webp"
+                        .to_string(),
+                source: "poe.ninja",
+            },
+        );
+        let rates = CurrencyRates {
+            primary: "divine".to_string(),
+            secondary: "chaos".to_string(),
+            divine_to_exalt: Some(400.0),
+            divine_to_chaos: Some(12.0),
+            divine_to_annul: Some(2.0),
+        };
+        let index = StashPriceIndex::from_maps(rates, map, &[]);
+
+        let alloy_raw = "\
+Item Class: Stackable Currency
+Rarity: Currency
+Runic Alloy
+--------
+Stack Size: 7/20
+--------
+Reforges a Runeforged item with Kalguuran Runic properties
+Right click this item then left click a valid item to apply it.
+Shift click to unstack.";
+
+        let alloy = parse_full_poe2_item(alloy_raw, None).expect("parse Runic Alloy");
+        assert_eq!(alloy.name, "Runic Alloy");
+        assert_eq!(alloy.stack_size, 7);
+        assert_eq!(alloy.max_stack_size, Some(20));
+        assert!(
+            alloy.mods.is_empty(),
+            "Runic Alloy must emit 0 bogus unmatched mods, got: {:?}",
+            alloy.mods
+        );
+        assert_eq!(infer_exchange_ninja_category(&alloy), Some("verisium"));
+        let qv_alloy = lookup_fast_valuation(&db, "Conquerors of Wraeclast", &index, &alloy)
+            .expect("Runic Alloy fast valuation");
+        assert!(qv_alloy.is_exchange_fast_path);
+        assert_eq!(qv_alloy.stack_size, 7);
+        assert!((qv_alloy.stack_exalt - 595.0).abs() < 1e-6);
+        assert_eq!(qv_alloy.category, "Verisium & Alloys");
+
+        let bloodvial_raw = "\
+Item Class: Stackable Currency
+Rarity: Currency
+Bloodvial of Eldra
+--------
+Stack Size: 3/10
+--------
+Imbues an item with Eldra's Forgemark at a Forgemaster's Bench
+Shift click to unstack.";
+
+        let bv = parse_full_poe2_item(bloodvial_raw, None).expect("parse Bloodvial of Eldra");
+        assert_eq!(bv.stack_size, 3);
+        assert!(bv.mods.is_empty(), "Bloodvial must emit 0 bogus mods");
+        assert_eq!(infer_exchange_ninja_category(&bv), Some("forgemarks"));
+        let qv_bv = lookup_fast_valuation(&db, "Conquerors of Wraeclast", &index, &bv)
+            .expect("Bloodvial fast valuation");
+        assert!(qv_bv.is_exchange_fast_path);
+        assert!((qv_bv.stack_exalt - 960.0).abs() < 1e-6);
+        assert_eq!(qv_bv.category, "Forgemarks");
+
+        let flux_raw = "\
+Item Class: Stackable Currency
+Rarity: Currency
+Blazing Flux
+--------
+Stack Size: 4/20
+--------
+Used at a Verisium Anvil to infuse fire modifiers";
+
+        let flux = parse_full_poe2_item(flux_raw, None).expect("parse Blazing Flux");
+        assert_eq!(flux.stack_size, 4);
+        assert!(flux.mods.is_empty());
+        assert_eq!(infer_exchange_ninja_category(&flux), Some("expedition"));
+        let qv_flux = lookup_fast_valuation(&db, "Conquerors of Wraeclast", &index, &flux)
+            .expect("Blazing Flux fast valuation");
+        assert!(qv_flux.is_exchange_fast_path);
+        assert!((qv_flux.stack_exalt - 180.0).abs() < 1e-6);
     }
 }

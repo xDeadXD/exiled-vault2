@@ -237,6 +237,35 @@ export interface HomeMarketWatchResponse {
   warning: string | null;
 }
 
+export interface GlobalSearchItemMatch {
+  id: string;
+  detailsId: string;
+  name: string;
+  baseType: string | null;
+  category: string;
+  categoryLabel: string;
+  iconUrl: string;
+  priceDivine: number;
+  priceExalt: number | null;
+  priceChaos: number | null;
+  priceAnnul: number | null;
+  defaultDisplayCurrency: CoreCurrencyCode | string;
+  change7dPercent: number;
+  volume24h: number;
+  isUnique: boolean;
+  tradeUrl: string | null;
+  matchScore: number;
+}
+
+export interface GlobalItemSearchResponse {
+  league: string;
+  query: string;
+  results: GlobalSearchItemMatch[];
+  cachedCategories: number;
+  totalCategories: number;
+  warmingInBackground: boolean;
+}
+
 export interface EconomyFavoriteRecord {
   itemId: string;
   category: string;
@@ -1132,6 +1161,7 @@ export interface PriceCheckStats {
   meanDivine: number | null;
   divineToExalt: number | null;
   pricedCount: number;
+  excludedOutlierCount?: number;
 }
 
 export interface TradeListingRow {

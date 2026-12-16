@@ -880,6 +880,7 @@ async function loadDevLivePriceMap(league: string): Promise<DevPriceCacheEntry> 
 
   const cats = [
     "currency",
+    "atziris-temple",
     "abyss",
     "essences",
     "breach",
@@ -887,9 +888,13 @@ async function loadDevLivePriceMap(league: string): Promise<DevPriceCacheEntry> 
     "ritual",
     "fragments",
     "expedition",
+    "verisium",
+    "forgemarks",
     "runes",
     "soul-cores",
     "idols",
+    "uncut-gems",
+    "gems",
   ];
   const prices = new Map<
     string,

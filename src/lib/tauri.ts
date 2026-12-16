@@ -227,9 +227,9 @@ export async function openPriceCheckDrawer(): Promise<PriceCheckAnchorPayload | 
   return tauriInvoke<PriceCheckAnchorPayload>("open_price_check_drawer");
 }
 
-export async function closePriceCheckDrawer(): Promise<void> {
+export async function closePriceCheckDrawer(refocusGame = true): Promise<void> {
   if (!isTauriRuntime()) return;
-  await tauriInvoke("close_price_check_drawer");
+  await tauriInvoke("close_price_check_drawer", { refocusGame });
 }
 
 export async function dismissOverlayToGame(sourceWindow: "main" | "hud"): Promise<void> {

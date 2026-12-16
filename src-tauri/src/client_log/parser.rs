@@ -227,6 +227,7 @@ pub fn classify_area_code(area_code: &str, area_level: u32) -> ZoneKind {
         || lower.contains("expeditionboss")
         || lower.contains("ritualboss")
         || lower.contains("boss_pin")
+        || lower.starts_with("conquerors_castle_")
     {
         return ZoneKind::Pinnacle;
     }
@@ -235,6 +236,13 @@ pub fn classify_area_code(area_code: &str, area_level: u32) -> ZoneKind {
         || lower.starts_with("endgame_")
         || lower.starts_with("endgame")
         || lower.starts_with("atlas_")
+        || lower.ends_with("_endgame")
+        || lower.starts_with("expeditionlogbook")
+        || lower.starts_with("expedition_logbook")
+        || lower.starts_with("incursionhubendgame")
+        || (lower.starts_with("incursiontemple") && area_level >= 65)
+        || (lower.starts_with("conquerors_") && area_level >= 65)
+        || (lower.contains("endgame") && !lower.contains("town"))
     {
         return ZoneKind::Map;
     }
@@ -262,6 +270,35 @@ pub fn classify_area_code(area_code: &str, area_level: u32) -> ZoneKind {
     } else {
         ZoneKind::Campaign
     }
+}
+
+/// Returns true strictly for confirmed PoE 2 Campaign act area codes (`G1_..G6_`, `C_G*`,
+/// legacy `I1_..I3_` / `P1_..P3_`, or low-level non-endgame `Conquerors_*` zones) — never
+/// towns, hideouts, maps, or generic untagged `[SCENE]` lines.
+pub fn is_confirmed_campaign_area_code(area_code: &str) -> bool {
+    let lower = area_code.trim().to_ascii_lowercase();
+    if lower.is_empty()
+        || lower.contains("hideout")
+        || lower.ends_with("_town")
+        || lower.contains("endgame")
+        || lower.starts_with("conquerors_castle_")
+    {
+        return false;
+    }
+    lower.starts_with("g1_")
+        || lower.starts_with("g2_")
+        || lower.starts_with("g3_")
+        || lower.starts_with("g4_")
+        || lower.starts_with("g5_")
+        || lower.starts_with("g6_")
+        || lower.starts_with("c_g")
+        || lower.starts_with("i1_")
+        || lower.starts_with("i2_")
+        || lower.starts_with("i3_")
+        || lower.starts_with("p1_")
+        || lower.starts_with("p2_")
+        || lower.starts_with("p3_")
+        || lower.starts_with("conquerors_")
 }
 
 /// Fallback zone classifier using human-readable zone name when no `AreaGenerated` code is available.
@@ -638,9 +675,13 @@ pub fn humanize_area_code(area_code: &str) -> String {
         .strip_prefix("MapUberBoss_")
         .or_else(|| trimmed.strip_prefix("MapBoss_"))
         .or_else(|| trimmed.strip_prefix("Map"))
+        .or_else(|| trimmed.strip_prefix("Conquerors_Castle_"))
+        .or_else(|| trimmed.strip_prefix("Conquerors_"))
+        .or_else(|| trimmed.strip_prefix("ExpeditionLogBook_"))
         .or_else(|| trimmed.strip_prefix("Endgame_"))
         .or_else(|| trimmed.strip_prefix("Atlas_"))
         .unwrap_or(trimmed);
+    let stripped = stripped.strip_suffix("_Endgame").unwrap_or(stripped);
 
     let mut out = String::with_capacity(stripped.len() + 8);
     let mut prev_is_lower = false;
