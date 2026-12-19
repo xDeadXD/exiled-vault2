@@ -132,16 +132,6 @@ fn send_enter_paste_enter_win32() -> AppResult<()> {
         }
     }
 
-    fn dispatch(inputs: &[INPUT]) -> AppResult<()> {
-        let sent = unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) };
-        if sent == 0 {
-            return Err(AppError::Hotkey(
-                "Windows refused keyboard input dispatch for chat shortcut.".to_string(),
-            ));
-        }
-        Ok(())
-    }
-
     // 1. Release any held modifier keys so Enter / Ctrl+V aren't corrupted
     let modifiers = [
         VK_LSHIFT,
@@ -161,27 +151,42 @@ fn send_enter_paste_enter_win32() -> AppResult<()> {
             release_inputs.push(make_key(vk, true));
         }
     }
-    if !release_inputs.is_empty() {
-        let _ = dispatch(&release_inputs);
-    }
-    // 15ms settle delay after modifier release so PoE 2 never drops the opening Enter keystroke
-    std::thread::sleep(Duration::from_millis(15));
-
-    // 2. Open PoE 2 chat (`Enter`)
-    dispatch(&[make_key(VK_RETURN, false), make_key(VK_RETURN, true)])?;
-    std::thread::sleep(Duration::from_millis(20));
-
-    // 3. Paste single-line command (`Ctrl+V`)
-    dispatch(&[
+    let enter = [make_key(VK_RETURN, false), make_key(VK_RETURN, true)];
+    let paste = [
         make_key(VK_CONTROL, false),
         make_key(VK_V, false),
         make_key(VK_V, true),
         make_key(VK_CONTROL, true),
-    ])?;
-    std::thread::sleep(Duration::from_millis(20));
+    ];
+    dispatch_chat_batches(
+        [&release_inputs, &enter, &paste, &enter],
+        || query_game_window_state().in_foreground(),
+        |inputs| unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) as usize },
+    )
+}
 
-    // 4. Submit chat line (`Enter`)
-    dispatch(&[make_key(VK_RETURN, false), make_key(VK_RETURN, true)])?;
+#[cfg(any(windows, test))]
+fn dispatch_chat_batches<T>(
+    batches: [&[T]; 4],
+    mut game_focused: impl FnMut() -> bool,
+    mut send: impl FnMut(&[T]) -> usize,
+) -> AppResult<()> {
+    for (inputs, delay_ms) in batches.into_iter().zip([0, 15, 20, 20]) {
+        if inputs.is_empty() {
+            continue;
+        }
+        if delay_ms > 0 {
+            std::thread::sleep(Duration::from_millis(delay_ms));
+        }
+        if !game_focused() {
+            return Err(AppError::Hotkey("PoE 2 lost focus.".into()));
+        }
+        if send(inputs) != inputs.len() {
+            return Err(AppError::Hotkey(
+                "Windows refused keyboard input dispatch for chat shortcut.".into(),
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -193,6 +198,27 @@ fn send_enter_paste_enter_win32() -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn focus_loss_before_any_chat_batch_stops_all_remaining_input() {
+        for allowed in 0..4 {
+            let mut checks = 0;
+            let mut sent = Vec::new();
+            let result = dispatch_chat_batches(
+                [&[0], &[1], &[2], &[3]],
+                || {
+                    checks += 1;
+                    checks <= allowed
+                },
+                |keys| {
+                    sent.extend_from_slice(keys);
+                    keys.len()
+                },
+            );
+            assert!(result.is_err());
+            assert_eq!(sent, (0..allowed).collect::<Vec<_>>());
+        }
+    }
 
     #[test]
     fn hideout_and_dnd_command_sanitization_blocks_multiline_injection() {

@@ -302,7 +302,8 @@ export async function fetchStashSessionDelta(league: string): Promise<StashSessi
   }
   const base = snaps.find((s) => s.isSessionBaseline) ?? snaps[snaps.length - 1] ?? latest;
   const deltaExalt = latest.totalValueExalt - base.totalValueExalt;
-  const d2e = latest.divineToExalt > 0 ? latest.divineToExalt : 1;
+  const d2e = latest.divineToExalt;
+  if (!Number.isFinite(d2e) || d2e <= 0) throw new Error("Exchange prices are unavailable.");
   const deltaDivine = deltaExalt / d2e;
   const elapsedSecs = Math.max(0, latest.capturedAt - base.capturedAt);
   const hours = elapsedSecs >= 60 ? elapsedSecs / 3600 : 0;
@@ -874,7 +875,7 @@ const devEconomyCache = new Map<string, DevPriceCacheEntry>();
 
 async function loadDevLivePriceMap(league: string): Promise<DevPriceCacheEntry> {
   const existing = devEconomyCache.get(league);
-  if (existing && Date.now() / 1000 - existing.fetchedAt < 600) {
+  if (existing && existing.d2e > 0 && Date.now() / 1000 - existing.fetchedAt < 600) {
     return existing;
   }
 
@@ -906,17 +907,20 @@ async function loadDevLivePriceMap(league: string): Promise<DevPriceCacheEntry> 
   const settled = await Promise.allSettled(
     cats.map((c) => fetchEconomyCategory(league, c, false)),
   );
-  for (const res of settled) {
-    if (res.status !== "fulfilled") continue;
-    const resp = res.value;
-    if (resp.rates.divineToExalt && resp.rates.divineToExalt > 0 && d2e === 0) {
-      d2e = resp.rates.divineToExalt;
+  const currency = settled[0];
+  if (currency.status === "fulfilled" && !currency.value.isStale) {
+    const rate = currency.value.rates.divineToExalt;
+    if (rate && Number.isFinite(rate) && rate > 0) {
+      d2e = rate;
+      fetchedAt = currency.value.fetchedAt;
     }
-    if (resp.fetchedAt > 0) fetchedAt = resp.fetchedAt;
-    const ratio = resp.rates.divineToExalt || d2e || 1;
+  }
+  for (const res of settled) {
+    if (res.status !== "fulfilled" || res.value.isStale || !d2e) continue;
+    const resp = res.value;
     for (const row of resp.items) {
       const unitDiv = row.priceDivine;
-      const unitEx = row.priceExalt ?? unitDiv * ratio;
+      const unitEx = unitDiv * d2e;
       if (!Number.isFinite(unitEx) || unitEx <= 0) continue;
       const k = normalizeLookup(row.name);
       if (!prices.has(k)) {
@@ -980,7 +984,8 @@ async function devSyncFromClipboardAndLiveMarket(
   }
   const setup = await fetchStashSetup(league);
   const market = await loadDevLivePriceMap(league);
-  const d2e = market.d2e > 0 ? market.d2e : 1;
+  const d2e = market.d2e;
+  if (!Number.isFinite(d2e) || d2e <= 0) throw new Error("Exchange prices are unavailable.");
 
   const allSnaps = devReadJson<StashSnapshotDetail[]>(DEV_SNAPSHOTS_KEY, []);
   const nextId = allSnaps.reduce((m, s) => Math.max(m, s.summary.id), 0) + 1;

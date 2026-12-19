@@ -264,7 +264,8 @@ function convertCurrency(
   currency: string,
   rates?: CurrencyRates,
 ): { ex: number | null; div: number | null } {
-  const d2e = rates?.divineToExalt ?? null;
+  const rate = rates?.divineToExalt;
+  const d2e = rate && rate > 0 && Number.isFinite(rate) ? rate : null;
   const d2c = rates?.divineToChaos ?? null;
   const d2a = rates?.divineToAnnul ?? null;
   switch (normalizeCurrency(currency)) {
@@ -334,7 +335,8 @@ function devComputeAnalytics(
   trades: MerchantTradeRecord[],
   rates?: CurrencyRates,
 ): MerchantAnalytics {
-  const d2e = rates?.divineToExalt && rates.divineToExalt > 0 ? rates.divineToExalt : 1;
+  const rate = rates?.divineToExalt;
+  const d2e = rate && rate > 0 && Number.isFinite(rate) ? rate : 0;
   let totalSalesExalt = 0;
   let totalSalesDivine = 0;
   let totalSpentExalt = 0;

@@ -97,15 +97,17 @@ export function EconomyScreen() {
     }
 
     let cancelled = false;
+    let requestId = 0;
     const runCross = async () => {
+      const id = ++requestId;
       try {
         const res = await searchAllEconomyItems(league, trimmed, 24);
-        if (cancelled) return;
+        if (cancelled || id !== requestId) return;
         const other = res.results.filter((m) => m.category !== selectedCategory);
         setCrossCategoryMatches(other.slice(0, 10));
         setCrossWarming(res.warmingInBackground);
       } catch {
-        if (!cancelled) {
+        if (!cancelled && id === requestId) {
           setCrossCategoryMatches([]);
           setCrossWarming(false);
         }
@@ -118,8 +120,8 @@ export function EconomyScreen() {
 
     let unlistenTauri: (() => void) | null = null;
     if (isTauriRuntime()) {
-      void listenTauriEvent<string>("economy-search-cache-warmed", () => {
-        if (!cancelled) void runCross();
+      void listenTauriEvent<string>("economy-search-cache-warmed", (warmedLeague) => {
+        if (!cancelled && warmedLeague === league) void runCross();
       }).then((fn) => {
         if (cancelled) fn();
         else unlistenTauri = fn;
@@ -673,7 +675,7 @@ export function EconomyScreen() {
                             if (m.tradeUrl) void openTradeUrlExternal(m.tradeUrl);
                             return;
                           }
-                          jumpToItem(m.category, m.name);
+                          jumpToItem(league, m.category, m.name);
                         }}
                         className="flex items-center justify-between gap-2.5 rounded-[4px] border border-[#2A251F] bg-[#161412] px-2.5 py-1.5 text-left transition-colors hover:border-[#6E5D42] hover:bg-[#1F1C18]"
                       >

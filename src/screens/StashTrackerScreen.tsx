@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import * as echarts from "echarts";
+import * as echarts from "@/lib/charts";
 import {
   Activity,
   AlertTriangle,

@@ -410,33 +410,51 @@ pub async fn sync_remote_layouts_if_stale(db: &Database) -> Result<bool, String>
         .await
         .map_err(|e| format!("remote layout read failed: {e}"))?;
 
-    match parse_and_validate_remote_layout_json(&body)? {
-        Some(valid_newer) => {
-            let ver = valid_newer.version.clone();
-            let _ = db.upsert_trade_static_cache(&TradeStaticCacheRecord {
-                endpoint_key: REMOTE_STASH_LAYOUTS_CACHE_KEY.to_string(),
-                league: String::new(),
-                fetched_at: now,
-                payload_json: body,
-            });
-            let swapped = swap_active_registry_if_newer(valid_newer);
-            if swapped {
-                info!("Hot-swapped remote stash_tab_layouts.json v{ver}");
-            }
-            Ok(swapped)
-        }
-        None => {
-            // Remote file is valid JSON but older or equal to bundled version: record check
-            // timestamp with bundled payload so we honor the 24h TTL without ever downgrading.
-            let _ = db.upsert_trade_static_cache(&TradeStaticCacheRecord {
-                endpoint_key: REMOTE_STASH_LAYOUTS_CACHE_KEY.to_string(),
-                league: String::new(),
-                fetched_at: now,
-                payload_json: RAW_LAYOUTS_JSON.to_string(),
-            });
-            Ok(false)
+    persist_layout_check(db, active_registry_lock(), body, now)
+}
+
+fn persist_layout_check(
+    db: &Database,
+    active: &RwLock<Arc<StashTabLayoutRegistry>>,
+    body: String,
+    now: i64,
+) -> Result<bool, String> {
+    let incoming = parse_and_validate_remote_layout_json(&body)?;
+    // Serialize the read/compare/write so a slower download cannot replace a newer winner.
+    let mut guard = active.write().unwrap_or_else(|err| err.into_inner());
+    let mut winner = get_bundled_layout_registry();
+    let mut payload = RAW_LAYOUTS_JSON.to_owned();
+    if let Some(record) = db
+        .get_trade_static_cache(REMOTE_STASH_LAYOUTS_CACHE_KEY)
+        .map_err(|e| e.to_string())?
+    {
+        if let Ok(Some(cached)) = parse_and_validate_remote_layout_json(&record.payload_json) {
+            winner = Arc::new(cached);
+            payload = record.payload_json;
         }
     }
+    if is_strictly_newer_layout_version(&guard.version, &winner.version) {
+        winner = Arc::clone(&guard);
+        payload = serde_json::to_string(&*winner).map_err(|e| e.to_string())?;
+    }
+    if let Some(remote) = incoming {
+        if is_strictly_newer_layout_version(&remote.version, &winner.version) {
+            winner = Arc::new(remote);
+            payload = body;
+        }
+    }
+    db.upsert_trade_static_cache(&TradeStaticCacheRecord {
+        endpoint_key: REMOTE_STASH_LAYOUTS_CACHE_KEY.to_string(),
+        league: String::new(),
+        fetched_at: now,
+        payload_json: payload,
+    })
+    .map_err(|e| e.to_string())?;
+    let changed = is_strictly_newer_layout_version(&winner.version, &guard.version);
+    if changed {
+        *guard = winner;
+    }
+    Ok(changed)
 }
 
 #[cfg(test)]
@@ -581,9 +599,51 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
+    fn restart_keeps_newest_cached_payload_when_remote_regresses() {
+        let db = Database::open_in_memory().unwrap();
+        let layout = |version: &str| {
+            let mut registry = (*get_bundled_layout_registry()).clone();
+            registry.version = version.into();
+            serde_json::to_string(&registry).unwrap()
+        };
+        let active = RwLock::new(get_bundled_layout_registry());
+        let best = format!("{}\n", layout("3.2.0"));
+        assert!(persist_layout_check(&db, &active, best.clone(), 1).unwrap());
+        for (i, version) in ["3.1.1", "3.1.0", "3.0.0", "3.2.0"].iter().enumerate() {
+            let restart = RwLock::new(get_bundled_layout_registry());
+            let now = i as i64 + 2;
+            assert!(persist_layout_check(&db, &restart, layout(version), now).unwrap());
+            let rec = db
+                .get_trade_static_cache(REMOTE_STASH_LAYOUTS_CACHE_KEY)
+                .unwrap()
+                .unwrap();
+            assert_eq!(rec.fetched_at, now);
+            assert_eq!(rec.payload_json, best);
+            assert_eq!(restart.read().unwrap().version, "3.2.0");
+        }
+        let active = RwLock::new(Arc::new(
+            parse_and_validate_remote_layout_json(&layout("3.3.0"))
+                .unwrap()
+                .unwrap(),
+        ));
+        assert!(!persist_layout_check(&db, &active, layout("3.2.1"), 10).unwrap());
+        let rec = db
+            .get_trade_static_cache(REMOTE_STASH_LAYOUTS_CACHE_KEY)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            parse_and_validate_remote_layout_json(&rec.payload_json)
+                .unwrap()
+                .unwrap()
+                .version,
+            "3.3.0"
+        );
+    }
+
+    #[test]
     fn embedded_stash_layouts_validate_canonical_v2_bounds_ascii_ids_and_non_slot_fingerprints() {
         let reg = get_layout_registry();
-        assert_eq!(reg.version, "3.0.0");
+        assert_eq!(reg.version, "3.1.0");
         assert!(validate_layout_registry(&reg).is_ok());
         assert_eq!(reg.tabs.len(), 10, "expected 10 canonical PoE 2 specialty tabs");
 
@@ -610,6 +670,13 @@ mod tests {
                 "negative fingerprint {} should have >= 20 patches",
                 neg.key
             );
+            if neg.key == "gem_tab" {
+                assert!(neg.patches.iter().any(|p| p.ny >= 0.98));
+                assert!(neg
+                    .patches
+                    .iter()
+                    .all(|p| p.ny + p.nh <= 0.10 || p.ny >= 0.98));
+            }
         }
 
         let measured_keys = [
@@ -770,6 +837,18 @@ mod tests {
                 "socketables sub-tab {} needs >= 20 patches",
                 st.sub_tab_key
             );
+            for patch in &st.fingerprint_patches {
+                assert!(
+                    st.slots.iter().all(|s| {
+                        patch.nx >= s.nx + s.nw
+                            || s.nx >= patch.nx + patch.nw
+                            || patch.ny >= s.ny + s.nh
+                            || s.ny >= patch.ny + patch.nh
+                    }),
+                    "socketables/{} fingerprint intersects an item slot",
+                    st.sub_tab_key
+                );
+            }
         }
 
         // Verify user override merges cleanly & hidden override moves slot out of visible_slots
@@ -816,34 +895,33 @@ mod tests {
         assert_eq!(parse_semver_tuple("v3.1.2"), Some((3, 1, 2)));
         assert!(parse_semver_tuple("not-a-version").is_none());
 
-        // Strict monotonicity: only strictly greater semver wins over bundled 3.0.0
-        assert!(is_strictly_newer_layout_version("3.0.1", "3.0.0"));
-        assert!(is_strictly_newer_layout_version("3.1.0", "3.0.0"));
-        assert!(!is_strictly_newer_layout_version("3.0.0", "3.0.0"));
-        assert!(!is_strictly_newer_layout_version("2.0", "3.0.0"));
-        assert!(!is_strictly_newer_layout_version("2.9.9", "3.0.0"));
+        let bundled = get_bundled_layout_registry();
+        assert!(is_strictly_newer_layout_version("3.1.1", &bundled.version));
+        assert!(is_strictly_newer_layout_version("3.2.0", &bundled.version));
+        for version in ["2.0", "2.9.9", "3.0.0", "3.1.0"] {
+            assert!(!is_strictly_newer_layout_version(version, &bundled.version));
+        }
 
-        // Older valid JSON ("2.0") must NEVER replace bundled "3.0.0"
-        let mut older = (*get_bundled_layout_registry()).clone();
+        let mut older = (*bundled).clone();
         older.version = "2.0".to_string();
         let older_json = serde_json::to_string(&older).unwrap();
         assert!(parse_and_validate_remote_layout_json(&older_json)
             .expect("valid older json")
             .is_none());
 
-        // Equal version ("3.0.0") also returns None (no redundant swap)
+        // Equal version also returns None (no redundant swap)
         assert!(parse_and_validate_remote_layout_json(RAW_LAYOUTS_JSON)
             .expect("equal bundled json")
             .is_none());
 
-        // Strictly newer valid JSON ("3.1.0") passes validation
-        let mut newer = (*get_bundled_layout_registry()).clone();
-        newer.version = "3.1.0".to_string();
+        // Strictly newer valid JSON passes validation.
+        let mut newer = (*bundled).clone();
+        newer.version = "3.1.1".to_string();
         let newer_json = serde_json::to_string(&newer).unwrap();
         let accepted = parse_and_validate_remote_layout_json(&newer_json)
             .expect("valid newer json")
             .expect("should accept strictly newer layout");
-        assert_eq!(accepted.version, "3.1.0");
+        assert_eq!(accepted.version, newer.version);
 
         // Malformed / invalid-bounds / empty-tabs JSON is rejected cleanly
         assert!(parse_and_validate_remote_layout_json("{not json").is_err());
@@ -879,8 +957,8 @@ mod tests {
         ));
         assert!(
             !load_cached_remote_layouts_from_db(&db),
-            "Older v2.0 SQLite cache must NEVER downgrade bundled v3.0.0!"
+            "Older SQLite cache must never downgrade the bundled registry"
         );
-        assert_eq!(get_layout_registry().version, "3.0.0");
+        assert_eq!(get_layout_registry().version, bundled.version);
     }
 }

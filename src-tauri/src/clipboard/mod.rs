@@ -251,8 +251,11 @@ pub fn trigger_single_game_copy_and_read() -> AppResult<GameCopyOutcome> {
             inputs.push(make_key(VK_LCONTROL, true));
         }
 
+        if !crate::win32::query_game_window_state().in_foreground() {
+            return Ok(GameCopyOutcome::NoItemUnderCursor);
+        }
         let sent = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
-        if sent == 0 {
+        if sent as usize != inputs.len() {
             return Ok(GameCopyOutcome::NoItemUnderCursor);
         }
 

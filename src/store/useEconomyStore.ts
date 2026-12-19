@@ -37,7 +37,8 @@ interface EconomyStoreState {
 
   setSelectedCategory: (category: string) => void;
   setGlobalSearchOpen: (open: boolean) => void;
-  jumpToItem: (category: string, itemName: string) => void;
+  jumpToItem: (league: string, category: string, itemName: string) => void;
+  refreshWarmedLeague: (league: string) => void;
   bootstrap: (activeLeague: string, onDefaultLeagueResolved?: (league: string) => void) => Promise<void>;
   loadCategory: (league: string, category: string, forceRefresh?: boolean) => Promise<void>;
   loadHomeWatch: (league: string, forceRefresh?: boolean) => Promise<void>;
@@ -48,6 +49,8 @@ interface EconomyStoreState {
 export function categoryCacheKey(league: string, category: string): string {
   return `${league}::${category}`;
 }
+
+const pendingCategories = new Map<string, symbol>();
 
 export const useEconomyStore = create<EconomyStoreState>((set, get) => ({
   leagues: [],
@@ -67,13 +70,24 @@ export const useEconomyStore = create<EconomyStoreState>((set, get) => ({
 
   setSelectedCategory: (selectedCategory) => set({ selectedCategory }),
   setGlobalSearchOpen: (globalSearchOpen) => set({ globalSearchOpen }),
-  jumpToItem: (category, itemName) =>
+  jumpToItem: (league, category, itemName) => {
     set((s) => ({
       selectedCategory: category,
       searchFocusQuery: itemName,
       searchFocusNonce: s.searchFocusNonce + 1,
       globalSearchOpen: false,
-    })),
+    }));
+    void get().loadCategory(league, category, false);
+  },
+
+  refreshWarmedLeague: (league) => {
+    const prefix = categoryCacheKey(league, "");
+    const { categories, loadingCategories } = get();
+    const keys = new Set([...Object.keys(categories), ...Object.keys(loadingCategories)]);
+    for (const key of keys) {
+      if (key.startsWith(prefix)) void get().loadCategory(league, key.slice(prefix.length), false);
+    }
+  },
 
   bootstrap: async (activeLeague, onDefaultLeagueResolved) => {
     const [leagues, favorites] = await Promise.all([
@@ -107,6 +121,8 @@ export const useEconomyStore = create<EconomyStoreState>((set, get) => ({
 
   loadCategory: async (league, category, forceRefresh = false) => {
     const key = categoryCacheKey(league, category);
+    const request = Symbol();
+    pendingCategories.set(key, request);
     set((s) => ({
       loadingCategories: { ...s.loadingCategories, [key]: true },
       errorCategories: { ...s.errorCategories, [key]: null },
@@ -114,6 +130,7 @@ export const useEconomyStore = create<EconomyStoreState>((set, get) => ({
 
     try {
       const resp = await fetchEconomyCategory(league, category, forceRefresh);
+      if (pendingCategories.get(key) !== request) return;
       set((s) => ({
         categories: { ...s.categories, [key]: resp },
         ratesByLeague:
@@ -124,11 +141,14 @@ export const useEconomyStore = create<EconomyStoreState>((set, get) => ({
         errorCategories: { ...s.errorCategories, [key]: null },
       }));
     } catch (err) {
+      if (pendingCategories.get(key) !== request) return;
       const msg = sanitizeUserError(err, "Failed to fetch live economy data.");
       set((s) => ({
         loadingCategories: { ...s.loadingCategories, [key]: false },
         errorCategories: { ...s.errorCategories, [key]: msg },
       }));
+    } finally {
+      if (pendingCategories.get(key) === request) pendingCategories.delete(key);
     }
   },
 

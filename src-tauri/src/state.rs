@@ -77,9 +77,8 @@ pub struct OverlayRuntimeState {
     pub is_quitting: AtomicBool,
     /// Dynamic PoE 2 foreground-only shortcuts currently registered (`F5` / `F6`).
     pub active_foreground_hotkeys: Mutex<Vec<String>>,
-    /// Serializes dynamic hotkey unregister/register cycles so concurrent settings edits and
-    /// focus-loss ticks can never leave orphaned global hotkeys active outside PoE 2.
-    pub hotkey_sync_lock: Mutex<()>,
+    /// At most one pending main-thread reconciliation. No locks across dispatch.
+    pub hotkey_sync_pending: AtomicBool,
     /// Live physical-pixel bounding rects of visible interactive HUD widgets (Act Tracker, Currency/h, Whispers).
     pub hud_interactive_rects: Mutex<Vec<HudInteractiveRect>>,
     /// True while the user is actively pointer-dragging a HUD widget.
@@ -112,7 +111,7 @@ impl Default for OverlayRuntimeState {
             game_window: Mutex::new(GameWindowState::default()),
             is_quitting: AtomicBool::new(false),
             active_foreground_hotkeys: Mutex::new(Vec::new()),
-            hotkey_sync_lock: Mutex::new(()),
+            hotkey_sync_pending: AtomicBool::new(false),
             hud_interactive_rects: Mutex::new(Vec::new()),
             hud_pointer_dragging: AtomicBool::new(false),
             hud_cursor_over_widget: AtomicBool::new(false),

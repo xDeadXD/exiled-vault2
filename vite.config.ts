@@ -177,6 +177,14 @@ export default defineConfig({
   build: {
     target: ["es2021", "chrome105", "safari13"],
     rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes("/node_modules/zrender/")) return "zrender";
+          if (id.includes("/node_modules/echarts/")) return "echarts";
+          if (id.includes("/node_modules/")) return "vendor";
+          if (id.includes("/data/") && id.endsWith(".json")) return "game-data";
+        },
+      },
       input: {
         main: resolve(__dirname, "index.html"),
         hud: resolve(__dirname, "hud.html"),

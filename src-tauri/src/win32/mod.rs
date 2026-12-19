@@ -34,6 +34,10 @@ pub struct GameWindowState {
 }
 
 impl GameWindowState {
+    pub fn in_foreground(&self) -> bool {
+        self.detected && self.focused && !self.minimized
+    }
+
     pub fn dpi_scale(&self) -> f64 {
         if self.dpi_scale_pct == 0 {
             1.0
@@ -858,13 +862,7 @@ pub fn spawn_game_window_tracker(app: AppHandle) {
                 let poe2_actively_focused =
                     current.detected && current.focused && !current.minimized;
                 let exilevault_focused = is_current_process_foreground();
-                let overlay_controls_active = poe2_actively_focused
-                    || (exilevault_focused && (current.detected || settings.hud_dev_preview));
-                crate::hotkeys::sync_runtime_hotkeys(
-                    &app,
-                    poe2_actively_focused,
-                    overlay_controls_active,
-                );
+                crate::hotkeys::sync_runtime_hotkeys(&app);
 
                 // Auto-dismiss transient HUD overlays (Price Check / Purchase Capture)
                 // if the user clicks outside back into PoE 2 or Alt-Tabs away to another app.

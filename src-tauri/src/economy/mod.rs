@@ -693,10 +693,13 @@ impl EconomyService {
         let now = unix_timestamp();
         let cache_key = format!("exchange:{api_type}");
 
+        let usable = |snap: &CachedEconomySnapshot| {
+            api_type != "Currency" || snap.divine_to_exalt.is_some_and(|rate| rate.is_finite() && rate > 0.0)
+        };
         // Fast path: serve fresh SQLite snapshot without locking singleflight
         if !force_refresh {
             if let Some(snap) = db.get_economy_snapshot(league, &cache_key)? {
-                if now.saturating_sub(snap.fetched_at) < SNAPSHOT_TTL_SECS {
+                if usable(&snap) && now.saturating_sub(snap.fetched_at) < SNAPSHOT_TTL_SECS {
                     return Ok(LoadedSnapshot {
                         snapshot: snap,
                         from_cache: true,
@@ -716,7 +719,7 @@ impl EconomyService {
         let existing = db.get_economy_snapshot(league, &cache_key)?;
         if !force_refresh {
             if let Some(snap) = existing.as_ref() {
-                if now_after.saturating_sub(snap.fetched_at) < SNAPSHOT_TTL_SECS {
+                if usable(snap) && now_after.saturating_sub(snap.fetched_at) < SNAPSHOT_TTL_SECS {
                     return Ok(LoadedSnapshot {
                         snapshot: snap.clone(),
                         from_cache: true,

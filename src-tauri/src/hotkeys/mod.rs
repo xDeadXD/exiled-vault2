@@ -1,7 +1,7 @@
 pub mod chat_macro;
 
 use std::str::FromStr;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
@@ -171,6 +171,11 @@ pub fn open_price_check_in_hud_with_text(
         source: source.to_string(),
     };
 
+    let lost_focus =
+        || source == "hotkey" && !crate::win32::query_game_window_state().in_foreground();
+    if lost_focus() {
+        return Ok(payload);
+    }
     {
         let mut guard = state
             .price_check_open
@@ -180,13 +185,21 @@ pub fn open_price_check_in_hud_with_text(
     }
 
     sync_hud_interactivity(app)?;
+    if lost_focus() {
+        close_price_check_in_hud(app, false)?;
+        return Ok(payload);
+    }
     let _ = hud.show();
+    if lost_focus() && !crate::win32::is_current_process_foreground() {
+        close_price_check_in_hud(app, false)?;
+        return Ok(payload);
+    }
     let _ = hud.set_focus();
     let _ = hud.emit("price-check-opened", &payload);
     emit_overlay_status(app)?;
     // Keep `Ctrl+D` hotkey active immediately while HUD is focused over PoE 2 so pressing
     // `Ctrl+D` over another item re-checks cleanly without first closing the popup.
-    sync_runtime_hotkeys(app, false, true);
+    sync_runtime_hotkeys(app);
 
     Ok(payload)
 }
@@ -248,7 +261,17 @@ fn spawn_price_check_hotkey_flow(app: AppHandle) {
                 return;
             }
             recheck_from_open_popup = true;
-            let _ = tokio::task::spawn_blocking(crate::win32::focus_game_window).await;
+            let handle = app.clone();
+            if !tokio::task::spawn_blocking(move || {
+                popup_open(&handle)
+                    && crate::win32::is_current_process_foreground()
+                    && crate::win32::focus_game_window()
+            })
+            .await
+            .unwrap_or(false)
+            {
+                return;
+            }
             tokio::time::sleep(std::time::Duration::from_millis(25)).await;
             let after_gw = tokio::task::spawn_blocking(crate::win32::query_game_window_state)
                 .await
@@ -264,46 +287,43 @@ fn spawn_price_check_hotkey_flow(app: AppHandle) {
             .map(|s| s.auto_copy_on_price_check)
             .unwrap_or(true);
 
-        if auto_copy {
+        let text = if auto_copy {
             match tokio::task::spawn_blocking(trigger_single_game_copy_and_read).await {
-                Ok(Ok(GameCopyOutcome::Copied(text))) => {
-                    if let Err(e) = open_price_check_in_hud_with_text(&app, Some(text), "hotkey") {
-                        warn!("price_check open after auto-copy failed: {e}");
-                    }
-                }
-                Ok(Ok(GameCopyOutcome::NoItemUnderCursor)) => {
-                    if recheck_from_open_popup {
-                        let _ = close_price_check_in_hud(&app, true);
-                    } else {
-                        emit_non_focus_price_check_toast(
-                            &app,
-                            "Hover an item in PoE 2 before pressing Ctrl+D",
-                            1500,
-                        );
-                    }
-                }
+                Ok(Ok(GameCopyOutcome::Copied(text))) => Some(text),
+                Ok(Ok(GameCopyOutcome::NoItemUnderCursor)) => None,
                 Ok(Err(e)) => {
                     warn!("Auto-copy clipboard read failed: {e}");
-                    if recheck_from_open_popup {
-                        let _ = close_price_check_in_hud(&app, true);
-                    } else {
-                        emit_non_focus_price_check_toast(
-                            &app,
-                            "Hover an item in PoE 2 before pressing Ctrl+D",
-                            1500,
-                        );
-                    }
+                    None
                 }
                 Err(e) => {
                     warn!("Auto-copy task join failed: {e}");
+                    return;
                 }
             }
         } else {
-            let clip = read_clipboard_text().ok().filter(|s| !s.trim().is_empty());
-            if let Err(e) = open_price_check_in_hud_with_text(&app, clip, "hotkey") {
+            read_clipboard_text().ok().filter(|s| !s.trim().is_empty())
+        };
+
+        // Check at delivery, even if the main thread was busy throughout the clipboard poll.
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if !crate::win32::query_game_window_state().in_foreground() {
+                return;
+            }
+            if auto_copy && text.is_none() {
+                if recheck_from_open_popup {
+                    let _ = close_price_check_in_hud(&handle, false);
+                } else {
+                    emit_non_focus_price_check_toast(
+                        &handle,
+                        "Hover an item in PoE 2 before pressing Ctrl+D",
+                        1500,
+                    );
+                }
+            } else if let Err(e) = open_price_check_in_hud_with_text(&handle, text, "hotkey") {
                 warn!("price_check hotkey failed: {e}");
             }
-        }
+        });
     });
 }
 
@@ -324,31 +344,27 @@ pub fn close_price_check_in_hud(app: &AppHandle, refocus_game: bool) -> AppResul
     let _ = app.emit("price-check-closed", ());
     emit_overlay_status(app)?;
 
-    if refocus_game {
+    if refocus_game && crate::win32::is_current_process_foreground() {
         let _ = crate::win32::focus_game_window();
     }
     Ok(())
 }
 
 /// Triggers the compact 1-second `Ctrl+Shift+B` Purchase Capture bar.
-/// If PoE 2 is focused, opens inside the transparent `hud` window; otherwise opens inside `main`.
 pub fn trigger_purchase_capture(app: &AppHandle) -> AppResult<()> {
-    let (parsed_item, raw_error) = match read_clipboard_text().and_then(|t| parse_poe2_clipboard_item(&t)) {
-        Ok(item) => (Some(item), None),
-        Err(err) => (None, Some(err.to_string())),
-    };
+    let (parsed_item, raw_error) =
+        match read_clipboard_text().and_then(|t| parse_poe2_clipboard_item(&t)) {
+            Ok(item) => (Some(item), None),
+            Err(err) => (None, Some(err.to_string())),
+        };
 
     let state = app.state::<OverlayRuntimeState>();
-    let (game_focused, game_bounds) = {
-        let gw = state
-            .game_window
-            .lock()
-            .map_err(|e| AppError::StateLock(e.to_string()))?;
-        (gw.detected && gw.focused && !gw.minimized, gw.bounds)
-    };
-
-    if game_focused {
-        if let Some(b) = game_bounds {
+    let game = crate::win32::query_game_window_state();
+    if !game.in_foreground() {
+        return Ok(());
+    }
+    {
+        if let Some(b) = game.bounds {
             align_hud_to_physical_rect(app, b);
         } else {
             let _ = align_hud_to_primary_monitor(app);
@@ -362,7 +378,15 @@ pub fn trigger_purchase_capture(app: &AppHandle) -> AppResult<()> {
         }
         sync_hud_interactivity(app)?;
         if let Some(hud) = app.get_webview_window("hud") {
+            if !crate::win32::query_game_window_state().in_foreground() {
+                return close_purchase_capture_in_hud(app, false);
+            }
             let _ = hud.show();
+            if !crate::win32::query_game_window_state().in_foreground()
+                && !crate::win32::is_current_process_foreground()
+            {
+                return close_purchase_capture_in_hud(app, false);
+            }
             let _ = hud.set_focus();
         }
         let payload = PurchaseCaptureTriggerPayload {
@@ -372,18 +396,6 @@ pub fn trigger_purchase_capture(app: &AppHandle) -> AppResult<()> {
         };
         let _ = app.emit("purchase-capture-triggered", &payload);
         emit_overlay_status(app)?;
-    } else {
-        if let Some(main) = app.get_webview_window("main") {
-            let _ = main.unminimize();
-            let _ = main.show();
-            let _ = main.set_focus();
-        }
-        let payload = PurchaseCaptureTriggerPayload {
-            parsed_item,
-            raw_error,
-            target_window: "main".to_string(),
-        };
-        let _ = app.emit("purchase-capture-triggered", &payload);
     }
 
     Ok(())
@@ -401,7 +413,7 @@ pub fn close_purchase_capture_in_hud(app: &AppHandle, refocus_game: bool) -> App
     sync_hud_interactivity(app)?;
     let _ = app.emit("purchase-capture-closed", ());
     emit_overlay_status(app)?;
-    if refocus_game {
+    if refocus_game && crate::win32::is_current_process_foreground() {
         let _ = crate::win32::focus_game_window();
     }
     Ok(())
@@ -689,7 +701,9 @@ fn current_epoch_ms() -> i64 {
 }
 
 fn unregister_foreground_chat_hotkeys_inner(app: &AppHandle) {
-    let _ = app.global_shortcut().unregister_all();
+    if let Err(err) = app.global_shortcut().unregister_all() {
+        warn!("Could not unregister foreground shortcuts: {err}");
+    }
     if let Some(state) = app.try_state::<OverlayRuntimeState>() {
         if let Ok(mut guard) = state.active_foreground_hotkeys.lock() {
             if !guard.is_empty() {
@@ -702,22 +716,58 @@ fn unregister_foreground_chat_hotkeys_inner(app: &AppHandle) {
 
 /// Unregisters all dynamically bound PoE 2 overlay & chat shortcuts cleanly.
 pub fn unregister_foreground_chat_hotkeys(app: &AppHandle) {
-    let state = app.try_state::<OverlayRuntimeState>();
-    let _sync_guard = state.as_ref().and_then(|st| st.hotkey_sync_lock.lock().ok());
-    unregister_foreground_chat_hotkeys_inner(app);
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || unregister_foreground_chat_hotkeys_inner(&handle));
 }
 
-/// Wrapper kept for settings save call sites.
-pub fn sync_foreground_chat_hotkeys(app: &AppHandle, poe2_focused: bool) {
-    let app_or_game = poe2_focused || crate::win32::is_current_process_foreground();
-    sync_runtime_hotkeys(app, poe2_focused, app_or_game);
+fn queue_sync(pending: &AtomicBool, dispatch: impl FnOnce() -> bool) {
+    if !pending.swap(true, Ordering::AcqRel) && !dispatch() {
+        pending.store(false, Ordering::Release);
+    }
 }
 
-/// Dynamically binds ALL ExileVault II hotkeys strictly based on executable focus:
-/// - **PoE 2 Focused ONLY:** `Ctrl+D`, `Ctrl+Shift+B/C/V`, `Alt+Arrows`, `F5` (`/hideout`), `F6` (`/dnd`).
-/// - **PoE 2 or ExileVault II Focused (while PoE 2 running / preview):** `Shift+Space`, `F8`.
-/// - **Other Games (CS2, etc.) / Browser / Desktop:** ZERO global hotkeys registered in Windows!
-pub fn sync_runtime_hotkeys(app: &AppHandle, poe2_focused: bool, overlay_controls_active: bool) {
+pub fn sync_runtime_hotkeys(app: &AppHandle) {
+    let Some(state) = app.try_state::<OverlayRuntimeState>() else {
+        return;
+    };
+    queue_sync(&state.hotkey_sync_pending, || {
+        let handle = app.clone();
+        app.run_on_main_thread(move || {
+            let state = handle.state::<OverlayRuntimeState>();
+            // Read the latest foreground after dequeuing. Later changes can queue another pass.
+            state.hotkey_sync_pending.store(false, Ordering::Release);
+            if !state.is_quitting.load(Ordering::Acquire) {
+                reconcile_hotkeys(&handle);
+            }
+        })
+        .is_ok()
+    });
+}
+
+fn eligible(
+    action: &str,
+    game: &crate::win32::GameWindowState,
+    app_focused: bool,
+    popup: bool,
+    preview: bool,
+) -> bool {
+    game.in_foreground()
+        || (app_focused
+            && match action {
+                "toggle_main" | "toggle_hud_edit" => game.detected || preview,
+                "price_check" => popup && game.detected && !game.minimized,
+                _ => false,
+            })
+}
+
+fn popup_open(app: &AppHandle) -> bool {
+    app.state::<OverlayRuntimeState>()
+        .price_check_open
+        .lock()
+        .is_ok_and(|open| *open)
+}
+
+fn reconcile_hotkeys(app: &AppHandle) {
     let settings = app
         .try_state::<Database>()
         .and_then(|db| db.get_settings().ok())
@@ -732,31 +782,24 @@ pub fn sync_runtime_hotkeys(app: &AppHandle, poe2_focused: bool, overlay_control
         }
     };
 
-    if overlay_controls_active {
+    let game = crate::win32::query_game_window_state();
+    let focused = crate::win32::is_current_process_foreground();
+    if eligible(
+        "toggle_main",
+        &game,
+        focused,
+        false,
+        settings.hud_dev_preview,
+    ) {
         push_unique("toggle_main", &cfg.toggle_main);
         push_unique("toggle_hud_edit", &cfg.toggle_hud_edit);
     }
 
-    let allow_price_check_recheck = overlay_controls_active
-        && app
-            .try_state::<OverlayRuntimeState>()
-            .map(|st| {
-                let pc = st.price_check_open.lock().ok().map(|g| *g).unwrap_or(false);
-                let gw_ok = st
-                    .game_window
-                    .lock()
-                    .ok()
-                    .map(|gw| gw.detected && !gw.minimized)
-                    .unwrap_or(false);
-                pc && gw_ok
-            })
-            .unwrap_or(false);
-
-    if poe2_focused || allow_price_check_recheck {
+    if eligible("price_check", &game, focused, popup_open(app), false) {
         push_unique("price_check", &cfg.price_check);
     }
 
-    if poe2_focused {
+    if game.in_foreground() {
         push_unique("purchase_capture", &cfg.purchase_capture);
         push_unique("stash_clipboard_scan", &cfg.stash_clipboard_scan);
         push_unique("toggle_stash_overlay", &cfg.toggle_stash_overlay);
@@ -766,7 +809,10 @@ pub fn sync_runtime_hotkeys(app: &AppHandle, poe2_focused: bool, overlay_control
             "stash_overlay_cycle_currency",
             &cfg.stash_overlay_cycle_currency,
         );
-        push_unique("stash_overlay_next_sub_tab", &cfg.stash_overlay_next_sub_tab);
+        push_unique(
+            "stash_overlay_next_sub_tab",
+            &cfg.stash_overlay_next_sub_tab,
+        );
         if settings.chat_macros_enabled {
             push_unique("quick_hideout", &cfg.quick_hideout);
             push_unique("quick_dnd", &cfg.quick_dnd);
@@ -779,10 +825,6 @@ pub fn sync_runtime_hotkeys(app: &AppHandle, poe2_focused: bool, overlay_control
         .collect();
 
     let state_handle = app.try_state::<OverlayRuntimeState>();
-    let _sync_guard = state_handle
-        .as_ref()
-        .and_then(|st| st.hotkey_sync_lock.lock().ok());
-
     if let Some(ref state) = state_handle {
         if let Ok(guard) = state.active_foreground_hotkeys.lock() {
             if *guard == desired_sig {
@@ -803,12 +845,30 @@ pub fn sync_runtime_hotkeys(app: &AppHandle, poe2_focused: bool, overlay_control
             warn!("Invalid shortcut '{key_str}' for {action}");
             continue;
         };
-        let action_owned = action.to_string();
         if let Err(err) = gs.on_shortcut(shortcut, move |app_handle, _shortcut, event| {
-            if event.state != ShortcutState::Pressed {
+            if event.state != ShortcutState::Pressed
+                || app_handle
+                    .state::<OverlayRuntimeState>()
+                    .is_quitting
+                    .load(Ordering::Acquire)
+            {
                 return;
             }
-            match action_owned.as_str() {
+            let preview = matches!(action, "toggle_main" | "toggle_hud_edit")
+                && app_handle
+                    .state::<Database>()
+                    .get_settings()
+                    .is_ok_and(|s| s.hud_dev_preview);
+            if !eligible(
+                action,
+                &crate::win32::query_game_window_state(),
+                crate::win32::is_current_process_foreground(),
+                popup_open(app_handle),
+                preview,
+            ) {
+                return;
+            }
+            match action {
                 "toggle_main" => {
                     if let Err(e) = toggle_main_window(app_handle) {
                         warn!("toggle_main hotkey failed: {e}");
@@ -827,28 +887,16 @@ pub fn sync_runtime_hotkeys(app: &AppHandle, poe2_focused: bool, overlay_control
                     spawn_price_check_hotkey_flow(app_handle.clone());
                 }
                 "purchase_capture" => {
-                    let gw = crate::win32::query_game_window_state();
-                    if !(gw.detected && gw.focused && !gw.minimized) {
-                        return;
-                    }
                     if let Err(e) = trigger_purchase_capture(app_handle) {
                         warn!("purchase_capture hotkey failed: {e}");
                     }
                 }
                 "stash_clipboard_scan" => {
-                    let gw = crate::win32::query_game_window_state();
-                    if !(gw.detected && gw.focused && !gw.minimized) {
-                        return;
-                    }
                     if let Err(e) = trigger_stash_clipboard_scan(app_handle) {
                         warn!("stash_clipboard_scan hotkey failed: {e}");
                     }
                 }
                 "toggle_stash_overlay" => {
-                    let gw = crate::win32::query_game_window_state();
-                    if !(gw.detected && gw.focused && !gw.minimized) {
-                        return;
-                    }
                     let current = app_handle
                         .try_state::<OverlayRuntimeState>()
                         .and_then(|s| s.stash_overlay_visible.lock().ok().map(|g| *g))
@@ -858,37 +906,21 @@ pub fn sync_runtime_hotkeys(app: &AppHandle, poe2_focused: bool, overlay_control
                     }
                 }
                 "stash_overlay_next_tab" => {
-                    let gw = crate::win32::query_game_window_state();
-                    if !(gw.detected && gw.focused && !gw.minimized) {
-                        return;
-                    }
                     if let Err(e) = cycle_stash_overlay_tab_internal(app_handle, 1) {
                         warn!("stash_overlay_next_tab hotkey failed: {e}");
                     }
                 }
                 "stash_overlay_prev_tab" => {
-                    let gw = crate::win32::query_game_window_state();
-                    if !(gw.detected && gw.focused && !gw.minimized) {
-                        return;
-                    }
                     if let Err(e) = cycle_stash_overlay_tab_internal(app_handle, -1) {
                         warn!("stash_overlay_prev_tab hotkey failed: {e}");
                     }
                 }
                 "stash_overlay_cycle_currency" => {
-                    let gw = crate::win32::query_game_window_state();
-                    if !(gw.detected && gw.focused && !gw.minimized) {
-                        return;
-                    }
                     if let Err(e) = cycle_stash_overlay_currency_internal(app_handle) {
                         warn!("stash_overlay_cycle_currency hotkey failed: {e}");
                     }
                 }
                 "stash_overlay_next_sub_tab" => {
-                    let gw = crate::win32::query_game_window_state();
-                    if !(gw.detected && gw.focused && !gw.minimized) {
-                        return;
-                    }
                     if let Err(e) = cycle_stash_overlay_sub_tab_internal(app_handle) {
                         warn!("stash_overlay_next_sub_tab hotkey failed: {e}");
                     }
@@ -901,7 +933,7 @@ pub fn sync_runtime_hotkeys(app: &AppHandle, poe2_focused: bool, overlay_control
                     }
                     LAST_CHAT_MACRO_MS.store(now_ms, Ordering::SeqCst);
 
-                    let cmd_result = if action_owned == "quick_hideout" {
+                    let cmd_result = if action == "quick_hideout" {
                         Ok(chat_macro::build_hideout_command().to_string())
                     } else {
                         let dnd_msg = app_handle
@@ -978,29 +1010,47 @@ pub fn register_hotkeys(app: &AppHandle, config: &HotkeyConfig) -> AppResult<()>
         }
     }
 
-    // Force fresh sync on config edit
-    unregister_foreground_chat_hotkeys(app);
-    let poe2_focused = app
-        .try_state::<OverlayRuntimeState>()
-        .and_then(|st| {
-            st.game_window
-                .lock()
-                .ok()
-                .map(|gw| gw.detected && gw.focused && !gw.minimized)
-        })
-        .unwrap_or(false);
-    let poe2_detected = app
-        .try_state::<OverlayRuntimeState>()
-        .and_then(|st| st.game_window.lock().ok().map(|gw| gw.detected))
-        .unwrap_or(false);
-    let dev_preview = app
-        .try_state::<Database>()
-        .and_then(|db| db.get_settings().ok())
-        .map(|s| s.hud_dev_preview)
-        .unwrap_or(false);
-    let overlay_controls =
-        poe2_focused || (crate::win32::is_current_process_foreground() && (poe2_detected || dev_preview));
-    sync_runtime_hotkeys(app, poe2_focused, overlay_controls);
-
+    sync_runtime_hotkeys(app);
     Ok(())
+}
+
+#[cfg(test)]
+mod dispatch_tests {
+    use super::*;
+
+    #[test]
+    fn transitions_coalesce_until_main_thread_drains_and_failed_dispatch_retries() {
+        let pending = AtomicBool::new(false);
+        queue_sync(&pending, || true);
+        queue_sync(&pending, || panic!("duplicate task"));
+        assert!(pending.swap(false, Ordering::AcqRel));
+        queue_sync(&pending, || false);
+        assert!(!pending.load(Ordering::Acquire));
+        queue_sync(&pending, || true);
+        assert!(pending.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn lost_focus_blocks_callbacks_even_with_stale_popup_and_preview() {
+        let mut game = crate::win32::GameWindowState {
+            detected: true,
+            focused: true,
+            ..Default::default()
+        };
+        assert!(eligible("quick_hideout", &game, false, false, false));
+        game.focused = false;
+        for action in [
+            "quick_dnd",
+            "quick_hideout",
+            "price_check",
+            "toggle_main",
+            "purchase_capture",
+        ] {
+            assert!(!eligible(action, &game, false, true, true));
+        }
+        assert!(!eligible("quick_dnd", &game, true, true, true));
+        assert!(eligible("price_check", &game, true, true, false));
+        game.minimized = true;
+        assert!(!eligible("price_check", &game, true, true, false));
+    }
 }

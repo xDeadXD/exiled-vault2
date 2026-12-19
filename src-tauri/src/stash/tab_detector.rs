@@ -29,12 +29,15 @@ pub const ACTIVE_SIMILARITY_THRESHOLD: f64 = 0.58;
 
 /// Minimum confidence required for Auto-Calibration to lock & save a canonical rect.
 pub const AUTO_CALIBRATE_MIN_CONFIDENCE: f64 = 0.72;
+/// Calibration searches many candidate crops, so require a stronger fit across 88% of patches.
+const AUTO_CALIBRATE_MIN_CROP_SCORE: f64 = 0.82;
 
 /// Minimum margin a specialty tab match must beat the Regular/Empty class score by.
 pub const REGULAR_MARGIN_THRESHOLD: f64 = 0.05;
 
 /// Regular grid periodicity threshold above which any frame is hard-rejected as a regular/dynamic grid.
 const REGULAR_GRID_HARD_REJECT: f64 = 0.78;
+const GEM_CONTROLS_HARD_REJECT: f64 = 0.74;
 
 /// Regular/Empty score threshold for classifying a non-matching frame as `regular_empty` vs `non_stash`.
 const REGULAR_EMPTY_CLASSIFY_THRESHOLD: f64 = 0.52;
@@ -117,24 +120,6 @@ const BLACK_FRAME_LUMA_THRESHOLD: f64 = 2.0;
 
 /// Whole-pane luma std below this threshold rejects flat solid-color / untextured frames.
 const FLAT_FRAME_STD_THRESHOLD: f64 = 2.5;
-
-/// Compact 13-point coarse normalized offset grid evaluated only on the top 3 candidates when
-/// the fast path does not clear confident match thresholds.
-const COARSE_OFFSETS: &[(f64, f64)] = &[
-    (0.0, 0.0),
-    (-0.006, 0.0),
-    (0.006, 0.0),
-    (0.0, -0.006),
-    (0.0, 0.006),
-    (-0.006, -0.006),
-    (0.006, -0.006),
-    (-0.006, 0.006),
-    (0.006, 0.006),
-    (-0.012, 0.0),
-    (0.012, 0.0),
-    (0.0, -0.012),
-    (0.0, 0.012),
-];
 
 /// Fine refinement step (`±0.003` ≈ `±2px`–`3px`) around a non-zero winning coarse offset.
 const FINE_OFFSET_DELTAS: &[(f64, f64)] = &[
@@ -560,244 +545,101 @@ pub fn analyze_frame_stats(frame: &BgraFrame) -> FrameQualityStats {
     }
 }
 
-/// Evaluates periodic 1D edge comb peaks along `n_cells` grid intervals (`cell = len / n_cells`),
-/// returning `(comb_contrast_ratio, fraction_of_internal_lines_peaking)` for the best phase offset.
-fn periodic_line_comb_score(profile: &[f64], start: usize, end: usize, period: f64) -> (f64, f64) {
-    let span = end.saturating_sub(start);
-    let n_lines = ((span as f64) / period).floor() as i32;
-    if n_lines < 4 || period < 6.0 {
-        return (0.0, 0.0);
-    }
-
-    let mut best_ratio = 0.0_f64;
-    let mut best_hit_frac = 0.0_f64;
-
-    let max_phase = (period * 0.25).round().min(3.0) as i32;
-    for phase in -max_phase..=max_phase {
-        let mut line_sum = 0.0;
-        let mut mid_sum = 0.0;
-        let mut hits = 0usize;
-        let mut total = 0usize;
-
-        for k in 1..n_lines {
-            let pos = start as i32 + ((f64::from(k) * period).round() as i32) + phase;
-            if pos < (start as i32 + 2) || pos >= (end as i32 - 2) {
-                continue;
-            }
-            let p = pos as usize;
-            // Peak on the gridline (±1px window catches crisp 1px-2px thin lines)
-            let on_line = profile[p - 1].max(profile[p]).max(profile[p + 1]);
-            // Local cell interior midpoints on both sides of the gridline
-            let half = (period * 0.5).round() as i32;
-            let left_mid = (pos - half).clamp(start as i32, end as i32 - 1) as usize;
-            let right_mid = (pos + half).clamp(start as i32, end as i32 - 1) as usize;
-            let mid_val = 0.5 * (profile[left_mid] + profile[right_mid]);
-
-            line_sum += on_line;
-            mid_sum += mid_val;
-            total += 1;
-            if on_line > mid_val * 1.18 + 0.55 {
-                hits += 1;
+// A stash separator is a narrow ridge running through most of a row or column.
+// Sample at native resolution so resampling cannot erase a one-pixel divider.
+fn separator_profile(frame: &BgraFrame, vertical: bool) -> Vec<f64> {
+    let (len, across) = if vertical {
+        (frame.width, frame.height)
+    } else {
+        (frame.height, frame.width)
+    };
+    let mut profile = vec![0.0; len as usize];
+    let radius = (len / 210).max(2);
+    let start = if vertical {
+        across * 36 / 100
+    } else {
+        across / 12
+    };
+    let end = across * 11 / 12;
+    for i in 0..64 {
+        let cross = start + (i * 2 + 1) * (end - start) / 128;
+        for pos in radius..len - radius {
+            let sample = |v| {
+                if vertical {
+                    frame.pixel_luma(v, cross)
+                } else {
+                    frame.pixel_luma(cross, v)
+                }
+            };
+            let centre = sample(pos);
+            let a = centre - sample(pos - radius);
+            let b = centre - sample(pos + radius);
+            if a.min(b) >= 7.0 || a.max(b) <= -7.0 {
+                profile[pos as usize] += 1.0 / 64.0;
             }
         }
-
-        if total == 0 {
-            continue;
-        }
-        let mean_line = line_sum / (total as f64);
-        let mean_mid = mid_sum / (total as f64);
-        let ratio = (mean_line - mean_mid) / (mean_mid + 1.5);
-        let hit_frac = (hits as f64) / (total as f64);
-        if ratio * hit_frac > best_ratio * best_hit_frac {
-            best_ratio = ratio;
-            best_hit_frac = hit_frac;
-        }
     }
-
-    (best_ratio.max(0.0), best_hit_frac)
+    profile
 }
 
-/// Fast `<0.5ms` Regular Grid Periodicity Detector operating on a `240×240` luminance grid
-/// (`240 = 12 * 20 = 24 * 10 = 8 * 30`), detecting:
-/// 1. Regular `12×12` stash tabs (empty or partially filled with mixed items),
-/// 2. Quad `24×24` stash tabs (empty or partially filled),
-/// 3. Lower-pane `12×8` dynamic grids (`Fragments / Tablets`, `Fragments / Trials`, `Map / Waystone Tab`).
-///
-/// Returns `(score: 0.0..=1.0, optional_reason)`.
+// Allow an arbitrary translation within one cell. At least three quarters of the
+// expected dividers must be visible, even if some are covered by large items.
+fn separator_strength<const LINES: usize>(profile: &[f64], pitch: f64, start: f64) -> f64 {
+    let mut best = 0.0_f64;
+    let radius = (pitch * 0.04).round() as usize;
+    for phase in 0..pitch.ceil() as usize {
+        let mut peaks = [0.0; LINES];
+        for (k, peak) in peaks.iter_mut().enumerate() {
+            let x = (start + phase as f64 + k as f64 * pitch).round() as usize;
+            let window = x.saturating_sub(radius)..(x + radius + 1).min(profile.len());
+            *peak = window.map(|i| profile[i]).fold(0.0, f64::max);
+        }
+        peaks.sort_unstable_by(f64::total_cmp);
+        best = best.max(peaks[LINES / 4]);
+    }
+    // Dense icon texture or noise also creates short ridges, but not a regular comb.
+    let background = profile.iter().sum::<f64>() / profile.len() as f64;
+    if best < background + 0.14 {
+        return 0.0;
+    }
+    ((best - 0.25) / 0.30).clamp(0.0, 1.0)
+}
+
+/// Measure grid geometry independently of the number, brightness and colour of items.
 pub fn compute_regular_grid_score(frame: &BgraFrame) -> (f64, Option<String>) {
     if frame.width < 96 || frame.height < 96 {
         return (0.0, None);
     }
 
-    const G: usize = 240;
-    let mut lum = vec![0.0_f64; G * G];
-    let scale_x = f64::from(frame.width) / (G as f64);
-    let scale_y = f64::from(frame.height) / (G as f64);
-    for gy in 0..G {
-        let sy0 = ((gy as f64) * scale_y).floor() as u32;
-        let sy1 = ((((gy + 1) as f64) * scale_y).ceil() as u32)
-            .max(sy0 + 1)
-            .min(frame.height);
-        let y_mid = ((sy0 + sy1) / 2).min(frame.height - 1);
-        for gx in 0..G {
-            let sx0 = ((gx as f64) * scale_x).floor() as u32;
-            let sx1 = ((((gx + 1) as f64) * scale_x).ceil() as u32)
-                .max(sx0 + 1)
-                .min(frame.width);
-            let x_mid = ((sx0 + sx1) / 2).min(frame.width - 1);
-            // Max-preserving 2x2 blend so 1px-thin gridlines never alias away when downsampling
-            let l0 = frame.pixel_luma(sx0.min(frame.width - 1), sy0.min(frame.height - 1));
-            let l1 = frame.pixel_luma(x_mid, sy0.min(frame.height - 1));
-            let l2 = frame.pixel_luma(sx0.min(frame.width - 1), y_mid);
-            let l3 = frame.pixel_luma(x_mid, y_mid);
-            lum[gy * G + gx] = 0.25 * (l0 + l1 + l2 + l3);
-        }
-    }
+    let cols = separator_profile(frame, true);
+    let rows = separator_profile(frame, false);
+    let w = f64::from(frame.width);
+    let h = f64::from(frame.height);
+    let regular = separator_strength::<11>(&cols, w / 12.0, w / 24.0)
+        .min(separator_strength::<11>(&rows, h / 12.0, h / 24.0));
+    let quad = separator_strength::<23>(&cols, w / 24.0, w / 48.0).min(separator_strength::<23>(
+        &rows,
+        h / 24.0,
+        h / 48.0,
+    ));
 
-    // Build vertical-line edge profile vx[x] & horizontal-line edge profile hy[y]
-    // for BOTH full pane (y in 6..234) and lower 2/3 dynamic grid (y in 80..236).
-    let mut vx_full = [0.0_f64; G];
-    let mut hy_full = [0.0_f64; G];
-    let mut vx_low = [0.0_f64; G];
-    let mut hy_low = [0.0_f64; G];
-
-    for y in 6..(G - 6) {
-        let row = y * G;
-        for x in 6..(G - 6) {
-            let dx = (lum[row + x + 1] - lum[row + x - 1]).abs();
-            let dy = (lum[(y + 1) * G + x] - lum[(y - 1) * G + x]).abs();
-            vx_full[x] += dx;
-            hy_full[y] += dy;
-            if y >= 80 {
-                vx_low[x] += dx;
-                hy_low[y] += dy;
-            }
-        }
-    }
-
-    let full_len = (G - 12) as f64;
-    let low_rows = (G - 6 - 80) as f64;
-    for i in 6..(G - 6) {
-        vx_full[i] /= full_len;
-        hy_full[i] /= full_len;
-        vx_low[i] /= low_rows;
-        hy_low[i] /= full_len;
-    }
-
-    // Helper: fraction of grid cells whose interior center is a uniform dark regular stash cell.
-    let dark_uniform_cell_ratio = |cols: usize, rows: usize, y_start: usize| -> f64 {
-        let cell_w = (G as f64) / (cols as f64);
-        let cell_h = ((G - y_start) as f64) / (rows as f64);
-        let mut uniform_dark = 0usize;
-        let mut total = 0usize;
-        for cy in 0..rows {
-            let y0 = y_start + ((cy as f64 + 0.25) * cell_h).round() as usize;
-            let y1 = y_start + ((cy as f64 + 0.75) * cell_h).round() as usize;
-            for cx in 0..cols {
-                let x0 = ((cx as f64 + 0.25) * cell_w).round() as usize;
-                let x1 = ((cx as f64 + 0.75) * cell_w).round() as usize;
-                let mut sum = 0.0;
-                let mut sum2 = 0.0;
-                let mut cnt = 0usize;
-                for y in y0.min(G - 1)..y1.min(G) {
-                    for x in x0.min(G - 1)..x1.min(G) {
-                        let v = lum[y * G + x];
-                        sum += v;
-                        sum2 += v * v;
-                        cnt += 1;
-                    }
-                }
-                if cnt > 0 {
-                    let m = sum / cnt as f64;
-                    let s = ((sum2 / cnt as f64) - m * m).max(0.0).sqrt();
-                    total += 1;
-                    if (2.5..=26.0).contains(&m) && s <= 5.0 {
-                        uniform_dark += 1;
-                    }
-                }
-            }
-        }
-        if total == 0 {
-            0.0
-        } else {
-            uniform_dark as f64 / total as f64
-        }
-    };
-
-    // 1. Regular 12x12 full-pane grid (period = 20px)
-    let (v12_r, v12_h) = periodic_line_comb_score(&vx_full, 0, G, 20.0);
-    let (h12_r, h12_h) = periodic_line_comb_score(&hy_full, 0, G, 20.0);
-    let dark12 = dark_uniform_cell_ratio(12, 12, 0);
-    let min_hit_12 = v12_h.min(h12_h);
-    let min_ratio_12 = v12_r.min(h12_r);
-    let score_12x12 = if min_hit_12 >= 0.78 && min_ratio_12 >= 0.30 {
-        let comb = ((v12_r + h12_r) * 0.5 / 1.05).clamp(0.0, 1.0);
-        let dark_bonus = (dark12 / 0.45).clamp(0.0, 1.0);
-        (0.45 * min_hit_12 + 0.35 * comb + 0.20 * dark_bonus).clamp(0.0, 1.0)
-    } else if min_hit_12 >= 0.85 && dark12 >= 0.50 {
-        (0.45 * min_hit_12 + 0.35 * dark12 + 0.20 * min_ratio_12.clamp(0.0, 1.0)).clamp(0.0, 1.0)
+    // The 12×8 grid is inset by half a cell on each side. Its pitch is 1/13
+    // of the pane, with the first horizontal divider near 39% (42% for Maps).
+    let dynamic = separator_strength::<11>(&cols, w / 13.0, w / 13.0).min(separator_strength::<7>(
+        &rows,
+        h / 13.0,
+        h * 0.355,
+    ));
+    let (score, label) = if dynamic > regular.max(quad) {
+        (dynamic, "Dynamic 12×8 grid tab (Tablets / Trials / Maps)")
+    } else if quad >= regular {
+        (quad, "Quad 24×24 stash grid")
     } else {
-        (0.32 * min_hit_12 * (min_ratio_12 / 0.5).clamp(0.0, 1.0)).clamp(0.0, 0.45)
+        (regular, "Regular 12×12 stash grid")
     };
-
-    // 2. Quad 24x24 full-pane grid (period = 10px)
-    let (v24_r, v24_h) = periodic_line_comb_score(&vx_full, 0, G, 10.0);
-    let (h24_r, h24_h) = periodic_line_comb_score(&hy_full, 0, G, 10.0);
-    let dark24 = dark_uniform_cell_ratio(24, 24, 0);
-    let min_hit_24 = v24_h.min(h24_h);
-    let min_ratio_24 = v24_r.min(h24_r);
-    let score_24x24 = if min_hit_24 >= 0.75 && min_ratio_24 >= 0.26 {
-        let comb = ((v24_r + h24_r) * 0.5 / 0.95).clamp(0.0, 1.0);
-        let dark_bonus = (dark24 / 0.45).clamp(0.0, 1.0);
-        (0.45 * min_hit_24 + 0.35 * comb + 0.20 * dark_bonus).clamp(0.0, 1.0)
-    } else {
-        (0.32 * min_hit_24 * (min_ratio_24 / 0.5).clamp(0.0, 1.0)).clamp(0.0, 0.45)
-    };
-
-    // 3. Lower 12x8 dynamic grid (Tablets, Trials, Map/Waystone tabs — 12 cols across y in 80..240)
-    let (vl_r, vl_h) = periodic_line_comb_score(&vx_low, 0, G, 20.0);
-    let (hl_r, hl_h) = periodic_line_comb_score(&hy_low, 80, G, 20.0);
-    let dark_low = dark_uniform_cell_ratio(12, 8, 80);
-    let min_hit_low = vl_h.min(hl_h);
-    let min_ratio_low = vl_r.min(hl_r);
-    let score_12x8 = if min_hit_low >= 0.72 && min_ratio_low >= 0.26 && dark_low >= 0.35 {
-        let comb = ((vl_r + hl_r) * 0.5 / 1.05).clamp(0.0, 1.0);
-        let dark_bonus = (dark_low / 0.55).clamp(0.0, 1.0);
-        (0.45 * min_hit_low + 0.30 * comb + 0.25 * dark_bonus).clamp(0.0, 1.0)
-    } else {
-        (0.30 * min_hit_low * (min_ratio_low / 0.5).clamp(0.0, 1.0)).clamp(0.0, 0.45)
-    };
-
-    let mut best_score = score_12x12;
-    let mut best_label = if score_12x12 >= REGULAR_EMPTY_CLASSIFY_THRESHOLD {
-        Some(format!(
-            "Regular 12×12 stash grid detected ({:.0}%)",
-            score_12x12 * 100.0
-        ))
-    } else {
-        None
-    };
-
-    if score_24x24 > best_score {
-        best_score = score_24x24;
-        if score_24x24 >= REGULAR_EMPTY_CLASSIFY_THRESHOLD {
-            best_label = Some(format!(
-                "Quad 24×24 stash grid detected ({:.0}%)",
-                score_24x24 * 100.0
-            ));
-        }
-    }
-    if score_12x8 > best_score {
-        best_score = score_12x8;
-        if score_12x8 >= REGULAR_EMPTY_CLASSIFY_THRESHOLD {
-            best_label = Some(format!(
-                "Dynamic 12×8 grid tab (Tablets / Trials / Maps) detected ({:.0}%)",
-                score_12x8 * 100.0
-            ));
-        }
-    }
-
-    (best_score, best_label)
+    let reason = (score >= REGULAR_EMPTY_CLASSIFY_THRESHOLD)
+        .then(|| format!("{label} detected ({:.0}%)", score * 100.0));
+    (score, reason)
 }
 
 // ---------------------------------------------------------------------------
@@ -862,6 +704,51 @@ fn compute_similarity(trimmed_err: f64, corr: f64) -> f64 {
     (0.55 * err_score + 0.45 * corr_score).clamp(0.0, 1.0)
 }
 
+/// Align sparse offset probes, live fingerprints and calibration crops using the
+/// same bounded exposure model. The caller chooses how much occlusion to allow.
+fn trimmed_patch_fit(
+    sampled: &[(SampledPatch, &BackgroundPatchSig)],
+    keep_ratio: f64,
+) -> (f64, Vec<usize>) {
+    let mut diffs = Vec::with_capacity(sampled.len());
+    let mut ratios = Vec::with_capacity(sampled.len());
+    for (s, sig) in sampled {
+        diffs.push(sig.luma - s.luma);
+        if s.luma >= 4.0 && sig.luma >= 4.0 {
+            ratios.push(sig.luma / s.luma);
+        }
+    }
+    let bias = median_f64(&mut diffs).clamp(EXPOSURE_OFFSET_MIN, EXPOSURE_OFFSET_MAX);
+    let gain = if ratios.is_empty() {
+        1.0
+    } else {
+        median_f64(&mut ratios).clamp(EXPOSURE_GAIN_MIN, EXPOSURE_GAIN_MAX)
+    };
+    let keep = ((sampled.len() as f64 * keep_ratio).ceil() as usize).clamp(1, sampled.len());
+    let mut best_err = f64::INFINITY;
+    let mut best_kept = Vec::with_capacity(keep);
+    let mut errors = Vec::with_capacity(sampled.len());
+
+    for (gain, bias, penalty) in [
+        (1.0, 0.0, 0.0),
+        (1.0, bias, 0.14 * bias.abs()),
+        (gain, 0.0, 4.0 * (gain - 1.0).abs()),
+    ] {
+        errors.clear();
+        for (idx, (s, sig)) in sampled.iter().enumerate() {
+            errors.push((patch_error_adjusted(*s, sig, gain, bias), idx));
+        }
+        errors.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mean = errors[..keep].iter().map(|(e, _)| *e).sum::<f64>() / keep as f64 + penalty;
+        if mean < best_err {
+            best_err = mean;
+            best_kept.clear();
+            best_kept.extend(errors[..keep].iter().map(|(_, idx)| *idx));
+        }
+    }
+    (best_err, best_kept)
+}
+
 /// Evaluates specialty `patches` against `frame` at normalized offset `(dx_norm, dy_norm)` using
 /// bounded exposure alignment (`gain ∈ [0.75, 1.35]`, `offset ∈ [-30, +30]`), 60%-trimmed mean
 /// error (immune to 35% item tooltip occlusion), affine-invariant cross-patch spatial correlation,
@@ -879,17 +766,11 @@ fn score_patches_at_offset(
     let mut sampled: Vec<(SampledPatch, &BackgroundPatchSig)> = Vec::with_capacity(patches.len());
     let mut all_std_sum = 0.0;
     let mut all_lumas = Vec::with_capacity(patches.len());
-    let mut diffs = Vec::with_capacity(patches.len());
-    let mut ratios = Vec::with_capacity(patches.len());
 
     for sig in patches {
         let s = frame.sample_patch_offset(sig.nx, sig.ny, sig.nw, sig.nh, dx_norm, dy_norm);
         all_std_sum += s.std;
         all_lumas.push(s.luma);
-        diffs.push(sig.luma - s.luma);
-        if s.luma >= 4.0 && sig.luma >= 4.0 {
-            ratios.push(sig.luma / s.luma);
-        }
         sampled.push((s, sig));
     }
 
@@ -914,49 +795,8 @@ fn score_patches_at_offset(
         });
     }
 
-    // Strictly bounded 3-hypothesis exposure alignment (gain ∈ [0.75, 1.35], offset ∈ [-30, +30]):
-    // tolerates ±20 brightness & 1.28× gamma while refusing to stretch dark Trade/Atlas boxes.
-    let bias_add = median_f64(&mut diffs).clamp(EXPOSURE_OFFSET_MIN, EXPOSURE_OFFSET_MAX);
-    let gain_mul = if ratios.is_empty() {
-        1.0
-    } else {
-        median_f64(&mut ratios).clamp(EXPOSURE_GAIN_MIN, EXPOSURE_GAIN_MAX)
-    };
-
-    let hypotheses: [(f64, f64, f64); 3] = [
-        (1.0, 0.0, 0.0),
-        (1.0, bias_add, 0.14 * bias_add.abs()),
-        (gain_mul, 0.0, 4.0 * (gain_mul - 1.0).abs()),
-    ];
-
-    let keep = (((sampled.len() as f64) * TRIMMED_KEEP_RATIO).ceil() as usize)
-        .clamp(1, sampled.len());
-
-    let mut best_eval: Option<(f64, Vec<usize>)> = None;
-    let mut err_buf: Vec<(f64, usize)> = Vec::with_capacity(sampled.len());
-
-    for (gain, bias, penalty) in hypotheses {
-        err_buf.clear();
-        for (idx, (s, sig)) in sampled.iter().enumerate() {
-            let e = patch_error_adjusted(*s, sig, gain, bias);
-            err_buf.push((e, idx));
-        }
-        err_buf.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-        let mean_trimmed =
-            err_buf[..keep].iter().map(|(e, _)| *e).sum::<f64>() / (keep as f64) + penalty;
-
-        let is_better = best_eval
-            .as_ref()
-            .map(|(cur, _)| mean_trimmed < *cur)
-            .unwrap_or(true);
-        if is_better {
-            let kept_indices = err_buf[..keep].iter().map(|(_, i)| *i).collect();
-            best_eval = Some((mean_trimmed, kept_indices));
-        }
-    }
-
-    let (trimmed_error, kept_indices) = best_eval?;
-
+    let (trimmed_error, kept_indices) = trimmed_patch_fit(&sampled, TRIMMED_KEEP_RATIO);
+    let keep = kept_indices.len();
     let mut live_lumas = Vec::with_capacity(keep);
     let mut ref_lumas = Vec::with_capacity(keep);
     let mut live_stds = Vec::with_capacity(keep);
@@ -1017,7 +857,7 @@ fn score_patches_at_offset(
         });
     }
 
-    let correlation = 0.65 * corr_luma + 0.35 * corr_std;
+    let correlation = 0.55 * corr_luma + 0.25 * corr_std + 0.20 * corr_grad;
     let similarity = compute_similarity(trimmed_error, correlation);
 
     Some(OffsetScore {
@@ -1043,14 +883,12 @@ fn score_negative_patches(
     }
 
     let mut errors = Vec::with_capacity(patches.len());
-    let mut live_lumas = Vec::with_capacity(patches.len());
     let mut ref_lumas = Vec::with_capacity(patches.len());
 
     for sig in patches {
         let s = frame.sample_patch_offset(sig.nx, sig.ny, sig.nw, sig.nh, dx_norm, dy_norm);
         let e = patch_error_adjusted(s, sig, 1.0, 0.0);
         errors.push((e, s.luma, sig.luma));
-        live_lumas.push(s.luma);
         ref_lumas.push(sig.luma);
     }
 
@@ -1087,6 +925,63 @@ fn score_negative_patches(
         let trimmed_err = errors[..keep].iter().map(|(e, _, _)| *e).sum::<f64>() / (keep as f64);
         (1.0 - trimmed_err / 16.0).clamp(0.0, 1.0)
     }
+}
+
+/// Estimate translation using sparse samples before verifying the full patches. Keep the
+/// same search radius for positive and negative fingerprints, including the Gem controls.
+fn best_patch_offset(
+    frame: &BgraFrame,
+    patches: &[BackgroundPatchSig],
+    keep_ratio: f64,
+) -> (f64, f64) {
+    let w = f64::from(frame.width);
+    let h = f64::from(frame.height);
+    let stride = ((w.min(h) / 150.0).round() as u32).max(2);
+    let mut best = (0.0, 0.0, 0.0);
+    for iy in -4..=4 {
+        for ix in -4..=4 {
+            let dx = f64::from(ix) * 0.008;
+            let dy = f64::from(iy) * 0.008;
+            let score = score_patches_in_subrect(
+                frame,
+                dx * w,
+                dy * h,
+                w,
+                h,
+                patches,
+                1,
+                stride,
+                keep_ratio,
+            );
+            if score > best.0 {
+                best = (score, dx, dy);
+            }
+        }
+    }
+    (best.1, best.2)
+}
+
+/// The Gem stash has scrolling groups, so a 12×8 grid is not guaranteed. Verify
+/// three quarters of its fixed controls together before considering specialty
+/// backgrounds, which only need 60% of patches to tolerate an item tooltip.
+fn gem_controls_score(frame: &BgraFrame) -> f64 {
+    let registry = get_layout_registry();
+    let Some(gem) = registry
+        .negative_fingerprints
+        .iter()
+        .find(|n| n.key == "gem_tab")
+    else {
+        return 0.0;
+    };
+    let (dx, dy) = best_patch_offset(frame, &gem.patches, 0.80);
+    let w = f64::from(frame.width);
+    let h = f64::from(frame.height);
+    let stride = if frame.width.min(frame.height) >= 900 {
+        2
+    } else {
+        1
+    };
+    score_patches_in_subrect(frame, dx * w, dy * h, w, h, &gem.patches, 1, stride, 0.75)
 }
 
 fn evaluate_negative_fingerprints(
@@ -1314,8 +1209,39 @@ pub fn match_stash_frame_detailed(
 
     // Layer 1 + Layer 2: Regular grid periodicity & negative-class fingerprints
     let (regular_grid_score, grid_reason) = compute_regular_grid_score(frame);
+    let grid_detected = regular_grid_score >= REGULAR_GRID_HARD_REJECT;
+    let gem_score = if grid_detected {
+        0.0
+    } else {
+        gem_controls_score(frame)
+    };
+    if grid_detected || gem_score >= GEM_CONTROLS_HARD_REJECT {
+        return MatchEvaluation {
+            matched: None,
+            frame_classification: "regular_empty".to_string(),
+            regular_empty_score: regular_grid_score.max(gem_score),
+            regular_grid_score,
+            negative_fp_score: gem_score,
+            suppression_reason: if grid_detected {
+                grid_reason
+            } else {
+                Some(format!(
+                    "Gem tab controls detected ({:.0}%)",
+                    gem_score * 100.0
+                ))
+            },
+            best_offset_norm: (0.0, 0.0),
+            candidates: Vec::new(),
+            frame_stats,
+        };
+    }
     let (negative_fp_score, neg_fp_label) =
         evaluate_negative_fingerprints(frame, user_negatives, seed_offset.0, seed_offset.1);
+    let (negative_fp_score, neg_fp_label) = if gem_score > negative_fp_score {
+        (gem_score, Some("Gem tab controls".to_string()))
+    } else {
+        (negative_fp_score, neg_fp_label)
+    };
     let mut regular_empty_score = regular_grid_score.max(negative_fp_score);
 
     if frame_stats.is_flat_frame {
@@ -1342,12 +1268,12 @@ pub fn match_stash_frame_detailed(
     }
 
     let reg = get_layout_registry();
-    let fast_offsets: Vec<(f64, f64)> =
-        if seed_offset.0.abs() > 1e-6 || seed_offset.1.abs() > 1e-6 {
-            vec![seed_offset, (0.0, 0.0)]
-        } else {
-            vec![(0.0, 0.0)]
-        };
+    let fast_offsets: Vec<(f64, f64)> = if seed_offset.0.abs() > 1e-6 || seed_offset.1.abs() > 1e-6
+    {
+        vec![seed_offset, (0.0, 0.0)]
+    } else {
+        vec![(0.0, 0.0)]
+    };
 
     let mut evals: Vec<TabCandidateEval<'_>> = Vec::new();
     for tab in &reg.tabs {
@@ -1358,86 +1284,48 @@ pub fn match_stash_frame_detailed(
             .get(&tab.tab_key)
             .filter(|p| !p.is_empty());
 
-        let mut tab_best: Option<TabCandidateEval<'_>> = None;
-        if let Some(custom_patches) = custom_opt {
-            tab_best =
-                evaluate_tab_at_offsets(frame, tab, None, custom_patches, true, &fast_offsets);
+        // Keep all sub-tabs until alignment. A translation can make a different
+        // Socketables background win at (0, 0) even with the right parent tab.
+        if let Some(custom) = custom_opt {
+            evals.extend(evaluate_tab_at_offsets(
+                frame,
+                tab,
+                None,
+                custom,
+                true,
+                &fast_offsets,
+            ));
         }
-
-        // Check per-sub-tab fingerprints first (e.g. all 5 Socketables sub-tabs), then tab-level fallback
-        let has_sub_fps = tab
+        if tab
             .sub_tabs
             .iter()
-            .any(|st| !st.fingerprint_patches.is_empty());
-
-        if has_sub_fps {
-            let mut best_sub_eval: Option<TabCandidateEval<'_>> = None;
-            for st in &tab.sub_tabs {
-                if st.fingerprint_patches.is_empty() {
-                    continue;
-                }
-                if let Some(ev) = evaluate_tab_at_offsets(
-                    frame,
-                    tab,
-                    Some(st.sub_tab_key.clone()),
-                    &st.fingerprint_patches,
-                    false,
-                    &fast_offsets,
-                ) {
-                    let better = best_sub_eval
-                        .as_ref()
-                        .map(|cur| ev.best_score.similarity > cur.best_score.similarity)
-                        .unwrap_or(true);
-                    if better {
-                        best_sub_eval = Some(ev);
-                    }
+            .any(|s| !s.fingerprint_patches.is_empty())
+        {
+            for sub in &tab.sub_tabs {
+                if !sub.fingerprint_patches.is_empty() && !sub.suppress_overlay {
+                    evals.extend(evaluate_tab_at_offsets(
+                        frame,
+                        tab,
+                        Some(sub.sub_tab_key.clone()),
+                        &sub.fingerprint_patches,
+                        false,
+                        &fast_offsets,
+                    ));
                 }
             }
-            if let Some(b_eval) = best_sub_eval {
-                let prefer_builtin = tab_best
-                    .as_ref()
-                    .map(|c| {
-                        c.best_score.similarity < 0.55
-                            && b_eval.best_score.similarity > c.best_score.similarity + 0.08
-                    })
-                    .unwrap_or(true);
-                if prefer_builtin {
-                    tab_best = Some(b_eval);
-                }
-            }
-        } else if tab.measured_from_screenshot && !tab.fingerprint_patches.is_empty() {
-            if let Some(b_eval) = evaluate_tab_at_offsets(
+        } else if tab.measured_from_screenshot {
+            evals.extend(evaluate_tab_at_offsets(
                 frame,
                 tab,
                 None,
                 &tab.fingerprint_patches,
                 false,
                 &fast_offsets,
-            ) {
-                let prefer_builtin = tab_best
-                    .as_ref()
-                    .map(|c| {
-                        c.best_score.similarity < 0.55
-                            && b_eval.best_score.similarity > c.best_score.similarity + 0.08
-                    })
-                    .unwrap_or(true);
-                if prefer_builtin {
-                    tab_best = Some(b_eval);
-                }
-            }
-        }
-
-        if let Some(ev) = tab_best {
-            evals.push(ev);
+            ));
         }
     }
 
-    evals.sort_by(|a, b| {
-        b.best_score
-            .similarity
-            .partial_cmp(&a.best_score.similarity)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    evals.sort_by(|a, b| b.best_score.similarity.total_cmp(&a.best_score.similarity));
 
     // Fast-path early exit when seed/(0,0) already clears confident match & beats negative class
     let fast_path_confident = evals.first().is_some_and(|top| {
@@ -1445,59 +1333,57 @@ pub fn match_stash_frame_detailed(
             .get(1)
             .map(|sec| top.best_score.similarity - sec.best_score.similarity >= 0.05)
             .unwrap_or(true);
-        top.best_score.similarity >= 0.72
+        top.best_score.similarity >= 0.86
+            && top.best_score.grad_correlation >= COLD_OPEN_MIN_GRAD_CORRELATION
             && top.best_score.trimmed_error <= 8.0
             && top.best_score.correlation >= 0.65
             && top.best_score.similarity >= regular_empty_score + REGULAR_MARGIN_THRESHOLD
             && margin_ok
     });
 
-    if !fast_path_confident && !evals.is_empty() && regular_grid_score < REGULAR_GRID_HARD_REJECT {
-        let refine_limit = evals.len().min(3);
-        for (idx, ev) in evals.iter_mut().enumerate() {
-            if idx >= refine_limit && !ev.used_custom {
-                continue;
-            }
-            if let Some(coarse) = evaluate_tab_at_offsets(
-                frame,
-                ev.tab,
-                ev.sub_tab_hint.clone(),
-                ev.patches,
-                ev.used_custom,
-                COARSE_OFFSETS,
-            ) {
-                if coarse.best_score.similarity > ev.best_score.similarity {
-                    ev.best_score = coarse.best_score;
+    if !fast_path_confident {
+        for ev in &mut evals {
+            let (dx, dy) = best_patch_offset(frame, ev.patches, TRIMMED_KEEP_RATIO);
+            if let Some(score) = score_patches_at_offset(frame, ev.patches, dx, dy) {
+                if score.similarity > ev.best_score.similarity {
+                    ev.best_score = score;
                 }
             }
-            let (cx, cy) = (ev.best_score.dx_norm, ev.best_score.dy_norm);
-            if cx.abs() > 1e-6 || cy.abs() > 1e-6 {
-                let fine_offsets: Vec<(f64, f64)> = FINE_OFFSET_DELTAS
-                    .iter()
-                    .map(|&(fx, fy)| (cx + fx, cy + fy))
-                    .collect();
-                if let Some(fine) = evaluate_tab_at_offsets(
+        }
+        evals.sort_by(|a, b| b.best_score.similarity.total_cmp(&a.best_score.similarity));
+        for ev in evals.iter_mut().take(3) {
+            let coarse = ev.best_score;
+            for &(fx, fy) in FINE_OFFSET_DELTAS {
+                if let Some(score) = score_patches_at_offset(
                     frame,
-                    ev.tab,
-                    ev.sub_tab_hint.clone(),
                     ev.patches,
-                    ev.used_custom,
-                    &fine_offsets,
+                    coarse.dx_norm + fx,
+                    coarse.dy_norm + fy,
                 ) {
-                    if fine.best_score.similarity > ev.best_score.similarity {
-                        ev.best_score = fine.best_score;
+                    if score.similarity > ev.best_score.similarity {
+                        ev.best_score = score;
                     }
                 }
             }
         }
-
-        evals.sort_by(|a, b| {
-            b.best_score
-                .similarity
-                .partial_cmp(&a.best_score.similarity)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
+        evals.sort_by(|a, b| b.best_score.similarity.total_cmp(&a.best_score.similarity));
     }
+    // Preserve a usable explicit calibration when a built-in template for the
+    // same tab also matches. The runner-up margin compares distinct tabs.
+    if !custom_fingerprints.is_empty() {
+        let preferred: Vec<_> = evals
+            .iter()
+            .filter(|ev| {
+                ev.used_custom
+                    && ev.best_score.similarity >= ACTIVE_SIMILARITY_THRESHOLD
+                    && ev.best_score.grad_correlation >= MIN_GRAD_CORRELATION
+            })
+            .map(|ev| ev.tab.tab_key.as_str())
+            .collect();
+        evals.retain(|ev| ev.used_custom || !preferred.contains(&ev.tab.tab_key.as_str()));
+    }
+    let mut seen_tabs = std::collections::HashSet::new();
+    evals.retain(|ev| seen_tabs.insert(&ev.tab.tab_key));
 
     let candidates: Vec<TabMatchCandidate> = evals
         .iter()
@@ -1564,13 +1450,17 @@ pub fn match_stash_frame_detailed(
     let second_sim = evals.get(1).map(|e| e.best_score.similarity).unwrap_or(0.0);
 
     // Re-evaluate negative fingerprints at winning offset too so shifted regular tabs can't sneak through
-    let (neg_at_best, neg_best_lbl) =
-        evaluate_negative_fingerprints(frame, user_negatives, best.dx_norm, best.dy_norm);
+    let (neg_at_best, neg_best_lbl) = if best.dx_norm == 0.0 && best.dy_norm == 0.0
+        || (best.dx_norm, best.dy_norm) == seed_offset
+    {
+        (negative_fp_score, None)
+    } else {
+        evaluate_negative_fingerprints(frame, user_negatives, best.dx_norm, best.dy_norm)
+    };
     let final_neg_fp = negative_fp_score.max(neg_at_best);
     regular_empty_score = regular_grid_score.max(final_neg_fp);
 
-    let beats_regular = regular_grid_score < REGULAR_GRID_HARD_REJECT
-        && best.similarity >= regular_empty_score + REGULAR_MARGIN_THRESHOLD;
+    let beats_regular = best.similarity >= regular_empty_score + REGULAR_MARGIN_THRESHOLD;
 
     let passes_gate = best.trimmed_error <= MAX_TRIMMED_MATCH_ERROR
         && best.correlation >= MIN_SPATIAL_CORRELATION
@@ -1580,8 +1470,7 @@ pub fn match_stash_frame_detailed(
         && beats_regular;
 
     if !passes_gate {
-        let is_reg = regular_empty_score >= REGULAR_EMPTY_CLASSIFY_THRESHOLD
-            || regular_grid_score >= REGULAR_GRID_HARD_REJECT;
+        let is_reg = regular_empty_score >= REGULAR_EMPTY_CLASSIFY_THRESHOLD;
         let reason = if is_reg {
             if regular_grid_score >= final_neg_fp {
                 grid_reason.or_else(|| {
@@ -1716,19 +1605,13 @@ fn score_patches_in_subrect(
     pixel_stride: u32,
     keep_ratio: f64,
 ) -> f64 {
-    if patches.is_empty()
-        || rx < 0.0
-        || ry < 0.0
-        || rx + rw > f64::from(region.width)
-        || ry + rh > f64::from(region.height)
-    {
+    if patches.is_empty() {
         return 0.0;
     }
 
     let step = patch_step.max(1);
     let mut sampled: Vec<(SampledPatch, &BackgroundPatchSig)> =
         Vec::with_capacity(patches.len().div_ceil(step));
-    let mut diffs = Vec::with_capacity(patches.len().div_ceil(step));
     let mut std_sum = 0.0;
 
     for sig in patches.iter().step_by(step) {
@@ -1744,7 +1627,6 @@ fn score_patches_in_subrect(
             pixel_stride,
         );
         std_sum += s.std;
-        diffs.push(sig.luma - s.luma);
         sampled.push((s, sig));
     }
 
@@ -1752,27 +1634,8 @@ fn score_patches_in_subrect(
         return 0.0;
     }
 
-    let bias = median_f64(&mut diffs).clamp(-20.0, 20.0);
-    let keep = (((sampled.len() as f64) * keep_ratio).ceil() as usize)
-        .clamp(1, sampled.len());
-
-    let mut best_err = 999.0_f64;
-    let mut best_kept: Vec<usize> = Vec::new();
-    let mut buf: Vec<(f64, usize)> = Vec::with_capacity(sampled.len());
-
-    for (b, pen) in [(0.0, 0.0), (bias, 0.14 * bias.abs())] {
-        buf.clear();
-        for (i, (s, sig)) in sampled.iter().enumerate() {
-            buf.push((patch_error_adjusted(*s, sig, 1.0, b), i));
-        }
-        buf.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-        let mean_e = buf[..keep].iter().map(|(e, _)| *e).sum::<f64>() / (keep as f64) + pen;
-        if mean_e < best_err {
-            best_err = mean_e;
-            best_kept = buf[..keep].iter().map(|(_, i)| *i).collect();
-        }
-    }
-
+    let (best_err, best_kept) = trimmed_patch_fit(&sampled, keep_ratio);
+    let keep = best_kept.len();
     let mut ll = Vec::with_capacity(keep);
     let mut rl = Vec::with_capacity(keep);
     let mut ls = Vec::with_capacity(keep);
@@ -1965,6 +1828,13 @@ pub fn auto_calibrate_from_region(
         let mut rh = init_side;
 
         let eval_rect = |x: f64, y: f64, w: f64, h: f64| -> f64 {
+            if x < 0.0
+                || y < 0.0
+                || x + w > f64::from(region.width)
+                || y + h > f64::from(region.height)
+            {
+                return 0.0;
+            }
             score_patches_in_subrect(region, x, y, w, h, patches, 1, fine_pixel_stride, 0.88)
         };
 
@@ -2046,9 +1916,15 @@ pub fn auto_calibrate_from_region(
         }
     }
 
-    let (_, best_t_idx, rx, ry, rw, rh) = best_overall.ok_or_else(|| {
+    let (refined_score, best_t_idx, rx, ry, rw, rh) = best_overall.ok_or_else(|| {
         "Auto-Calibration could not converge on a PoE 2 specialty stash pane.".to_string()
     })?;
+
+    // The live matcher can discard 40% of a frame for tooltips. Do not let that
+    // looser fit rescue a bad crop after searching thousands of rectangles.
+    if refined_score < AUTO_CALIBRATE_MIN_CROP_SCORE {
+        return Err("Auto-Calibration requires an unobstructed specialty stash tab. Open one and try again.".to_string());
+    }
 
     // Stage 3: Strict Verification on the exact cropped candidate pane (FULL 4-layer detector!)
     let crop_x = rx.round().max(0.0) as u32;
@@ -5616,15 +5492,16 @@ mod tests {
         let expected_x = (CANONICAL_NORM_X_BY_H * f64::from(client_h) + shift_x_px).max(8.0);
         let expected_y = (CANONICAL_NORM_Y_BY_H * f64::from(client_h) + shift_y_px).max(8.0);
 
-        // Map each output pixel back into 4K source coordinates so the stash pane lands at
-        // exact `(expected_x, expected_y, expected_side, expected_side)` with real surrounding PoE 2 chrome.
-        let src_per_dst = 1260.0 / expected_side;
+        // Use the actual reference height for both the 4K and PoE 2 1.0 screenshots.
+        let source_h = f64::from(img.height());
+        let src_per_dst = CANONICAL_NORM_H_BY_H * source_h / expected_side;
         let mut rgb = vec![0u8; (reg_w * reg_h * 3) as usize];
         for y in 0..reg_h {
-            let sy_f = 254.0 + (f64::from(y) - expected_y) * src_per_dst;
+            let sy_f = CANONICAL_NORM_Y_BY_H * source_h + (f64::from(y) - expected_y) * src_per_dst;
             let sy = (sy_f.round() as i64).clamp(0, img.height() as i64 - 1) as u32;
             for x in 0..reg_w {
-                let sx_f = 35.0 + (f64::from(x) - expected_x) * src_per_dst;
+                let sx_f =
+                    CANONICAL_NORM_X_BY_H * source_h + (f64::from(x) - expected_x) * src_per_dst;
                 let sx = (sx_f.round() as i64).clamp(0, img.width() as i64 - 1) as u32;
                 let p = img.get_pixel(sx, sy);
                 let idx = ((y * reg_w + x) * 3) as usize;
@@ -5809,32 +5686,154 @@ mod tests {
         }
     }
 
+    fn adjust_gamma(frame: &BgraFrame, gamma: f64) -> BgraFrame {
+        let lut: [u8; 256] =
+            std::array::from_fn(|v| (255.0 * (v as f64 / 255.0).powf(gamma)).round() as u8);
+        let mut out = frame.clone();
+        for px in out.data.as_chunks_mut::<4>().0 {
+            for channel in &mut px[..3] {
+                *channel = lut[*channel as usize];
+            }
+        }
+        out
+    }
+
+    fn resize_pane(frame: &BgraFrame, side: u32) -> BgraFrame {
+        let mut data = Vec::with_capacity((side * side * 4) as usize);
+        for y in 0..side {
+            let sy = (2 * y + 1) * frame.height / (2 * side);
+            for x in 0..side {
+                let sx = (2 * x + 1) * frame.width / (2 * side);
+                let idx = ((sy * frame.width + sx) * 4) as usize;
+                data.extend_from_slice(&frame.data[idx..idx + 4]);
+            }
+        }
+        BgraFrame {
+            width: side,
+            height: side,
+            data,
+        }
+    }
+
+    // Replace cell interiors with real empty cells or different occupied cells from the
+    // mixed reference. Leave the native separators and tab controls intact.
+    fn replace_dynamic_items(
+        name: &str,
+        frame: &BgraFrame,
+        cells: &BgraFrame,
+        filled: bool,
+    ) -> BgraFrame {
+        let mut out = frame.clone();
+        // Gem level groups scroll, and the upper Tablets/Trials slots hold counters.
+        // Clear those changing pixels too, without touching the fixed controls.
+        let band = match name {
+            "gem_tab" => 63..617,
+            "fragments_tablets" | "fragments_trials" => 75..145,
+            _ => 0..0,
+        };
+        for y in band {
+            let start = (y * out.width * 4) as usize;
+            for pixel in out.data[start..start + (out.width * 4) as usize]
+                .as_chunks_mut::<4>()
+                .0
+            {
+                pixel[..3].fill(12);
+            }
+        }
+        let (left, top, pitch, rows) = match name {
+            "fragments_tablets" | "fragments_trials" => (25.5, 194.5, 48.65, 8),
+            "map_tab" => (25.5, 215.5, 48.5, 8),
+            "gem_tab" => (13.0, 72.0, 47.5, 11),
+            _ => (0.0, 0.0, 52.5, 12),
+        };
+        for row in 0..rows {
+            for col in 0..12 {
+                let src_x = if filled {
+                    [2, 54, 107][(row + col) % 3]
+                } else {
+                    212
+                };
+                let x0 = (left + col as f64 * pitch).round() as u32;
+                let y0 = (top + row as f64 * pitch).round() as u32;
+                let size = pitch.round() as u32;
+                for y in 2..size - 2 {
+                    for x in 2..size - 2 {
+                        let src = (((2 + y * 48 / size) * cells.width + src_x + x * 48 / size) * 4)
+                            as usize;
+                        let dst = (((y0 + y) * out.width + x0 + x) * 4) as usize;
+                        out.data[dst..dst + 4].copy_from_slice(&cells.data[src..src + 4]);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn empty_variants(
+        name: &str,
+        frame: &BgraFrame,
+        cells: &BgraFrame,
+    ) -> Vec<(&'static str, BgraFrame)> {
+        let small = resize_pane(frame, 336);
+        let empty = replace_dynamic_items(name, frame, cells, false);
+        let full = replace_dynamic_items(name, frame, cells, true);
+        vec![
+            ("raw", frame.clone()),
+            ("up-right", shift_frame(frame, 5, -5)),
+            ("down-left", shift_frame(frame, -5, 5)),
+            ("diagonal", shift_frame(frame, 10, -10)),
+            ("horizontal", shift_frame(frame, 18, 0)),
+            ("+18", adjust_exposure(frame, 1.0, 18.0)),
+            ("+25", adjust_exposure(frame, 1.0, 25.0)),
+            ("gain", adjust_exposure(frame, 1.28, 0.0)),
+            ("dim", adjust_exposure(frame, 0.75, 0.0)),
+            ("336", small.clone()),
+            ("336+18", adjust_exposure(&small, 1.0, 18.0)),
+            ("336gain", adjust_exposure(&small, 1.28, 0.0)),
+            ("left", shift_frame(frame, -18, 12)),
+            ("down", shift_frame(frame, 0, 18)),
+            ("gamma-light", adjust_gamma(frame, 0.78)),
+            ("gamma-dark", adjust_gamma(frame, 1.25)),
+            ("empty", empty.clone()),
+            ("full", full.clone()),
+            (
+                "empty-shift",
+                shift_frame(&adjust_exposure(&empty, 1.0, 25.0), -10, 10),
+            ),
+            (
+                "full-shift",
+                shift_frame(&adjust_gamma(&full, 0.8), 12, -10),
+            ),
+            ("336-shift", shift_frame(&adjust_gamma(&small, 1.2), -5, 5)),
+        ]
+    }
+
     #[test]
     fn rejects_all_6_empty_regular_dynamic_examples_with_zero_false_positives() {
+        let cells = load_canonical_pane_from_4k("empty-examples/20261207200015_1.jpg");
         for &(name, file) in ALL_6_EMPTY_EXAMPLES {
             let frame = load_canonical_pane_from_4k(file);
-            for (dx, dy) in [(0, 0), (5, -5), (-5, 5)] {
-                let sample = if dx == 0 && dy == 0 {
-                    frame.clone()
-                } else {
-                    shift_frame(&frame, dx, dy)
-                };
+            for (variant, sample) in empty_variants(name, &frame, &cells) {
                 let eval = match_stash_frame_detailed(&sample, &HashMap::new(), &[], (0.0, 0.0));
                 assert!(
-                    eval.matched.is_none(),
-                    "FALSE POSITIVE on empty-example '{name}' ({file}) at offset ({dx},{dy}): matched {:?} (reg={:.3}, grid={:.3}, neg={:.3})",
+                    eval.matched.is_none() && eval.frame_classification == "regular_empty",
+                    "{name} {variant}: {} {:?}, grid={:.3} negative={:.3}",
+                    eval.frame_classification,
                     eval.matched,
-                    eval.regular_empty_score,
                     eval.regular_grid_score,
                     eval.negative_fp_score
                 );
-                assert_eq!(
-                    eval.frame_classification, "regular_empty",
-                    "empty-example '{name}' at ({dx},{dy}) should classify as regular_empty (got {}, reg={:.3}, grid={:.3}, neg={:.3})",
-                    eval.frame_classification,
-                    eval.regular_empty_score,
-                    eval.regular_grid_score,
-                    eval.negative_fp_score
+                if name != "gem_tab" {
+                    assert!(
+                        eval.regular_grid_score >= REGULAR_GRID_HARD_REJECT,
+                        "{name} {variant}: grid missed at {:.3}",
+                        eval.regular_grid_score
+                    );
+                }
+                let hints = compute_open_frame_hints(true, Some("currency"), None, true, &eval);
+                assert!(
+                    hints.instant_hide,
+                    "{name} {variant}: overlay stayed visible"
                 );
             }
         }
@@ -5857,62 +5856,56 @@ mod tests {
     }
 
     #[test]
-    fn tolerates_35_percent_occluded_item_tooltip_on_every_specialty_tab() {
-        for &(expected_key, _, file) in ALL_13_SPECIALTY_REFS {
-            let frame = load_canonical_pane_from_4k(file);
-            let occluded = paint_simulated_tooltip(&frame);
-            let m = match_stash_frame(&occluded).unwrap_or_else(|| {
-                panic!("expected tooltip-occluded match for {expected_key} ({file})")
-            });
-            assert_eq!(
-                m.tab_key, expected_key,
-                "tooltip caused wrong tab on {expected_key}: got {} (err={:.2})",
-                m.tab_key, m.trimmed_error
-            );
-            assert!(
-                m.confidence >= 0.65,
-                "tooltip-occluded confidence too low for {expected_key}: {:.2}",
-                m.confidence
-            );
-        }
-    }
-
-    #[test]
-    fn tolerates_small_translation_offset_plus_minus_6px_and_exposure_shifts() {
+    fn specialty_identity_survives_translation_exposure_and_tooltip_occlusion() {
         for &(expected_key, expected_sub, file) in ALL_13_SPECIALTY_REFS {
             let frame = load_canonical_pane_from_4k(file);
-            for (dx, dy) in [(5, -5), (-5, 5)] {
-                let shifted = shift_frame(&frame, dx, dy);
-                let eval = match_stash_frame_detailed(&shifted, &HashMap::new(), &[], (0.0, 0.0));
+            let tooltip = paint_simulated_tooltip(&frame);
+            for (tag, sample) in [
+                ("tooltip", tooltip.clone()),
+                ("shifted-tooltip", shift_frame(&tooltip, -10, -6)),
+                ("up-right", shift_frame(&frame, 5, -5)),
+                ("down-left", shift_frame(&frame, -5, 5)),
+                ("diagonal", shift_frame(&frame, 10, -10)),
+                ("horizontal", shift_frame(&frame, 18, 0)),
+                ("+18", adjust_exposure(&frame, 1.0, 18.0)),
+                ("gain", adjust_exposure(&frame, 1.28, 0.0)),
+                ("336", resize_pane(&frame, 336)),
+                ("gamma-light", adjust_gamma(&frame, 0.8)),
+                ("gamma-dark", adjust_gamma(&frame, 1.2)),
+                (
+                    "lifted-shift",
+                    shift_frame(&adjust_exposure(&frame, 1.0, 18.0), -6, 6),
+                ),
+                (
+                    "tooltip-shift",
+                    shift_frame(&adjust_gamma(&tooltip, 0.8), -5, 5),
+                ),
+            ] {
+                let eval = match_stash_frame_detailed(&sample, &HashMap::new(), &[], (0.0, 0.0));
                 let m = eval.matched.unwrap_or_else(|| {
                     panic!(
-                        "expected offset match for {expected_key} ({file}) at ({dx},{dy}), top={:?}, reg={:.3}",
+                        "{file} {tag}: top={:?}, suppression={:?}",
                         eval.candidates.first(),
-                        eval.regular_empty_score
+                        eval.suppression_reason
                     )
                 });
-                assert_eq!(m.tab_key, expected_key);
+                assert_eq!(m.tab_key, expected_key, "{file} {tag}");
                 if let Some(sub) = expected_sub {
-                    assert_eq!(m.sub_tab_key.as_deref(), Some(sub));
+                    assert_eq!(m.sub_tab_key.as_deref(), Some(sub), "{file} {tag}");
+                }
+                assert!(passes_cold_open_edge_gate(&m), "{file} {tag}: {m:?}");
+                if tag == "tooltip" {
+                    assert!(m.confidence >= 0.65, "{file} {tag}: {m:?}");
                 }
             }
-
-            let lifted = adjust_exposure(&frame, 1.0, 18.0);
-            let m_lift = match_stash_frame(&lifted)
-                .unwrap_or_else(|| panic!("+18 lift failed on {expected_key} ({file})"));
-            assert_eq!(m_lift.tab_key, expected_key);
-
-            let gamma = adjust_exposure(&frame, 1.28, 0.0);
-            let m_gamma = match_stash_frame(&gamma)
-                .unwrap_or_else(|| panic!("1.28x gamma failed on {expected_key} ({file})"));
-            assert_eq!(m_gamma.tab_key, expected_key);
         }
     }
 
     #[test]
-    fn auto_calibrates_shifted_and_scaled_specialty_tabs_across_aspect_ratios_and_rejects_empty() {
+    fn auto_calibrates_shifted_and_scaled_specialty_tabs_across_aspect_ratios() {
         // Test 1080p (16:9), 1440p (16:9), and 3440x1440 (21:9 ultrawide) with scale & XY drift
         let scenarios = [
+            ("socketables", "v1_0_socketables_runes.jpg", 1920, 1080, 0.96, 14.0, -10.0),
             ("currency", "20261207195705_1.jpg", 1920u32, 1080u32, 0.96, 14.0, -10.0),
             ("fragments", "20261207195707_1.jpg", 2560u32, 1440u32, 1.04, -12.0, 18.0),
             ("ritual", "20261207195722_1.jpg", 3440u32, 1440u32, 0.94, 20.0, 12.0),
@@ -5961,28 +5954,22 @@ mod tests {
             );
         }
 
-        // Verify Auto-Calibrate strictly REJECTS empty/regular/dynamic tabs!
-        for &(name, file) in &[
-            ("regular_12x12_empty", "empty-examples/20261207200014_1.jpg"),
-            ("regular_12x12_mixed", "empty-examples/20261207200015_1.jpg"),
-            ("fragments_tablets", "empty-examples/20261207195952_1.jpg"),
-        ] {
-            let (region, _, _, _) =
-                build_synthetic_client_left_region(file, 1920, 1080, 1.0, 0.0, 0.0);
-            let res = auto_calibrate_from_region(
-                &region,
-                1920,
-                1080,
-                0,
-                0,
-                &HashMap::new(),
-                &[],
-            );
-            assert!(
-                res.is_err(),
-                "Auto-Calibrate MUST reject empty/regular/dynamic tab '{name}', but locked onto {:?}",
-                res
-            );
+    }
+
+    #[test]
+    fn auto_calibration_rejects_all_dynamic_tabs_even_with_scale_offset_and_lift() {
+        for &(name, file) in ALL_6_EMPTY_EXAMPLES {
+            for (scale, dx, dy, bias) in [(1.0, 0.0, 0.0, 0.0), (0.96, 14.0, -10.0, 18.0)] {
+                let (region, _, _, _) =
+                    build_synthetic_client_left_region(file, 1920, 1080, scale, dx, dy);
+                let region = adjust_exposure(&region, 1.0, bias);
+                let result =
+                    auto_calibrate_from_region(&region, 1920, 1080, 0, 0, &HashMap::new(), &[]);
+                assert!(
+                    result.is_err(),
+                    "{name} at scale {scale} locked onto {result:?}"
+                );
+            }
         }
     }
 

@@ -419,9 +419,10 @@ pub fn parse_full_poe2_item(
             if let Some(rest) = line.strip_prefix("Sockets:") {
                 let count = count_poe2_sockets(rest);
                 if count > 0 {
-                    item.sockets = Some(count);
-                    if item.rarity.eq_ignore_ascii_case("Gem") && item.gem_sockets.is_none() {
-                        item.gem_sockets = Some(count);
+                    if item.rarity.eq_ignore_ascii_case("Gem") {
+                        item.gem_sockets.get_or_insert(count);
+                    } else {
+                        item.sockets = Some(count);
                     }
                 }
                 item.properties.push(line.to_string());
@@ -510,9 +511,10 @@ pub fn parse_full_poe2_item(
                 } else if let Some(rest) = line.strip_prefix("Sockets:") {
                     let count = count_poe2_sockets(rest);
                     if count > 0 {
-                        item.sockets = Some(count);
-                        if item.rarity.eq_ignore_ascii_case("Gem") && item.gem_sockets.is_none() {
-                            item.gem_sockets = Some(count);
+                        if item.rarity.eq_ignore_ascii_case("Gem") {
+                            item.gem_sockets.get_or_insert(count);
+                        } else {
+                            item.sockets = Some(count);
                         }
                     }
                 } else if let Some(rest) = line.strip_prefix("Level:") {
@@ -522,6 +524,7 @@ pub fn parse_full_poe2_item(
                 } else if let Some(rest) = line
                     .strip_prefix("Gem Sockets:")
                     .or_else(|| line.strip_prefix("Support Gem Sockets:"))
+                    .filter(|_| item.rarity.eq_ignore_ascii_case("Gem"))
                 {
                     if let Ok(gs) = parse_leading_i32(rest) {
                         item.gem_sockets = Some(gs.max(0) as u32);

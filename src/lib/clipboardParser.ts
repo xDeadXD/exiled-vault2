@@ -66,10 +66,36 @@ export function relaxedBoundsForMod(
   return { min: bound, max: null };
 }
 
-/**
- * Mirrors Rust `trade::is_value_bearing_base_type`: returns `true` when an item's exact
- * base type carries distinct market value and should default to Base-locked searches.
- */
+export function hasExtraAugmentSockets(item: ParsedPoe2Item): boolean {
+  if (item.rarity === "Gem") return false;
+  const s = item.sockets ?? 0;
+  if (s <= 0) return false;
+  const tc = (item.tradeCategory ?? "").toLowerCase();
+  const cls = (item.itemClass ?? "").toLowerCase();
+  const isThreeSocketMaxBase =
+    tc === "armour.chest" ||
+    tc === "weapon.spear" ||
+    tc === "weapon.bow" ||
+    tc === "weapon.crossbow" ||
+    tc === "weapon.warstaff" ||
+    tc === "weapon.staff" ||
+    tc === "weapon.twosword" ||
+    tc === "weapon.twoaxe" ||
+    tc === "weapon.twomace" ||
+    tc === "weapon.trap" ||
+    tc === "weapon.talisman" ||
+    cls.includes("body armour") ||
+    cls.includes("two hand") ||
+    cls.includes("spear") ||
+    cls.includes("bow") ||
+    cls.includes("quartersta") ||
+    cls.includes("staves") ||
+    cls.includes("talisman") ||
+    (cls.includes("trap") && !cls.includes("gem"));
+  return isThreeSocketMaxBase ? s >= 3 : s >= 2;
+}
+
+/** Keep the base locked when it carries distinct market value. */
 export function isValueBearingBaseType(item: ParsedPoe2Item): boolean {
   const tc = (item.tradeCategory ?? "").toLowerCase();
   if (tc === "map.waystone") return false;
@@ -308,7 +334,10 @@ export function parseFullPoe2ClipboardText(
       }
       if (line.startsWith("Sockets:")) {
         const count = countSockets(line.slice("Sockets:".length));
-        if (count > 0) item.sockets = count;
+        if (count > 0) {
+          if (item.rarity === "Gem") item.gemSockets ??= count;
+          else item.sockets = count;
+        }
         item.properties.push(line);
         continue;
       }
@@ -381,13 +410,16 @@ export function parseFullPoe2ClipboardText(
           if (n !== null) item.areaLevel = n;
         } else if (line.startsWith("Sockets:")) {
           const c = countSockets(line.slice("Sockets:".length));
-          if (c > 0) item.sockets = c;
+          if (c > 0) {
+            if (item.rarity === "Gem") item.gemSockets ??= c;
+            else item.sockets = c;
+          }
         } else if (line.startsWith("Level:")) {
           const n = parseIntLeading(line.slice("Level:".length));
           if (n !== null) item.gemLevel = Math.max(0, n);
         } else if (line.startsWith("Gem Sockets:") || line.startsWith("Support Gem Sockets:")) {
           const n = parseIntLeading(line.split(":")[1] ?? "");
-          if (n !== null) item.gemSockets = Math.max(0, n);
+          if (item.rarity === "Gem" && n !== null) item.gemSockets = Math.max(0, n);
         } else if (line.startsWith("Physical Damage:")) {
           physRanges.push(...extractDamageRanges(line.slice("Physical Damage:".length)));
         } else if (

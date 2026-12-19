@@ -88,6 +88,8 @@ pub struct QuickPriceCheckResult {
     pub waystone_danger: Option<WaystoneDangerReport>,
     pub auto_select_enabled: bool,
     pub quick_valuation: Option<QuickValuation>,
+    pub exchange_unavailable: bool,
+    pub can_use_weighted_sum: bool,
     pub should_auto_search: bool,
     pub static_data_ready: bool,
     pub icon_url: String,
@@ -124,13 +126,23 @@ impl TradeService {
     /// Immediately cancels any in-flight interactive Price Check search so stale requests
     /// never hold sockets or overwrite newer results.
     pub fn cancel_active_search(&self) {
-        self.search_seq.fetch_add(1, Ordering::SeqCst);
         if let Ok(mut guard) = self.active_search.lock() {
+            self.search_seq.fetch_add(1, Ordering::SeqCst);
             if let Some((_, tx)) = guard.take() {
                 let _ = tx.send(());
             }
         }
     }
+    fn begin_search(&self) -> (ActiveSearchGuard<'_>, tokio::sync::oneshot::Receiver<()>) {
+        let mut active = self.active_search.lock().unwrap_or_else(|e| e.into_inner());
+        let seq = self.search_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        if let Some((_, previous)) = active.replace((seq, tx)) {
+            let _ = previous.send(());
+        }
+        (ActiveSearchGuard { service: self, seq }, rx)
+    }
+
     /// Returns current static trade2 cache status (in-memory or SQLite).
     pub fn get_static_status(&self, db: &Database) -> AppResult<TradeStaticStatus> {
         if let Ok(guard) = self.compiled.read() {
@@ -248,6 +260,7 @@ impl TradeService {
         limiter: &GggRateLimiter,
         economy: &EconomyService,
         waystone: &WaystoneService,
+        auth: &AuthService,
         league: &str,
         raw_text: &str,
     ) -> AppResult<QuickPriceCheckResult> {
@@ -334,17 +347,15 @@ impl TradeService {
         // fetch ONLY the inferred poe.ninja category (never hitting /api/trade2/search!)
         if quick_val.is_none() {
             if let Some(cat_slug) = infer_exchange_ninja_category(&parsed) {
-                let _ = economy.get_category(db, league, "currency", false).await;
-                if cat_slug != "currency" {
-                    let _ = economy.get_category(db, league, cat_slug, false).await;
-                }
+                // Exchange categories hydrate Currency first, including when its rate has expired.
+                let _ = economy.get_category(db, league, cat_slug, false).await;
                 let (refreshed_index, _) = StashPriceIndex::build_from_cached_db(db, league);
                 price_index = refreshed_index;
                 quick_val = lookup_fast_valuation(db, league, &price_index, &parsed);
 
                 // Fallback for newly introduced PoE 2 1.0 stackable currencies whose names don't
                 // match a static keyword yet: probe Verisium & Forgemarks once (cached 30 min).
-                if quick_val.is_none() && cat_slug == "currency" {
+                if price_index.has_live_rates() && quick_val.is_none() && cat_slug == "currency" {
                     let _ = economy.get_category(db, league, "verisium", false).await;
                     let _ = economy.get_category(db, league, "forgemarks", false).await;
                     let (refreshed2, _) = StashPriceIndex::build_from_cached_db(db, league);
@@ -414,7 +425,10 @@ impl TradeService {
             && parsed.unidentified
             && parsed.name.trim().is_empty()
             && unidentified_unique_candidates.len() > 1;
-        let should_auto_search = !awaiting_unique_disambiguation
+        let exchange_unavailable =
+            quick_val.is_none() && infer_exchange_ninja_category(&parsed).is_some();
+        let should_auto_search = !exchange_unavailable
+            && !awaiting_unique_disambiguation
             && !quick_val
                 .as_ref()
                 .map(|q| q.is_exchange_fast_path)
@@ -428,6 +442,8 @@ impl TradeService {
             waystone_danger,
             auto_select_enabled,
             quick_valuation: quick_val,
+            exchange_unavailable,
+            can_use_weighted_sum: auth.load_decrypted_session(db).is_ok(),
             should_auto_search,
             static_data_ready: static_data.is_some(),
             icon_url,
@@ -448,14 +464,20 @@ impl TradeService {
         economy: &EconomyService,
         req: PriceCheckSearchRequest,
     ) -> AppResult<PriceCheckSearchResponse> {
+        let (active, mut cancel_rx) = self.begin_search();
+        let seq = active.seq;
+
         // Optional session cookie (public trade2 works unauthenticated too, but sends session if present)
         let cookie_header = auth
             .load_decrypted_session(db)
             .ok()
             .map(|(_, secrets)| secrets.to_cookie_header());
 
-        // Resolve live currency rates from SQLite-cached EconomyService
-        let (rates, extra_exalt_map) = load_rates_and_currency_map(db, economy, &req.league).await;
+        let (rates, extra_exalt_map) = tokio::select! {
+            biased;
+            _ = &mut cancel_rx => return Err(AppError::Cancelled),
+            rates = load_rates_and_currency_map(db, economy, &req.league) => rates,
+        };
 
         let (fractured_filter_key, identified_filter_key, unidentified_tier_key): (
             Option<String>,
@@ -499,16 +521,6 @@ impl TradeService {
             identified: identified_filter_key.as_deref(),
             unidentified_tier: unidentified_tier_key.as_deref(),
         };
-
-        // Register this search as the active interactive search and cancel any prior in-flight one.
-        let seq = self.search_seq.fetch_add(1, Ordering::SeqCst) + 1;
-        let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
-        if let Ok(mut guard) = self.active_search.lock() {
-            if let Some((_, prev_tx)) = guard.replace((seq, cancel_tx)) {
-                let _ = prev_tx.send(());
-            }
-        }
-        let _active_guard = ActiveSearchGuard { service: self, seq };
 
         let resp = tokio::select! {
             biased;
@@ -729,7 +741,7 @@ pub fn hydrate_unidentified_unique_candidates(
         price_divine: Option<f64>,
     }
 
-    let d2e = price_index.rates.divine_to_exalt.filter(|r| *r > 0.0);
+    let d2e = price_index.rates.divine_to_exalt.filter(|r| r.is_finite() && *r > 0.0);
     let mut by_pair: HashMap<(String, String), HydratedMeta> = HashMap::new();
     let mut by_name: HashMap<String, HydratedMeta> = HashMap::new();
 
@@ -988,7 +1000,7 @@ pub fn lookup_fast_valuation(
 ) -> Option<QuickValuation> {
     let stack_i64 = item.stack_size.max(1);
     let stack = stack_i64 as f64;
-    let d2e = price_index.rates.divine_to_exalt.filter(|r| *r > 0.0);
+    let d2e = price_index.rates.divine_to_exalt.filter(|r| r.is_finite() && *r > 0.0);
 
     // 1. Exchange / Currency fast path across ALL 14 poe.ninja categories (`<10ms` SQLite cache)
     let is_non_gear_exchangeable = !matches!(
@@ -1039,7 +1051,7 @@ pub fn lookup_fast_valuation(
             {
                 let name_k = normalize_item_lookup_key(&item.name);
                 let base_k = normalize_item_lookup_key(&item.base_type);
-                let d2e_val = price_index.divine_to_exalt.max(1.0);
+                let d2e_val = price_index.divine_to_exalt;
 
                 let hit = entries
                     .iter()
@@ -1093,8 +1105,7 @@ pub(crate) async fn load_rates_and_currency_map(
     league: &str,
 ) -> (CurrencyRates, HashMap<String, f64>) {
     let mut extra = HashMap::new();
-    let (cached_idx, _) = StashPriceIndex::build_from_cached_db(db, league);
-    let mut rates = cached_idx.rates.clone();
+    let mut rates = CurrencyRates::default();
 
     let mut populate_from_rows = |rows: &[crate::economy::types::EconomyItemRow], d2e: f64| {
         for row in rows {
@@ -1111,25 +1122,15 @@ pub(crate) async fn load_rates_and_currency_map(
     };
 
     if let Ok(resp) = economy.get_category(db, league, "currency", false).await {
-        if resp.rates.divine_to_exalt.is_some() {
-            rates = resp.rates.clone();
-        }
-        let d2e = rates.divine_to_exalt.filter(|r| *r > 0.0).unwrap_or(1.0);
-        populate_from_rows(&resp.items, d2e);
-    } else if let Ok(Some(snap)) = db.get_economy_snapshot(league, "exchange:Currency") {
-        // Offline / cold-API fallback: still hydrate all cached currency slugs from SQLite!
-        if let Ok(raw) = serde_json::from_str::<NinjaExchangeOverview>(&snap.payload_json) {
-            let (cat_rates, rows) = crate::economy::normalize::normalize_exchange_overview(
-                &raw,
-                "currency",
-                crate::economy::normalize::SubCategoryFilter::All,
-                Some(&rates),
-            );
-            if cat_rates.divine_to_exalt.is_some() {
-                rates = cat_rates;
+        if !resp.is_stale {
+            if let Some(d2e) = resp
+                .rates
+                .divine_to_exalt
+                .filter(|r| r.is_finite() && *r > 0.0)
+            {
+                rates = resp.rates;
+                populate_from_rows(&resp.items, d2e);
             }
-            let d2e = rates.divine_to_exalt.filter(|r| *r > 0.0).unwrap_or(1.0);
-            populate_from_rows(&rows, d2e);
         }
     }
     (rates, extra)
@@ -1441,6 +1442,17 @@ pub fn open_trade2_url_in_browser(url: &str) -> AppResult<()> {
 mod tests {
     use super::*;
     use crate::stash::valuation::PricedUnit;
+
+    #[test]
+    fn cancellation_during_rate_loading_survives_stale_guard_drop() {
+        let service = TradeService::default();
+        let (first, mut first_rx) = service.begin_search();
+        let (_second, mut second_rx) = service.begin_search();
+        first_rx.try_recv().unwrap();
+        drop(first);
+        service.cancel_active_search();
+        second_rx.try_recv().unwrap();
+    }
 
     #[test]
     fn poe_ninja_exchange_fast_path_prices_all_exchange_categories_and_stacks_with_zero_trade_calls() {

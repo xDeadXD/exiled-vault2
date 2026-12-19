@@ -801,10 +801,14 @@ pub fn build_trade2_combined_stat_group(cf: &CombinedModFilter, force_count_mode
             .iter()
             .map(|entry| {
                 let mut val = serde_json::Map::new();
-                let entry_min = entry
-                    .member_value
-                    .and_then(|roll| proportional_member_count_min(roll, cf.min, cf.total_value))
-                    .or_else(|| cf.per_stat_min.filter(|v| v.is_finite() && *v > 0.0));
+                let per_stat = cf.per_stat_min.filter(|v| v.is_finite());
+                let entry_min = if cf.mode.eq_ignore_ascii_case("count") {
+                    per_stat
+                } else {
+                    entry.member_value
+                        .and_then(|roll| proportional_member_count_min(roll, cf.min, cf.total_value))
+                        .or(per_stat)
+                };
                 if let Some(pmin) = entry_min {
                     val.insert("min".to_string(), json!(pmin));
                 }

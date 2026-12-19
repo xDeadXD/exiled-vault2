@@ -54,6 +54,9 @@ pub struct HydratedLogState {
     pub detected_character_name: Option<String>,
     pub detected_class_name: Option<String>,
     pub detected_level: Option<u32>,
+    /// A confirmed low campaign zone can precede the final Town line in the startup tail.
+    #[serde(default)]
+    pub confirmed_campaign: bool,
     pub last_event_timestamp: Option<i64>,
 }
 
@@ -459,6 +462,20 @@ pub fn hydrate_state_from_tail_bytes(tail_bytes: &[u8], started_mid_file: bool) 
                 timestamp,
                 ..
             } => {
+                if zone_kind == ZoneKind::Campaign && area_level < 65
+                    && is_confirmed_campaign_area_code(&area_code)
+                {
+                    state.confirmed_campaign = true;
+                    if state.detected_level.is_some_and(|level| level >= 65) {
+                        state.detected_character_name = None;
+                        state.detected_class_name = None;
+                        state.detected_level = None;
+                    }
+                } else if matches!(zone_kind, ZoneKind::Map | ZoneKind::Pinnacle)
+                    || (zone_kind != ZoneKind::Hideout && area_level >= 65)
+                {
+                    state.confirmed_campaign = false;
+                }
                 pending_area = Some((area_level, area_code.clone(), zone_kind, timestamp));
                 state.current_area_code = Some(area_code);
                 state.current_area_level = Some(area_level);
@@ -514,6 +531,9 @@ pub fn hydrate_state_from_tail_bytes(tail_bytes: &[u8], started_mid_file: bool) 
                 level,
                 timestamp,
             } => {
+                if level >= 65 {
+                    state.confirmed_campaign = false;
+                }
                 state.detected_character_name = Some(character_name);
                 if let Some(cls) = class_name {
                     state.detected_class_name = Some(cls);

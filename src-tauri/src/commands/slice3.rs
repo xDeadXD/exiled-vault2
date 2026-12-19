@@ -43,6 +43,7 @@ pub async fn price_check_parse_item(
     limiter: State<'_, GggRateLimiter>,
     economy: State<'_, EconomyService>,
     waystone: State<'_, WaystoneService>,
+    auth: State<'_, AuthService>,
     league: String,
     raw_text: Option<String>,
 ) -> AppResult<QuickPriceCheckResult> {
@@ -51,7 +52,7 @@ pub async fn price_check_parse_item(
         None => read_clipboard_text()?,
     };
     trade
-        .quick_parse_and_value(&db, &ggg_client, &limiter, &economy, &waystone, &league, &text)
+        .quick_parse_and_value(&db, &ggg_client, &limiter, &economy, &waystone, &auth, &league, &text)
         .await
 }
 

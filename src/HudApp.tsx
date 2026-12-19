@@ -125,6 +125,9 @@ export function HudApp() {
     let disposed = false;
     const unlisteners: (() => void)[] = [];
     void Promise.allSettled([
+      listenTauriEvent<string>("economy-search-cache-warmed", (league) => {
+        useEconomyStore.getState().refreshWarmedLeague(league);
+      }),
       listenTauriEvent<AppSettings>("settings-updated", (s) => {
         setSettingsDirect(s);
         void fetchStashOverlayPayload(s.league)
@@ -153,7 +156,7 @@ export function HudApp() {
         setPriceCheckNonce((n) => n + 1);
       }),
       listenTauriEvent<void>("price-check-closed", () => {
-        usePriceCheckStore.getState().cancelSearch();
+        usePriceCheckStore.getState().resetSession();
         priceCheckOpenRef.current = false;
         priceCheckDraggingRef.current = false;
         priceCheckRectsRef.current = [];
@@ -287,7 +290,7 @@ export function HudApp() {
   useEffect(() => {
     const onWindowBlur = () => {
       if (!priceCheckOpenRef.current || priceCheckDraggingRef.current) return;
-      usePriceCheckStore.getState().cancelSearch();
+      usePriceCheckStore.getState().resetSession();
       priceCheckOpenRef.current = false;
       priceCheckRectsRef.current = [];
       syncCombinedInteractiveRects();
@@ -303,7 +306,7 @@ export function HudApp() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        usePriceCheckStore.getState().cancelSearch();
+        usePriceCheckStore.getState().resetSession();
         priceCheckOpenRef.current = false;
         priceCheckDraggingRef.current = false;
         priceCheckRectsRef.current = [];

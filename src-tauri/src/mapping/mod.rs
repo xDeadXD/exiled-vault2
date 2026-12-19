@@ -162,6 +162,7 @@ struct LiveMappingRuntime {
     current_area_level: Option<u32>,
     zone_entered_at: Option<i64>,
     active_run: Option<ActiveRunState>,
+    awaiting_identity: bool,
     detected_character_name: Option<String>,
     detected_class_name: Option<String>,
     detected_level: Option<u32>,
@@ -171,6 +172,36 @@ struct LiveMappingRuntime {
     last_tick_at: Option<i64>,
     session_paused: bool,
     session_pause_reason: Option<String>,
+}
+
+impl LiveMappingRuntime {
+    fn accepts_profile(&self, name: &str) -> bool {
+        !self.awaiting_identity
+            && self
+                .detected_character_name
+                .as_deref()
+                .is_none_or(|n| n == name)
+    }
+
+    fn check_campaign_transition(&mut self, confirmed_in_tail: bool) {
+        if confirmed_in_tail
+            || (self.location_kind == Some(ZoneKind::Campaign)
+                && self.current_area_level.is_some_and(|level| level < 65)
+                && self
+                    .current_area_code
+                    .as_deref()
+                    .is_some_and(is_confirmed_campaign_area_code))
+        {
+            self.game_phase = GamePhase::Campaign;
+            if self.detected_level.is_some_and(|level| level < 65) {
+                return;
+            }
+            self.detected_character_name = None;
+            self.detected_class_name = None;
+            self.detected_level = None;
+            self.awaiting_identity = true;
+        }
+    }
 }
 
 impl Default for LiveMappingRuntime {
@@ -184,6 +215,7 @@ impl Default for LiveMappingRuntime {
             current_area_level: None,
             zone_entered_at: None,
             active_run: None,
+            awaiting_identity: false,
             detected_character_name: None,
             detected_class_name: None,
             detected_level: None,
@@ -265,6 +297,9 @@ impl MappingService {
         let Ok(mut rt) = self.runtime.lock() else {
             return;
         };
+        if !rt.accepts_profile(&profile.character_name) {
+            return;
+        }
         if rt.detected_character_name.is_none() && !profile.character_name.trim().is_empty() {
             rt.detected_character_name = Some(profile.character_name);
         }
@@ -771,6 +806,7 @@ impl MappingService {
                 .lock()
                 .map_err(|e| AppError::StateLock(e.to_string()))?;
 
+            let db_char = db_char.filter(|p| rt.accepts_profile(&p.character_name));
             if let Some(ref existing) = db_char {
                 if rt.detected_character_name.is_none() && !existing.character_name.trim().is_empty()
                 {
@@ -953,29 +989,19 @@ impl MappingService {
 
         match event {
             ClientLogEvent::Hydrated(state) => {
-                if let Some(ref ch) = state.detected_character_name {
-                    rt.detected_character_name = Some(ch.clone());
-                }
-                if let Some(ref cls) = state.detected_class_name {
-                    rt.detected_class_name = Some(cls.clone());
-                }
-                if let Some(lvl) = state.detected_level {
-                    rt.detected_level = Some(lvl);
-                }
-                // Fallback to persisted SQLite `leveling_events` when the 128 KB Client.txt tail
-                // contains no recent LevelUp line (normal for Lv 90+ endgame characters).
-                if rt.detected_level.is_none() {
-                    if let Ok(Some(db_char)) = db.get_latest_detected_character(league) {
-                        if rt.detected_character_name.is_none()
-                            && !db_char.character_name.trim().is_empty()
-                        {
-                            rt.detected_character_name = Some(db_char.character_name);
-                        }
-                        if rt.detected_class_name.is_none() {
-                            rt.detected_class_name = db_char.class_name;
-                        }
-                        if rt.detected_level.is_none() {
-                            rt.detected_level = db_char.level;
+                if let Some(level) = state.detected_level {
+                    if !rt.awaiting_identity || level < 65 {
+                        rt.awaiting_identity = false;
+                        rt.detected_character_name.clone_from(&state.detected_character_name);
+                        rt.detected_class_name.clone_from(&state.detected_class_name);
+                        rt.detected_level = Some(level);
+                    }
+                } else if !rt.awaiting_identity && rt.detected_level.is_none() {
+                    if let Ok(Some(profile)) = db.get_latest_detected_character(league) {
+                        if rt.accepts_profile(&profile.character_name) {
+                            rt.detected_character_name = Some(profile.character_name);
+                            rt.detected_class_name = profile.class_name;
+                            rt.detected_level = profile.level;
                         }
                     }
                 }
@@ -985,6 +1011,7 @@ impl MappingService {
                     rt.current_area_code = state.current_area_code.clone();
                     rt.current_area_level = state.current_area_level;
                     rt.zone_entered_at = state.last_event_timestamp;
+                    rt.check_campaign_transition(state.confirmed_campaign);
                 }
                 rt.game_phase = classify_game_phase(
                     rt.game_phase,
@@ -1030,6 +1057,7 @@ impl MappingService {
                 rt.location_kind = Some(*zone_kind);
                 rt.current_area_code = Some(area_code.clone());
                 rt.current_area_level = Some(*area_level);
+                rt.check_campaign_transition(false);
                 rt.game_phase = next_phase;
                 Ok(HandleEventOutcome {
                     state_changed: phase_or_kind_changed,
@@ -1451,6 +1479,7 @@ impl MappingService {
                 level,
                 timestamp,
             } => {
+                rt.awaiting_identity = false;
                 rt.detected_character_name = Some(character_name.clone());
                 if let Some(cls) = class_name {
                     rt.detected_class_name = Some(cls.clone());
@@ -1578,7 +1607,9 @@ fn compute_snapshot_pair_delta(db: &Database, start_id: i64, end_id: i64) -> Opt
     let start = db.get_stash_snapshot_by_id(start_id).ok().flatten()?;
     let end = db.get_stash_snapshot_by_id(end_id).ok().flatten()?;
     let delta_ex = end.total_value_exalt - start.total_value_exalt;
-    let d2e = end.divine_to_exalt.max(start.divine_to_exalt).max(1.0);
+    let d2e = [end.divine_to_exalt, start.divine_to_exalt]
+        .into_iter()
+        .find(|rate| rate.is_finite() && *rate > 0.0)?;
     let delta_div = delta_ex / d2e;
     Some((delta_ex, delta_div))
 }
@@ -2113,6 +2144,7 @@ mod tests {
                 detected_character_name: None,
                 detected_class_name: None,
                 detected_level: None,
+                confirmed_campaign: false,
                 last_event_timestamp: Some(1_760_010_000),
             }),
             false,
@@ -2155,11 +2187,51 @@ mod tests {
             r#"2026/12/16 03:30:00 1011 2caa [DEBUG Client 4616] Generating level 2 area "G1_2" with seed 1234"#,
             r#"2026/12/16 03:30:01 1012 775a [INFO Client 4616] [SCENE] Set Source [Clearfell]"#,
         ];
-        for line in alt_lines {
-            if let Some(ev) = parse_client_log_line(line, &[]) {
-                svc.handle_event(&db, league, &ev, false).unwrap();
-            }
+        for line in alt_lines.into_iter().chain([
+            r#"2026/12/16 03:31:00 1013 2caa [DEBUG Client 4616] Generating level 1 area "G1_town" with seed 1"#,
+            r#"2026/12/16 03:31:01 1014 775a [INFO Client 4616] [SCENE] Set Source [Clearfell Encampment]"#,
+        ]) {
+            let ev = parse_client_log_line(line, &[]).unwrap();
+            svc.handle_event(&db, league, &ev, false).unwrap();
+            svc.hydrate_character_from_db(&db, league);
+            let dashboard = svc.get_dashboard(&db, league, None).unwrap();
+            assert!(dashboard.character_profile.is_none());
+            assert_eq!(svc.current_zone_snapshot().1, GamePhase::Campaign);
         }
+        let restart = MappingService::default();
+        restart.hydrate_character_from_db(&db, league);
+        let tail = format!("{}\n2026/12/16 03:31:00 1013 2caa [DEBUG Client 4616] Generating level 1 area \"G1_town\" with seed 1\n", alt_lines.join("\n"));
+        let hydrated =
+            crate::client_log::parser::hydrate_state_from_tail_bytes(tail.as_bytes(), false);
+        restart
+            .handle_event(&db, league, &ClientLogEvent::Hydrated(hydrated), false)
+            .unwrap();
+        assert!(restart
+            .get_dashboard(&db, league, None)
+            .unwrap()
+            .character_profile
+            .is_none());
+        assert_eq!(restart.current_zone_snapshot().1, GamePhase::Campaign);
+        svc.handle_event(
+            &db,
+            league,
+            &ClientLogEvent::LevelUp {
+                character_name: "Alt".into(),
+                class_name: None,
+                level: 3,
+                timestamp: 1_800_000_000,
+            },
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            svc.get_dashboard(&db, league, None)
+                .unwrap()
+                .character_profile
+                .unwrap()
+                .level,
+            Some(3)
+        );
         assert_eq!(svc.current_zone_snapshot().1, GamePhase::Campaign);
     }
 }

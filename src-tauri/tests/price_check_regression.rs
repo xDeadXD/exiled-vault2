@@ -481,6 +481,113 @@ fn smart_default_filters_and_payloads_cover_all_6_gameplay_buckets() {
 }
 
 #[test]
+fn exact_and_broad_presets_preserve_exceptional_bounds_and_separate_socket_types() {
+    let (fixtures, matcher, items) = load_corpus();
+    for (id, gem) in [
+        ("non_05_skill_gem_hi", true),
+        ("craft_03_exceptional_base", false),
+    ] {
+        let clip = &fixtures.iter().find(|fx| fx.id == id).unwrap().clipboard;
+        let text = if gem {
+            clip.clone()
+        } else {
+            format!("{clip}\nSockets: S S")
+        };
+        let (parsed, _, _) = parse_and_prepare(&text, &matcher, &items);
+        assert_eq!(parsed.sockets, (!gem).then_some(2));
+        assert_eq!(parsed.gem_sockets, gem.then_some(4));
+        let signal =
+            score_and_select_item_with_known_stats(&parsed, None, Some(matcher.known_stat_ids()));
+        for relaxation in [0.0, 0.10] {
+            let mut filters = build_suggested_filters(&parsed);
+            apply_could_value_to_filters(&parsed, &signal, &mut filters, relaxation);
+            // Even stale client-side socket fields must never cross item types on the wire.
+            if gem {
+                filters.min_sockets = Some(4);
+                filters.max_sockets = Some(4);
+            } else {
+                filters.min_gem_sockets = Some(4);
+            }
+            let payload = build_trade2_search_payload_with_schema(
+                &PriceCheckSearchRequest {
+                    league: "Standard".into(),
+                    parsed_item: parsed.clone(),
+                    filters,
+                    save_history: false,
+                },
+                false,
+                MiscFilterSchemaKeys::default(),
+            );
+            let groups = &payload["query"]["filters"];
+            let rune = &groups["equipment_filters"]["filters"]["rune_sockets"];
+            let support = &groups["misc_filters"]["filters"]["gem_sockets"];
+            if gem {
+                assert_eq!(support["min"], 4);
+                assert!(rune.is_null());
+            } else {
+                assert_eq!(rune["min"], 2);
+                assert!(support.is_null());
+                assert_eq!(groups["type_filters"]["filters"]["quality"]["min"], 23);
+                assert_eq!(groups["type_filters"]["filters"]["ilvl"]["min"], 82);
+            }
+        }
+    }
+}
+
+#[test]
+fn anonymous_count_enforces_edited_and_relaxed_member_bounds() {
+    let (fixtures, matcher, items) = load_corpus();
+    let ring = fixtures
+        .iter()
+        .find(|fx| fx.id == "acc_01_breach_ring")
+        .unwrap();
+    let (parsed_item, filters, _) = parse_and_prepare(&ring.clipboard, &matcher, &items);
+    let mut req = PriceCheckSearchRequest {
+        league: "Standard".into(),
+        parsed_item,
+        filters,
+        save_history: false,
+    };
+    for cf in &mut req.filters.combined_mods {
+        cf.enabled = false;
+    }
+    let idx = req
+        .filters
+        .combined_mods
+        .iter()
+        .position(|cf| {
+            cf.pseudo_stat_id.is_none() && cf.single_stat_id.is_none() && cf.stat_entries.len() >= 2
+        })
+        .expect("mixed elemental attack rolls");
+    for bound in [10.0, 9.0] {
+        let row = &mut req.filters.combined_mods[idx];
+        row.enabled = true;
+        row.mode = "count".into();
+        row.count_min = 1;
+        row.min = None;
+        row.max = None;
+        row.per_stat_min = Some(bound);
+        for anonymous in [true, false] {
+            let body = build_trade2_search_payload_with_schema(
+                &req,
+                anonymous,
+                MiscFilterSchemaKeys::default(),
+            );
+            let group = body["query"]["stats"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|g| g["type"] == "count")
+                .unwrap();
+            assert_eq!(group["value"]["min"], 1);
+            let entries = group["filters"].as_array().unwrap();
+            assert!(entries.len() >= 2);
+            assert!(entries.iter().all(|e| e["value"]["min"] == bound));
+        }
+    }
+}
+
+#[test]
 fn negated_polarity_mods_emit_max_bound_not_min_in_trade2_payload() {
     let (min_b, max_b) = relaxed_bounds_for_mod(Some(-55.0), true, false, 0.10);
     assert_eq!(min_b, None, "negated negative roll must not set min");

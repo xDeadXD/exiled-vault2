@@ -56,22 +56,24 @@ export function GlobalItemSearchModal() {
   const [searching, setSearching] = useState(false);
 
   const inputRef = useRef<HTMLInputElement>(null);
+  const requestId = useRef(0);
   const queryRef = useRef("");
   queryRef.current = query;
 
   const runSearch = useCallback(
     async (q: string) => {
+      const id = ++requestId.current;
       setSearching(true);
       try {
         const res = await searchAllEconomyItems(league, q, 30);
-        if (queryRef.current === q) {
+        if (requestId.current === id && queryRef.current === q) {
           setResponse(res);
           setSelectedIndex(0);
         }
       } catch {
         // gracefully keep prior results
       } finally {
-        if (queryRef.current === q) {
+        if (requestId.current === id && queryRef.current === q) {
           setSearching(false);
         }
       }
@@ -89,7 +91,7 @@ export function GlobalItemSearchModal() {
     }, 10);
     void runSearch(queryRef.current);
     return () => window.clearTimeout(id);
-  }, [open, runSearch]);
+  }, [open, runSearch, league]);
 
   // Run fast cached search as user types
   useEffect(() => {
@@ -97,7 +99,10 @@ export function GlobalItemSearchModal() {
     const timer = window.setTimeout(() => {
       void runSearch(query);
     }, 60);
-    return () => window.clearTimeout(timer);
+    return () => {
+      ++requestId.current;
+      window.clearTimeout(timer);
+    };
   }, [open, query, runSearch]);
 
   // Auto-refresh results once polite background warm finishes populating missing categories
@@ -107,8 +112,8 @@ export function GlobalItemSearchModal() {
     let unlistenTauri: (() => void) | null = null;
 
     if (isTauriRuntime()) {
-      void listenTauriEvent<string>("economy-search-cache-warmed", () => {
-        if (!disposed) void runSearch(queryRef.current);
+      void listenTauriEvent<string>("economy-search-cache-warmed", (warmedLeague) => {
+        if (!disposed && warmedLeague === league) void runSearch(queryRef.current);
       }).then((fn) => {
         if (disposed) fn();
         else unlistenTauri = fn;
@@ -125,7 +130,7 @@ export function GlobalItemSearchModal() {
       unlistenTauri?.();
       window.removeEventListener("ev-dev-economy-search-warmed", onDevWarmed);
     };
-  }, [open, runSearch]);
+  }, [open, runSearch, league]);
 
   const results = response?.results ?? [];
 
@@ -139,9 +144,9 @@ export function GlobalItemSearchModal() {
         return;
       }
       setActiveRoute("economy");
-      jumpToItem(item.category, item.name);
+      jumpToItem(league, item.category, item.name);
     },
-    [jumpToItem, setActiveRoute, setOpen],
+    [jumpToItem, league, setActiveRoute, setOpen],
   );
 
   if (!open) return null;

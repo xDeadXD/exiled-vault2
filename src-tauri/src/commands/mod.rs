@@ -25,7 +25,7 @@ use crate::economy::EconomyService;
 use crate::error::{AppError, AppResult};
 use crate::hotkeys::{
     close_price_check_in_hud, open_price_check_in_hud, register_hotkeys,
-    set_hud_edit_mode_internal, sync_foreground_chat_hotkeys,
+    set_hud_edit_mode_internal, sync_runtime_hotkeys,
 };
 use crate::net::rate_limiter::GggRateLimiter;
 use crate::state::{
@@ -102,16 +102,7 @@ pub fn save_settings(
     if previous.hotkeys != saved.hotkeys {
         register_hotkeys(&app, &saved.hotkeys)?;
     } else if previous.chat_macros_enabled != saved.chat_macros_enabled {
-        let poe2_focused = app
-            .try_state::<OverlayRuntimeState>()
-            .and_then(|st| {
-                st.game_window
-                    .lock()
-                    .ok()
-                    .map(|gw| gw.detected && gw.focused && !gw.minimized)
-            })
-            .unwrap_or(false);
-        sync_foreground_chat_hotkeys(&app, poe2_focused);
+        sync_runtime_hotkeys(&app);
     }
 
     let _ = app.emit("settings-updated", &saved);

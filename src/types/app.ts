@@ -1126,6 +1126,8 @@ export interface UnidentifiedUniqueCandidate {
 }
 
 export interface QuickPriceCheckResult {
+  exchangeUnavailable: boolean;
+  canUseWeightedSum: boolean;
   league: string;
   parsedItem: ParsedPoe2Item;
   suggestedFilters: PriceCheckFilterState;

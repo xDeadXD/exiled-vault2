@@ -46,9 +46,9 @@ impl ScopeState {
         }
     }
 
-    fn record_sent(&mut self, scheduled: Instant) {
-        self.recent_sent.push_back(scheduled);
-        if let Some(cutoff) = scheduled.checked_sub(Duration::from_secs(MAX_TRACKED_WINDOW_SECS)) {
+    fn record_sent(&mut self, sent_at: Instant) {
+        self.recent_sent.push_back(sent_at);
+        if let Some(cutoff) = sent_at.checked_sub(Duration::from_secs(MAX_TRACKED_WINDOW_SECS)) {
             while let Some(&front) = self.recent_sent.front() {
                 if front < cutoff {
                     self.recent_sent.pop_front();
@@ -104,61 +104,48 @@ impl GggRateLimiter {
     /// rate-limit wait is `<= max_wait`. When a longer cooldown is active, immediately returns
     /// `Err(retry_after_secs)` WITHOUT mutating `next_allowed_at` or blocking the caller.
     pub async fn try_acquire_scoped(&self, scope: &str, max_wait: Duration) -> Result<(), u64> {
-        let sleep_for = {
-            let mut inner = self.state.lock().await;
-            let min_spacing = inner.min_spacing;
-            let bucket_scope = inner
-                .scopes
-                .entry(scope.to_string())
-                .or_insert_with(ScopeState::new);
-
-            let now = Instant::now();
-            let wait = compute_required_wait(bucket_scope, now);
-            if wait > max_wait {
-                return Err(ceil_duration_secs(wait).max(1));
-            }
-            let scheduled = now + wait;
-            bucket_scope.next_allowed_at = scheduled + min_spacing;
-            bucket_scope.record_sent(scheduled);
-            wait
-        };
-
-        if !sleep_for.is_zero() {
-            debug!(
-                "GggRateLimiter[{}] interactive wait {:?} before pathofexile.com request",
-                scope, sleep_for
-            );
-            tokio::time::sleep(sleep_for).await;
-        }
-        Ok(())
+        self.acquire_until(
+            scope,
+            Instant::now().checked_add(max_wait),
+            max_wait.is_zero(),
+        )
+        .await
     }
 
-    /// Acquires permission to send a single request on a named `pathofexile.com` endpoint scope
-    /// (e.g. `"trade2:search"`, `"trade2:fetch"`, `"trade2:history"`, `"web:profile"`),
-    /// sleeping politely if any dynamic rule window is close to saturation or penalized.
     pub async fn acquire_scoped(&self, scope: &str) {
-        let sleep_for = {
-            let mut inner = self.state.lock().await;
-            let min_spacing = inner.min_spacing;
-            let bucket_scope = inner
-                .scopes
-                .entry(scope.to_string())
-                .or_insert_with(ScopeState::new);
+        let _ = self.acquire_until(scope, None, false).await;
+    }
 
-            let now = Instant::now();
-            let wait = compute_required_wait(bucket_scope, now);
-            let scheduled = now + wait;
-            bucket_scope.next_allowed_at = scheduled + min_spacing;
-            bucket_scope.record_sent(scheduled);
-            wait
-        };
-
-        if !sleep_for.is_zero() {
-            debug!(
-                "GggRateLimiter[{}] sleeping {:?} before pathofexile.com request",
-                scope, sleep_for
-            );
-            tokio::time::sleep(sleep_for).await;
+    async fn acquire_until(
+        &self,
+        scope: &str,
+        deadline: Option<Instant>,
+        immediate: bool,
+    ) -> Result<(), u64> {
+        loop {
+            let wait = {
+                let mut inner = self.state.lock().await;
+                let spacing = inner.min_spacing;
+                let bucket = inner
+                    .scopes
+                    .entry(scope.to_owned())
+                    .or_insert_with(ScopeState::new);
+                let now = Instant::now();
+                let wait = compute_required_wait(bucket, now);
+                if deadline.is_some_and(|end| {
+                    (!immediate && now > end) || wait > end.saturating_duration_since(now)
+                }) {
+                    return Err(ceil_duration_secs(wait).max(1));
+                }
+                if wait.is_zero() {
+                    bucket.record_sent(now);
+                    bucket.next_allowed_at = now + spacing;
+                    return Ok(());
+                }
+                wait
+            };
+            debug!("GggRateLimiter[{scope}] waiting {wait:?}");
+            tokio::time::sleep(wait).await;
         }
     }
 
@@ -405,6 +392,34 @@ mod tests {
     use super::*;
     use reqwest::header::HeaderValue;
 
+    #[tokio::test]
+    async fn retry_after_during_sleep_blocks_both_waiters_without_phantom_sends() {
+        let limiter = GggRateLimiter::new(Duration::from_millis(25));
+        limiter.acquire().await;
+        let interactive = limiter.try_acquire_scoped("default", Duration::from_secs(1));
+        let background = limiter.acquire();
+        tokio::pin!(interactive, background);
+        tokio::select! {
+            biased;
+            _ = &mut interactive => panic!("ignored spacing"),
+            _ = &mut background => panic!("ignored spacing"),
+            _ = std::future::ready(()) => {}
+        }
+        let mut headers = HeaderMap::new();
+        headers.insert("retry-after", HeaderValue::from_static("5"));
+        limiter.update_from_headers(&headers).await;
+        assert!(interactive.await.is_err());
+        assert!(tokio::time::timeout(Duration::from_millis(10), background)
+            .await
+            .is_err());
+        assert_eq!(
+            limiter.state.lock().await.scopes["default"]
+                .recent_sent
+                .len(),
+            1
+        );
+    }
+
     #[test]
     fn parses_multi_rule_ggg_headers() {
         let mut headers = HeaderMap::new();
@@ -470,6 +485,33 @@ mod tests {
         // Verify peek_wait_secs reports the same cooldown without mutation
         let peek = limiter.peek_wait_secs("trade2:search").await;
         assert!((55..=62).contains(&peek), "peek got {peek}");
+    }
+
+    #[tokio::test]
+    async fn interactive_deadline_is_not_restarted_by_another_grant() {
+        let limiter = GggRateLimiter::new(Duration::from_millis(50));
+        limiter
+            .try_acquire_scoped("search", Duration::ZERO)
+            .await
+            .unwrap();
+        let attempt = limiter.try_acquire_scoped("search", Duration::from_millis(100));
+        tokio::pin!(attempt);
+        tokio::select! {
+            biased;
+            _ = &mut attempt => panic!("must wait first"),
+            _ = std::future::ready(()) => {}
+        }
+        let mut state = limiter.state.lock().await;
+        let bucket = state.scopes.get_mut("search").unwrap();
+        bucket.next_allowed_at = Instant::now() + Duration::from_millis(130);
+        drop(state);
+        assert!(attempt.await.is_err());
+        assert_eq!(
+            limiter.state.lock().await.scopes["search"]
+                .recent_sent
+                .len(),
+            1
+        );
     }
 
     #[tokio::test]

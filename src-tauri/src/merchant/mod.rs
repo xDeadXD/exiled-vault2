@@ -336,7 +336,7 @@ impl MerchantService {
         league: &str,
     ) -> AppResult<MerchantAnalytics> {
         let rates = load_league_rates(db, economy, league).await;
-        let d2e = rates.divine_to_exalt.filter(|r| *r > 0.0).unwrap_or(1.0);
+        let d2e = rates.divine_to_exalt.filter(|r| r.is_finite() && *r > 0.0).unwrap_or_default();
         let filter = MerchantTradeFilter {
             league: Some(league.to_string()),
             limit: Some(5000),
@@ -355,16 +355,9 @@ impl MerchantService {
 
 async fn load_league_rates(db: &Database, economy: &EconomyService, league: &str) -> CurrencyRates {
     if let Ok(resp) = economy.get_category(db, league, "currency", false).await {
-        return resp.rates;
-    }
-    if let Ok(Some(snap)) = db.get_economy_snapshot(league, "exchange:Currency") {
-        return CurrencyRates {
-            primary: snap.primary_currency,
-            secondary: snap.secondary_currency,
-            divine_to_exalt: snap.divine_to_exalt,
-            divine_to_chaos: snap.divine_to_chaos,
-            divine_to_annul: snap.divine_to_annul,
-        };
+        if !resp.is_stale {
+            return resp.rates;
+        }
     }
     CurrencyRates::default()
 }
@@ -377,7 +370,7 @@ pub fn convert_price_to_ex_div(
     if !amount.is_finite() || amount < 0.0 {
         return (None, None);
     }
-    let d2e = rates.divine_to_exalt.filter(|r| *r > 0.0);
+    let d2e = rates.divine_to_exalt.filter(|r| r.is_finite() && *r > 0.0);
     let d2c = rates.divine_to_chaos.filter(|r| *r > 0.0);
     let d2a = rates.divine_to_annul.filter(|r| *r > 0.0);
 

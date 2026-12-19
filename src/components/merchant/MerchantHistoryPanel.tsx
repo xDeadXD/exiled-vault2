@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import * as echarts from "echarts";
+import * as echarts from "@/lib/charts";
 import {
   AlertTriangle,
   BarChart3,
@@ -329,7 +329,8 @@ export function MerchantHistoryPanel() {
     }
   };
 
-  const d2e = rates?.divineToExalt ?? analytics?.divineToExalt ?? 1;
+  const rate = analytics?.divineToExalt ?? rates?.divineToExalt;
+  const d2e = rate && rate > 0 && Number.isFinite(rate) ? rate : null;
 
   return (
     <div className="flex flex-1 flex-col gap-3.5">
@@ -618,8 +619,7 @@ export function MerchantHistoryPanel() {
               Daily Sales vs Purchases ({settings.league})
             </h3>
             <p className="mt-0.5 text-[11.5px] text-[#857C6E]">
-              Normalized to Exalted Orbs using live poe.ninja exchange rates (1 Div ={" "}
-              {Math.round(d2e)} Ex).
+              {d2e ? `Live exchange rate on poe.ninja (1 Div = ${formatCompactNumber(d2e)} Ex).` : "Exchange prices are unavailable."}
             </p>
             <div ref={dailyChartRef} className="mt-2 h-[240px] w-full" />
           </section>
@@ -661,7 +661,8 @@ export function MerchantHistoryPanel() {
               {filteredTrades.map((trade) => {
                 const exVal =
                   trade.valueExalt ??
-                  (trade.priceCurrency === "divine" ? trade.priceAmount * d2e : trade.priceAmount);
+                  (trade.priceCurrency === "exalt" ? trade.priceAmount :
+                    trade.priceCurrency === "divine" && d2e ? trade.priceAmount * d2e : null);
                 return (
                   <div
                     key={trade.id}
@@ -736,7 +737,7 @@ export function MerchantHistoryPanel() {
                         <CurrencyGlyph kind={asGlyph(trade.priceCurrency)} size={15} />
                       </div>
                       <div className="text-[10.5px] text-[#857C6E]">
-                        ≈ {formatCompactNumber(exVal)} Ex
+                        {exVal === null ? "Unavailable" : `≈ ${formatCompactNumber(exVal)} Ex`}
                       </div>
                     </div>
 

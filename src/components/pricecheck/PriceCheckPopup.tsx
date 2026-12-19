@@ -501,6 +501,8 @@ export function PriceCheckPopup({
   const parsedItem = usePriceCheckStore((s) => s.parsedItem);
   const couldValue = usePriceCheckStore((s) => s.couldValue);
   const waystoneDanger = usePriceCheckStore((s) => s.waystoneDanger);
+  const exchangeUnavailable = usePriceCheckStore((s) => s.exchangeUnavailable);
+  const canUseWeightedSum = usePriceCheckStore((s) => s.canUseWeightedSum);
   const quickValuation = usePriceCheckStore((s) => s.quickValuation);
   const unidentifiedCandidates = usePriceCheckStore((s) => s.unidentifiedCandidates);
   const selectedUnidentifiedUnique = usePriceCheckStore((s) => s.selectedUnidentifiedUnique);
@@ -540,12 +542,12 @@ export function PriceCheckPopup({
 
   useEffect(() => {
     return () => {
-      usePriceCheckStore.getState().cancelSearch();
+      usePriceCheckStore.getState().resetSession();
     };
   }, []);
 
   const handleClose = () => {
-    cancelSearch();
+    usePriceCheckStore.getState().resetSession();
     onClose();
   };
 
@@ -572,10 +574,10 @@ export function PriceCheckPopup({
   const loadEconomyCategory = useEconomyStore((s) => s.loadCategory);
 
   useEffect(() => {
-    if (!currencySnap && league) {
+    if (league && (!currencySnap || currencySnap.isStale || Date.now() / 1000 - currencySnap.fetchedAt >= 1800)) {
       void loadEconomyCategory(league, "currency", false);
     }
-  }, [currencySnap, league, loadEconomyCategory]);
+  }, [league, loadEconomyCategory, triggerNonce]);
 
   const currencyIconBySlug = useMemo(() => {
     const map = new Map<string, string>();
@@ -614,7 +616,7 @@ export function PriceCheckPopup({
   }, []);
 
   const isExchangeCardMode = Boolean(
-    quickValuation?.isExchangeFastPath && !forceTradeOnExchange && !result,
+    (quickValuation?.isExchangeFastPath || exchangeUnavailable) && !forceTradeOnExchange && !result,
   );
   const isCurrency = parsedItem?.rarity === "Currency";
   const isUnique = parsedItem?.rarity === "Unique";
@@ -987,7 +989,7 @@ export function PriceCheckPopup({
       });
     }
 
-    if (parsedItem.sockets && parsedItem.sockets > 0) {
+    if (!isGem && parsedItem.sockets && parsedItem.sockets > 0) {
       rows.push({
         key: "sockets",
         label: "Rune Sockets",
@@ -1305,12 +1307,13 @@ export function PriceCheckPopup({
   }, [parsedItem, isExchangeCardMode, isCurrency, isGem, propScores]);
 
   const combinedModRows = filters?.combinedMods ?? [];
+  // Cross-group merges without a direct stat need the same Count controls as other groups.
   const sameStatMergedRows = useMemo(
-    () => combinedModRows.filter((c) => c.isSameStatMerge),
+    () => combinedModRows.filter((c) => c.isSameStatMerge && (c.singleStatId || c.pseudoStatId)),
     [combinedModRows],
   );
   const crossElementCombinedRows = useMemo(
-    () => combinedModRows.filter((c) => !c.isSameStatMerge),
+    () => combinedModRows.filter((c) => !c.isSameStatMerge || !(c.singleStatId || c.pseudoStatId)),
     [combinedModRows],
   );
 
@@ -1586,7 +1589,7 @@ export function PriceCheckPopup({
     setRefreshingTradeData(true);
     try {
       await syncTradeStaticData(true);
-      if (parsedItem?.rawText) {
+      if (parsedItem?.rawText && usePriceCheckStore.getState().parsedItem === parsedItem) {
         await parseAndCheck(league, parsedItem.rawText, false);
       }
     } finally {
@@ -2100,7 +2103,16 @@ export function PriceCheckPopup({
                 )}
 
                 {/* FAST PATH: Currency Exchange Card */}
-            {isExchangeCardMode && quickValuation ? (
+            {isExchangeCardMode && (!quickValuation || !Number.isFinite(quickValuation.exaltPerDivine) ||
+              !(Number(quickValuation.exaltPerDivine) > 0)) ? (
+              <div className="flex flex-1 flex-col items-center justify-center gap-3 text-[#E5C98B]">
+                Exchange prices are unavailable.
+                <button type="button" className="underline" onClick={() => {
+                  setForceTradeOnExchange(true);
+                  void runSearch(league);
+                }}>Search trade listings</button>
+              </div>
+            ) : isExchangeCardMode && quickValuation ? (
               <div className="min-h-0 flex-1 overflow-y-auto">
                 <CurrencyExchangeCard
                   league={league}
@@ -2306,9 +2318,8 @@ export function PriceCheckPopup({
 
                       {/* Cross-Element Combined Rows (`Total Elemental Resistance`, `SUM` / `CNT ≥K`) */}
                       {visibleCrossCombinedRows.map((cf) => {
-                        const showModeToggle =
-                          cf.id !== "combined_ele_res" && cf.memberModIndices.length >= 2;
-                        const isCount = showModeToggle && cf.mode === "count";
+                        const isCount = cf.mode === "count";
+                        const showModeToggle = !cf.pseudoStatId && cf.statEntries.length > 0;
                         return (
                           <div
                             key={cf.id}
@@ -2349,6 +2360,8 @@ export function PriceCheckPopup({
                               {showModeToggle && (
                                 <button
                                   type="button"
+                                  disabled={!canUseWeightedSum}
+                                  title={canUseWeightedSum ? "Switch match type" : "Sign in to use Weighted Sum"}
                                   onClick={() =>
                                     updateCombinedMod(cf.id, {
                                       mode: isCount ? "weight" : "count",
@@ -2361,7 +2374,7 @@ export function PriceCheckPopup({
                                       : "border-[#6E5D42] bg-[#241D12] text-[#E8CF96]"
                                   }`}
                                 >
-                                  {isCount ? `CNT≥${cf.countMin}` : "SUM"}
+                                  {isCount ? `Count ≥${cf.countMin}` : "Sum"}
                                 </button>
                               )}
                             </div>
@@ -2376,9 +2389,11 @@ export function PriceCheckPopup({
                               <InlineRangeInputs
                                 active={cf.enabled}
                                 minVal={cf.countMin}
-                                maxVal={null}
-                                minPlaceholder={String(cf.countMin)}
-                                hideMax
+                                maxVal={cf.perStatMin}
+                                minLabel="Minimum matching stats"
+                                maxLabel="Minimum value per stat"
+                                minPlaceholder="count"
+                                maxPlaceholder="each"
                                 onChangeMin={(v) =>
                                   updateCombinedMod(
                                     cf.id,
@@ -2389,7 +2404,7 @@ export function PriceCheckPopup({
                                     RANGE_AUTO_SEARCH_DEBOUNCE_MS,
                                   )
                                 }
-                                onChangeMax={() => {}}
+                                onChangeMax={(v) => updateCombinedMod(cf.id, { perStatMin: v, enabled: true }, RANGE_AUTO_SEARCH_DEBOUNCE_MS)}
                                 onSubmitEnter={() => void runSearch(league)}
                               />
                             ) : (
@@ -3688,6 +3703,8 @@ function InlineRangeInputs({
   maxVal,
   minPlaceholder,
   maxPlaceholder = "max",
+  minLabel = "Filter minimum",
+  maxLabel = "Filter maximum",
   hideMax = false,
   disabledNumeric = false,
   onChangeMin,
@@ -3699,6 +3716,8 @@ function InlineRangeInputs({
   maxVal: number | null;
   minPlaceholder: string;
   maxPlaceholder?: string;
+  minLabel?: string;
+  maxLabel?: string;
   hideMax?: boolean;
   disabledNumeric?: boolean;
   onChangeMin: (v: number | null) => void;
@@ -3759,7 +3778,7 @@ function InlineRangeInputs({
       <input
         type="text"
         inputMode="decimal"
-        aria-label="Filter minimum"
+        aria-label={minLabel} title={minLabel}
         placeholder={minPlaceholder}
         value={minDraft}
         onFocus={() => {
@@ -3811,7 +3830,7 @@ function InlineRangeInputs({
         <input
           type="text"
           inputMode="decimal"
-          aria-label="Filter maximum"
+          aria-label={maxLabel} title={maxLabel}
           placeholder={maxPlaceholder}
           value={maxDraft}
           onFocus={() => {

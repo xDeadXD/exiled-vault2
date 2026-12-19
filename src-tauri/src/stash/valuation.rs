@@ -77,6 +77,7 @@ pub fn find_missing_or_stale_categories_for_tab(
             .get(&cache_key.to_ascii_lowercase())
             .is_some_and(|snap| {
                 now_ts.saturating_sub(snap.fetched_at) < ttl_secs
+                    && (cat != "currency" || snap.divine_to_exalt.is_some_and(|r| r.is_finite() && r > 0.0))
                     && serde_json::from_str::<NinjaExchangeOverview>(&snap.payload_json)
                         .is_ok_and(|ov| !ov.lines.is_empty() || !ov.items.is_empty())
             });
@@ -134,22 +135,22 @@ impl StashPriceIndex {
 
         for cat in VALUATION_EXCHANGE_CATEGORIES {
             if let Ok(resp) = economy.get_category(db, league, cat, false).await {
-                if resp.rates.divine_to_exalt.is_some() && rates.divine_to_exalt.is_none() {
+                if resp.is_stale {
+                    continue;
+                }
+                if *cat == "currency" {
                     rates = resp.rates.clone();
                 }
-                let d2e = resp
-                    .rates
-                    .divine_to_exalt
-                    .or(rates.divine_to_exalt)
-                    .filter(|r| *r > 0.0)
-                    .unwrap_or(1.0);
+                let Some(d2e) = rates.divine_to_exalt.filter(|r| r.is_finite() && *r > 0.0) else {
+                    continue;
+                };
                 let d2c = resp.rates.divine_to_chaos.or(rates.divine_to_chaos).filter(|r| *r > 0.0);
                 let d2a = resp.rates.divine_to_annul.or(rates.divine_to_annul).filter(|r| *r > 0.0);
                 let cat_label = pretty_exchange_category(cat);
                 let fetched_at = Some(resp.fetched_at);
                 for row in resp.items {
                     let unit_divine = row.price_divine;
-                    let unit_exalt = row.price_exalt.unwrap_or(unit_divine * d2e);
+                    let unit_exalt = unit_divine * d2e;
                     if !unit_exalt.is_finite() || unit_exalt <= 0.0 {
                         continue;
                     }
@@ -180,9 +181,12 @@ impl StashPriceIndex {
     /// Slice 2A `poe.ninja` exchange snapshots—zero network calls, ideal for click-through
     /// hotkey cycling (`Alt+Left/Right/Up/Down`) and passive visual tab detection.
     pub fn build_from_cached_db(db: &Database, league: &str) -> (Self, Option<i64>) {
-        let snaps = db
+        let now = crate::db::unix_timestamp();
+        let mut snaps = db
             .list_economy_snapshots_for_league(league)
             .unwrap_or_default();
+        snaps
+            .retain(|snap| now.saturating_sub(snap.fetched_at) < crate::economy::SNAPSHOT_TTL_SECS);
         let mut rates = CurrencyRates::default();
         let mut latest_fetched: Option<i64> = None;
 
@@ -200,8 +204,8 @@ impl StashPriceIndex {
                     .map(|prev| prev.max(snap.fetched_at))
                     .unwrap_or(snap.fetched_at),
             );
-            if snap.divine_to_exalt.is_some()
-                && (rates.divine_to_exalt.is_none() || clean_cat.eq_ignore_ascii_case("Currency"))
+            if clean_cat.eq_ignore_ascii_case("Currency")
+                && snap.divine_to_exalt.is_some_and(|r| r.is_finite() && r > 0.0)
             {
                 rates = CurrencyRates {
                     primary: snap.primary_currency.clone(),
@@ -234,18 +238,14 @@ impl StashPriceIndex {
                 SubCategoryFilter::All,
                 Some(&rates),
             );
-            let d2e = cat_rates
-                .divine_to_exalt
-                .or(rates.divine_to_exalt)
-                .filter(|r| *r > 0.0)
-                .unwrap_or(1.0);
+            let Some(d2e) = rates.divine_to_exalt else { continue };
             let d2c = cat_rates.divine_to_chaos.or(rates.divine_to_chaos).filter(|r| *r > 0.0);
             let d2a = cat_rates.divine_to_annul.or(rates.divine_to_annul).filter(|r| *r > 0.0);
             let cat_label = pretty_exchange_category(&clean_cat.to_ascii_lowercase());
             let fetched_at = Some(snap.fetched_at);
             for row in rows {
                 let unit_divine = row.price_divine;
-                let unit_exalt = row.price_exalt.unwrap_or(unit_divine * d2e);
+                let unit_exalt = unit_divine * d2e;
                 if !unit_exalt.is_finite() || unit_exalt <= 0.0 {
                     continue;
                 }
@@ -321,7 +321,9 @@ impl StashPriceIndex {
     }
 
     pub fn has_live_rates(&self) -> bool {
-        self.rates.divine_to_exalt.filter(|r| *r > 0.0).is_some()
+        self.rates
+            .divine_to_exalt
+            .is_some_and(|r| r.is_finite() && r > 0.0)
     }
 
     pub fn from_maps(
@@ -329,7 +331,15 @@ impl StashPriceIndex {
         mut exchange_by_name: HashMap<String, PricedUnit>,
         unique_entries: &[UniquePriceEntry],
     ) -> Self {
-        let d2e = rates.divine_to_exalt.filter(|r| *r > 0.0).unwrap_or(1.0);
+        let Some(d2e) = rates.divine_to_exalt.filter(|r| r.is_finite() && *r > 0.0) else {
+            return Self {
+                rates: CurrencyRates::default(),
+                divine_to_exalt: 0.0,
+                exchange_by_name: HashMap::new(),
+                unique_by_name_base: HashMap::new(),
+                unique_by_name: HashMap::new(),
+            };
+        };
         let d2c = rates.divine_to_chaos.filter(|r| *r > 0.0);
         let d2a = rates.divine_to_annul.filter(|r| *r > 0.0);
 
@@ -683,12 +693,60 @@ mod tests {
     }
 
     #[test]
+    fn invalid_or_expired_rates_never_create_a_divine_quote() {
+        for rate in [
+            None,
+            Some(0.0),
+            Some(-1.0),
+            Some(f64::INFINITY),
+            Some(f64::NAN),
+        ] {
+            let idx = StashPriceIndex::from_maps(
+                CurrencyRates {
+                    divine_to_exalt: rate,
+                    ..Default::default()
+                },
+                HashMap::new(),
+                &[],
+            );
+            assert!(!idx.has_live_rates());
+            assert!(idx.lookup_exchange_unit("Divine Orb", &[]).is_none());
+            assert!(idx.lookup_exchange_unit("Exalted Orb", &[]).is_none());
+        }
+        let db = Database::open_in_memory().unwrap();
+        let mut snap = crate::db::CachedEconomySnapshot {
+            league: "test".into(),
+            category: "exchange:Currency".into(),
+            fetched_at: crate::db::unix_timestamp() - crate::economy::SNAPSHOT_TTL_SECS,
+            primary_currency: "divine".into(),
+            secondary_currency: "chaos".into(),
+            divine_to_exalt: Some(400.0),
+            divine_to_chaos: None,
+            divine_to_annul: None,
+            payload_json: "{}".into(),
+        };
+        db.upsert_economy_snapshot(&snap).unwrap();
+        assert!(!StashPriceIndex::build_from_cached_db(&db, "test")
+            .0
+            .has_live_rates());
+        snap.fetched_at = crate::db::unix_timestamp();
+        db.upsert_economy_snapshot(&snap).unwrap();
+        let idx = StashPriceIndex::build_from_cached_db(&db, "test").0;
+        assert_eq!(
+            idx.lookup_exchange_unit("Divine Orb", &[])
+                .unwrap()
+                .unit_exalt,
+            400.0
+        );
+    }
+
+    #[test]
     fn missing_or_stale_tab_categories_identifies_uncached_abyss_and_supports_plural_variants() {
         use crate::db::CachedEconomySnapshot;
 
         let db = Database::open_in_memory().expect("in-memory db");
         let league = "Conquerors of Wraeclast";
-        let now = 1_750_000_000i64;
+        let now = crate::db::unix_timestamp();
         let ttl = 1800i64;
 
         let make_snap = |cat: &str, fetched_at: i64, items_json: &str, lines_json: &str| {

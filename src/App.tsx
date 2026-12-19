@@ -141,6 +141,10 @@ export function App() {
         }, 3500)
       : null;
 
+    const onDevWarmed = (event: Event) => {
+      useEconomyStore.getState().refreshWarmedLeague((event as CustomEvent<string>).detail);
+    };
+    window.addEventListener("ev-dev-economy-search-warmed", onDevWarmed);
     const unsubDevLive = !isTauriRuntime()
       ? subscribeDevLiveEvents(
           (st) => useComplexQueryStore.getState().onLiveStatusEvent(st),
@@ -151,6 +155,9 @@ export function App() {
     let disposed = false;
     const unlisteners: (() => void)[] = [];
     void Promise.allSettled([
+      listenTauriEvent<string>("economy-search-cache-warmed", (league) => {
+        useEconomyStore.getState().refreshWarmedLeague(league);
+      }),
       listenTauriEvent<AppSettings>("settings-updated", (s) => setSettingsDirect(s)),
       listenTauriEvent<HudWidgetLayout[]>("hud-layouts-updated", (layouts) =>
         setHudLayoutsDirect(layouts),
@@ -261,6 +268,7 @@ export function App() {
 
     return () => {
       disposed = true;
+      window.removeEventListener("ev-dev-economy-search-warmed", onDevWarmed);
       if (updateTimer !== null) window.clearTimeout(updateTimer);
       unsubDevLive?.();
       unsubSaleMode();
@@ -299,7 +307,7 @@ export function App() {
         }
         if (st.previewPriceCheckOpen) {
           e.preventDefault();
-          usePriceCheckStore.getState().cancelSearch();
+          usePriceCheckStore.getState().resetSession();
           closePreviewPriceCheck();
           return;
         }
@@ -309,7 +317,7 @@ export function App() {
           return;
         }
         if (isTauriRuntime()) {
-          usePriceCheckStore.getState().cancelSearch();
+          usePriceCheckStore.getState().resetSession();
           void dismissOverlayToGame("main");
         }
       } else if (!isTauriRuntime() && e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "b") {

@@ -885,7 +885,7 @@ mod tests {
 
         let db = Database::open_in_memory().expect("in-memory db");
         let league = "Conquerors of Wraeclast";
-        let now = 1_750_000_000i64;
+        let now = crate::db::unix_timestamp();
 
         let save_exchange = |cat: &str, entries: &[(&str, &str, f64)]| {
             let items: Vec<String> = entries

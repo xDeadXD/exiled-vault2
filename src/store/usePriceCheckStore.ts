@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import {
+  hasExtraAugmentSockets,
   isValueBearingBaseType,
   relaxFilterMax,
   relaxFilterMin,
@@ -52,6 +53,8 @@ interface PriceCheckStoreState {
   couldValue: CouldValueSignal | null;
   waystoneDanger: WaystoneDangerReport | null;
   quickValuation: QuickValuation | null;
+  exchangeUnavailable: boolean;
+  canUseWeightedSum: boolean;
   iconUrl: string;
   unidentifiedCandidates: UnidentifiedUniqueCandidate[];
   selectedUnidentifiedUnique: string | null;
@@ -205,32 +208,16 @@ function buildModIndexMaps(
   return { modIdxToFilterIdx, modIdxToFracturedTwinIdx, filterIdxToModIdx };
 }
 
-function hasExtraAugmentSockets(item: ParsedPoe2Item): boolean {
-  const s = item.sockets ?? 0;
-  if (s <= 0) return false;
-  const tc = (item.tradeCategory ?? "").toLowerCase();
-  const cls = (item.itemClass ?? "").toLowerCase();
-  const isThreeSocketMaxBase =
-    tc === "armour.chest" ||
-    tc === "weapon.spear" ||
-    tc === "weapon.bow" ||
-    tc === "weapon.crossbow" ||
-    tc === "weapon.warstaff" ||
-    tc === "weapon.staff" ||
-    tc === "weapon.twosword" ||
-    tc === "weapon.twoaxe" ||
-    tc === "weapon.twomace" ||
-    tc === "weapon.trap" ||
-    tc === "weapon.talisman" ||
-    cls.includes("body armour") ||
-    cls.includes("two hand") ||
-    cls.includes("spear") ||
-    cls.includes("bow") ||
-    cls.includes("quartersta") ||
-    cls.includes("staves") ||
-    cls.includes("talisman") ||
-    (cls.includes("trap") && !cls.includes("gem"));
-  return isThreeSocketMaxBase ? s >= 3 : s >= 2;
+function effectiveCombined(row: CombinedModFilter, signedIn: boolean): CombinedModFilter {
+  if (row.pseudoStatId?.trim() || (row.isSameStatMerge && row.singleStatId?.trim())) {
+    return { ...row, mode: "weight" };
+  }
+  if (signedIn && row.mode !== "count") return row;
+  const available = new Set(row.statEntries.map((entry) => entry.id).filter(Boolean)).size;
+  return {
+    ...row, mode: "count", min: null, max: null,
+    countMin: Math.max(1, Math.min(available, Math.round(row.countMin))),
+  };
 }
 
 function clearNumericProperties(f: PriceCheckFilterState): PriceCheckFilterState {
@@ -325,6 +312,7 @@ function applyScoredSelections(
         next.minSpirit = val;
         break;
       case "sockets":
+        if (item.rarity === "Gem") break;
         next.minSockets = Math.max(1, Math.round(val));
         if (exactSockets) next.maxSockets = Math.max(1, Math.round(val));
         break;
@@ -355,6 +343,11 @@ function applyScoredSelections(
         const twinIdx = modIdxToFracturedTwinIdx.get(mIdx);
         if (twinIdx !== undefined) coveredFilterIndices.add(twinIdx);
       }
+    }
+    if (c.mode === "count") {
+      const perStatMin = c.perStatMin !== null && relaxPct > 0
+        ? relaxFilterMin(c.perStatMin, relaxPct) : c.perStatMin;
+      return { ...c, perStatMin, min: null, max: null };
     }
     return { ...c, min: minVal, max: null };
   });
@@ -391,6 +384,8 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
   couldValue: null,
   waystoneDanger: null,
   quickValuation: null,
+  exchangeUnavailable: false,
+  canUseWeightedSum: false,
   iconUrl: "",
   unidentifiedCandidates: [],
   selectedUnidentifiedUnique: null,
@@ -422,6 +417,8 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
       couldValue: null,
       waystoneDanger: null,
       quickValuation: null,
+      exchangeUnavailable: false,
+      canUseWeightedSum: false,
       iconUrl: "",
       unidentifiedCandidates: [],
       selectedUnidentifiedUnique: null,
@@ -499,21 +496,9 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
   },
 
   parseAndCheck: async (league, rawText, allowAutoSearch = true) => {
-    clearDebouncedSearchTimer();
-    const parseSeq = ++activeParseSeq;
-    activeSearchSeq += 1;
-    void cancelPriceCheckSearch();
-    set({
-      activeLeague: league,
-      parsing: true,
-      searching: false,
-      searchStartedAtMs: null,
-      rateLimitUntilMs: null,
-      error: null,
-      result: null,
-      dirtyFilters: false,
-      activePreset: "broad_10",
-    });
+    get().resetSession();
+    const parseSeq = activeParseSeq;
+    set({ activeLeague: league, parsing: true });
     try {
       const quick = await parsePriceCheckItem(league, rawText);
       if (parseSeq !== activeParseSeq) return;
@@ -529,11 +514,20 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
           enabled: quick.autoSelectEnabled ? c.enabled : false,
         }));
       }
+      const normalize = (row: CombinedModFilter) => effectiveCombined(row, quick.canUseWeightedSum);
+      suggested.combinedMods = (suggested.combinedMods ?? []).map(normalize);
+      if (quick.parsedItem.rarity === "Gem") {
+        suggested.minSockets = suggested.maxSockets = null;
+      } else {
+        suggested.minGemSockets = null;
+      }
       const candidates = quick.unidentifiedUniqueCandidates ?? [];
       set({
         rawText: quick.parsedItem.rawText,
         parsedItem: quick.parsedItem,
-        couldValue: quick.couldValue,
+        couldValue: { ...quick.couldValue, combinedMods: quick.couldValue.combinedMods?.map(normalize) },
+        canUseWeightedSum: quick.canUseWeightedSum,
+        exchangeUnavailable: quick.exchangeUnavailable,
         waystoneDanger: quick.waystoneDanger,
         quickValuation: quick.quickValuation,
         iconUrl: quick.iconUrl,
@@ -644,7 +638,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
       const target = curList.find((c) => c.id === combinedId);
       if (!target) return s;
 
-      const updatedTarget: CombinedModFilter = { ...target, ...patch };
+      const updatedTarget = effectiveCombined({ ...target, ...patch }, s.canUseWeightedSum);
       const turningOn = updatedTarget.enabled;
       const targetMembers = new Set(updatedTarget.memberModIndices);
 
@@ -763,6 +757,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
             c.enabled
               ? {
                   ...c,
+                  perStatMin: c.mode === "count" ? relaxOpt(c.perStatMin) : c.perStatMin,
                   min: c.min !== null ? relaxFilterMin(c.min, pct) : null,
                   max: c.max !== null ? relaxFilterMax(c.max, pct) : null,
                 }
@@ -789,6 +784,23 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
       : cloneFilters(filters);
     baseTemplate.saleMode = preferredSaleMode;
     baseTemplate.listedAge = filters.listedAge;
+
+    const preserveBaseBounds = (next: PriceCheckFilterState) => {
+      if (parsedItem.rarity === "Gem") {
+        next.minSockets = next.maxSockets = null;
+      } else if (
+        ["Normal", "Magic"].includes(parsedItem.rarity) &&
+        !parsedItem.corrupted && !parsedItem.twiceCorrupted &&
+        (baseTemplate.minQuality != null || baseTemplate.minItemLevel != null ||
+          baseTemplate.minSockets != null)
+      ) {
+        next.matchBaseType = true;
+        next.minQuality = baseTemplate.minQuality;
+        next.minItemLevel = baseTemplate.minItemLevel;
+        next.minSockets = baseTemplate.minSockets;
+        next.maxSockets = baseTemplate.maxSockets;
+      }
+    };
 
     if (preset === "exact_match") {
       const clean = clearNumericProperties(baseTemplate);
@@ -834,6 +846,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
         const next = couldValue
           ? applyScoredSelections(parsedItem, couldValue, clean, 0, false)
           : clean;
+        preserveBaseBounds(next);
         set({ activePreset: "exact_match", dirtyFilters: true, filters: next });
       }
       await get().runSearch(league);
@@ -860,7 +873,8 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
       }
       const next = couldValue
         ? applyScoredSelections(parsedItem, couldValue, clean, 0.1, false)
-        : cloneFilters(filters);
+        : clean;
+      preserveBaseBounds(next);
       set({ filters: next, activePreset: "broad_10", dirtyFilters: true });
       const hasAnySelected =
         couldValue &&

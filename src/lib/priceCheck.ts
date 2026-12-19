@@ -1,5 +1,6 @@
 import {
   extractNumbers,
+  hasExtraAugmentSockets,
   isValueBearingBaseType,
   parseFullPoe2ClipboardText,
   relaxedBoundsForMod,
@@ -836,8 +837,9 @@ async function devQuickParseAndValue(
     parsed.unidentified &&
     !parsed.name.trim() &&
     unidentifiedUniqueCandidates.length > 1;
+  const exchangeUnavailable = !quickValuation && inferDevExchangeCategory(parsed) !== null;
   const shouldAutoSearch =
-    !awaitingUniqueDisambiguation && !(quickValuation?.isExchangeFastPath ?? false);
+    !exchangeUnavailable && !awaitingUniqueDisambiguation && !(quickValuation?.isExchangeFastPath ?? false);
 
   return {
     league,
@@ -847,6 +849,8 @@ async function devQuickParseAndValue(
     waystoneDanger,
     autoSelectEnabled,
     quickValuation,
+    canUseWeightedSum: false,
+    exchangeUnavailable,
     shouldAutoSearch,
     staticDataReady: cache.status.statsLoaded,
     iconUrl:
@@ -1102,8 +1106,10 @@ function lookupDevCandidate(
 async function ensureDevCurrencyRatesLoaded(league: string): Promise<void> {
   const econ = useEconomyStore.getState();
   const key = categoryCacheKey(league, "currency");
-  if (!econ.categories[key] && !econ.loadingCategories[key]) {
-    await econ.loadCategory(league, "currency", false);
+  const snap = econ.categories[key];
+  const rate = snap?.rates.divineToExalt;
+  if (!snap || snap.isStale || Date.now() / 1000 - snap.fetchedAt >= 1800 || !rate || !Number.isFinite(rate) || rate <= 0) {
+    await econ.loadCategory(league, "currency", Boolean(snap));
   }
 }
 
@@ -1184,7 +1190,8 @@ function inferDevExchangeCategory(item: ParsedPoe2Item): string | null {
 async function ensureDevExchangeCategoryLoaded(league: string, cat: string): Promise<void> {
   const econ = useEconomyStore.getState();
   const key = categoryCacheKey(league, cat);
-  if (!econ.categories[key] && !econ.loadingCategories[key]) {
+  const snap = econ.categories[key];
+  if (!snap || snap.isStale || Date.now() / 1000 - snap.fetchedAt >= 1800) {
     await econ.loadCategory(league, cat, false);
   }
 }
@@ -1204,8 +1211,11 @@ async function resolveDevFastValuation(
   let econ = useEconomyStore.getState();
   const stack = Math.max(1, item.stackSize);
   const nameLow = normalizeLookupName(item.name);
-  const rates = econ.ratesByLeague[league];
-  const d2e = rates?.divineToExalt && rates.divineToExalt > 0 ? rates.divineToExalt : 0;
+  const currency = econ.categories[categoryCacheKey(league, "currency")];
+  if (!currency || currency.isStale || Date.now() / 1000 - currency.fetchedAt >= 1800) return null;
+  const rates = currency.rates;
+  const d2e = rates.divineToExalt;
+  if (!d2e || d2e <= 0 || !Number.isFinite(d2e)) return null;
   const d2c = rates?.divineToChaos && rates.divineToChaos > 0 ? rates.divineToChaos : null;
   const d2a = rates?.divineToAnnul && rates.divineToAnnul > 0 ? rates.divineToAnnul : null;
 
@@ -1246,7 +1256,7 @@ async function resolveDevFastValuation(
 
   const findInLoaded = () => {
     for (const snap of Object.values(econ.categories)) {
-      if (snap.league !== league) continue;
+      if (snap.league !== league || snap.isStale || Date.now() / 1000 - snap.fetchedAt >= 1800) continue;
       const hit = snap.items.find((r) => normalizeLookupName(r.name) === nameLow);
       if (hit) {
         const uEx = hit.priceExalt ?? (d2e > 0 ? hit.priceDivine * d2e : 0);
@@ -1289,6 +1299,9 @@ function buildDevSuggestedFilters(item: ParsedPoe2Item): PriceCheckFilterState {
   const isUnique = item.rarity === "Unique";
   const isWaystone = item.tradeCategory === "map.waystone";
   const isGem = item.rarity === "Gem";
+  const extraSockets = hasExtraAugmentSockets(item);
+  const exceptional = ["Normal", "Magic"].includes(item.rarity) && !item.corrupted && !item.twiceCorrupted &&
+    (extraSockets || (item.quality ?? 0) > 20 || item.name.toLowerCase().startsWith("exceptional "));
 
   const mods: PriceCheckModFilter[] = [];
   const twins: PriceCheckModFilter[] = [];
@@ -1323,8 +1336,8 @@ function buildDevSuggestedFilters(item: ParsedPoe2Item): PriceCheckFilterState {
   mods.push(...twins);
 
   return {
-    matchBaseType: isValueBearingBaseType(item),
-    rarityFilter:
+    matchBaseType: exceptional || isValueBearingBaseType(item),
+    rarityFilter: exceptional ? "nonunique" :
       isUnique && item.unidentified && !item.name.trim()
         ? "unique"
         : item.rarity === "Rare" && !isWaystone
@@ -1332,8 +1345,9 @@ function buildDevSuggestedFilters(item: ParsedPoe2Item): PriceCheckFilterState {
           : item.rarity === "Magic" && item.unidentified && !isWaystone
             ? "magic"
             : null,
-    minItemLevel: null,
-    minQuality: null,
+    minItemLevel: exceptional && (item.itemLevel ?? 0) >= 81 ? item.itemLevel : null,
+    minQuality: (exceptional && (item.quality ?? 0) > 20) || (isGem && (item.quality ?? 0) >= 15)
+      ? item.quality : null,
     minDps: null,
     minPdps: null,
     minEdps: null,
@@ -1343,7 +1357,7 @@ function buildDevSuggestedFilters(item: ParsedPoe2Item): PriceCheckFilterState {
     minRunicWard: null,
     minBlock: null,
     minSpirit: null,
-    minSockets: null,
+    minSockets: exceptional && extraSockets ? item.sockets : null,
     minWaystoneTier: isWaystone ? item.waystoneStats?.tier ?? null : null,
     minWaystoneRevives: null,
     minWaystoneIir: null,
@@ -1383,9 +1397,6 @@ async function devExecuteLiveSearch(
   if (activeDevSearchAbort) {
     activeDevSearchAbort.abort();
   }
-  const controller = new AbortController();
-  activeDevSearchAbort = controller;
-
   const hasActiveWeightCombined = (req.filters.combinedMods ?? []).some((c) => {
     if (!c.enabled || c.mode === "count") return false;
     const usesDirect =
@@ -1393,16 +1404,15 @@ async function devExecuteLiveSearch(
     return !usesDirect && c.statEntries.length > 0;
   });
 
-  // Dev preview proxy is anonymous — start directly in proportional count mode for non-pseudo weight groups
-  let payload = buildDevSearchPayload(req, hasActiveWeightCombined);
-  let queryJson = JSON.stringify(payload);
-  let warning: string | null = hasActiveWeightCombined
-    ? "Using Count match for combined stats — sign in to Path of Exile in Settings for Weighted Sum."
-    : null;
+  if (hasActiveWeightCombined) throw new Error("Switch to Count and search again.");
+  const controller = new AbortController();
+  activeDevSearchAbort = controller;
+  const queryJson = JSON.stringify(buildDevSearchPayload(req));
+  let warning: string | null = null;
   const encLeague = encodeURIComponent(req.league);
 
   try {
-    let searchResp = await fetchWithTimeout(
+    const searchResp = await fetchWithTimeout(
       `/ev-proxy/poe2-trade/api/trade2/search/poe2/${encLeague}`,
       {
         method: "POST",
@@ -1441,24 +1451,7 @@ async function devExecuteLiveSearch(
       } catch {
         // ignore
       }
-      if (hasActiveWeightCombined && msg.toLowerCase().includes("too complex")) {
-        payload = buildDevSearchPayload(req, true);
-        queryJson = JSON.stringify(payload);
-        warning =
-          "Using Count match for combined stats — sign in to Path of Exile in Settings for Weighted Sum.";
-        searchResp = await fetchWithTimeout(
-          `/ev-proxy/poe2-trade/api/trade2/search/poe2/${encLeague}`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json", Accept: "application/json" },
-            body: queryJson,
-          },
-          controller,
-        );
-      }
-      if (!searchResp.ok) {
-        throw new Error(msg);
-      }
+      throw new Error(msg);
     }
 
     const searchData = (await searchResp.json()) as {
@@ -1474,7 +1467,10 @@ async function devExecuteLiveSearch(
     const ids = (searchData.result ?? []).slice(0, 15);
     await ensureDevCurrencyRatesLoaded(req.league);
     const econ = useEconomyStore.getState();
-    const rates = econ.ratesByLeague[req.league] ?? {
+    const currency = econ.categories[categoryCacheKey(req.league, "currency")];
+    const rate = currency?.rates.divineToExalt;
+    const rates = currency && !currency.isStale && Date.now() / 1000 - currency.fetchedAt < 1800 &&
+      rate && rate > 0 && Number.isFinite(rate) ? currency.rates : {
       primary: "divine",
       secondary: "chaos",
       divineToExalt: null,
@@ -1609,9 +1605,9 @@ function buildCombinedTradeGroup(
       value: { min: Math.max(1, cf.countMin) },
       filters: uniqueEntries.map((entry) => {
         const entryMin =
-          typeof entry.memberValue === "number" && Number.isFinite(entry.memberValue)
+          cf.mode !== "count" && typeof entry.memberValue === "number" && Number.isFinite(entry.memberValue)
             ? proportionalMemberCountMin(entry.memberValue, cf.min, cf.totalValue)
-            : cf.perStatMin && cf.perStatMin > 0
+            : Number.isFinite(cf.perStatMin)
               ? cf.perStatMin
               : null;
         return {
@@ -1812,7 +1808,7 @@ function buildDevSearchPayload(
   addRange("ward", f.minRunicWard, f.maxRunicWard);
   addRange("block", f.minBlock, f.maxBlock);
   addRange("spirit", f.minSpirit, f.maxSpirit);
-  addRange("rune_sockets", f.minSockets, f.maxSockets);
+  if (item.rarity !== "Gem") addRange("rune_sockets", f.minSockets, f.maxSockets);
   if (Object.keys(eqF).length > 0) filters.equipment_filters = { disabled: false, filters: eqF };
 
   const mapF: Record<string, unknown> = {};
@@ -1851,7 +1847,7 @@ function buildDevSearchPayload(
     };
   }
   if (f.minGemLevel) miscF.gem_level = { min: f.minGemLevel };
-  if (f.minGemSockets) miscF.gem_sockets = { min: f.minGemSockets };
+  if (item.rarity === "Gem" && f.minGemSockets) miscF.gem_sockets = { min: f.minGemSockets };
   if (Object.keys(miscF).length > 0) filters.misc_filters = { disabled: false, filters: miscF };
 
   const tradeF: Record<string, unknown> = { price: { min: 0.0001 } };
@@ -2234,7 +2230,8 @@ function flipPolarity(skel: string): string | null {
 
 function buildDevCurrencyExaltMap(league: string, rates: CurrencyRates): Map<string, number> {
   const map = new Map<string, number>();
-  const d2e = rates.divineToExalt && rates.divineToExalt > 0 ? rates.divineToExalt : 0;
+  const d2e = rates.divineToExalt;
+  if (!d2e || !Number.isFinite(d2e) || d2e <= 0) return map;
   const econ = useEconomyStore.getState();
 
   const aliasNames: Record<string, string[]> = {
@@ -2255,7 +2252,7 @@ function buildDevCurrencyExaltMap(league: string, rates: CurrencyRates): Map<str
   };
 
   for (const snap of Object.values(econ.categories)) {
-    if (snap.league !== league) continue;
+    if (snap.league !== league || snap.isStale || Date.now() / 1000 - snap.fetchedAt >= 1800) continue;
     for (const row of snap.items) {
       const ex = row.priceExalt ?? (d2e > 0 ? row.priceDivine * d2e : 0);
       if (!ex || ex <= 0) continue;

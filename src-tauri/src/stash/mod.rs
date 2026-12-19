@@ -287,6 +287,9 @@ impl StashService {
         let price_index =
             StashPriceIndex::build_from_services(db, economy, league, &scout_uniques).await;
 
+        if !price_index.has_live_rates() {
+            return Err(AppError::Network("Exchange prices are unavailable. Try again later.".into()));
+        }
         let mut priced_items: Vec<StashSnapshotItemRecord> = combined_raw
             .iter()
             .map(|r| price_index.value_item(r, setup.use_listed_price_fallback))
@@ -410,7 +413,10 @@ impl StashService {
 
         let base = baseline.as_ref().unwrap_or(&latest);
         let delta_exalt = latest.total_value_exalt - base.total_value_exalt;
-        let d2e = latest.divine_to_exalt.max(1.0);
+        let d2e = latest.divine_to_exalt;
+        if !d2e.is_finite() || d2e <= 0.0 {
+            return Err(AppError::InvalidInput("Exchange prices are unavailable. Refresh your stash.".into()));
+        }
         let delta_divine = delta_exalt / d2e;
         let elapsed_secs = latest.captured_at.saturating_sub(base.captured_at);
 

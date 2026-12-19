@@ -161,12 +161,7 @@ export function CurrencyExchangeCard({
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   const itemNameLow = item.name.trim().toLowerCase();
-  const d2e =
-    valuation.exaltPerDivine && valuation.exaltPerDivine > 0
-      ? valuation.exaltPerDivine
-      : valuation.unitDivine > 0
-        ? valuation.unitExalt / valuation.unitDivine
-        : 0;
+  const d2e = valuation.exaltPerDivine ?? 0;
 
   // Build target currency list (Core 4 pinned first, plus liquid currencies from poe.ninja snapshot)
   const targetOptions = useMemo<TargetCurrencyOption[]>(() => {

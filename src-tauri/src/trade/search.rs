@@ -535,7 +535,10 @@ pub fn build_trade2_search_payload_with_schema(
     insert_range_f64(&mut eq_f, "ward", f.min_runic_ward, f.max_runic_ward);
     insert_range_f64(&mut eq_f, "block", f.min_block, f.max_block);
     insert_range_f64(&mut eq_f, "spirit", f.min_spirit, f.max_spirit);
-    insert_range_u32(&mut eq_f, "rune_sockets", f.min_sockets, f.max_sockets);
+    let is_gem = item.rarity.eq_ignore_ascii_case("Gem");
+    if !is_gem {
+        insert_range_u32(&mut eq_f, "rune_sockets", f.min_sockets, f.max_sockets);
+    }
     if !eq_f.is_empty() {
         filters.insert(
             "equipment_filters".to_string(),
@@ -616,7 +619,7 @@ pub fn build_trade2_search_payload_with_schema(
     if let Some(lvl) = f.min_gem_level.filter(|v| *v > 0) {
         misc_f.insert("gem_level".to_string(), json!({ "min": lvl }));
     }
-    if let Some(gs) = f.min_gem_sockets.filter(|v| *v > 0) {
+    if let Some(gs) = f.min_gem_sockets.filter(|v| is_gem && *v > 0) {
         misc_f.insert("gem_sockets".to_string(), json!({ "min": gs }));
     }
     if !misc_f.is_empty() {
@@ -804,23 +807,18 @@ pub async fn run_live_trade2_search_with_misc_schema(
         !uses_direct_stat && !c.stat_entries.is_empty()
     });
 
-    // GGG Trade2 rejects `weight` groups for anonymous requests (code: 2). When unauthenticated,
-    // start directly in proportional `count` mode to avoid burning a rate-limited POST hit.
-    let start_in_count_mode = has_active_weight_combined && cookie_header.is_none();
-    let mut payload =
-        build_trade2_search_payload_with_schema(req, start_in_count_mode, misc_keys);
-    let mut query_json = serde_json::to_string(&payload)?;
+    let sign_in_error = || AppError::InvalidInput(
+        "Sign in to use Weighted Sum or switch to Count and search again.".into(),
+    );
+    if has_active_weight_combined && cookie_header.is_none() {
+        return Err(sign_in_error());
+    }
+    let payload = build_trade2_search_payload_with_schema(req, false, misc_keys);
+    let query_json = serde_json::to_string(&payload)?;
     let enc_league = encode_path_segment(&req.league);
     let search_url = format!("https://www.pathofexile.com/api/trade2/search/poe2/{enc_league}");
 
-    let mut fallback_warning: Option<String> = if start_in_count_mode {
-        Some(
-            "Using Count match for combined stats — sign in to Path of Exile in Settings for Weighted Sum."
-                .to_string(),
-        )
-    } else {
-        None
-    };
+    let mut fallback_warning: Option<String> = None;
 
     // Never burn `trade2:search` quota when `trade2:fetch` is already cooling down beyond
     // our interactive wait budget — fail fast with a clean countdown before POSTing.
@@ -875,71 +873,8 @@ pub async fn run_live_trade2_search_with_misc_schema(
                 retry_after_secs: Some(retry_after_secs),
             });
         }
-        Err(err)
-            if has_active_weight_combined
-                && !start_in_count_mode
-                && is_unauth_weight_rejection(&err.to_string()) =>
-        {
-            // Graceful single-retry fallback from Weighted Sum -> Count (>= K), only when
-            // rate-limit headroom allows an immediate retry.
-            let pending_wait = limiter.peek_wait_secs("trade2:search").await;
-            if pending_wait > INTERACTIVE_MAX_RATE_LIMIT_WAIT.as_secs() {
-                let trade_url = build_trade2_query_url(&req.league, &query_json);
-                return Ok(PriceCheckSearchResponse {
-                    league: req.league.clone(),
-                    query_id: String::new(),
-                    trade_url,
-                    total_matches: 0,
-                    fetched_count: 0,
-                    stats: compute_price_stats(&[], rates.divine_to_exalt),
-                    listings: Vec::new(),
-                    resolved_icon_url: String::new(),
-                    query_json,
-                    warning: Some(format!("Trade API busy — ready in {pending_wait}s")),
-                    rate_limited: true,
-                    retry_after_secs: Some(pending_wait),
-                });
-            }
-            payload = build_trade2_search_payload_with_schema(req, true, misc_keys);
-            query_json = serde_json::to_string(&payload)?;
-            fallback_warning = Some(
-                "Using Count match for combined stats — sign in to Path of Exile in Settings for Weighted Sum."
-                    .to_string(),
-            );
-            match ggg_client
-                .post_json_interactive(
-                    limiter,
-                    "trade2:search",
-                    &search_url,
-                    cookie_header,
-                    &payload,
-                    INTERACTIVE_MAX_RATE_LIMIT_WAIT,
-                )
-                .await
-            {
-                Ok(r) => r,
-                Err(AppError::RateLimitedRetry {
-                    retry_after_secs,
-                    message,
-                }) => {
-                    let trade_url = build_trade2_query_url(&req.league, &query_json);
-                    return Ok(PriceCheckSearchResponse {
-                        league: req.league.clone(),
-                        query_id: String::new(),
-                        trade_url,
-                        total_matches: 0,
-                        fetched_count: 0,
-                        stats: compute_price_stats(&[], rates.divine_to_exalt),
-                        listings: Vec::new(),
-                        resolved_icon_url: String::new(),
-                        query_json,
-                        warning: Some(message),
-                        rate_limited: true,
-                        retry_after_secs: Some(retry_after_secs),
-                    });
-                }
-                Err(e) => return Err(e),
-            }
+        Err(err) if has_active_weight_combined && is_unauth_weight_rejection(&err.to_string()) => {
+            return Err(sign_in_error());
         }
         Err(err) => {
             let msg = err.to_string();
