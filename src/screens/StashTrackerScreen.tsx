@@ -1,3 +1,4 @@
+import { PoeButton, PoeHeaderBanner, PoePanel, PoePlate, PoeInputWell } from "@/components/poe2";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as echarts from "@/lib/charts";
 import {
@@ -18,8 +19,6 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { PoEItemTooltip, rarityTextClass } from "@/components/items/PoEItemTooltip";
-import { BannerFiligree } from "@/components/ornaments/BannerFiligree";
-import { OrnateFrame } from "@/components/ornaments/OrnateFrame";
 import {
   ClipboardScanModal,
   StashHistoryModal,
@@ -511,19 +510,11 @@ export function StashTrackerScreen() {
     !activeSnapshot.hasMerchantItems;
 
   return (
-    <div className="flex h-full flex-col gap-3.5 overflow-y-auto p-5">
-      {/* OrnateFrame Header Box matching 03_stash_tracker.png */}
-      <OrnateFrame innerClassName="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
-        <div>
-          <h1 className="font-display text-[25px] font-semibold leading-tight text-[#EDE5D5]">
-            Stash Tracker
-          </h1>
-          <p className="mt-0.5 text-[12.5px] text-[#857C6E]">
-            See your full stash value. Complete item breakdown &amp; live specialty slot overlays.
-          </p>
-        </div>
+    <div className="poe-workspace poe-scroll flex h-full flex-col gap-3.5 overflow-y-auto p-5">
 
-        <div className="flex flex-wrap items-center gap-2">
+      <PoePanel variant="recessed" className="poe-page-heading poe-screen-heading">
+        <PoeHeaderBanner as="h1">Stash Tracker</PoeHeaderBanner>
+        <div>
           <SelectField
             ariaLabel="Stash profile preset"
             value={activePreset}
@@ -534,47 +525,45 @@ export function StashTrackerScreen() {
               label: `Preset: ${p}`,
             }))}
           />
-
-          <button
-            type="button"
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <PoeButton
             onClick={() => setSetupOpen(true)}
             title="Set up 10 Specialty Public Stash Tabs"
-            className="flex h-[34px] w-[34px] items-center justify-center rounded-[3px] border border-[#2A251F] bg-[#1F1C18] text-[#C5BCB0] transition-colors hover:border-[#6E5D42] hover:text-[#EDE5D5]"
+            className="h-[34px] w-[34px]"
           >
             <Settings2 className="h-4 w-4" />
-          </button>
+          </PoeButton>
 
-          <button
-            type="button"
+          <PoeButton
             onClick={() => setClipboardModalOpen(true)}
             title={`Manual Clipboard Scan (${settings.hotkeys.stashClipboardScan})`}
-            className="flex h-[34px] w-[34px] items-center justify-center rounded-[3px] border border-[#2A251F] bg-[#1F1C18] text-[#C5BCB0] transition-colors hover:border-[#6E5D42] hover:text-[#EDE5D5]"
+            className="h-[34px] w-[34px]"
           >
             <Plus className="h-4 w-4" />
-          </button>
+          </PoeButton>
 
-          <button
-            type="button"
+          <PoeButton
             disabled={syncing}
             onClick={() => void syncNow(settings.league, false)}
             title="Capture New Stash Snapshot Now"
-            className="flex h-[34px] w-[34px] items-center justify-center rounded-[3px] border border-[#2A251F] bg-[#1F1C18] text-[#C5BCB0] transition-colors hover:border-[#6E5D42] hover:text-[#EDE5D5] disabled:opacity-50"
+            className="h-[34px] w-[34px]"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin text-[#DFC38E]" : ""}`} />
-          </button>
+          </PoeButton>
         </div>
-      </OrnateFrame>
+      </PoePanel>
 
       {/* Live Multi-Tab Sync Progress Strip */}
       {syncing && syncProgress && (
-        <div className="flex items-center justify-between gap-3 rounded-[4px] border border-[#6E5D42]/80 bg-[#1B1712] px-4 py-2 text-[12px] text-[#EDE5D5]">
+        <div className="poe-inset flex items-center justify-between gap-3 border border-[#6E5D42]/80 bg-[#1B1712] px-4 py-2 text-[12px] text-[#EDE5D5]">
           <div className="flex items-center gap-2.5">
             <RefreshCw className="h-3.5 w-3.5 animate-spin text-[#DFC38E]" />
             <span>{syncProgress.message}</span>
           </div>
           {syncProgress.total > 0 && (
             <div className="flex items-center gap-2 tabular-nums">
-              <div className="h-1.5 w-28 overflow-hidden rounded-full bg-[#2A251F]">
+              <div className="h-1.5 w-28 overflow-hidden bg-[#2A251F]">
                 <div
                   className="h-full bg-[#C8A86B] transition-all"
                   style={{
@@ -592,28 +581,26 @@ export function StashTrackerScreen() {
 
       {/* Amber Setup Callout Banner with top/bottom filigree matching 03_stash_tracker.png */}
       {showSetupBanner && (
-        <div className="relative flex flex-wrap items-center justify-between gap-3 rounded-[4px] border border-[#593E20] bg-[#241A10] px-4 py-3">
-          <BannerFiligree edge="top" />
-          <BannerFiligree edge="bottom" />
+        <div className="poe-inset relative flex flex-wrap items-center justify-between gap-3 border border-[#593E20] bg-[#241A10] px-4 py-3">
+
           <div className="flex items-center gap-2.5">
             <AlertTriangle className="h-4 w-4 shrink-0 text-[#D99B38]" />
             <span className="text-[13px] text-[#EDE5D5]">
               Complete stash setup to track actual items and quantities for this profile.
             </span>
           </div>
-          <button
-            type="button"
+          <PoeButton
+            variant="bronze"
             onClick={() => setSetupOpen(true)}
-            className="rounded-[3px] border border-[#6E5D42] bg-[#1A140F] px-3.5 py-1.5 text-[12px] font-medium text-[#EDE5D5] transition-colors hover:bg-[#2A2117]"
           >
             Complete Setup
-          </button>
+          </PoeButton>
         </div>
       )}
 
       {/* Honest Unit-Price-Only Mode Banner (Private Stashes — Zero Public Tabs Required) */}
       {setup.setupCompleted && isUnitPriceOnly && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-[#3B3328] bg-[#191612] px-4 py-2 text-[12px] text-[#C5BCB0]">
+        <div className="poe-inset flex flex-wrap items-center justify-between gap-2 border border-[#3B3328] bg-[#191612] px-4 py-2 text-[12px] text-[#C5BCB0]">
           <div className="flex items-center gap-2">
             <Eye className="h-3.5 w-3.5 shrink-0 text-[#C8A86B]" />
             <span>
@@ -622,69 +609,68 @@ export function StashTrackerScreen() {
             </span>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
+            <PoeButton
+              size="xs"
               onClick={() => void handleToggleViewInGame()}
-              className="rounded-[3px] border border-[#6E5D42] bg-[#262018] px-2.5 py-1 text-[11px] font-medium text-[#EDE5D5] hover:bg-[#332A1F]"
             >
               {isOverlayActive ? "Hide Slot Overlay" : "Open Slot Overlay"}
-            </button>
-            <button
-              type="button"
+            </PoeButton>
+            <PoeButton
+              size="xs"
+              variant="ghost"
               onClick={() => setSetupOpen(true)}
-              className="text-[11.5px] text-[#A48B62] underline hover:text-[#EDE5D5]"
             >
               Enable Quantities
-            </button>
+            </PoeButton>
           </div>
         </div>
       )}
 
       {/* Merchant Refresh Hint when switching preset to include Merchant tabs */}
       {needsMerchantRefresh && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-[#4A3B24] bg-[#1D1710] px-4 py-2 text-[12px] text-[#DFC38E]">
+        <div className="poe-inset flex flex-wrap items-center justify-between gap-2 border border-[#4A3B24] bg-[#1D1710] px-4 py-2 text-[12px] text-[#DFC38E]">
           <span>
             This snapshot was captured under <strong>Player Stash</strong>. Click Refresh to include
             async Merchant Tabs (Instant Buyout).
           </span>
-          <button
-            type="button"
+          <PoeButton
+            variant="bronze"
             disabled={syncing}
             onClick={() => void syncNow(settings.league, false)}
-            className="rounded-[3px] border border-[#6E5D42] bg-[#2D2418] px-2.5 py-1 text-[11px] font-medium text-[#EDE5D5] hover:bg-[#3B3020] disabled:opacity-50"
           >
             Refresh with Merchant Tabs
-          </button>
+          </PoeButton>
         </div>
       )}
 
       {activeSnapshot?.warning && (
-        <div className="flex items-center justify-between gap-2 rounded-[4px] border border-[#593E20] bg-[#221910] px-4 py-2 text-[12px] text-[#E6C080]">
+        <div className="poe-inset flex items-center justify-between gap-2 border border-[#593E20] bg-[#221910] px-4 py-2 text-[12px] text-[#E6C080]">
           <div className="flex items-center gap-2">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#D99B38]" />
             <span>{activeSnapshot.warning}</span>
           </div>
-          <button
-            type="button"
+          <PoeButton
+            size="xs"
+            variant="ghost"
             onClick={() => setSetupOpen(true)}
-            className="shrink-0 text-[11.5px] underline hover:text-[#EDE5D5]"
+            className="shrink-0"
           >
             Configure Tabs
-          </button>
+          </PoeButton>
         </div>
       )}
 
       {error && (
-        <div className="flex items-center justify-between gap-2 rounded-[4px] border border-[#5C2B2B] bg-[#281414] px-4 py-2 text-[12px] text-[#F0A4A4]">
+        <div className="poe-inset flex items-center justify-between gap-2 border border-[#5C2B2B] bg-[#281414] px-4 py-2 text-[12px] text-[#F0A4A4]">
           <span>{error}</span>
-          <button type="button" onClick={clearError} className="text-[11px] underline">
+          <PoeButton size="xs" variant="ghost" onClick={clearError} >
             Dismiss
-          </button>
+          </PoeButton>
         </div>
       )}
 
       {toast && (
-        <div className="flex items-center gap-2 rounded-[4px] border border-[#294D33] bg-[#1A3020] px-4 py-2 text-[12px] text-[#74DF84]">
+        <div className="poe-inset flex items-center gap-2 border border-[#294D33] bg-[#1A3020] px-4 py-2 text-[12px] text-[#74DF84]">
           <Check className="h-3.5 w-3.5" />
           <span>{toast}</span>
         </div>
@@ -692,8 +678,8 @@ export function StashTrackerScreen() {
 
       {/* 2-Column ECharts Row matching 03_stash_tracker.png */}
       <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
-        <section className="flex flex-col rounded-[4px] border border-[#2A251F] bg-[#161412] p-4">
-          <div className="flex items-start justify-between gap-2">
+        <PoePanel variant="recessed" className="poe-card flex flex-col">
+          <div className="poe-strip flex items-start justify-between gap-2">
             <div>
               <h2 className="text-[14px] font-semibold text-[#EDE5D5]">Stash Value Over Time</h2>
               <p className="mt-0.5 text-[11.5px] text-[#857C6E]">
@@ -701,25 +687,21 @@ export function StashTrackerScreen() {
               </p>
             </div>
             <div className="flex items-center gap-2">
-              <div className="flex overflow-hidden rounded-[3px] border border-[#2A251F] bg-[#110F0D] text-[10.5px]">
-                <button
-                  type="button"
+              <div className="poe-inset flex overflow-hidden border border-[#2A251F] bg-[#110F0D] text-[10.5px]">
+                <PoeButton
+                  size="xs"
+                  variant={denom === "exalt" ? "gold" : "iron"}
                   onClick={() => setDenom("exalt")}
-                  className={`px-2 py-0.5 ${
-                    denom === "exalt" ? "bg-[#3E362A] text-[#EDE5D5]" : "text-[#857C6E]"
-                  }`}
                 >
                   Ex
-                </button>
-                <button
-                  type="button"
+                </PoeButton>
+                <PoeButton
+                  size="xs"
+                  variant={denom === "divine" ? "gold" : "iron"}
                   onClick={() => setDenom("divine")}
-                  className={`border-l border-[#2A251F] px-2 py-0.5 ${
-                    denom === "divine" ? "bg-[#3E362A] text-[#EDE5D5]" : "text-[#857C6E]"
-                  }`}
                 >
                   Div
-                </button>
+                </PoeButton>
               </div>
               <div className="flex items-center gap-1.5 text-[15px] font-semibold text-[#EDE5D5] tabular-nums">
                 <span>
@@ -730,10 +712,10 @@ export function StashTrackerScreen() {
             </div>
           </div>
           <div ref={lineChartRef} className="mt-2 h-[188px] w-full" />
-        </section>
+        </PoePanel>
 
-        <section className="flex flex-col rounded-[4px] border border-[#2A251F] bg-[#161412] p-4">
-          <div className="flex items-start justify-between">
+        <PoePanel variant="recessed" className="poe-card flex flex-col">
+          <div className="poe-strip flex items-start justify-between">
             <div>
               <h2 className="text-[14px] font-semibold text-[#EDE5D5]">Value Breakdown</h2>
               <p className="mt-0.5 text-[11.5px] text-[#857C6E]">
@@ -750,12 +732,12 @@ export function StashTrackerScreen() {
             )}
           </div>
           <div ref={donutChartRef} className="mt-2 h-[188px] w-full" />
-        </section>
+        </PoePanel>
       </div>
 
       {/* Specialty Stash Overlay Bar (Works 100% Private via Live poe.ninja + Auto-Sync Toggle) */}
-      <section className="rounded-[4px] border border-[#2A251F] bg-[#161412] px-4 py-3">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+      <PoePanel variant="recessed" className="poe-card">
+        <div className="poe-strip flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2">
             <Layers className="h-4 w-4 text-[#C8A86B]" />
             <h2 className="text-[13px] font-semibold text-[#EDE5D5]">
@@ -772,74 +754,57 @@ export function StashTrackerScreen() {
             <div
               role="group"
               aria-label="Stash Overlay Mode"
-              className="inline-flex items-center overflow-hidden rounded-[3px] border border-[#2A251F] bg-[#110F0D] text-[11px]"
+              className="poe-inset inline-flex items-center overflow-hidden border border-[#2A251F] bg-[#110F0D] text-[11px]"
             >
-              <button
-                type="button"
+              <PoeButton
+                size="xs"
+                variant={setup.stashAutoDetect ? "gold" : "iron"}
                 onClick={() =>
                   void setOverlayDisplayOptions(settings.league, { autoDetect: true })
                 }
                 title="Automatically detects your open PoE 2 specialty stash panel in Hideout and hides when closed."
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 transition-colors ${
-                  setup.stashAutoDetect
-                    ? "bg-[#1A3020] font-medium text-[#74DF84]"
-                    : "text-[#857C6E] hover:text-[#EDE5D5]"
-                }`}
               >
                 <Radar className="h-3.5 w-3.5" />
                 <span>Auto-detect in Hideout</span>
-              </button>
-              <button
-                type="button"
+              </PoeButton>
+              <PoeButton
+                size="xs"
+                variant={!setup.stashAutoDetect ? "gold" : "iron"}
                 onClick={() =>
                   void setOverlayDisplayOptions(settings.league, { autoDetect: false })
                 }
                 title={`Manual Hotkey Only (${settings.hotkeys.toggleStashOverlay}) — zero passive screen checks`}
-                className={`border-l border-[#2A251F] px-2.5 py-1 transition-colors ${
-                  !setup.stashAutoDetect
-                    ? "bg-[#3E362A] font-medium text-[#EDE5D5]"
-                    : "text-[#857C6E] hover:text-[#EDE5D5]"
-                }`}
               >
                 Manual Hotkey Only
-              </button>
+              </PoeButton>
             </div>
 
             {settings.developerMode && (
-              <button
-                type="button"
+              <PoeButton
+                size="xs"
+                variant={diagnosticsOpen ? "gold" : "iron"}
                 onClick={() => setDiagnosticsOpen((v) => !v)}
                 title="Toggle Live Tab Detector Diagnostics"
-                className={`inline-flex items-center gap-1.5 rounded-[3px] border px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                  diagnosticsOpen
-                    ? "border-[#D99B38] bg-[#241A10] text-[#D99B38]"
-                    : "border-[#2A251F] bg-[#110F0D] text-[#C5BCB0] hover:border-[#4A4033] hover:text-[#EDE5D5]"
-                }`}
               >
                 <Activity className="h-3.5 w-3.5" />
                 <span>Diagnostics</span>
-              </button>
+              </PoeButton>
             )}
 
             {/* Currency Mode Toggle (Auto | Div | Ex) */}
-            <div className="flex overflow-hidden rounded-[3px] border border-[#2A251F] bg-[#110F0D] text-[10.5px]">
-              {(["auto", "divine", "exalt"] as StashOverlayCurrencyMode[]).map((mode, idx) => (
-                <button
+            <div className="poe-inset flex overflow-hidden border border-[#2A251F] bg-[#110F0D] text-[10.5px]">
+              {(["auto", "divine", "exalt"] as StashOverlayCurrencyMode[]).map((mode) => (
+                <PoeButton
+                  size="xs"
+                  variant={setup.overlayCurrencyMode === mode ? "gold" : "iron"}
                   key={mode}
-                  type="button"
                   onClick={() =>
                     void setOverlayDisplayOptions(settings.league, { currencyMode: mode })
                   }
-                  className={`px-2 py-1 capitalize transition-colors ${
-                    idx > 0 ? "border-l border-[#2A251F]" : ""
-                  } ${
-                    setup.overlayCurrencyMode === mode
-                      ? "bg-[#3E362A] font-medium text-[#EDE5D5]"
-                      : "text-[#857C6E] hover:text-[#C5BCB0]"
-                  }`}
+                  className="capitalize"
                 >
                   {mode === "divine" ? "Div" : mode === "exalt" ? "Ex" : "Auto"}
-                </button>
+                </PoeButton>
               ))}
             </div>
           </div>
@@ -853,17 +818,13 @@ export function StashTrackerScreen() {
             const shortName =
               tab.tabKey === "socketables" ? "Socketables" : tab.displayName;
             return (
-              <button
+              <PoeButton
+                size="xs"
+                variant={isSelected ? "gold" : "iron"}
                 key={tab.tabKey}
-                type="button"
                 onClick={() => void handleSelectOverlayTab(tab.tabKey, false)}
                 onDoubleClick={() => void handleSelectOverlayTab(tab.tabKey, true)}
                 title={`Select ${tab.displayName} for Stash Slot Overlay (double-click to open preview)`}
-                className={`inline-flex items-center gap-1.5 rounded-[3px] border px-2.5 py-1 text-[11.5px] transition-colors ${
-                  isSelected
-                    ? "border-[#8C7653] bg-[#2D251A] font-medium text-[#EDE5D5]"
-                    : "border-[#2A251F] bg-[#110F0D] text-[#B8B0A3] hover:border-[#4A4033] hover:text-[#EDE5D5]"
-                }`}
               >
                 <AssetImage
                   src={iconUrl}
@@ -876,13 +837,13 @@ export function StashTrackerScreen() {
                 <span>{shortName}</span>
                 {tab.measuredFromScreenshot && (
                   <span
-                    className={`h-1.5 w-1.5 rounded-full ${
+                    className={`h-1.5 w-1.5 ${
                       isSelected ? "bg-[#74DF84]" : "bg-[#6E5D42]/80"
                     }`}
                     title="Supports live in-game price badges & automatic tab detection"
                   />
                 )}
-              </button>
+              </PoeButton>
             );
           })}
         </div>
@@ -913,11 +874,11 @@ export function StashTrackerScreen() {
             />
           </div>
         )}
-      </section>
+      </PoePanel>
 
       {/* Snapshot Details Panel matching 03_stash_tracker.png */}
-      <section className="flex flex-1 flex-col rounded-[4px] border border-[#2A251F] bg-[#161412] p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <PoePanel variant="recessed" className="poe-card flex flex-1 flex-col">
+        <div className="poe-strip flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3.5">
             <div>
               <h2 className="text-[14px] font-semibold text-[#EDE5D5]">Snapshot Details</h2>
@@ -927,78 +888,60 @@ export function StashTrackerScreen() {
                   : `No snapshot captured yet for ${settings.league}.`}
               </p>
             </div>
-            <button
-              type="button"
+            <PoeButton
               onClick={() => setHistoryOpen(true)}
-              className="rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-1.5 text-[12px] text-[#C5BCB0] transition-colors hover:border-[#4A4033] hover:text-[#EDE5D5]"
             >
               View History{snapshots.length > 0 ? ` (${snapshots.length})` : ""}
-            </button>
+            </PoeButton>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             {/* LIST | STASHES segmented toggle */}
-            <div className="flex overflow-hidden rounded-[3px] border border-[#2A251F] bg-[#110F0D]">
-              <button
-                type="button"
+            <div className="poe-inset flex overflow-hidden border border-[#2A251F] bg-[#110F0D]">
+              <PoeButton
+                variant={viewMode === "list" ? "gold" : "iron"}
                 onClick={() => setViewMode("list")}
-                className={`px-3 py-1.5 text-[11px] font-semibold tracking-wider transition-colors ${
-                  viewMode === "list"
-                    ? "bg-[#3E362A] text-[#EDE5D5]"
-                    : "text-[#857C6E] hover:text-[#C5BCB0]"
-                }`}
               >
                 LIST
-              </button>
-              <button
-                type="button"
+              </PoeButton>
+              <PoeButton
+                variant={viewMode === "stashes" ? "gold" : "iron"}
                 onClick={() => setViewMode("stashes")}
-                className={`border-l border-[#2A251F] px-3 py-1.5 text-[11px] font-semibold tracking-wider transition-colors ${
-                  viewMode === "stashes"
-                    ? "bg-[#3E362A] text-[#EDE5D5]"
-                    : "text-[#857C6E] hover:text-[#C5BCB0]"
-                }`}
               >
                 STASHES
-              </button>
+              </PoeButton>
             </div>
 
-            <button
-              type="button"
+            <PoeButton
+              variant="bronze"
               onClick={() => void handleCalibrateOverlay()}
               title="Calibrate In-Game Specialty Stash / 12×12 / 24×24 Alignment"
-              className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-2.5 py-1.5 text-[12px] text-[#C5BCB0] transition-colors hover:border-[#6E5D42] hover:text-[#EDE5D5]"
             >
               <Crosshair className="h-3.5 w-3.5 text-[#D99B38]" />
               <span>Calibrate</span>
-            </button>
+            </PoeButton>
 
-            <button
-              type="button"
+            <PoeButton
+              variant={isOverlayActive ? "gold" : "iron"}
               onClick={() => void handleToggleViewInGame()}
               title={`Toggle Click-Through Stash Slot Price Overlay (${settings.hotkeys.toggleStashOverlay})`}
-              className={`inline-flex items-center gap-1.5 rounded-[3px] border px-3 py-1.5 text-[12px] transition-colors ${
-                isOverlayActive
-                  ? "border-[#6E5D42] bg-[#3E362A]/75 text-[#EDE5D5]"
-                  : "border-[#2A251F] bg-[#1F1C18] text-[#C5BCB0] hover:border-[#4A4033] hover:text-[#EDE5D5]"
-              }`}
             >
               <Eye className="h-3.5 w-3.5" />
               <span>{isOverlayActive ? "Overlay Active" : "View In-Game"}</span>
-            </button>
+            </PoeButton>
           </div>
         </div>
 
         {/* Per-Tab Include/Exclude Checkboxes (Instant Recalculation Without Re-Querying GGG) */}
         {availableTabMeta.length > 0 && (
-          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-[3px] border border-[#26221C] bg-[#12100E] px-3 py-2">
+          <div className="poe-inset mt-3 flex flex-wrap items-center gap-2 border border-[#26221C] bg-[#12100E] px-3 py-2">
             <span className="text-[11px] font-medium tracking-wider text-[#857C6E] uppercase">
               Included Tabs:
             </span>
             {availableTabMeta.map((tab) => (
               <label
                 key={tab.tabName}
-                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-[3px] border px-2 py-0.5 text-[11.5px] transition-colors ${
+                className={`poe-inset inline-flex cursor-pointer items-center gap-1.5 border px-2 py-0.5 text-[11.5px] transition-colors ${
                   tab.included
                     ? "border-[#4A4033] bg-[#1F1C18] text-[#EDE5D5]"
                     : "border-[#25211C] bg-[#141210] text-[#7D7568] opacity-70"
@@ -1008,19 +951,13 @@ export function StashTrackerScreen() {
                   type="checkbox"
                   checked={tab.included}
                   onChange={() => void toggleTabExcluded(settings.league, tab.tabName)}
-                  className="h-3.5 w-3.5 accent-[#8C7653]"
+                  className="poe-check shrink-0"
                 />
                 <span>{tab.tabName}</span>
                 {activePreset === "Player + Merchant Stash" && (
-                  <span
-                    className={`rounded-[2px] px-1 text-[9.5px] uppercase ${
-                      tab.stashKind === "merchant"
-                        ? "bg-[#2C2014] text-[#DF9F4B]"
-                        : "bg-[#1A2920] text-[#74DF84]"
-                    }`}
-                  >
+                  <PoePlate tone={tab.stashKind === "merchant" ? "gold" : "gem"} className="poe-tag">
                     {tab.stashKind === "merchant" ? "M" : "P"}
-                  </span>
+                  </PoePlate>
                 )}
                 <span className="text-[10.5px] text-[#A48B62] tabular-nums">
                   {formatCompactNumber(
@@ -1037,12 +974,12 @@ export function StashTrackerScreen() {
         <div className="mt-3 flex flex-wrap items-center gap-2.5">
           <div className="relative flex-1 min-w-[200px]">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#857C6E]" />
-            <input
+            <PoeInputWell
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search items..."
-              className="h-[34px] w-full rounded-[3px] border border-[#2A251F] bg-[#110F0D] pr-3 pl-8 text-[12.5px] text-[#EDE5D5] placeholder-[#857C6E] focus:border-[#6E5D42] focus:outline-none"
+              className="poe-field h-[34px] w-full pr-3 pl-8"
             />
           </div>
 
@@ -1070,40 +1007,35 @@ export function StashTrackerScreen() {
             ]}
           />
 
-          <button
-            type="button"
+          <PoeButton
+            variant={showValueFilters || minValNum > 0 ? "gold" : "iron"}
             onClick={() => setShowValueFilters((v) => !v)}
-            className={`inline-flex h-[34px] items-center gap-1.5 rounded-[3px] border px-3 text-[12.5px] transition-colors ${
-              showValueFilters || minValNum > 0
-                ? "border-[#6E5D42] bg-[#24201A] text-[#EDE5D5]"
-                : "border-[#2A251F] bg-[#1F1C18] text-[#C5BCB0] hover:border-[#4A4033] hover:text-[#EDE5D5]"
-            }`}
+            className="h-[34px]"
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
             <span>Value Filters{minValNum > 0 ? ` (≥${minValNum}ex)` : ""}</span>
-          </button>
+          </PoeButton>
         </div>
 
         {showValueFilters && (
-          <div className="mt-2.5 flex flex-wrap items-center gap-3 rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-3 py-2 text-[12px] text-[#C5BCB0]">
+          <div className="poe-inset mt-2.5 flex flex-wrap items-center gap-3 border border-[#2A251F] bg-[#110F0D] px-3 py-2 text-[12px] text-[#C5BCB0]">
             <span>Min Total Value (Exalt):</span>
-            <input
+            <PoeInputWell
               type="number"
               min="0"
               step="1"
               value={minUnitValue}
               onChange={(e) => setMinUnitValue(e.target.value)}
-              className="h-[26px] w-20 rounded-[3px] border border-[#2A251F] bg-[#161412] px-2 text-right text-[12px] text-[#EDE5D5] tabular-nums focus:border-[#6E5D42] focus:outline-none"
+              className="poe-field h-[26px] w-20 tabular-nums text-right"
             />
             {[0, 5, 25, 100].map((preset) => (
-              <button
+              <PoeButton
+                size="xs"
                 key={preset}
-                type="button"
                 onClick={() => setMinUnitValue(String(preset))}
-                className="rounded-[2px] border border-[#2A251F] bg-[#1F1C18] px-2 py-0.5 text-[11px] text-[#C5BCB0] hover:border-[#6E5D42] hover:text-[#EDE5D5]"
               >
                 {preset === 0 ? "All" : `≥${preset}ex`}
-              </button>
+              </PoeButton>
             ))}
           </div>
         )}
@@ -1111,39 +1043,39 @@ export function StashTrackerScreen() {
         {/* LIST vs STASHES Body */}
         {viewMode === "list" ? (
           <>
-            <div className="mt-4 grid grid-cols-[1fr_148px_90px_118px_126px] items-center border-b border-[#2A251F] px-2 pb-2 text-[12px] font-medium text-[#857C6E]">
+            <div className="poe-strip mt-4 grid grid-cols-[1fr_148px_90px_118px_126px] items-center px-2 pb-2 text-[12px] font-medium text-[#857C6E]">
               <button
                 type="button"
                 onClick={() => handleSort("item")}
-                className="text-left hover:text-[#EDE5D5]"
+                className="poe-row-action text-left hover:text-[#EDE5D5]"
               >
                 Item{renderSortIcon("item")}
               </button>
               <button
                 type="button"
                 onClick={() => handleSort("stash")}
-                className="text-left hover:text-[#EDE5D5]"
+                className="poe-row-action text-left hover:text-[#EDE5D5]"
               >
                 Stash{renderSortIcon("stash")}
               </button>
               <button
                 type="button"
                 onClick={() => handleSort("units")}
-                className="text-right hover:text-[#EDE5D5]"
+                className="poe-row-action text-right hover:text-[#EDE5D5]"
               >
                 Units{renderSortIcon("units")}
               </button>
               <button
                 type="button"
                 onClick={() => handleSort("unitValue")}
-                className="text-right hover:text-[#EDE5D5]"
+                className="poe-row-action text-right hover:text-[#EDE5D5]"
               >
                 Unit Value{renderSortIcon("unitValue")}
               </button>
               <button
                 type="button"
                 onClick={() => handleSort("totalValue")}
-                className="text-right hover:text-[#EDE5D5]"
+                className="poe-row-action text-right hover:text-[#EDE5D5]"
               >
                 Total Value{renderSortIcon("totalValue")}
               </button>
@@ -1177,7 +1109,7 @@ export function StashTrackerScreen() {
                           itemJson={item.itemJson}
                         >
                           <div className="flex min-w-0 cursor-default items-center gap-2.5">
-                            <div className="flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-[4px] border border-[#2C261F] bg-[#12100E] shadow-[inset_0_2px_6px_rgba(0,0,0,0.85)]">
+                            <div className="poe-inset flex h-[32px] w-[32px] shrink-0 items-center justify-center border border-[#2C261F] bg-[#12100E] shadow-[inset_0_2px_6px_rgba(0,0,0,0.85)]">
                               <AssetImage
                                 src={item.iconUrl}
                                 alt={item.name}
@@ -1195,12 +1127,11 @@ export function StashTrackerScreen() {
                                   {item.name}
                                 </span>
                                 {item.priceSource === "poe2scout" && (
-                                  <span
+                                  <PoePlate
                                     title="Community market estimate"
-                                    className="rounded-[2px] border border-[#593B1E] bg-[#261A0E] px-1 text-[9.5px] text-[#DF7F3B]"
                                   >
                                     est.
-                                  </span>
+                                  </PoePlate>
                                 )}
                               </div>
                               <div className="truncate text-[11px] text-[#857C6E]">
@@ -1224,7 +1155,7 @@ export function StashTrackerScreen() {
                             )
                           }
                           title="Select this tab in the Stash Slot Overlay"
-                          className="truncate text-left hover:text-[#DFC38E] hover:underline"
+                          className="poe-row-action truncate text-left hover:text-[#DFC38E] hover:underline"
                         >
                           {item.tabName}
                         </button>
@@ -1266,7 +1197,7 @@ export function StashTrackerScreen() {
                 <div
                   key={tab.tabName}
                   onClick={() => void handleSelectOverlayTab(targetOverlayKey, false)}
-                  className={`flex cursor-pointer flex-col gap-2.5 rounded-[4px] border p-3.5 transition-colors ${
+                  className={`poe-inset flex cursor-pointer flex-col gap-2.5 border p-3.5 transition-colors ${
                     !tab.included
                       ? "border-[#25211C] bg-[#141210]/70 opacity-65"
                       : isSelectedOverlay
@@ -1283,7 +1214,7 @@ export function StashTrackerScreen() {
                           onClick={(e) => e.stopPropagation()}
                           onChange={() => void toggleTabExcluded(settings.league, tab.tabName)}
                           aria-label={`Include ${tab.tabName} in total value`}
-                          className="h-3.5 w-3.5 accent-[#8C7653]"
+                          className="poe-check shrink-0"
                         />
                         <h3 className="font-display text-[15px] font-semibold text-[#EDE5D5]">
                           {tab.tabName}
@@ -1312,24 +1243,23 @@ export function StashTrackerScreen() {
                       onClick={(e) => e.stopPropagation()}
                     >
                       {!tab.specialtyTabKey && (
-                        <button
-                          type="button"
+                        <PoeButton
+                          size="xs"
                           onClick={() =>
                             void handleToggleTabGrid(tab.tabName, gridSize === 12 ? 24 : 12)
                           }
-                          className="rounded-[3px] border border-[#2A251F] bg-[#12100E] px-2 py-1 text-[10.5px] text-[#C5BCB0] hover:border-[#6E5D42] hover:text-[#EDE5D5] tabular-nums"
+                          className="tabular-nums"
                         >
                           {gridSize}×{gridSize}
-                        </button>
+                        </PoeButton>
                       )}
-                      <button
-                        type="button"
+                      <PoeButton
+                        variant="bronze"
                         onClick={() => void handleSelectOverlayTab(targetOverlayKey, true)}
-                        className="inline-flex items-center gap-1 rounded-[3px] border border-[#4A4033] bg-[#242019] px-2 py-1 text-[11px] text-[#EDE5D5] hover:border-[#6E5D42]"
                       >
                         <Eye className="h-3 w-3 text-[#C2A677]" />
                         <span>Overlay</span>
-                      </button>
+                      </PoeButton>
                     </div>
                   </div>
 
@@ -1355,7 +1285,7 @@ export function StashTrackerScreen() {
             })}
           </div>
         )}
-      </section>
+      </PoePanel>
 
       {/* Modals */}
       {setupOpen && (

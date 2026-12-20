@@ -1,3 +1,4 @@
+import { PoeButton, PoePanel } from "@/components/poe2";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 
 interface ErrorBoundaryProps {
@@ -45,7 +46,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
     return (
       <div className="flex h-screen w-screen items-center justify-center bg-[#0D0C0A] p-6 text-[#EDE5D5]">
-        <div className="w-full max-w-[460px] rounded-[4px] border border-[#6E5D42] bg-[#161412] p-5 shadow-[0_24px_60px_rgba(0,0,0,0.88)]">
+        <PoePanel variant="obsidian" className="w-full max-w-[460px]">
           <h1 className="font-display text-[18px] font-semibold text-[#F2E5C6]">
             Something Went Wrong
           </h1>
@@ -54,22 +55,19 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             mapping data are safe.
           </p>
           <div className="mt-4 flex items-center gap-2">
-            <button
-              type="button"
+            <PoeButton
+              variant="bronze"
               onClick={this.handleReload}
-              className="rounded-[3px] border border-[#8C7653] bg-[#3E362A] px-3.5 py-1.5 text-[12px] font-semibold text-[#EDE5D5] transition-colors hover:bg-[#4F4332]"
             >
               Reload View
-            </button>
-            <button
-              type="button"
+            </PoeButton>
+            <PoeButton
               onClick={() => window.location.reload()}
-              className="rounded-[3px] border border-[#3B3328] bg-[#1F1C18] px-3 py-1.5 text-[12px] text-[#C5BCB0] transition-colors hover:border-[#6E5D42] hover:text-[#EDE5D5]"
             >
               Restart Window
-            </button>
+            </PoeButton>
           </div>
-        </div>
+        </PoePanel>
       </div>
     );
   }

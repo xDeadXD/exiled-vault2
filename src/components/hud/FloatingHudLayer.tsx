@@ -1,19 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
-  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
-  Clock,
-  GripHorizontal,
   Home,
-  MapPin,
-  MessageSquare,
   RotateCcw,
   X,
 } from "lucide-react";
+import {
+  PoeButton,
+  PoeDivider,
+  PoeHudShell,
+  PoePlate,
+  type PoePlateTone,
+} from "@/components/poe2";
+import "@/components/poe2/hud.css";
 import { WhisperCard } from "@/components/trade/WhisperCard";
 import { AssetImage } from "@/components/ui/AssetImage";
 import { CurrencyGlyph } from "@/components/ui/CurrencyPill";
@@ -54,31 +57,19 @@ function isPermanentOrUnlockStep(step: CampaignStep): boolean {
   return Boolean(step.rewardCategory && PERMANENT_UPGRADE_CATS.has(step.rewardCategory));
 }
 
-function rewardChipClasses(cat?: RewardCategory): string {
-  switch (cat) {
-    case "passive":
-      return "border-[#7A633C] bg-[#2D2414] text-[#F4D99E]";
-    case "spirit":
-      return "border-[#5E4878] bg-[#23192E] text-[#D1ADFF]";
-    case "life":
-      return "border-[#733838] bg-[#2B1515] text-[#F5A0A0]";
-    case "resistance":
-      return "border-[#385770] bg-[#142330] text-[#8CCDF5]";
-    case "bench":
-      return "border-[#825F30] bg-[#2D2112] text-[#EBC074]";
-    case "rune":
-      return "border-[#6E5228] bg-[#261D0F] text-[#E5C178]";
-    case "ascendancy":
-      return "border-[#8A7038] bg-[#2E2613] text-[#F7DF97]";
-    case "charm":
-    case "stat":
-      return "border-[#2B5437] bg-[#182E1F] text-[#7CE68C]";
-    case "gem":
-      return "border-[#395559] bg-[#142426] text-[#8BDCE3]";
-    default:
-      return "border-[#3E352B] bg-[#1F1B17] text-[#C5BCB0]";
-  }
-}
+const REWARD_TONES: Record<RewardCategory, PoePlateTone> = {
+  passive: "gold",
+  spirit: "magic",
+  life: "crimson",
+  resistance: "magic",
+  bench: "unique",
+  rune: "currency",
+  ascendancy: "rare",
+  charm: "gem",
+  stat: "gem",
+  gem: "gem",
+  quest: "currency",
+};
 
 function compactRewardLabel(step: CampaignStep): string | null {
   if (!step.rewardLabel) return null;
@@ -295,7 +286,7 @@ export function FloatingHudLayer({
   const isManualBrowsing = Boolean(
     anchorLiveZoneId && activeZone && activeZone.id !== anchorLiveZoneId,
   );
-  const showInTownPill = Boolean(
+  const showInTown = Boolean(
     inTownZoneId &&
       inTownZoneName &&
       activeZone &&
@@ -356,8 +347,6 @@ export function FloatingHudLayer({
   }, [activeZone, actZoneMap, completedStepIds, activeActObj?.id]);
 
   const bgAlpha = Math.min(1, Math.max(0.3, opacity / 100));
-  const surfaceBg = `rgba(18, 16, 14, ${bgAlpha.toFixed(2)})`;
-  const headerBg = `rgba(26, 22, 18, ${Math.min(1, bgAlpha + 0.04).toFixed(2)})`;
 
   const rawGamePhase: GamePhase = mappingDashboard?.liveState.gamePhase ?? "unknown";
   const detectedCharLevel = mappingDashboard?.characterProfile?.level ?? null;
@@ -629,47 +618,40 @@ export function FloatingHudLayer({
         const displayKind: "divine" | "exalt" = useDivine ? "divine" : "exalt";
 
         return (
-          <div className="flex flex-col gap-1.5 px-3 py-2.5">
+          <div className="poe-wealth">
             {((live && live.locationKind !== "idle" && live.currentZoneName) ||
               (sess?.active && isSessionPaused)) && (
-              <div className="flex items-center justify-between gap-2 text-[10.5px]">
-                {sess?.active && isSessionPaused ? (
-                  <span className="inline-flex items-center rounded-[2px] border border-[#593E20] bg-[#241A10] px-1.5 py-[1px] text-[9.5px] font-medium text-[#D99B38]">
-                    {pauseLabel}
-                  </span>
-                ) : (
-                  <span className="truncate font-medium text-[#DFC38E]">
-                    {live?.locationKind === "hideout"
-                      ? "In Hideout"
-                      : `${live?.currentZoneName ?? ""}${live?.currentAreaLevel ? ` (Lv.${live.currentAreaLevel})` : ""}`}
-                  </span>
-                )}
-                <span className="shrink-0 text-[#857C6E] tabular-nums">
-                  HO {(summary?.hideoutPct ?? 0).toFixed(0)}%
-                </span>
-              </div>
-            )}
-            <div className="grid grid-cols-3 gap-1.5 text-center">
-              <div className="rounded-[3px] border border-[#2A251F]/80 bg-[#12100E]/75 px-1.5 py-1.5">
-                <div className="text-[12px] font-semibold text-[#EDE5D5] tabular-nums">
-                  {formatDurationHHMMSS(elapsedSecs)}
-                </div>
-                <div className="text-[9px] tracking-wider text-[#857C6E] uppercase">
-                  Session
-                </div>
-              </div>
-              <div className="rounded-[3px] border border-[#2A251F]/80 bg-[#12100E]/75 px-1.5 py-1.5">
-                <div className="text-[12px] font-semibold text-[#EDE5D5] tabular-nums">
-                  {summary?.mapsCompleted ?? 0}
-                  {summary && summary.mapsPerHour > 0 && (
-                    <span className="ml-0.5 text-[9.5px] font-normal text-[#A48B62]">
-                      ({summary.mapsPerHour.toFixed(1)}/h)
+              <>
+                <div className="poe-hud-row">
+                  {sess?.active && isSessionPaused ? (
+                    <PoePlate tone="unique">{pauseLabel}</PoePlate>
+                  ) : (
+                    <span className="truncate font-poe">
+                      {live?.locationKind === "hideout"
+                        ? "In Hideout"
+                        : `${live?.currentZoneName ?? ""}${live?.currentAreaLevel ? ` (Lv.${live.currentAreaLevel})` : ""}`}
                     </span>
                   )}
+                  <span className="poe-hud-caption">
+                    Hideout <span className="poe-number">{(summary?.hideoutPct ?? 0).toFixed(0)}%</span>
+                  </span>
                 </div>
-                <div className="text-[9px] tracking-wider text-[#857C6E] uppercase">
-                  Maps
-                </div>
+                <PoeDivider />
+              </>
+            )}
+            <dl className="poe-metrics">
+              <div>
+                <dt className="font-poe">Session</dt>
+                <dd className="poe-number">{formatDurationHHMMSS(elapsedSecs)}</dd>
+              </div>
+              <div>
+                <dt className="font-poe">Maps</dt>
+                <dd className="poe-number">
+                  {summary?.mapsCompleted ?? 0}
+                  {summary && summary.mapsPerHour > 0 && (
+                    <small>({summary.mapsPerHour.toFixed(1)}/h)</small>
+                  )}
+                </dd>
               </div>
               <div
                 title={
@@ -677,35 +659,25 @@ export function FloatingHudLayer({
                     ? `${formatCompactNumber(valDiv)} Div (${formatCompactNumber(valEx)} Ex)`
                     : undefined
                 }
-                className="rounded-[3px] border border-[#2A251F]/80 bg-[#12100E]/75 px-1.5 py-1.5"
               >
-                <div
-                  className={`flex items-center justify-center gap-0.5 text-[12px] font-semibold tabular-nums ${
-                    displayVal === null
-                      ? "text-[#857C6E]"
-                      : displayVal >= 0
-                        ? "text-[#74DF84]"
-                        : "text-[#E05A5A]"
-                  }`}
+                <dt className="font-poe">{isHourly ? (useDivine ? "Div/Hr" : "Ex/Hr") : "Delta"}</dt>
+                <dd
+                  className="poe-number"
+                  data-trend={displayVal === null ? undefined : displayVal >= 0 ? "gain" : "loss"}
                 >
                   {displayVal !== null ? (
                     <>
                       <span>
-                        {displayVal > 0
-                          ? `+${formatCompactNumber(displayVal)}`
-                          : formatCompactNumber(displayVal)}
+                        {displayVal > 0 ? "+" : ""}{formatCompactNumber(displayVal)}
                       </span>
-                      <CurrencyGlyph kind={displayKind} size={12} />
+                      <CurrencyGlyph kind={displayKind} size={16} />
                     </>
                   ) : (
                     <span>—</span>
                   )}
-                </div>
-                <div className="text-[9px] tracking-wider text-[#857C6E] uppercase">
-                  {isHourly ? (useDivine ? "Div/Hr" : "Ex/Hr") : "Delta"}
-                </div>
+                </dd>
               </div>
-            </div>
+            </dl>
           </div>
         );
       }
@@ -720,48 +692,46 @@ export function FloatingHudLayer({
               );
 
         return (
-          <div className="flex flex-col">
-            {/* Compact Status Bar: In Town pill OR Manual · Sync snap-back */}
-            {(showInTownPill || isManualBrowsing) && (
-              <div className="flex items-center justify-between gap-1.5 border-b border-[#25201A]/90 bg-[#15120F]/90 px-2.5 py-1 text-[10px]">
-                {showInTownPill ? (
-                  <button
-                    type="button"
+          <div className="poe-route">
+            {(showInTown || isManualBrowsing) && (
+              <div className="poe-hud-row">
+                {showInTown ? (
+                  <PoeButton
+                    size="xs"
                     onClick={() => {
                       if (inTownZoneId) void onSelectCampaignZone?.(inTownZoneId);
                       onRefocusGame?.();
                     }}
                     title="Jump to Town turn-in checklist"
-                    className="inline-flex items-center gap-1 rounded-[2px] border border-[#3B5240] bg-[#18291C] px-1.5 py-0.5 font-medium text-[#8CE69B] transition-colors hover:border-[#5D8766] hover:bg-[#1E3624]"
+                    className="min-w-0"
                   >
-                    <Home className="h-2.5 w-2.5" />
-                    <span className="truncate max-w-[155px]">In Town: {inTownZoneName}</span>
-                  </button>
+                    <Home size={12} className="shrink-0" />
+                    <span className="truncate">In Town: {inTownZoneName}</span>
+                  </PoeButton>
                 ) : (
-                  <span className="text-[#857C6E]">Browsing route</span>
+                  <span className="poe-hud-caption">Browsing route</span>
                 )}
 
                 {isManualBrowsing && anchorLiveZoneId && (
-                  <button
-                    type="button"
+                  <PoeButton
+                    size="xs"
                     onClick={() => {
                       void onSelectCampaignZone?.(anchorLiveZoneId);
                       onRefocusGame?.();
                     }}
                     title="Snap back to your live zone"
-                    className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[#6E5329] bg-[#281E10] px-1.5 py-0.5 font-medium text-[#E5BC73] transition-colors hover:border-[#9E7940] hover:text-[#F5DC9B]"
+                    className="shrink-0"
                   >
-                    <RotateCcw className="h-2.5 w-2.5" />
-                    <span>Manual · Sync</span>
-                  </button>
+                    <RotateCcw size={12} />
+                    Manual · Sync
+                  </PoeButton>
                 )}
               </div>
             )}
 
-            {/* Clickable Step Checklist */}
-            <div className="flex max-h-[232px] flex-col gap-0.5 overflow-y-auto px-2 py-1.5">
+            <div className="poe-route-steps">
               {filteredSteps.length === 0 ? (
-                <p className="px-1 py-2 text-[11px] text-[#857C6E]">
+                <p className="poe-empty">
                   {actFilter === "upgrades"
                     ? "No permanent upgrades or bench unlocks in this zone."
                     : "No checklist steps for this zone."}
@@ -769,58 +739,45 @@ export function FloatingHudLayer({
               ) : (
                 filteredSteps.map((step) => {
                   const done = Boolean(completedStepIds[step.id]);
-                  const chip = compactRewardLabel(step);
+                  const reward = compactRewardLabel(step);
                   return (
                     <button
                       key={step.id}
                       type="button"
+                      aria-pressed={done}
                       onClick={() => {
                         void onToggleCampaignStep?.(step.id);
                         onRefocusGame?.();
                       }}
-                      className="group flex w-full items-start gap-2 rounded-[3px] px-1.5 py-1 text-left transition-colors hover:bg-[#231F1A]/85"
+                      className="poe-route-step"
                     >
-                      <span
-                        className={`mt-[2px] flex h-[13px] w-[13px] shrink-0 items-center justify-center rounded-[2px] border transition-colors ${
-                          done
-                            ? "border-[#2D5E3A] bg-[#1A3321] text-[#74DF84]"
-                            : "border-[#544839] bg-[#100E0C] text-transparent group-hover:border-[#8C7653]"
-                        }`}
-                      >
-                        <Check className="h-2.5 w-2.5" />
-                      </span>
-                      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11.5px] leading-[1.35]">
+                      <span className="poe-route-check" aria-hidden="true" />
+                      <span className="poe-route-objective">
                         <span
                           className={
                             done
-                              ? "text-[#7A7164] line-through"
+                              ? "poe-route-done"
                               : step.optional && !isPermanentOrUnlockStep(step)
-                                ? "text-[#A89F92]"
-                                : "text-[#E6DEC9]"
+                                ? "poe-route-optional"
+                                : undefined
                           }
                         >
                           {step.text}
                         </span>
-                        {chip && (
-                          <span
-                            className={`inline-flex items-center gap-1 rounded-[2px] border px-1.5 py-[1px] text-[9.5px] font-medium leading-tight ${
-                              done
-                                ? "border-[#2A251F] bg-[#161412] text-[#6E665B]"
-                                : rewardChipClasses(step.rewardCategory)
-                            }`}
+                        {reward && (
+                          <PoePlate
+                            tone={done || !step.rewardCategory ? "iron" : REWARD_TONES[step.rewardCategory]}
                           >
                             <AssetImage
                               src={resolveCampaignStepIconUrl(step, activeActObj?.id)}
                               alt=""
-                              width={14}
-                              height={14}
+                              width={16}
+                              height={16}
                               loading="eager"
-                              className={`h-[14px] w-[14px] shrink-0 object-contain drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] ${
-                                done ? "opacity-45 grayscale" : ""
-                              }`}
+                              className="poe-quest-item"
                             />
-                            <span>{chip}</span>
-                          </span>
+                            <span>{reward}</span>
+                          </PoePlate>
                         )}
                       </span>
                     </button>
@@ -829,55 +786,48 @@ export function FloatingHudLayer({
               )}
             </div>
 
-            {/* Footer: Next Route Transition + Adjacent Unclaimed Side Detours */}
             {(nextTransitionZone || adjacentDetours.length > 0) && (
-              <div className="flex flex-col gap-1 border-t border-[#26211B]/95 bg-[#12100E]/90 px-2.5 py-1.5 text-[10.5px]">
+              <div className="poe-route-links">
+                <PoeDivider />
                 {nextTransitionZone && (
-                  <button
-                    type="button"
+                  <PoeButton
+                    size="xs"
+                    variant="ghost"
                     onClick={() => {
                       void onSelectCampaignZone?.(nextTransitionZone.id);
                       onRefocusGame?.();
                     }}
-                    className="flex items-center justify-between gap-2 text-left text-[#B8AEA0] transition-colors hover:text-[#F0E5CF]"
                   >
-                    <span className="flex min-w-0 items-center gap-1">
-                      <ArrowRight className="h-3 w-3 shrink-0 text-[#8C7653]" />
-                      <span className="truncate">
-                        Next: <span className="font-medium text-[#EDE5D5]">{nextTransitionZone.name}</span>
-                      </span>
+                    <ArrowRight size={14} className="shrink-0" />
+                    <span className="min-w-0 flex-1 truncate">
+                      Next: <span className="poe-route-target">{nextTransitionZone.name}</span>
                     </span>
-                    <span className="shrink-0 text-[9.5px] text-[#857C6E] tabular-nums">
-                      Lv.{nextTransitionZone.areaLevel}
+                    <span className="poe-hud-caption">
+                      Lv. <span className="poe-number">{nextTransitionZone.areaLevel}</span>
                     </span>
-                  </button>
+                  </PoeButton>
                 )}
 
                 {adjacentDetours.map((detour) => (
-                  <button
+                  <PoeButton
                     key={detour.zone.id}
-                    type="button"
+                    size="xs"
                     onClick={() => {
                       void onSelectCampaignZone?.(detour.zone.id);
                       onRefocusGame?.();
                     }}
-                    className="flex items-center justify-between gap-1.5 rounded-[2px] border border-[#594626]/70 bg-[#211A0E]/85 px-1.5 py-0.5 text-left text-[10px] text-[#E8C57B] transition-colors hover:border-[#8C7040] hover:bg-[#2B2212]"
                   >
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <AssetImage
-                        src={detour.iconUrl}
-                        alt=""
-                        width={16}
-                        height={16}
-                        loading="eager"
-                        className="h-[16px] w-[16px] shrink-0 object-contain drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]"
-                      />
-                      <span className="truncate">Detour: {detour.zone.name}</span>
-                    </span>
-                    <span className="shrink-0 text-[9.5px] font-semibold text-[#F4DA9B]">
-                      {detour.reward}
-                    </span>
-                  </button>
+                    <AssetImage
+                      src={detour.iconUrl}
+                      alt=""
+                      width={16}
+                      height={16}
+                      loading="eager"
+                      className="poe-quest-item"
+                    />
+                    <span className="min-w-0 flex-1 truncate">Detour: {detour.zone.name}</span>
+                    <span className="poe-detour-reward">{detour.reward}</span>
+                  </PoeButton>
                 ))}
               </div>
             )}
@@ -889,37 +839,39 @@ export function FloatingHudLayer({
         const visibleWhispers = activeWhispers.slice(0, 3);
         if (visibleWhispers.length === 0) {
           return (
-            <div className="px-3 py-2.5">
-              <p className="text-[11.5px] leading-relaxed text-[#857C6E]">
-                {tradeWhispersHudMode === "always"
-                  ? "No active trade whispers. Incoming & outgoing PoE 2 trade whispers will appear here."
-                  : "Trade Whispers overlay — appears automatically when an active trade whisper arrives."}
-              </p>
-            </div>
+            <p className="poe-empty">
+              {tradeWhispersHudMode === "always"
+                ? "No active trade whispers. Incoming and outgoing whispers will appear here."
+                : "Trade Whispers appears automatically when a trade whisper arrives."}
+            </p>
           );
         }
         return (
-          <div className="flex flex-col gap-1.5 p-2">
-            {visibleWhispers.map((w) => (
-              <WhisperCard
-                key={w.id}
-                whisper={w}
-                variant="hud"
-                onAction={async (wh, act) => {
-                  await onWhisperAction?.(wh, act);
-                  onRefocusGame?.();
-                }}
-                onSetStatus={async (id, st) => {
-                  await onWhisperStatus?.(id, st);
-                  onRefocusGame?.();
-                }}
-                onLogPurchase={onWhisperLogPurchase}
-              />
+          <div className="poe-trades">
+            {visibleWhispers.map((w, index) => (
+              <div key={w.id}>
+                {index > 0 && <PoeDivider />}
+                <div className="poe-whisper" data-direction={w.direction}>
+                  <WhisperCard
+                    whisper={w}
+                    variant="hud"
+                    onAction={async (wh, act) => {
+                      await onWhisperAction?.(wh, act);
+                      onRefocusGame?.();
+                    }}
+                    onSetStatus={async (id, st) => {
+                      await onWhisperStatus?.(id, st);
+                      onRefocusGame?.();
+                    }}
+                    onLogPurchase={onWhisperLogPurchase}
+                  />
+                </div>
+              </div>
             ))}
             {activeWhispers.length > 3 && (
-              <div className="text-center text-[10px] text-[#857C6E] tabular-nums">
+              <PoePlate tone="currency">
                 +{activeWhispers.length - 3} more active in Right Dock
-              </div>
+              </PoePlate>
             )}
           </div>
         );
@@ -931,30 +883,18 @@ export function FloatingHudLayer({
   };
 
   return (
-    <div
-      className={`pointer-events-none fixed inset-0 z-40 ${
-        editMode
-          ? "border-2 border-dashed border-[#D99B38]/60 bg-[#0D0C0A]/20"
-          : ""
-      }`}
-    >
-      {/* Top Floating Edit / Preview Status Pill */}
+    <div className={`pointer-events-none fixed inset-0 z-40 ${editMode ? "poe-hud-edit" : ""}`}>
       {(editMode || isPreview) && (
-        <div className="pointer-events-auto absolute top-[44px] left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-[4px] border border-[#6E5D42] bg-[#161412]/96 px-4 py-1.5 text-[12px] text-[#EDE5D5] shadow-[0_8px_24px_rgba(0,0,0,0.8)]">
-          <span className="h-2 w-2 rounded-full bg-[#D99B38]" />
+        <div className="poe-hud-banner poe-basalt">
+          <PoePlate tone="gold">{editMode ? "HUD Edit Mode" : "HUD Layout Preview"}</PoePlate>
           <span>
-            {editMode
-              ? `HUD Edit Mode — Drag any card header (double-click to reset) · Press ${hotkeyEditLabel} or Esc to lock`
-              : "HUD Layout Preview — Drag card headers to position (double-click header to reset)"}
+            Drag a header to move it. Double-click to reset.
+            {editMode && ` Press ${hotkeyEditLabel} or Esc to lock.`}
           </span>
-          <button
-            type="button"
-            onClick={onExitEditMode}
-            className="inline-flex items-center gap-1 rounded-[3px] border border-[#4A4033] bg-[#1F1C18] px-2 py-0.5 text-[11px] text-[#C5BCB0] hover:text-[#EDE5D5]"
-          >
-            <X className="h-3 w-3" />
-            <span>{editMode ? "Lock HUD" : "Close Preview"}</span>
-          </button>
+          <PoeButton size="xs" variant="bronze" onClick={onExitEditMode}>
+            <X size={12} />
+            {editMode ? "Lock HUD" : "Close Preview"}
+          </PoeButton>
         </div>
       )}
 
@@ -972,8 +912,18 @@ export function FloatingHudLayer({
           ? `A${activeActObj?.actNumber ?? activeActName.replace(/[^0-9]/g, "")} · ${activeZone.name}`
           : activeActName;
 
+        const isTrade = widget.widgetId === "trade_whispers";
+        const widgetName = isActTracker
+          ? "Act Tracker"
+          : isTrade
+            ? "Trade Whispers"
+            : widget.widgetId === "session_profit"
+              ? "Currency / h"
+              : "Overlay";
+        const live = isLiveZone || (!isManualBrowsing && Boolean(anchorLiveZoneId));
+
         return (
-          <div
+          <PoeHudShell
             key={widget.widgetId}
             ref={(el) => {
               if (el) {
@@ -986,95 +936,46 @@ export function FloatingHudLayer({
               left: `${posX}px`,
               top: `${posY}px`,
               width: `${wWidth}px`,
-              backgroundColor: surfaceBg,
             }}
-            className={`pointer-events-auto absolute overflow-hidden rounded-[4px] border shadow-[0_10px_28px_rgba(0,0,0,0.78)] backdrop-blur-[4px] transition-shadow select-none ${
-              isDragging
-                ? "z-50 border-[#D99B38] shadow-[0_0_18px_rgba(217,155,56,0.35)]"
-                : editMode
-                  ? "border-[#6E5D42]"
-                  : "border-[#4A4033]/90"
-            }`}
-          >
-            <div
-              aria-hidden="true"
-              className="h-px w-full bg-gradient-to-r from-transparent via-[#8C7653]/85 to-transparent"
-            />
-
-            {/* Draggable Header Bar (Double-click resets default position) */}
-            <div
-              onPointerDown={(e) => handlePointerDown(e, widget)}
-              onPointerMove={handlePointerMove}
-              onPointerUp={() => finishDrag(true)}
-              onPointerCancel={() => finishDrag(false)}
-              onLostPointerCapture={() => finishDrag(false)}
-              onDoubleClick={() => handleResetWidgetPos(widget)}
-              title="Drag to move · Double-click to reset position"
-              style={{ backgroundColor: headerBg }}
-              className="flex cursor-grab items-center justify-between gap-1.5 border-b border-[#2A251F]/90 px-2 py-1.5 active:cursor-grabbing"
-            >
-              <div className="flex min-w-0 items-center gap-1.5">
-                <GripHorizontal className="h-3 w-3 shrink-0 text-[#6E655A]" />
-                {isActTracker ? (
-                  <>
-                    <span
-                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                        isLiveZone || (!isManualBrowsing && Boolean(anchorLiveZoneId))
-                          ? "bg-[#74DF84] shadow-[0_0_6px_rgba(116,223,132,0.7)]"
-                          : "bg-[#8C7653]"
-                      }`}
-                    />
-                    <span className="truncate font-display text-[11.5px] font-semibold tracking-wide text-[#EDE5D5]">
-                      {actShortTitle}
-                    </span>
-                    {activeZone && (
-                      <span className="shrink-0 text-[10px] font-medium text-[#9A8F80] tabular-nums">
-                        ({activeZone.areaLevel})
-                      </span>
-                    )}
-                  </>
-                ) : widget.widgetId === "session_profit" ? (
-                  <>
-                    <Clock className="h-3.5 w-3.5 shrink-0 text-[#A48B62]" />
-                    <span className="truncate font-display text-[11.5px] font-semibold tracking-wide text-[#EDE5D5]">
-                      Currency / h
-                    </span>
-                  </>
-                ) : widget.widgetId === "trade_whispers" ? (
-                  <>
-                    <MessageSquare className="h-3.5 w-3.5 shrink-0 text-[#D99B38]" />
-                    <span className="truncate font-display text-[11.5px] font-semibold tracking-wide text-[#EDE5D5]">
-                      {activeWhispers.length > 0
-                        ? `Trade Whispers (${activeWhispers.length})`
-                        : "Trade Whispers"}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <MapPin className="h-3.5 w-3.5 shrink-0 text-[#A48B62]" />
-                    <span className="truncate font-display text-[11.5px] font-semibold tracking-wide text-[#EDE5D5]">
-                      {widget.widgetId}
-                    </span>
-                  </>
-                )}
-              </div>
-
-              {/* Header Interactive Controls */}
-              <div
-                className="flex shrink-0 items-center gap-0.5"
-                onPointerDown={(e) => e.stopPropagation()}
-                onDoubleClick={(e) => e.stopPropagation()}
-              >
-                {phaseBadge && !isActTracker && (
-                  <span className="mr-1 rounded-[2px] border border-[#4A4033] bg-[#161412] px-1.5 py-0.5 text-[9px] font-medium text-[#A48B62]">
-                    {phaseBadge}
+            surfaceOpacity={bgAlpha}
+            dragging={isDragging}
+            editing={editMode}
+            headerProps={{
+              className: isActTracker ? "poe-route-header" : undefined,
+              onPointerDown: (e) => handlePointerDown(e, widget),
+              onPointerMove: handlePointerMove,
+              onPointerUp: () => finishDrag(true),
+              onPointerCancel: () => finishDrag(false),
+              onLostPointerCapture: () => finishDrag(false),
+              onDoubleClick: () => handleResetWidgetPos(widget),
+              title: "Drag to move · Double-click to reset position",
+            }}
+            heading={
+              isActTracker ? (
+                <>
+                  <span className="poe-zone-stud" data-live={live} aria-hidden="true" />
+                  <span className="poe-zone-title" title={actShortTitle}>
+                    {actShortTitle}
+                    {activeZone && <span className="poe-number">&nbsp;({activeZone.areaLevel})</span>}
                   </span>
-                )}
-
+                </>
+              ) : (
+                <>
+                  <span className="truncate">{widgetName}</span>
+                  {isTrade && activeWhispers.length > 0 && (
+                    <span className="poe-number">({activeWhispers.length})</span>
+                  )}
+                </>
+              )
+            }
+            actions={
+              <>
+                {phaseBadge && !isActTracker && <PoePlate tone="currency">{phaseBadge}</PoePlate>}
                 {isActTracker && (
                   <>
-                    <button
-                      type="button"
+                    <PoeButton
+                      size="xs"
+                      variant="ghost"
                       disabled={!prevRouteEntry}
                       onClick={() => {
                         if (prevRouteEntry) {
@@ -1088,12 +989,13 @@ export function FloatingHudLayer({
                           : "Start of campaign route"
                       }
                       aria-label="Previous campaign zone"
-                      className="rounded p-0.5 text-[#A89E90] transition-colors hover:bg-[#2A251F] hover:text-[#EDE5D5] disabled:opacity-30"
+                      className="poe-hud-icon"
                     >
-                      <ChevronLeft className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
+                      <ChevronLeft size={15} />
+                    </PoeButton>
+                    <PoeButton
+                      size="xs"
+                      variant="ghost"
                       disabled={!nextRouteEntry}
                       onClick={() => {
                         if (nextRouteEntry) {
@@ -1107,72 +1009,57 @@ export function FloatingHudLayer({
                           : "End of campaign route"
                       }
                       aria-label="Next campaign zone"
-                      className="rounded p-0.5 text-[#A89E90] transition-colors hover:bg-[#2A251F] hover:text-[#EDE5D5] disabled:opacity-30"
+                      className="poe-hud-icon"
                     >
-                      <ChevronRight className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
+                      <ChevronRight size={15} />
+                    </PoeButton>
+                    <PoeButton
+                      size="xs"
+                      variant={actFilter === "upgrades" ? "gold" : "iron"}
                       onClick={toggleActFilter}
                       title="Toggle between All steps and Upgrades & Unlocks only"
-                      className={`mx-0.5 rounded-[2px] border px-1.5 py-[1px] text-[9.5px] font-semibold tracking-wide transition-colors ${
-                        actFilter === "upgrades"
-                          ? "border-[#7A633C] bg-[#2D2414] text-[#F2D59B]"
-                          : "border-[#383129] bg-[#161412] text-[#9E9486] hover:border-[#5C4E3C] hover:text-[#EDE5D5]"
-                      }`}
+                      aria-pressed={actFilter === "upgrades"}
                     >
                       {actFilter === "upgrades" ? "Upgrades" : "All"}
-                    </button>
+                    </PoeButton>
                   </>
                 )}
-
-                <button
-                  type="button"
+                <PoeButton
+                  size="xs"
+                  variant="ghost"
                   onClick={() => {
                     onSaveLayout({ ...widget, collapsed: !widget.collapsed });
                     onRefocusGame?.();
                   }}
                   title={widget.collapsed ? "Expand overlay card" : "Collapse overlay card"}
                   aria-label={widget.collapsed ? "Expand widget" : "Collapse widget"}
-                  className="rounded p-0.5 text-[#857C6E] transition-colors hover:bg-[#2A251F] hover:text-[#EDE5D5]"
+                  aria-expanded={!widget.collapsed}
+                  className="poe-hud-icon"
                 >
-                  {widget.collapsed ? (
-                    <ChevronDown className="h-3.5 w-3.5" />
-                  ) : (
-                    <ChevronUp className="h-3.5 w-3.5" />
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleCloseWidgetTabOnly(widget)}
-                  title={
-                    widget.widgetId === "trade_whispers"
-                      ? "Close Trade Whispers overlay only (whispers still log to Trade Hub & Dock)"
-                      : "Close this overlay card only (tracking stays active; reopen from app or tray)"
-                  }
-                  aria-label={`Close ${widget.widgetId} overlay`}
-                  className="rounded p-0.5 text-[#857C6E] transition-colors hover:bg-[#3A2020] hover:text-[#F09A9A]"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-
+                  {widget.collapsed ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
+                </PoeButton>
+              </>
+            }
+            onClose={() => handleCloseWidgetTabOnly(widget)}
+            closeLabel={`Close ${widgetName} overlay`}
+            closeTitle={
+              isTrade
+                ? "Close Trade Whispers overlay only (whispers still log to Trade Hub & Dock)"
+                : "Close this overlay card only (tracking stays active; reopen from app or tray)"
+            }
+          >
             {!widget.collapsed && (
               <>
                 {phaseBadge && isActTracker && (
-                  <div className="flex items-center justify-between border-b border-[#25201A]/90 bg-[#15120F]/90 px-2.5 py-0.5 text-[9.5px] text-[#A48B62]">
+                  <div className="poe-hud-row font-poe">
                     <span>Act Tracker Visibility</span>
-                    <span className="rounded-[2px] border border-[#4A4033] bg-[#161412] px-1.5 py-[1px] font-medium">
-                      {phaseBadge}
-                    </span>
+                    <PoePlate tone="currency">{phaseBadge}</PoePlate>
                   </div>
                 )}
                 {renderWidgetBody(widget.widgetId)}
               </>
             )}
-          </div>
+          </PoeHudShell>
         );
       })}
     </div>

@@ -1,3 +1,4 @@
+import { PoeButton, PoePanel, PoeInputWell } from "@/components/poe2";
 import { Eye, EyeOff, Plus, Scale, Trash2 } from "lucide-react";
 import { StatSearchCombobox } from "@/components/query/StatSearchCombobox";
 import type {
@@ -59,8 +60,8 @@ export function StatGroupEditor({
   onRemoveRow,
 }: StatGroupEditorProps) {
   return (
-    <section className="flex shrink-0 flex-col gap-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <PoePanel variant="recessed" className="poe-card flex shrink-0 flex-col gap-2.5">
+      <div className="poe-strip flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <h2 className="text-[13px] font-semibold text-[#EDE5D5]">
             Stat Filter Groups ({groups.length})
@@ -72,16 +73,15 @@ export function StatGroupEditor({
 
         <div className="flex flex-wrap items-center gap-1.5">
           {COMBINATORS.map((c) => (
-            <button
+            <PoeButton
+              size="xs"
               key={c.id}
-              type="button"
               onClick={() => onAddGroup(c.id)}
               title={c.desc}
-              className="inline-flex items-center gap-1 rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-2.5 py-1 text-[11px] font-medium text-[#C5BCB0] transition-colors hover:border-[#6E5D42] hover:text-[#EDE5D5]"
             >
               <Plus className="h-3 w-3 text-[#A48B62]" />
               <span>{c.label}</span>
-            </button>
+            </PoeButton>
           ))}
         </div>
       </div>
@@ -94,48 +94,44 @@ export function StatGroupEditor({
         return (
           <div
             key={`stat-group-${gIdx}`}
-            className={`rounded-[4px] border bg-[#161412] p-3 transition-opacity ${accent} ${
+            className={`poe-inset border bg-[#161412] p-3 transition-opacity ${accent} ${
               group.disabled ? "opacity-55" : ""
             }`}
           >
             {/* Group Header */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#221E19] pb-2">
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
+                <PoeButton
+                  size="xs"
                   onClick={() => onUpdateGroup(gIdx, { disabled: !group.disabled })}
                   title={group.disabled ? "Enable group" : "Mute group"}
-                  className="rounded p-1 text-[#857C6E] hover:bg-[#1F1C18] hover:text-[#EDE5D5]"
+                  className="poe-icon-action"
                 >
                   {group.disabled ? (
                     <EyeOff className="h-3.5 w-3.5 text-[#857C6E]" />
                   ) : (
                     <Eye className="h-3.5 w-3.5 text-[#C2A677]" />
                   )}
-                </button>
+                </PoeButton>
 
                 <span className="text-[11px] font-medium text-[#857C6E] tabular-nums">
                   Group #{gIdx + 1}
                 </span>
 
-                <div className="flex overflow-hidden rounded-[3px] border border-[#2A251F] bg-[#110F0D]">
+                <div className="poe-inset flex overflow-hidden border border-[#2A251F] bg-[#110F0D]">
                   {COMBINATORS.map((c) => {
                     const active =
                       group.type === c.id || (c.id === "weight" && group.type === "weight2");
                     return (
-                      <button
+                      <PoeButton
+                        size="xs"
+                        variant={active ? "gold" : "iron"}
                         key={c.id}
-                        type="button"
                         onClick={() => onUpdateGroup(gIdx, { type: c.id })}
                         title={c.desc}
-                        className={`px-2 py-0.5 text-[10.5px] font-semibold transition-colors ${
-                          active
-                            ? "bg-[#3E362A] text-[#EDE5D5]"
-                            : "text-[#857C6E] hover:text-[#C5BCB0]"
-                        }`}
                       >
                         {c.label}
-                      </button>
+                      </PoeButton>
                     );
                   })}
                 </div>
@@ -143,7 +139,7 @@ export function StatGroupEditor({
                 {isCount && (
                   <div className="flex items-center gap-1.5 text-[11px] text-[#C5BCB0]">
                     <span>Match:</span>
-                    <input
+                    <PoeInputWell
                       type="number"
                       min="1"
                       aria-label={`Group ${gIdx + 1} min count`}
@@ -152,9 +148,9 @@ export function StatGroupEditor({
                         onUpdateGroup(gIdx, { min: parseOptNum(e.target.value) })
                       }
                       placeholder="Min"
-                      className="h-[24px] w-[54px] rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-1.5 text-right text-[11.5px] text-[#EDE5D5] tabular-nums focus:border-[#6E5D42] focus:outline-none"
+                      className="poe-field h-[24px] w-[54px] tabular-nums text-right"
                     />
-                    <input
+                    <PoeInputWell
                       type="number"
                       min="1"
                       aria-label={`Group ${gIdx + 1} max count`}
@@ -163,7 +159,7 @@ export function StatGroupEditor({
                         onUpdateGroup(gIdx, { max: parseOptNum(e.target.value) })
                       }
                       placeholder="Max"
-                      className="h-[24px] w-[54px] rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-1.5 text-right text-[11.5px] text-[#EDE5D5] tabular-nums focus:border-[#6E5D42] focus:outline-none"
+                      className="poe-field h-[24px] w-[54px] tabular-nums text-right"
                     />
                   </div>
                 )}
@@ -172,7 +168,7 @@ export function StatGroupEditor({
                   <div className="flex items-center gap-1.5 text-[11px] text-[#DFC38E]">
                     <Scale className="h-3 w-3 text-[#C2A677]" />
                     <span>Sum:</span>
-                    <input
+                    <PoeInputWell
                       type="number"
                       step="any"
                       aria-label={`Group ${gIdx + 1} min weighted sum`}
@@ -181,9 +177,9 @@ export function StatGroupEditor({
                         onUpdateGroup(gIdx, { min: parseOptNum(e.target.value) })
                       }
                       placeholder="Min"
-                      className="h-[24px] w-[62px] rounded-[3px] border border-[#6E5D42]/60 bg-[#110F0D] px-1.5 text-right text-[11.5px] text-[#EDE5D5] tabular-nums focus:border-[#A48B62] focus:outline-none"
+                      className="poe-field h-[24px] w-[62px] tabular-nums text-right"
                     />
-                    <input
+                    <PoeInputWell
                       type="number"
                       step="any"
                       aria-label={`Group ${gIdx + 1} max weighted sum`}
@@ -192,30 +188,30 @@ export function StatGroupEditor({
                         onUpdateGroup(gIdx, { max: parseOptNum(e.target.value) })
                       }
                       placeholder="Max"
-                      className="h-[24px] w-[62px] rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-1.5 text-right text-[11.5px] text-[#EDE5D5] tabular-nums focus:border-[#6E5D42] focus:outline-none"
+                      className="poe-field h-[24px] w-[62px] tabular-nums text-right"
                     />
                   </div>
                 )}
               </div>
 
               <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
+                <PoeButton
+                  variant="bronze"
                   onClick={() => onAddRow(gIdx)}
-                  className="inline-flex items-center gap-1 rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-2 py-1 text-[11px] font-medium text-[#C5BCB0] hover:border-[#6E5D42] hover:text-[#EDE5D5]"
                 >
                   <Plus className="h-3 w-3 text-[#A48B62]" />
                   <span>Add Stat</span>
-                </button>
+                </PoeButton>
                 {groups.length > 1 && (
-                  <button
-                    type="button"
+                  <PoeButton
+                    size="xs"
+                    variant="crimson"
                     onClick={() => onRemoveGroup(gIdx)}
                     aria-label={`Remove stat group ${gIdx + 1}`}
-                    className="rounded p-1 text-[#857C6E] hover:bg-[#2C1717] hover:text-[#E05A5A]"
+                    className="poe-icon-action"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  </PoeButton>
                 )}
               </div>
             </div>
@@ -223,15 +219,15 @@ export function StatGroupEditor({
             {/* Stat Rows */}
             <div className="mt-2.5 flex flex-col gap-2">
               {group.filters.length === 0 ? (
-                <div className="flex items-center justify-between rounded-[3px] border border-dashed border-[#2A251F] bg-[#13110F] px-3 py-2 text-[11.5px] text-[#857C6E]">
+                <div className="poe-inset flex items-center justify-between border border-dashed border-[#2A251F] bg-[#13110F] px-3 py-2 text-[11.5px] text-[#857C6E]">
                   <span>No stat filters in this group yet.</span>
-                  <button
-                    type="button"
+                  <PoeButton
+                    size="xs"
+                    variant="ghost"
                     onClick={() => onAddRow(gIdx)}
-                    className="text-[#DFC38E] hover:underline"
                   >
                     + Add your first stat
-                  </button>
+                  </PoeButton>
                 </div>
               ) : (
                 group.filters.map((row, rIdx) => (
@@ -246,7 +242,7 @@ export function StatGroupEditor({
                         onUpdateRow(gIdx, rIdx, { disabled: !e.target.checked })
                       }
                       aria-label={`Enable stat filter ${rIdx + 1}`}
-                      className="h-3.5 w-3.5 shrink-0 accent-[#A48B62]"
+                      className="poe-check shrink-0"
                     />
 
                     <StatSearchCombobox
@@ -256,7 +252,7 @@ export function StatGroupEditor({
                       onSelect={(statId) => onUpdateRow(gIdx, rIdx, { id: statId })}
                     />
 
-                    <input
+                    <PoeInputWell
                       type="number"
                       step="any"
                       aria-label="Stat min"
@@ -265,10 +261,10 @@ export function StatGroupEditor({
                         onUpdateRow(gIdx, rIdx, { min: parseOptNum(e.target.value) })
                       }
                       placeholder="Min"
-                      className="h-[32px] w-[66px] shrink-0 rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-2 text-right text-[12px] text-[#EDE5D5] placeholder-[#857C6E] tabular-nums focus:border-[#6E5D42] focus:outline-none"
+                      className="poe-field h-[32px] w-[66px] shrink-0 tabular-nums text-right"
                     />
 
-                    <input
+                    <PoeInputWell
                       type="number"
                       step="any"
                       aria-label="Stat max"
@@ -277,11 +273,11 @@ export function StatGroupEditor({
                         onUpdateRow(gIdx, rIdx, { max: parseOptNum(e.target.value) })
                       }
                       placeholder="Max"
-                      className="h-[32px] w-[66px] shrink-0 rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-2 text-right text-[12px] text-[#EDE5D5] placeholder-[#857C6E] tabular-nums focus:border-[#6E5D42] focus:outline-none"
+                      className="poe-field h-[32px] w-[66px] shrink-0 tabular-nums text-right"
                     />
 
                     {isWeight && (
-                      <input
+                      <PoeInputWell
                         type="number"
                         step="any"
                         aria-label="Stat weight"
@@ -297,18 +293,19 @@ export function StatGroupEditor({
                         }
                         placeholder="Wt"
                         title="Weight multiplier"
-                        className="h-[32px] w-[56px] shrink-0 rounded-[3px] border border-[#6E5D42]/60 bg-[#110F0D] px-2 text-right text-[12px] text-[#DFC38E] placeholder-[#857C6E] tabular-nums focus:border-[#A48B62] focus:outline-none"
+                        className="poe-field h-[32px] w-[56px] shrink-0 tabular-nums text-right"
                       />
                     )}
 
-                    <button
-                      type="button"
+                    <PoeButton
+                      size="xs"
+                      variant="crimson"
                       onClick={() => onRemoveRow(gIdx, rIdx)}
                       aria-label="Remove stat filter row"
-                      className="shrink-0 rounded p-1.5 text-[#857C6E] hover:bg-[#2C1717] hover:text-[#E05A5A]"
+                      className="poe-icon-action shrink-0"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    </PoeButton>
                   </div>
                 ))
               )}
@@ -316,6 +313,6 @@ export function StatGroupEditor({
           </div>
         );
       })}
-    </section>
+    </PoePanel>
   );
 }

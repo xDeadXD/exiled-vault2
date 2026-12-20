@@ -1,3 +1,4 @@
+import { PoeButton, PoePanel, PoeInputWell } from "@/components/poe2";
 import { useMemo, useState } from "react";
 import {
   CheckCircle2,
@@ -68,8 +69,8 @@ export function TradeWhispersPanel() {
   return (
     <div className="flex flex-1 flex-col gap-3.5">
       {/* Controls & Filters Header */}
-      <section className="flex flex-col gap-3 rounded-[4px] border border-[#2A251F] bg-[#161412] p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <PoePanel variant="recessed" className="poe-card flex flex-col gap-3">
+        <div className="poe-strip flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-[14px] font-semibold text-[#EDE5D5]">
               ToS-Safe Trade Whisper Log
@@ -90,8 +91,9 @@ export function TradeWhispersPanel() {
               </GainBadge>
             )}
 
-            <button
-              type="button"
+            <PoeButton
+              size="xs"
+              variant={settings.whisperSoundEnabled ? "gold" : "iron"}
               onClick={() =>
                 void updateSettings({
                   whisperSoundEnabled: !settings.whisperSoundEnabled,
@@ -102,11 +104,6 @@ export function TradeWhispersPanel() {
                   ? "Mute incoming trade whisper chime"
                   : "Enable subtle incoming trade whisper chime"
               }
-              className={`inline-flex items-center gap-1.5 rounded-[3px] border px-2.5 py-1 text-[11.5px] transition-colors ${
-                settings.whisperSoundEnabled
-                  ? "border-[#6E5D42] bg-[#3E362A]/70 text-[#EDE5D5]"
-                  : "border-[#2A251F] bg-[#1F1C18] text-[#857C6E] hover:text-[#EDE5D5]"
-              }`}
             >
               {settings.whisperSoundEnabled ? (
                 <Volume2 className="h-3.5 w-3.5 text-[#DFC38E]" />
@@ -114,17 +111,17 @@ export function TradeWhispersPanel() {
                 <VolumeX className="h-3.5 w-3.5" />
               )}
               <span>{settings.whisperSoundEnabled ? "Chime On" : "Chime Muted"}</span>
-            </button>
+            </PoeButton>
 
             {whispers.length > 0 && (
-              <button
-                type="button"
+              <PoeButton
+                size="xs"
+                variant="crimson"
                 onClick={() => void clearAll(statusFilter === "all" ? undefined : statusFilter)}
-                className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#4A2B2B] bg-[#241515] px-2.5 py-1 text-[11.5px] text-[#E08A8A] hover:border-[#7A3A3A] hover:text-[#F5B0B0]"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 <span>Clear {statusFilter === "all" ? "All" : statusFilter}</span>
-              </button>
+              </PoeButton>
             )}
           </div>
         </div>
@@ -133,16 +130,16 @@ export function TradeWhispersPanel() {
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="relative flex-1 min-w-[220px]">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#857C6E]" />
-            <input
+            <PoeInputWell
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search player, item name, stash tab..."
-              className="h-[32px] w-full rounded-[3px] border border-[#2A251F] bg-[#110F0D] pr-3 pl-8 text-[12px] text-[#EDE5D5] placeholder-[#857C6E] focus:border-[#6E5D42] focus:outline-none"
+              className="poe-field h-[32px] w-full pr-3 pl-8"
             />
           </div>
 
-          <div className="flex overflow-hidden rounded-[3px] border border-[#2A251F] bg-[#110F0D]">
+          <div className="poe-inset flex overflow-hidden border border-[#2A251F] bg-[#110F0D]">
             {(
               [
                 { id: "all", label: "All" },
@@ -150,22 +147,18 @@ export function TradeWhispersPanel() {
                 { id: "outgoing", label: "Outgoing" },
               ] as const
             ).map((d) => (
-              <button
+              <PoeButton
+                size="xs"
+                variant={direction === d.id ? "gold" : "iron"}
                 key={d.id}
-                type="button"
                 onClick={() => setDirection(d.id)}
-                className={`px-2.5 py-1 text-[11.5px] transition-colors ${
-                  direction === d.id
-                    ? "bg-[#3E362A] font-medium text-[#EDE5D5]"
-                    : "text-[#857C6E] hover:text-[#C5BCB0]"
-                }`}
               >
                 {d.label}
-              </button>
+              </PoeButton>
             ))}
           </div>
 
-          <div className="flex overflow-hidden rounded-[3px] border border-[#2A251F] bg-[#110F0D]">
+          <div className="poe-inset flex overflow-hidden border border-[#2A251F] bg-[#110F0D]">
             {(
               [
                 { id: "all", label: "All Status" },
@@ -174,25 +167,21 @@ export function TradeWhispersPanel() {
                 { id: "dismissed", label: "Dismissed" },
               ] as const
             ).map((st) => (
-              <button
+              <PoeButton
+                size="xs"
+                variant={statusFilter === st.id ? "gold" : "iron"}
                 key={st.id}
-                type="button"
                 onClick={() => setStatusFilter(st.id)}
-                className={`px-2.5 py-1 text-[11.5px] transition-colors ${
-                  statusFilter === st.id
-                    ? "bg-[#3E362A] font-medium text-[#EDE5D5]"
-                    : "text-[#857C6E] hover:text-[#C5BCB0]"
-                }`}
               >
                 {st.label}
-              </button>
+              </PoeButton>
             ))}
           </div>
         </div>
-      </section>
+      </PoePanel>
 
       {/* Whisper Cards Feed */}
-      <section className="flex flex-1 flex-col gap-2 rounded-[4px] border border-[#2A251F] bg-[#161412] p-4">
+      <PoePanel variant="recessed" className="poe-card flex flex-1 flex-col gap-2">
         {filtered.length === 0 ? (
           <div className="flex min-h-[240px] flex-1 flex-col items-center justify-center text-center">
             <MessageSquare className="mb-2.5 h-7 w-7 text-[#4A4033]" />
@@ -206,13 +195,13 @@ export function TradeWhispersPanel() {
               <code className="text-[#C5BCB0]">Client.txt</code>. Every button performs a single
               clipboard copy (100% GGG ToS compliant).
             </p>
-            <button
-              type="button"
+            <PoeButton
+              variant="bronze"
               onClick={() => setActiveRoute("settings")}
-              className="mt-3.5 rounded-[3px] border border-[#4A4033] bg-[#1F1C18] px-3.5 py-1.5 text-[12px] text-[#EDE5D5] hover:border-[#6E5D42]"
+              className="mt-3.5"
             >
-              Configure Client.txt &amp; Custom Regexes
-            </button>
+              {settings.developerMode ? "Configure Client.txt & Custom Regexes" : "Configure Client.txt"}
+            </PoeButton>
           </div>
         ) : (
           <div className="flex flex-col gap-2">
@@ -230,7 +219,7 @@ export function TradeWhispersPanel() {
             ))}
           </div>
         )}
-      </section>
+      </PoePanel>
     </div>
   );
 }

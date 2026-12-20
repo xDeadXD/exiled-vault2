@@ -1,0 +1,90 @@
+@import "./components/poe2/poe2.css";
+@import "./components/poe2/workspace.css";
+
+/* Loaded by the PoE kit. Existing screens retain the app's base styles. */
+:root {
+  --poe-glint: #c9af82;
+  --poe-brass: #8a7049;
+  --poe-patina: #4d3d27;
+  --poe-groove: #1f1912;
+  --poe-ink: #0b0a09;
+  --poe-ivory: #eee7d7;
+  --poe-muted: #b5aa96;
+  --poe-gold: #e2c995;
+  --poe-rare: #ffff77;
+  --poe-magic: #8888ff;
+  --poe-unique: #af6025;
+  --poe-gem: #1ba29b;
+  --poe-currency: #aa9e82;
+  --poe-crimson: #c82828;
+  --poe-iron: #98948c;
+  --poe-banner-ink: #16120d;
+  --poe-stone: url("./assets/poe2-ui/hud-stone-bg.webp");
+  --poe-surface:
+    radial-gradient(ellipse at 50% 15%, #17161614, #04040566),
+    var(--poe-stone) 0 0 / 208px 200px repeat var(--poe-ink);
+  --poe-recess: inset 0 2px 5px #000d, inset 0 0 0 1px #090806, 0 1px 0 #96836230;
+  --poe-etch: 0 1px 1px #000, 0 0 3px #000;
+}
+
+.poe-basalt { background: var(--poe-surface); }
+
+.poe-obsidian {
+  background: linear-gradient(#08070666, #030302b0), var(--poe-surface);
+}
+
+/* Main window backdrop only. Keep the HUD and inner surfaces on the slate tile. */
+.poe-app-backdrop {
+  background:
+    radial-gradient(ellipse at 50% 0%, #754a2114, #06050545),
+    url("./assets/poe2-ui/panel-fresco-bg.webp") center / cover no-repeat,
+    var(--poe-surface);
+}
+
+.poe-number {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: normal;
+}
+
+/* WebView2 prefers the standard properties over the textured pseudo-elements
+   unless both are auto. Keep native thin scrollbars for other engines. */
+.poe-scroll, .poe-scroll * {
+  scrollbar-color: var(--poe-brass) var(--poe-ink);
+  scrollbar-width: thin;
+}
+
+@supports selector(::-webkit-scrollbar) {
+  .poe-scroll, .poe-scroll * {
+    scrollbar-color: auto;
+    scrollbar-width: auto;
+  }
+}
+
+.poe-scroll::-webkit-scrollbar, .poe-scroll *::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.poe-scroll::-webkit-scrollbar-track, .poe-scroll *::-webkit-scrollbar-track {
+  background: linear-gradient(90deg, #493b28, #14110f 18%, #040303 56%, #241f18 90%, #52422d);
+  box-shadow: inset 0 0 3px #000;
+}
+
+.poe-scroll::-webkit-scrollbar-thumb, .poe-scroll *::-webkit-scrollbar-thumb {
+  border-radius: 0;
+  border: 1px solid #100c09;
+  background:
+    linear-gradient(90deg, #33291b, #b69967 17%, #80653e 33%, #56432b 60%, #30291f 88%, #897451),
+    var(--poe-stone) 0 0 / 310px;
+  background-blend-mode: screen;
+  box-shadow: inset 0 1px #d6bd8e, inset 0 -2px #322419;
+}
+
+.poe-scroll::-webkit-scrollbar-thumb:hover, .poe-scroll *::-webkit-scrollbar-thumb:hover {
+  box-shadow: inset 0 1px #ead4aa, inset 0 -2px #5c4526, inset 0 0 5px #d7ac6280;
+}
+
+.poe-scroll::-webkit-scrollbar-corner, .poe-scroll *::-webkit-scrollbar-corner {
+  background: var(--poe-ink);
+}

@@ -1,3 +1,4 @@
+import { PoeButton, PoeHeaderBanner, PoePanel, PoePlate, PoeInputWell } from "@/components/poe2";
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -229,9 +230,9 @@ export function EconomyScreen() {
   };
 
   return (
-    <div className="flex h-full overflow-hidden">
+    <div className="poe-workspace poe-scroll flex h-full overflow-hidden">
       {/* Secondary Category Sidebar matching 02_economy.png (188px) with real PoE 2 icons */}
-      <aside className="flex h-full w-[188px] shrink-0 flex-col overflow-y-auto border-r border-[#2A251F] bg-[#12100E] py-3">
+      <aside className="poe-side poe-scroll flex h-full w-[188px] shrink-0 flex-col overflow-y-auto border-r border-[#2A251F] bg-[#12100E] py-3">
         <div className="px-3 pb-1.5 text-[10px] font-semibold tracking-[0.12em] text-[#857C6E] uppercase">
           Personal
         </div>
@@ -242,11 +243,7 @@ export function EconomyScreen() {
               key={cat.id}
               type="button"
               onClick={() => setSelectedCategory(cat.id)}
-              className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-[12.5px] transition-colors ${
-                active
-                  ? "border-l-2 border-[#8C7653] bg-[#24201A] font-medium text-[#EDE5D5]"
-                  : "border-l-2 border-transparent text-[#C5BCB0] hover:bg-[#191613] hover:text-[#EDE5D5]"
-              }`}
+              className={`poe-category flex w-full items-center gap-2 px-3 py-2 text-left ${active ? "poe-category-active" : ""}`}
             >
               <span className="flex min-w-0 items-center gap-2.5">
                 <Bookmark
@@ -257,9 +254,9 @@ export function EconomyScreen() {
                 <span className="truncate">{cat.label}</span>
               </span>
               {favorites.length > 0 && (
-                <span className="rounded-[3px] border border-[#3A332A] bg-[#1A1713] px-1.5 py-0.2 text-[10px] font-semibold text-[#C5BCB0] tabular-nums">
+                <PoePlate className="tabular-nums">
                   {favorites.length}
-                </span>
+                </PoePlate>
               )}
             </button>
           );
@@ -277,11 +274,7 @@ export function EconomyScreen() {
                 key={cat.id}
                 type="button"
                 onClick={() => setSelectedCategory(cat.id)}
-                className={`flex w-full items-center gap-2.5 px-3 py-[6.5px] text-left text-[12.5px] transition-colors ${
-                  active
-                    ? "border-l-2 border-[#8C7653] bg-[#24201A] font-medium text-[#EDE5D5]"
-                    : "border-l-2 border-transparent text-[#C5BCB0] hover:bg-[#191613] hover:text-[#EDE5D5]"
-                }`}
+                className={`poe-category flex w-full items-center gap-2 px-3 py-2 text-left ${active ? "poe-category-active" : ""}`}
               >
                 <span className="flex h-[20px] w-[20px] shrink-0 items-center justify-center">
                   <AssetImage
@@ -302,13 +295,14 @@ export function EconomyScreen() {
       </aside>
 
       {/* Right Table Workspace */}
-      <div className="flex flex-1 flex-col overflow-hidden px-6 py-4">
+      <div className="min-w-0 flex flex-1 flex-col overflow-hidden px-6 py-4">
         {/* Header + Currency Denominator Segmented Bar */}
-        <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="poe-page-heading poe-screen-heading">
+          <PoeHeaderBanner as="h1">Economy</PoeHeaderBanner>
           <div>
-            <h1 className="font-display text-[25px] font-semibold leading-tight text-[#EDE5D5]">
+            <h2 className="font-poe text-[18px] leading-tight text-[var(--poe-gold)]">
               {activeCategory.label}
-            </h1>
+            </h2>
             <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[12px] text-[#857C6E] tabular-nums">
               <span>7d</span>
               <span>·</span>
@@ -322,42 +316,37 @@ export function EconomyScreen() {
                     : "Awaiting sync"}
               </span>
               {snapshot?.isStale && (
-                <span className="rounded-[2px] border border-[#593E20] bg-[#241A10] px-1.5 py-0.2 text-[10px] font-medium text-[#D99B38]">
+                <PoePlate tone="gold">
                   Cached (Offline)
-                </span>
+                </PoePlate>
               )}
             </div>
           </div>
 
           <div className="flex items-center gap-2">
             {/* Manual Refresh Button */}
-            <button
-              type="button"
+            <PoeButton
               disabled={isLoading}
               onClick={() => void loadCategory(league, selectedCategory, true)}
               title="Refresh live poe.ninja prices"
-              className="flex h-[32px] w-[32px] items-center justify-center rounded-[4px] border border-[#2A251F] bg-[#141210] text-[#C5BCB0] transition-colors hover:border-[#6E5D42] hover:bg-[#1F1C18] hover:text-[#EDE5D5] disabled:opacity-50"
+              className="h-[32px] w-[32px]"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${isLoading ? "animate-spin text-[#C2A677]" : ""}`} />
-            </button>
+            </PoeButton>
 
             {/* Currency Denominator Toggle matching 02_economy.png (ALL | Exalt | Chaos | Annul | Divine) */}
             <div
               role="group"
               aria-label="Currency denominator"
-              className="flex items-center overflow-hidden rounded-[4px] border border-[#2A251F] bg-[#141210]"
+              className="poe-inset flex items-center overflow-hidden border border-[#2A251F] bg-[#141210]"
             >
-              <button
-                type="button"
+              <PoeButton
+                variant={denominator === "all" ? "gold" : "iron"}
                 onClick={() => setDenominator("all")}
-                className={`h-[32px] px-3 text-[11.5px] font-semibold tracking-wide transition-colors ${
-                  denominator === "all"
-                    ? "bg-[#3E362A] text-[#EDE5D5]"
-                    : "text-[#857C6E] hover:bg-[#1F1C18] hover:text-[#EDE5D5]"
-                }`}
+                className="h-[32px]"
               >
                 ALL
-              </button>
+              </PoeButton>
               {(
                 [
                   { id: "exalt", label: "Quote prices in Exalted Orb" },
@@ -366,22 +355,18 @@ export function EconomyScreen() {
                   { id: "divine", label: "Quote prices in Divine Orb" },
                 ] as const
               ).map((curr) => (
-                <button
+                <PoeButton
+                  variant={denominator === curr.id ? "gold" : "iron"}
                   key={curr.id}
-                  type="button"
                   aria-label={curr.label}
                   aria-pressed={denominator === curr.id}
                   data-denominator={curr.id}
                   title={curr.label}
                   onClick={() => setDenominator(curr.id)}
-                  className={`flex h-[32px] items-center justify-center border-l border-[#2A251F] px-2.5 transition-colors ${
-                    denominator === curr.id
-                      ? "bg-[#3E362A] ring-1 ring-[#8C7653] ring-inset"
-                      : "hover:bg-[#1F1C18]"
-                  }`}
+                  className="h-[32px]"
                 >
                   <CurrencyGlyph kind={curr.id} size={18} className="pointer-events-none" />
-                </button>
+                </PoeButton>
               ))}
             </div>
           </div>
@@ -393,60 +378,59 @@ export function EconomyScreen() {
         {/* Full-Width Search Bar */}
         <div className="relative mt-3">
           <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#857C6E]" />
-          <input
+          <PoeInputWell
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder={`Search ${activeCategory.label.toLowerCase()}...`}
-            className="h-[38px] w-full rounded-[4px] border border-[#2A251F] bg-[#110F0D] pr-3 pl-9 text-[13px] text-[#EDE5D5] placeholder-[#857C6E] transition-colors focus:border-[#6E5D42] focus:outline-none"
+            className="poe-field h-[38px] w-full pr-3 pl-9"
           />
         </div>
 
         {/* Warning / Offline Banner */}
         {(errorMsg || snapshot?.warning) && (
-          <div className="mt-3 flex items-center justify-between gap-3 rounded-[4px] border border-[#593E20] bg-[#241A10] px-3.5 py-2 text-[12px] text-[#D99B38]">
+          <div className="poe-inset mt-3 flex items-center justify-between gap-3 border border-[#593E20] bg-[#241A10] px-3.5 py-2 text-[12px] text-[#D99B38]">
             <div className="flex items-center gap-2">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
               <span>{errorMsg ?? snapshot?.warning}</span>
             </div>
-            <button
-              type="button"
+            <PoeButton
+              size="xs"
               onClick={() => void loadCategory(league, selectedCategory, true)}
-              className="rounded-[3px] border border-[#6E5D42] bg-[#1A140F] px-2.5 py-0.5 text-[11px] font-medium text-[#EDE5D5] hover:bg-[#2A2117]"
             >
               Retry
-            </button>
+            </PoeButton>
           </div>
         )}
 
         {/* Dense Sortable Table matching 02_economy.png */}
-        <div className="mt-4 flex min-h-0 flex-1 flex-col overflow-hidden">
-          <div className="grid grid-cols-[1fr_152px_112px_176px_64px] items-center gap-3 border-b border-[#2A251F] px-3 pb-2.5 text-[12px] font-medium text-[#857C6E]">
+        <div className="mt-4 flex min-h-0 flex-1 flex-col poe-economy-ledger overflow-x-auto">
+          <div className="poe-strip grid grid-cols-[1fr_152px_112px_176px_64px] items-center gap-3 px-3 pb-2.5 text-[12px] font-medium text-[#857C6E]">
             <button
               type="button"
               onClick={() => handleSort("item")}
-              className="text-left transition-colors hover:text-[#EDE5D5]"
+              className="poe-row-action text-left transition-colors hover:text-[#EDE5D5]"
             >
               Item{renderSortIcon("item")}
             </button>
             <button
               type="button"
               onClick={() => handleSort("price")}
-              className="text-right transition-colors hover:text-[#EDE5D5]"
+              className="poe-row-action text-right transition-colors hover:text-[#EDE5D5]"
             >
               Price{renderSortIcon("price")}
             </button>
             <button
               type="button"
               onClick={() => handleSort("volume")}
-              className="text-right transition-colors hover:text-[#EDE5D5]"
+              className="poe-row-action text-right transition-colors hover:text-[#EDE5D5]"
             >
               24h Volume{renderSortIcon("volume")}
             </button>
             <button
               type="button"
               onClick={() => handleSort("history")}
-              className="text-center transition-colors hover:text-[#EDE5D5]"
+              className="poe-row-action text-center transition-colors hover:text-[#EDE5D5]"
             >
               History{renderSortIcon("history")}
             </button>
@@ -454,40 +438,39 @@ export function EconomyScreen() {
           </div>
 
           {/* Table Rows Body */}
-          <div className="mt-2 flex-1 space-y-1.5 overflow-y-auto pr-1 pb-2">
+          <div className="flex-1 space-y-px pb-2">
             {isLoading && !snapshot ? (
               Array.from({ length: 10 }).map((_, idx) => (
                 <div
                   key={idx}
-                  className="grid h-[52px] grid-cols-[1fr_152px_112px_176px_64px] items-center gap-3 rounded-[4px] border border-[#2A251F]/60 bg-[#161412] px-3 animate-pulse"
+                  className="poe-ledger-row grid h-[52px] grid-cols-[1fr_152px_112px_176px_64px] items-center gap-3 border border-[#2A251F]/60 bg-[#161412] px-3 animate-pulse"
                 >
                   <div className="flex items-center gap-3">
-                    <div className="h-[36px] w-[36px] rounded-[4px] bg-[#1F1C18]" />
-                    <div className="h-3.5 w-40 rounded bg-[#1F1C18]" />
+                    <div className="h-[36px] w-[36px] bg-[#1F1C18]" />
+                    <div className="h-3.5 w-40 bg-[#1F1C18]" />
                   </div>
-                  <div className="ml-auto h-3.5 w-16 rounded bg-[#1F1C18]" />
-                  <div className="ml-auto h-3.5 w-12 rounded bg-[#1F1C18]" />
-                  <div className="ml-auto h-4 w-28 rounded bg-[#1F1C18]" />
-                  <div className="mx-auto h-7 w-7 rounded bg-[#1F1C18]" />
+                  <div className="ml-auto h-3.5 w-16 bg-[#1F1C18]" />
+                  <div className="ml-auto h-3.5 w-12 bg-[#1F1C18]" />
+                  <div className="ml-auto h-4 w-28 bg-[#1F1C18]" />
+                  <div className="mx-auto h-7 w-7 bg-[#1F1C18]" />
                 </div>
               ))
             ) : filteredAndSorted.length === 0 ? (
               crossCategoryMatches.length > 0 && searchQuery.trim() ? (
-                <div className="mt-1 flex items-center justify-between rounded-[4px] border border-[#2A251F] bg-[#161412]/90 px-3.5 py-2.5 text-[12px] text-[#C5BCB0]">
+                <div className="poe-inset mt-1 flex items-center justify-between border border-[#2A251F] bg-[#161412]/90 px-3.5 py-2.5 text-[12px] text-[#C5BCB0]">
                   <span>
                     No matches for <strong className="text-[#EDE5D5]">&ldquo;{searchQuery.trim()}&rdquo;</strong> in{" "}
                     <span className="text-[#EDE5D5]">{activeCategory.label}</span>.
                   </span>
-                  <button
-                    type="button"
+                  <PoeButton
+                    size="xs"
                     onClick={() => setSearchQuery("")}
-                    className="rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-2 py-0.5 text-[11px] text-[#857C6E] transition-colors hover:border-[#4A4033] hover:text-[#EDE5D5]"
                   >
                     Clear filter
-                  </button>
+                  </PoeButton>
                 </div>
               ) : (
-                <div className="mt-2 flex min-h-[260px] flex-col items-center justify-center rounded-[4px] border border-[#2A251F] bg-[#161412]/90 px-6 text-center">
+                <div className="poe-inset mt-2 flex min-h-[260px] flex-col items-center justify-center border border-[#2A251F] bg-[#161412]/90 px-6 text-center">
                   <h2 className="font-display text-[16px] font-semibold text-[#EDE5D5]">
                     {selectedCategory === "favorites"
                       ? "No Favorited Items Yet"
@@ -505,13 +488,13 @@ export function EconomyScreen() {
                         : `poe.ninja currently reports 0 active exchange listings for ${activeCategory.label} in ${league}.`}
                   </p>
                   {selectedCategory === "favorites" && (
-                    <button
-                      type="button"
+                    <PoeButton
+                      variant="bronze"
                       onClick={() => setSelectedCategory("currency")}
-                      className="mt-3.5 rounded-[3px] border border-[#6E5D42] bg-[#1F1C18] px-3.5 py-1.5 text-[12px] font-medium text-[#EDE5D5] transition-colors hover:bg-[#3E362A]/70"
+                      className="mt-3.5"
                     >
                       Browse Currency
-                    </button>
+                    </PoeButton>
                   )}
                 </div>
               )
@@ -549,7 +532,7 @@ export function EconomyScreen() {
                   <div
                     key={`${row.category}::${row.id}`}
                     style={rowTintStyle}
-                    className={`grid h-[54px] grid-cols-[1fr_152px_112px_176px_64px] items-center gap-3 overflow-hidden rounded-[4px] border pr-3 pl-0 transition-colors ${rowBorderCls}`}
+                    className={`poe-ledger-row grid h-[54px] grid-cols-[1fr_152px_112px_176px_64px] items-center gap-3 overflow-hidden border pr-3 pl-0 transition-colors ${rowBorderCls}`}
                   >
                     {/* Seamless Full-Height Tinted Left Icon Column + Name */}
                     <div className="flex h-full min-w-0 items-center gap-3.5">
@@ -608,8 +591,8 @@ export function EconomyScreen() {
 
                     {/* Favorite Bookmark Action */}
                     <div className="flex justify-center">
-                      <button
-                        type="button"
+                      <PoeButton
+                        variant={isFav ? "gold" : "iron"}
                         aria-label={
                           isFav
                             ? `Remove ${row.name} from favorites`
@@ -617,16 +600,12 @@ export function EconomyScreen() {
                         }
                         aria-pressed={isFav}
                         onClick={() => void toggleFavorite(row, league)}
-                        className={`flex h-[30px] w-[30px] items-center justify-center rounded-[4px] border transition-colors ${
-                          isFav
-                            ? "border-[#8C7653] bg-[#3E362A]/75 text-[#E8C882]"
-                            : "border-[#2A251F] bg-[#141210] text-[#857C6E] hover:border-[#4A4033] hover:bg-[#1F1C18] hover:text-[#EDE5D5]"
-                        }`}
+                        className="h-[30px] w-[30px]"
                       >
                         <Bookmark
                           className={`h-3.5 w-3.5 ${isFav ? "fill-[#E8C882]" : ""}`}
                         />
-                      </button>
+                      </PoeButton>
                     </div>
                   </div>
                 );
@@ -635,15 +614,15 @@ export function EconomyScreen() {
 
             {/* Cross-Category Fallback Section (never a dead end when searching on another tab) */}
             {searchQuery.trim().length >= 2 && crossCategoryMatches.length > 0 && (
-              <div className="mt-4 rounded-[4px] border border-[#4A4033] bg-[#141210] p-3">
+              <PoePanel variant="recessed" className="poe-card mt-4">
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span className="font-display text-[12.5px] font-semibold tracking-wide text-[#EDE5D5]">
                       Matches in Other Categories
                     </span>
-                    <span className="rounded-[2px] border border-[#2A251F] bg-[#161412] px-1.5 py-0.2 text-[10.5px] text-[#C2A677] tabular-nums">
+                    <PoePlate tone="gold" className="tabular-nums">
                       {crossCategoryMatches.length}
-                    </span>
+                    </PoePlate>
                   </div>
                   {crossWarming && (
                     <span className="text-[11px] text-[#857C6E]">
@@ -677,10 +656,10 @@ export function EconomyScreen() {
                           }
                           jumpToItem(league, m.category, m.name);
                         }}
-                        className="flex items-center justify-between gap-2.5 rounded-[4px] border border-[#2A251F] bg-[#161412] px-2.5 py-1.5 text-left transition-colors hover:border-[#6E5D42] hover:bg-[#1F1C18]"
+                        className="poe-row-action flex items-center justify-between gap-2.5 border border-[#2A251F] bg-[#161412] px-2.5 py-1.5 text-left transition-colors hover:border-[#6E5D42] hover:bg-[#1F1C18]"
                       >
                         <div className="flex min-w-0 items-center gap-2.5">
-                          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[3px] bg-[#221F1B]">
+                          <div className="flex h-7 w-7 shrink-0 items-center justify-center bg-[#221F1B]">
                             <AssetImage
                               src={m.iconUrl}
                               alt={m.name}
@@ -727,7 +706,7 @@ export function EconomyScreen() {
                     );
                   })}
                 </div>
-              </div>
+              </PoePanel>
             )}
           </div>
         </div>

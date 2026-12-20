@@ -1,9 +1,8 @@
+import { PoePanel, PoeTabBar } from "@/components/poe2";
 import { useState } from "react";
 import { BookOpen } from "lucide-react";
 import { CheatSheetsPanel } from "@/components/cheatsheets/CheatSheetsPanel";
 import { WaystoneRegexPanel } from "@/components/cheatsheets/WaystoneRegexPanel";
-import { OrnateFrame } from "@/components/ornaments/OrnateFrame";
-import { SubtabFiligree } from "@/components/ornaments/SubtabFiligree";
 
 type ScreenTab = "waystone" | "cheatsheets";
 
@@ -15,8 +14,8 @@ export function CheatSheetsScreen({ initialTab = "cheatsheets" }: { initialTab?:
   const [tab, setTab] = useState<ScreenTab>(initialTab);
 
   return (
-    <div className="flex h-full flex-col gap-4 overflow-y-auto p-5">
-      <OrnateFrame innerClassName="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+    <div className="poe-workspace poe-scroll flex h-full flex-col gap-4 overflow-y-auto p-5">
+      <PoePanel variant="recessed" className="poe-page-heading flex shrink-0 flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <BookOpen className="h-5 w-5 text-[#A48B62]" />
           <div>
@@ -29,31 +28,17 @@ export function CheatSheetsScreen({ initialTab = "cheatsheets" }: { initialTab?:
             </p>
           </div>
         </div>
-      </OrnateFrame>
+      </PoePanel>
 
-      <div className="flex items-center gap-7 border-b border-[#2A251F] px-2 pb-2.5">
-        {(
-          [
-            { id: "waystone", label: "Waystone Regex Builder" },
-            { id: "cheatsheets", label: "PoE 2 Cheat Sheets" },
-          ] as const
-        ).map((item) => {
-          const active = tab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setTab(item.id)}
-              className={`relative px-1.5 py-1 text-[13px] font-medium transition-colors ${
-                active ? "text-[#EDE5D5]" : "text-[#857C6E] hover:text-[#C5BCB0]"
-              }`}
-            >
-              <span>{item.label}</span>
-              {active && <SubtabFiligree />}
-            </button>
-          );
-        })}
-      </div>
+      <PoeTabBar
+        aria-label="Reference tools"
+        value={tab}
+        onValueChange={setTab}
+        tabs={[
+          { value: "waystone", label: "Waystone Regex Builder" },
+          { value: "cheatsheets", label: "PoE 2 Cheat Sheets" },
+        ]}
+      />
 
       {tab === "waystone" ? (
         <WaystoneRegexPanel />

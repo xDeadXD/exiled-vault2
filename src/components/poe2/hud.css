@@ -1,0 +1,308 @@
+/* Presentation of the three floating widgets only. */
+.poe-hud-edit {
+  box-shadow: inset 0 0 0 2px var(--poe-brass), inset 0 0 28px #030201aa;
+  background: #0d0c0a33;
+}
+
+.poe-hud-banner {
+  pointer-events: auto;
+  position: absolute;
+  z-index: 1;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  padding: 9px 13px;
+  border: 0 solid transparent;
+  border-image: var(--poe-hud-frame);
+  box-shadow: 0 5px 14px #000b;
+  color: var(--poe-ivory);
+  font: 14px/1.2 var(--font-serif);
+}
+
+/* Leave the in-app title bar and the default widget handles unobstructed. */
+.hud-window .poe-hud-banner { top: 8px; bottom: auto; }
+.poe-hud-banner :is(.poe-plate, .poe-button) { flex: none; }
+
+.poe-hud-heading .poe-number, .poe-hud-caption .poe-number {
+  font-size: 11px;
+  color: var(--poe-muted);
+}
+
+.poe-hud .poe-hud-icon { width: 19px; height: 22px; padding: 0; color: var(--poe-glint); }
+.poe-hud-controls .poe-plate { font-size: 11px; }
+
+.poe-route-header .poe-hud-heading { gap: 6px; }
+.poe-route-header .poe-hud-controls { gap: 1px; }
+.poe-route-header .poe-button[aria-pressed] { padding-inline: 7px; }
+
+.poe-zone-title {
+  min-width: 0;
+  font-size: 14px;
+  line-height: 16px;
+  letter-spacing: -.01em;
+  text-wrap: balance;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.poe-zone-stud {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  transform: rotate(45deg);
+  background: linear-gradient(#ac9064, #4d3d27);
+  box-shadow: inset 1px 1px #c9af82, 0 0 0 1px #0b0806;
+}
+
+.poe-zone-stud[data-live="true"] {
+  background: linear-gradient(#9ac5a5, #306445);
+}
+
+.poe-hud-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 0;
+  font-size: 13px;
+}
+
+.poe-hud-caption { color: var(--poe-muted); flex: none; }
+.poe-wealth { padding: 4px; }
+.poe-wealth .poe-hud-row { padding: 1px 4px 0; color: var(--poe-gold); }
+
+.poe-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  box-shadow: var(--poe-recess);
+  background: #05040469;
+  padding: 5px 2px;
+}
+
+.poe-metrics > div {
+  display: flex;
+  position: relative;
+  flex-direction: column-reverse;
+  align-items: center;
+  justify-content: center;
+}
+
+.poe-metrics > div + div::before {
+  position: absolute;
+  content: "";
+  inset: 0 auto 0 0;
+  width: 2px;
+  background: linear-gradient(transparent, var(--poe-brass), transparent) left / 1px 100% no-repeat,
+              linear-gradient(transparent, #000, transparent) right / 1px 100% no-repeat;
+}
+
+.poe-metrics dt { color: var(--poe-glint); font-size: 13px; }
+.poe-metrics dd {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  flex-wrap: wrap;
+  column-gap: 3px;
+  font-weight: 600;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.poe-metrics small { color: var(--poe-muted); font-size: 10px; font-weight: 400; }
+.poe-metrics [data-trend] { align-items: center; }
+.poe-metrics [data-trend="gain"] { color: #9bd69b; }
+.poe-metrics [data-trend="loss"] { color: #ef8d7f; }
+
+.poe-empty {
+  padding: 8px 12px 10px;
+  font-size: 14px;
+  color: var(--poe-muted);
+}
+
+.poe-route-steps {
+  max-height: 232px;
+  overflow-y: auto;
+  padding: 3px 5px;
+}
+
+.poe-route-steps .poe-empty { padding: 4px 5px; }
+
+.poe-route-step {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 4px 5px;
+  cursor: pointer;
+  text-align: left;
+  text-shadow: var(--poe-etch);
+  font: 15px/1.15 var(--font-serif);
+}
+
+.poe-route-step + .poe-route-step { box-shadow: inset 0 1px #9486721a; }
+.poe-route-step:hover { background: linear-gradient(90deg, #956c322e, #e8be7e12, transparent); }
+
+.poe-route-check {
+  --poe-check: url("../../assets/poe2-ui/market-check.webp");
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin-top: 1px;
+  border: 0 solid transparent;
+  border-image: var(--poe-check) 7 / 2px;
+  background: #080706;
+  box-shadow: var(--poe-recess);
+}
+
+.poe-route-step:hover .poe-route-check { filter: brightness(1.28); }
+.poe-route-step[aria-pressed="true"] .poe-route-check { border-image-slice: 7 fill; }
+.poe-route-done { color: #a29889; text-decoration: line-through; }
+.poe-route-optional { color: #c0b7a7; }
+
+.poe-route-objective {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: 2px 6px;
+  overflow-wrap: anywhere;
+}
+
+.poe-quest-item {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  flex: none;
+  filter: drop-shadow(0 1px 2px #000);
+}
+
+.poe-route-step[aria-pressed="true"] .poe-quest-item { filter: grayscale(1); opacity: .45; }
+.poe-route-links {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 8px 6px;
+}
+
+.poe-route-links .poe-button {
+  justify-content: space-between;
+  text-align: left;
+  font-size: 13px;
+  min-height: 22px;
+}
+
+.poe-route-links .poe-button--ghost { padding-inline: 3px; color: var(--poe-glint); }
+.poe-route-target { color: var(--poe-ivory); }
+.poe-detour-reward { max-width: 46%; color: var(--poe-gold); font-size: 12px; }
+
+/* Keep WhisperCard's clipboard, confirmation and status handling shared with
+   the dock. Only its HUD instance receives the forged skins below. */
+.poe-trades { padding: 4px; }
+.poe-trades > .poe-plate { display: flex; width: fit-content; margin: 4px auto 0; }
+
+.poe-whisper > div {
+  padding: 5px 6px;
+  background: linear-gradient(#04040473, #0d0c0b44);
+  border: 0;
+  border-radius: 0;
+  box-shadow: var(--poe-recess);
+  font: 14px/1.2 var(--font-serif);
+}
+
+.poe-whisper .truncate { font-size: 14px; }
+
+/* Let exceptionally long currency names move the price and status controls
+   together to a second line before they can crowd the player name. */
+.poe-whisper > div > :first-child { flex-wrap: wrap; gap: 3px 5px; }
+.poe-whisper > div > :first-child > :first-child { flex: 1 0 115px; gap: 4px; }
+.poe-whisper > div > :first-child > :first-child:has(span.border[title]) { flex-basis: 164px; }
+.poe-whisper div.tabular-nums {
+  max-width: 100%;
+  margin-left: auto;
+  gap: 4px;
+  font-family: var(--font-sans);
+}
+
+.poe-whisper div.tabular-nums > span { color: var(--poe-muted); }
+.poe-whisper div.tabular-nums > span:has(span) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--poe-ivory);
+}
+
+.poe-whisper div.tabular-nums > span > span:first-child { flex: none; }
+.poe-whisper div.tabular-nums > div { flex: none; }
+
+.poe-whisper span.border {
+  max-width: 100%;
+  padding: 1px 4px;
+  font: 11.5px/1.25 "Fontin SmallCaps", "Cinzel", serif;
+  letter-spacing: normal;
+  border-radius: 0;
+  border: 1px solid var(--poe-patina);
+  box-shadow: var(--poe-recess);
+  background: var(--poe-surface);
+  color: var(--poe-gold);
+}
+
+.poe-whisper span.border.tabular-nums {
+  flex-shrink: 1;
+  overflow-wrap: anywhere;
+  font: 10.5px/1.45 var(--font-sans);
+  color: var(--poe-ivory);
+}
+
+.poe-whisper[data-direction="incoming"] span.border:has(svg),
+.poe-whisper span.border[title] { color: #9fd3ae; }
+.poe-whisper span.animate-pulse { display: none; }
+
+.poe-whisper button {
+  justify-content: center;
+  padding: 3px;
+  min-height: 20px;
+  min-width: 19px;
+  border: 0 solid transparent;
+  border-radius: 0;
+  border-image: var(--poe-iron-face) 20 26 fill / 5px 7px;
+  background: transparent;
+  color: #d3cbbc;
+  cursor: pointer;
+  text-shadow: var(--poe-etch);
+  font: 12px/1.15 "Fontin SmallCaps", "Cinzel", serif;
+}
+
+.poe-whisper button svg { filter: saturate(.65); }
+.poe-whisper button:hover {
+  color: #ffebc2;
+  filter: brightness(1.2);
+}
+
+.poe-whisper button:active { box-shadow: inset 0 2px 5px #000d; filter: brightness(.82); }
+.poe-whisper > div > :nth-child(2) > div { max-width: 100%; }
+.poe-whisper > div > :last-child { margin-top: 6px; }
+.poe-whisper > div > :last-child > :first-child {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px 3px;
+}
+
+.poe-whisper[data-direction="outgoing"] > div > :last-child > :first-child {
+  grid-template-columns: none;
+  grid-auto-flow: column;
+}
+
+.poe-whisper > div > :last-child > :first-child > button:first-child {
+  border-image-source: var(--poe-bronze-face);
+  color: #f8dfb1;
+}
+
+.poe-whisper button:has(.lucide-check, .lucide-shopping-bag) { color: #b5d7b6; }
+.poe-whisper button:has(.lucide-x):hover { color: #eda497; }

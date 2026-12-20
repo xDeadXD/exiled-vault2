@@ -1,3 +1,4 @@
+import { PoeButton, PoePanel, PoePlate, PoeInputWell, PoeTabBar, type PoePlateTone } from "@/components/poe2";
 import { useEffect, useMemo, useState } from "react";
 import {
   Compass,
@@ -10,7 +11,6 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { SubtabFiligree } from "@/components/ornaments/SubtabFiligree";
 import { AssetImage } from "@/components/ui/AssetImage";
 import { useSlice6Store } from "@/store/useSlice6Store";
 
@@ -20,10 +20,10 @@ interface CheatSheetsPanelProps {
   onOpenWaystoneBuilder?: () => void;
 }
 
-const SOCKETABLE_KIND_BADGE: Record<string, string> = {
-  Rune: "border-[#6E5D42]/70 bg-[#272017] text-[#DFC38E]",
-  "Soul Core": "border-[#5B4675] bg-[#21182B] text-[#C9B3E8]",
-  Idol: "border-[#2D5E43] bg-[#16291F] text-[#83E0A4]",
+const SOCKETABLE_KIND_BADGE: Record<string, PoePlateTone> = {
+  Rune: "gold",
+  "Soul Core": "magic",
+  Idol: "gem",
 };
 
 function renderInlineCodeText(text: string) {
@@ -36,7 +36,7 @@ function renderInlineCodeText(text: string) {
           return (
             <code
               key={i}
-              className="rounded-[2px] border border-[#3B3328] bg-[#1E1A15] px-1 py-[0.5px] font-mono text-[10.5px] text-[#DFC38E]"
+              className="poe-inset border border-[#3B3328] bg-[#1E1A15] px-1 py-[0.5px] font-mono text-[10.5px] text-[#DFC38E]"
             >
               {seg.slice(1, -1)}
             </code>
@@ -163,7 +163,7 @@ export function CheatSheetsPanel({ onOpenWaystoneBuilder }: CheatSheetsPanelProp
 
   if (loading && !data) {
     return (
-      <div className="flex flex-1 items-center justify-center rounded-[4px] border border-[#2A251F] bg-[#161412] p-10 text-[12.5px] text-[#857C6E]">
+      <div className="poe-inset flex flex-1 items-center justify-center border border-[#2A251F] bg-[#161412] p-10 text-[12.5px] text-[#857C6E]">
         Loading Path of Exile 2 quick reference sheets…
       </div>
     );
@@ -171,7 +171,7 @@ export function CheatSheetsPanel({ onOpenWaystoneBuilder }: CheatSheetsPanelProp
 
   if (!data) {
     return (
-      <div className="flex flex-1 items-center justify-center rounded-[4px] border border-[#2A251F] bg-[#161412] p-10 text-[12.5px] text-[#857C6E]">
+      <div className="poe-inset flex flex-1 items-center justify-center border border-[#2A251F] bg-[#161412] p-10 text-[12.5px] text-[#857C6E]">
         Unable to load PoE 2 Cheat Sheets data.
       </div>
     );
@@ -179,58 +179,60 @@ export function CheatSheetsPanel({ onOpenWaystoneBuilder }: CheatSheetsPanelProp
 
   return (
     <div className="flex flex-col gap-4">
-      {/* Top Global Search + Sub-Tab Filigree Bar */}
-      <div className="flex flex-col gap-3 rounded-[4px] border border-[#2A251F] bg-[#161412] p-3.5">
+      {/* Search and reference categories */}
+      <PoePanel variant="recessed" className="poe-card flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="relative min-w-[260px] flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#857C6E]" />
-            <input
+            <PoeInputWell
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Instant search across all PoE 2 sheets (e.g. Soul Core, Arbiter, Spirit, Desecrated, Omen, Essence)..."
-              className="h-[34px] w-full rounded-[3px] border border-[#2A251F] bg-[#110F0D] pr-8 pl-9 text-[12.5px] text-[#EDE5D5] placeholder-[#857C6E] focus:border-[#6E5D42] focus:outline-none"
+              className="poe-field h-[34px] w-full pr-8 pl-9"
             />
             {searchQuery && (
-              <button
-                type="button"
+              <PoeButton
+                size="xs"
+                variant="ghost"
                 onClick={() => setSearchQuery("")}
                 aria-label="Clear cheat sheet search"
-                className="absolute top-1/2 right-2.5 -translate-y-1/2 text-[#857C6E] hover:text-[#EDE5D5]"
+                className="poe-icon-action absolute right-2.5"
               >
                 <X className="h-3.5 w-3.5" />
-              </button>
+              </PoeButton>
             )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             {payload?.usingUserOverride && (
-              <span
+              <PoePlate
+                tone="gem"
                 title={`Loaded from ${payload.overrideDir}`}
-                className="rounded-[2px] border border-[#294D33] bg-[#1A3020] px-2 py-1 text-[10.5px] font-medium text-[#74DF84]"
               >
                 User JSON Override
-              </span>
+              </PoePlate>
             )}
-            <span className="rounded-[2px] border border-[#2A251F] bg-[#1F1C18] px-2 py-1 text-[10.5px] text-[#A48B62]">
+            <PoePlate tone="gold">
               PoE 2 · {data.version}
-            </span>
+            </PoePlate>
             {onOpenWaystoneBuilder && (
-              <button
-                type="button"
+              <PoeButton
+                variant="bronze"
                 onClick={onOpenWaystoneBuilder}
-                className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#4A4033] bg-[#1F1C18] px-2.5 py-1 text-[11.5px] text-[#DFC38E] transition-colors hover:border-[#6E5D42] hover:text-[#EDE5D5]"
               >
                 <ShieldAlert className="h-3.5 w-3.5" />
                 <span>Waystone Regex</span>
-              </button>
+              </PoeButton>
             )}
           </div>
         </div>
 
-        {/* Sheet Sub-Tabs with Filigree */}
-        <div className="flex flex-wrap items-center gap-6 border-b border-[#2A251F] px-1 pb-2">
-          {(
+        <PoeTabBar
+          aria-label="Cheat sheets"
+          value={activeTab}
+          onValueChange={setActiveTab}
+          tabs={(
             [
               {
                 id: "socketables" as const,
@@ -248,38 +250,17 @@ export function CheatSheetsPanel({ onOpenWaystoneBuilder }: CheatSheetsPanelProp
                 count: atlasMatchCount,
               },
             ] as const
-          ).map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`relative flex items-center gap-2 px-1 py-1 text-[12.5px] font-medium transition-colors ${
-                  active ? "text-[#EDE5D5]" : "text-[#857C6E] hover:text-[#C5BCB0]"
-                }`}
-              >
-                <span>{tab.label}</span>
-                <span
-                  className={`rounded-[2px] border px-1.5 py-0.2 text-[10px] tabular-nums ${
-                    active
-                      ? "border-[#6E5D42] bg-[#3E362A]/70 text-[#EDE5D5]"
-                      : "border-[#2A251F] bg-[#1F1C18] text-[#857C6E]"
-                  }`}
-                >
-                  {tab.count}
-                </span>
-                {active && <SubtabFiligree />}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+          ).map(({ id, label, count }) => ({
+            value: id,
+            label: <>{label}<PoePlate tone={activeTab === id ? "gold" : "iron"}>{count}</PoePlate></>,
+          }))}
+          />
+      </PoePanel>
 
       {/* TAB 1: Runes, Soul Cores & Idols */}
       {activeTab === "socketables" && (
-        <section className="overflow-hidden rounded-[4px] border border-[#2A251F] bg-[#161412]">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2A251F] bg-[#141210] px-4 py-2.5">
+        <PoePanel variant="recessed" className="poe-card overflow-hidden">
+          <div className="poe-strip flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
             <div className="flex items-center gap-2">
               <Gem className="h-4 w-4 text-[#A48B62]" />
               <span className="text-[12.5px] font-semibold text-[#EDE5D5]">
@@ -291,18 +272,14 @@ export function CheatSheetsPanel({ onOpenWaystoneBuilder }: CheatSheetsPanelProp
               {(["All", "Rune", "Soul Core", "Idol"] as const).map((k) => {
                 const active = socketableKind === k;
                 return (
-                  <button
+                  <PoeButton
+                    size="xs"
+                    variant={active ? "gold" : "iron"}
                     key={k}
-                    type="button"
                     onClick={() => setSocketableKind(k)}
-                    className={`rounded-[3px] border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
-                      active
-                        ? "border-[#6E5D42] bg-[#3E362A]/80 text-[#EDE5D5]"
-                        : "border-[#2A251F] bg-[#161412] text-[#857C6E] hover:border-[#4A4033] hover:text-[#C5BCB0]"
-                    }`}
                   >
                     {k}
-                  </button>
+                  </PoeButton>
                 );
               })}
             </div>
@@ -332,7 +309,7 @@ export function CheatSheetsPanel({ onOpenWaystoneBuilder }: CheatSheetsPanelProp
                     >
                       <td className="px-3.5 py-2.5 align-middle">
                         <div className="flex items-center gap-2.5">
-                          <div className="flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-[3px] border border-[#2C261F] bg-[#0D0C0A]">
+                          <div className="poe-inset flex h-[32px] w-[32px] shrink-0 items-center justify-center border border-[#2C261F] bg-[#0D0C0A]">
                             <AssetImage
                               src={entry.iconUrl}
                               alt={entry.name}
@@ -345,14 +322,9 @@ export function CheatSheetsPanel({ onOpenWaystoneBuilder }: CheatSheetsPanelProp
                           </div>
                           <div className="min-w-0">
                             <div className="font-medium text-[#EDE5D5]">{entry.name}</div>
-                            <span
-                              className={`mt-0.5 inline-block rounded-[2px] border px-1.5 py-0.2 text-[9.5px] font-medium ${
-                                SOCKETABLE_KIND_BADGE[entry.kind] ??
-                                "border-[#4A4033] bg-[#1F1C18] text-[#C5BCB0]"
-                              }`}
-                            >
+                            <PoePlate tone={SOCKETABLE_KIND_BADGE[entry.kind]} className="poe-tag mt-0.5">
                               {entry.kind}
-                            </span>
+                            </PoePlate>
                           </div>
                         </div>
                       </td>
@@ -374,14 +346,14 @@ export function CheatSheetsPanel({ onOpenWaystoneBuilder }: CheatSheetsPanelProp
               </table>
             </div>
           )}
-        </section>
+        </PoePanel>
       )}
 
       {/* TAB 2: Endgame Pinnacle Bosses */}
       {activeTab === "bosses" && (
         <div>
           {filteredBosses.length === 0 ? (
-            <div className="rounded-[4px] border border-[#2A251F] bg-[#161412] p-8 text-center text-[12.5px] text-[#857C6E]">
+            <div className="poe-inset border border-[#2A251F] bg-[#161412] p-8 text-center text-[12.5px] text-[#857C6E]">
               No PoE 2 Pinnacle Bosses match &ldquo;{searchQuery}&rdquo;.
             </div>
           ) : (
@@ -389,11 +361,11 @@ export function CheatSheetsPanel({ onOpenWaystoneBuilder }: CheatSheetsPanelProp
               {filteredBosses.map((boss) => (
                 <article
                   key={boss.id}
-                  className="flex flex-col gap-3 rounded-[4px] border border-[#2A251F] bg-[#161412] p-4 transition-colors hover:border-[#4A4033]"
+                  className="poe-inset flex flex-col gap-3 border border-[#2A251F] bg-[#161412] p-4 transition-colors hover:border-[#4A4033]"
                 >
-                  <div className="flex items-start justify-between gap-3 border-b border-[#2A251F] pb-3">
+                  <div className="poe-boss-heading flex flex-wrap items-start justify-between gap-3 border-b border-[#2A251F] pb-3">
                     <div className="flex items-center gap-3">
-                      <div className="flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-[4px] border border-[#6E5D42]/70 bg-[#0D0C0A] shadow-[inset_0_0_12px_rgba(164,139,98,0.12)]">
+                      <div className="poe-inset flex h-[46px] w-[46px] shrink-0 items-center justify-center border border-[#6E5D42]/70 bg-[#0D0C0A] shadow-[inset_0_0_12px_rgba(164,139,98,0.12)]">
                         <AssetImage
                           src={boss.iconUrl}
                           alt={boss.name}
@@ -412,12 +384,12 @@ export function CheatSheetsPanel({ onOpenWaystoneBuilder }: CheatSheetsPanelProp
                       </div>
                     </div>
 
-                    <span className="shrink-0 rounded-[3px] border border-[#6E5D42]/70 bg-[#241E17] px-2 py-1 text-[10.5px] font-medium text-[#DFC38E]">
+                    <PoePlate tone="gold" className="shrink-0">
                       {boss.entryKey}
-                    </span>
+                    </PoePlate>
                   </div>
 
-                  <div className="rounded-[3px] border border-[#2A251F] bg-[#12100E] px-3 py-2 text-[11.5px] leading-relaxed text-[#C5BCB0]">
+                  <div className="poe-inset border border-[#2A251F] bg-[#12100E] px-3 py-2 text-[11.5px] leading-relaxed text-[#C5BCB0]">
                     <span className="font-semibold text-[#A48B62]">How to Obtain: </span>
                     {boss.howToObtain}
                   </div>
@@ -429,7 +401,7 @@ export function CheatSheetsPanel({ onOpenWaystoneBuilder }: CheatSheetsPanelProp
                     <ul className="space-y-1 text-[12px] leading-relaxed text-[#C5BCB0]">
                       {boss.keyMechanics.map((mech, idx) => (
                         <li key={idx} className="flex items-start gap-2">
-                          <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#A48B62]" />
+                          <span className="mt-1.5 h-1.5 w-1.5 shrink-0 bg-[#A48B62]" />
                           <span>{mech}</span>
                         </li>
                       ))}
@@ -442,12 +414,12 @@ export function CheatSheetsPanel({ onOpenWaystoneBuilder }: CheatSheetsPanelProp
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       {boss.notableDrops.map((drop) => (
-                        <span
+                        <PoePlate
+                          tone="gold"
                           key={drop}
-                          className="rounded-[2px] border border-[#4A4033] bg-[#1F1C18] px-2 py-0.5 text-[11px] font-medium text-[#DFC38E]"
                         >
                           {drop}
-                        </span>
+                        </PoePlate>
                       ))}
                     </div>
                   </div>
@@ -462,7 +434,7 @@ export function CheatSheetsPanel({ onOpenWaystoneBuilder }: CheatSheetsPanelProp
       {activeTab === "atlas" && (
         <div className="flex flex-col gap-5">
           {atlasMatchCount === 0 ? (
-            <div className="rounded-[4px] border border-[#2A251F] bg-[#161412] p-8 text-center text-[12.5px] text-[#857C6E]">
+            <div className="poe-inset border border-[#2A251F] bg-[#161412] p-8 text-center text-[12.5px] text-[#857C6E]">
               No PoE 2 Atlas, Tablet, Omen, or Essence entries match &ldquo;{searchQuery}&rdquo;.
             </div>
           ) : (
@@ -480,11 +452,11 @@ export function CheatSheetsPanel({ onOpenWaystoneBuilder }: CheatSheetsPanelProp
                     {filteredItemStates.map((st) => (
                       <div
                         key={st.id}
-                        className="flex flex-col gap-2.5 rounded-[4px] border border-[#2A251F] bg-[#161412] p-3.5"
+                        className="poe-inset flex flex-col gap-2.5 border border-[#2A251F] bg-[#161412] p-3.5"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2.5">
-                            <div className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[3px] border border-[#2C261F] bg-[#0D0C0A]">
+                            <div className="poe-inset flex h-[34px] w-[34px] shrink-0 items-center justify-center border border-[#2C261F] bg-[#0D0C0A]">
                               <AssetImage
                                 src={st.iconUrl}
                                 alt={st.title}
@@ -499,15 +471,15 @@ export function CheatSheetsPanel({ onOpenWaystoneBuilder }: CheatSheetsPanelProp
                               {st.title}
                             </h4>
                           </div>
-                          <span className="rounded-[2px] border border-[#6E5D42]/70 bg-[#241E17] px-2 py-0.5 text-[10px] font-semibold text-[#DFC38E]">
+                          <PoePlate tone="gold">
                             {st.badge}
-                          </span>
+                          </PoePlate>
                         </div>
                         <p className="text-[12px] leading-relaxed text-[#C5BCB0]">{st.summary}</p>
                         <ul className="space-y-1 text-[11.5px] text-[#9A9184]">
                           {st.bullets.map((b, i) => (
                             <li key={i} className="flex items-start gap-2">
-                              <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-[#A48B62]" />
+                              <span className="mt-1.5 h-1 w-1 shrink-0 bg-[#A48B62]" />
                               <span>{renderInlineCodeText(b)}</span>
                             </li>
                           ))}
@@ -531,9 +503,9 @@ export function CheatSheetsPanel({ onOpenWaystoneBuilder }: CheatSheetsPanelProp
                     {filteredTablets.map((tab) => (
                       <div
                         key={tab.id}
-                        className="flex items-start gap-3 rounded-[4px] border border-[#2A251F] bg-[#161412] p-3"
+                        className="poe-inset flex items-start gap-3 border border-[#2A251F] bg-[#161412] p-3"
                       >
-                        <div className="flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-[3px] border border-[#2C261F] bg-[#0D0C0A]">
+                        <div className="poe-inset flex h-[36px] w-[36px] shrink-0 items-center justify-center border border-[#2C261F] bg-[#0D0C0A]">
                           <AssetImage
                             src={tab.iconUrl}
                             alt={tab.name}
@@ -549,9 +521,9 @@ export function CheatSheetsPanel({ onOpenWaystoneBuilder }: CheatSheetsPanelProp
                             <span className="text-[12.5px] font-semibold text-[#EDE5D5]">
                               {tab.name}
                             </span>
-                            <span className="rounded-[2px] border border-[#4A4033] bg-[#1F1C18] px-1.5 py-0.2 text-[10px] text-[#DFC38E]">
+                            <PoePlate tone="gold">
                               {tab.mechanic}
-                            </span>
+                            </PoePlate>
                           </div>
                           <p className="mt-1 text-[11.5px] leading-relaxed text-[#C5BCB0]">
                             {tab.effect}
@@ -565,8 +537,8 @@ export function CheatSheetsPanel({ onOpenWaystoneBuilder }: CheatSheetsPanelProp
 
               {/* Ritual Omens */}
               {filteredOmens.length > 0 && (
-                <section className="overflow-hidden rounded-[4px] border border-[#2A251F] bg-[#161412]">
-                  <div className="flex items-center gap-2 border-b border-[#2A251F] bg-[#141210] px-4 py-2.5">
+                <PoePanel variant="recessed" className="poe-card overflow-hidden">
+                  <div className="poe-strip flex items-center gap-2 px-4 py-2.5">
                     <ScrollText className="h-4 w-4 text-[#A48B62]" />
                     <h3 className="font-display text-[15px] font-semibold text-[#EDE5D5]">
                       Ritual Omens (Active in Inventory)
@@ -586,7 +558,7 @@ export function CheatSheetsPanel({ onOpenWaystoneBuilder }: CheatSheetsPanelProp
                           <tr key={omen.id} className="hover:bg-[#1E1B17]">
                             <td className="px-3.5 py-2">
                               <div className="flex items-center gap-2.5">
-                                <div className="flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-[3px] border border-[#2C261F] bg-[#0D0C0A]">
+                                <div className="poe-inset flex h-[28px] w-[28px] shrink-0 items-center justify-center border border-[#2C261F] bg-[#0D0C0A]">
                                   <AssetImage
                                     src={omen.iconUrl}
                                     alt={omen.name}
@@ -610,13 +582,13 @@ export function CheatSheetsPanel({ onOpenWaystoneBuilder }: CheatSheetsPanelProp
                       </tbody>
                     </table>
                   </div>
-                </section>
+                </PoePanel>
               )}
 
               {/* PoE 2 Essences */}
               {filteredEssences.length > 0 && (
-                <section className="overflow-hidden rounded-[4px] border border-[#2A251F] bg-[#161412]">
-                  <div className="flex items-center gap-2 border-b border-[#2A251F] bg-[#141210] px-4 py-2.5">
+                <PoePanel variant="recessed" className="poe-card overflow-hidden">
+                  <div className="poe-strip flex items-center gap-2 px-4 py-2.5">
                     <Sparkles className="h-4 w-4 text-[#A48B62]" />
                     <h3 className="font-display text-[15px] font-semibold text-[#EDE5D5]">
                       PoE 2 Essences (Deterministic Normal → Magic / Magic → Rare)
@@ -636,7 +608,7 @@ export function CheatSheetsPanel({ onOpenWaystoneBuilder }: CheatSheetsPanelProp
                           <tr key={ess.id} className="hover:bg-[#1E1B17]">
                             <td className="px-3.5 py-2">
                               <div className="flex items-center gap-2.5">
-                                <div className="flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-[3px] border border-[#2C261F] bg-[#0D0C0A]">
+                                <div className="poe-inset flex h-[28px] w-[28px] shrink-0 items-center justify-center border border-[#2C261F] bg-[#0D0C0A]">
                                   <AssetImage
                                     src={ess.iconUrl}
                                     alt={ess.name}
@@ -650,9 +622,9 @@ export function CheatSheetsPanel({ onOpenWaystoneBuilder }: CheatSheetsPanelProp
                               </div>
                             </td>
                             <td className="px-3 py-2">
-                              <span className="rounded-[2px] border border-[#4A4033] bg-[#1F1C18] px-1.5 py-0.5 text-[10.5px] text-[#DFC38E]">
+                              <PoePlate tone="gold">
                                 {ess.domain}
-                              </span>
+                              </PoePlate>
                             </td>
                             <td className="px-3 py-2 text-[11.5px] text-[#C5BCB0]">
                               {ess.effect}
@@ -662,7 +634,7 @@ export function CheatSheetsPanel({ onOpenWaystoneBuilder }: CheatSheetsPanelProp
                       </tbody>
                     </table>
                   </div>
-                </section>
+                </PoePanel>
               )}
             </>
           )}

@@ -1,3 +1,4 @@
+import { PoeButton, PoeHeaderBanner, PoePanel, PoePlate, PoeInputWell } from "@/components/poe2";
 import { useEffect, useRef, useState } from "react";
 import {
   Check,
@@ -12,7 +13,6 @@ import {
   Share2,
   Trash2,
 } from "lucide-react";
-import { OrnateFrame } from "@/components/ornaments/OrnateFrame";
 import { AssetImage } from "@/components/ui/AssetImage";
 import { GainBadge } from "@/components/ui/GainBadge";
 import { SelectField } from "@/components/ui/SelectField";
@@ -218,7 +218,7 @@ export function CampaignGuideScreen() {
     REWARD_FILTERS.find((r) => r.id === rewardFilter)?.label ?? "ALL REWARD TYPES";
 
   return (
-    <div className="flex h-full flex-col gap-3.5 overflow-y-auto p-5">
+    <div className="poe-workspace poe-scroll flex h-full flex-col gap-3.5 overflow-y-auto p-5">
       <input
         ref={fileInputRef}
         type="file"
@@ -227,17 +227,14 @@ export function CampaignGuideScreen() {
         onChange={(e) => void handleImportFile(e)}
       />
 
-      {/* Full Campaign Workspace inside OrnateFrame matching 05_campaign_guide.png */}
-      <OrnateFrame innerClassName="flex flex-col p-5">
-        {/* Header Row */}
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#2A251F] pb-4">
-          <div>
+      <PoePanel className="poe-campaign flex shrink-0 flex-col">
+        <div className="poe-screen-heading poe-route-heading border-b border-[#2A251F] pb-2">
+          <PoeHeaderBanner as="h1">Campaign Guide</PoeHeaderBanner>
+          <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="font-display text-[25px] font-semibold leading-tight text-[#EDE5D5]">
-                Campaign Guide
-              </h1>
-              <button
-                type="button"
+              <PoeButton
+                size="xs"
+                variant={settings.campaignAutoAdvance ? "gold" : "iron"}
                 onClick={() =>
                   void updateSettings({
                     campaignAutoAdvance: !settings.campaignAutoAdvance,
@@ -250,11 +247,6 @@ export function CampaignGuideScreen() {
                   )
                 }
                 title="Toggle automatic zone advancement on Client.txt ZoneEntered"
-                className={`inline-flex items-center gap-1.5 rounded-[3px] border px-2 py-0.5 text-[10.5px] font-medium transition-colors ${
-                  settings.campaignAutoAdvance
-                    ? "border-[#294D33] bg-[#1A3020] text-[#74DF84]"
-                    : "border-[#362F26] bg-[#1F1C18] text-[#857C6E] hover:text-[#EDE5D5]"
-                }`}
               >
                 <Radio className="h-3 w-3" />
                 <span>
@@ -264,24 +256,20 @@ export function CampaignGuideScreen() {
                       : "Auto-Advance: On"
                     : "Auto-Advance: Off"}
                 </span>
-              </button>
-              <button
-                type="button"
+              </PoeButton>
+              <PoeButton
+                size="xs"
+                variant={actHudOpen ? "gold" : "iron"}
                 onClick={() => void handleToggleActHud()}
                 title={
                   actHudOpen
                     ? "Hide Act Tracker overlay card (Client.txt tracking stays active)"
                     : "Reopen Act Tracker overlay card"
                 }
-                className={`inline-flex items-center gap-1.5 rounded-[3px] border px-2 py-0.5 text-[10.5px] font-medium transition-colors ${
-                  actHudOpen
-                    ? "border-[#4A4033] bg-[#1F1C18] text-[#EDE5D5] hover:border-[#6E5D42]"
-                    : "border-[#593E20] bg-[#241A10] text-[#D99B38] hover:border-[#8C7653]"
-                }`}
               >
                 {actHudOpen ? <Eye className="h-3 w-3 text-[#74DF84]" /> : <EyeOff className="h-3 w-3" />}
                 <span>{actHudOpen ? "Act HUD: On" : "Reopen Act HUD"}</span>
-              </button>
+              </PoeButton>
               {toast && <GainBadge variant="gain">{toast}</GainBadge>}
             </div>
             <p className="mt-0.5 text-[12.5px] text-[#857C6E]">
@@ -302,62 +290,59 @@ export function CampaignGuideScreen() {
             />
 
             {activeRouteMeta && !activeRouteMeta.isBuiltin && (
-              <button
-                type="button"
+              <PoeButton
+                variant="crimson"
                 onClick={() =>
                   void deleteRoute(activeRouteMeta.id).then(() =>
                     showToast("Deleted custom route."),
                   )
                 }
                 title="Delete custom route"
-                className="flex h-[34px] w-[34px] items-center justify-center rounded-[3px] border border-[#4A2B2B] bg-[#241515] text-[#E08A8A] hover:border-[#7A3A3A]"
+                className="h-[34px] w-[34px]"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-              </button>
+              </PoeButton>
             )}
 
-            <button
-              type="button"
+            <PoeButton
               onClick={() => fileInputRef.current?.click()}
               title="Import & validate Campaign Route JSON (saved to app_data_dir/routes/)"
-              className="flex h-[34px] w-[34px] items-center justify-center rounded-[3px] border border-[#2A251F] bg-[#1F1C18] text-[#C5BCB0] transition-colors hover:border-[#6E5D42] hover:text-[#EDE5D5]"
+              className="h-[34px] w-[34px]"
             >
               <Download className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
+            </PoeButton>
+            <PoeButton
               onClick={handleExportJson}
               title="Export Campaign Route JSON"
-              className="flex h-[34px] w-[34px] items-center justify-center rounded-[3px] border border-[#2A251F] bg-[#1F1C18] text-[#C5BCB0] transition-colors hover:border-[#6E5D42] hover:text-[#EDE5D5]"
+              className="h-[34px] w-[34px]"
             >
               <Share2 className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
+            </PoeButton>
+            <PoeButton
               onClick={() =>
                 void resetProgress().then(() =>
                   showToast("Reset persisted step checkmarks for this route."),
                 )
               }
               title="Reset checkmarks for active route"
-              className="flex h-[34px] w-[34px] items-center justify-center rounded-[3px] border border-[#2A251F] bg-[#1F1C18] text-[#857C6E] transition-colors hover:border-[#6E5D42] hover:text-[#EDE5D5]"
+              className="h-[34px] w-[34px]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-            </button>
+            </PoeButton>
           </div>
         </div>
 
         {error && (
-          <div className="mt-3 flex items-center justify-between gap-2 rounded-[3px] border border-[#593E20] bg-[#241A10] px-3 py-2 text-[12px] text-[#D99B38]">
+          <div className="poe-inset mt-3 flex items-center justify-between gap-2 border border-[#593E20] bg-[#241A10] px-3 py-2 text-[12px] text-[#D99B38]">
             <span>{error}</span>
-            <button type="button" onClick={clearError} className="underline">
+            <PoeButton size="xs" variant="ghost" onClick={clearError} >
               Dismiss
-            </button>
+            </PoeButton>
           </div>
         )}
 
         {/* Split Interactive Node Map (left) + Active Zone Checklist (right) */}
-        <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-[1.35fr_1fr]">
+        <div className="mt-4 grid grid-cols-1 gap-4 poe-campaign-columns">
           {/* Left: Act/Zone Selectors + Interactive SVG Act Node Map */}
           <div className="flex flex-col gap-3">
             <div className="flex items-center gap-2.5">
@@ -385,7 +370,7 @@ export function CampaignGuideScreen() {
             </div>
 
             {/* Interactive Act Map */}
-            <div className="flex flex-col overflow-hidden rounded-[4px] border border-[#3E3427] bg-[#0E0B09] shadow-[inset_0_0_40px_rgba(0,0,0,0.85)]">
+            <div className="poe-inset flex flex-col overflow-hidden border border-[#3E3427] bg-[#0E0B09] shadow-[inset_0_0_40px_rgba(0,0,0,0.85)]">
               <div className="relative h-[360px] w-full overflow-hidden select-none">
                 {/* High-resolution official remote PoE 2 Act environment artwork (zero local PoE art files) */}
                 <AssetImage
@@ -514,14 +499,12 @@ export function CampaignGuideScreen() {
                       )}
 
                       <span
-                        className={`relative flex items-center justify-center rounded-full transition-transform group-hover:scale-110 ${
+                        className={`relative flex items-center justify-center rounded-[50%] transition-transform group-hover:scale-110 ${
                           isLiveHere
-                            ? "h-[36px] w-[36px] ring-2 ring-[#74DF84] shadow-[0_0_20px_rgba(116,223,132,0.7)]"
+                            ? "h-[36px] w-[36px] drop-shadow-[0_0_6px_#e7c887]"
                             : isSelected
                               ? "h-[36px] w-[36px] ring-2 ring-[#DFC38E]/90 shadow-[0_0_18px_rgba(223,195,142,0.55)]"
-                              : allStepsDone
-                                ? "h-[30px] w-[30px] ring-1 ring-[#74DF84]/70"
-                                : "h-[30px] w-[30px]"
+                              : "h-[30px] w-[30px]"
                         }`}
                       >
                         <AssetImage
@@ -533,7 +516,7 @@ export function CampaignGuideScreen() {
                           className={`${isSelected ? "h-[34px] w-[34px]" : "h-[28px] w-[28px]"} object-contain drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]`}
                           fallback={
                             <span
-                              className={`block rounded-full border-2 ${
+                              className={`block rounded-[50%] border-2 ${
                                 zone.hasWaypoint
                                   ? "h-6 w-6 border-[#99825E] bg-[#2B7BB8]"
                                   : "h-5 w-5 border-[#695944] bg-[#141210]"
@@ -542,12 +525,12 @@ export function CampaignGuideScreen() {
                           }
                         />
                         {allStepsDone && (
-                          <span className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border border-[#74DF84] bg-[#1A3020]" />
+                          <span className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-[50%] border border-[#74DF84] bg-[#1A3020]" />
                         )}
                       </span>
 
                       <span
-                        className={`pointer-events-none absolute top-[calc(100%+3px)] ${labelAlignClass} whitespace-nowrap rounded-[3px] border border-[#2A251F]/70 bg-[#0D0B09]/88 px-1.5 py-[1px] font-sans tracking-[0.06em] uppercase shadow-[0_2px_6px_rgba(0,0,0,0.8)] ${
+                        className={`pointer-events-none absolute top-[calc(100%+3px)] ${labelAlignClass} whitespace-nowrap border border-[#2A251F]/70 bg-[#0D0B09]/88 px-1.5 py-[1px] font-sans tracking-[0.06em] uppercase shadow-[0_2px_6px_rgba(0,0,0,0.8)] ${
                           isSelected
                             ? "text-[10.5px] font-bold text-[#F8EED8]"
                             : "text-[9.5px] font-semibold text-[#E2D8C7]"
@@ -573,7 +556,7 @@ export function CampaignGuideScreen() {
                       width={14}
                       height={14}
                       className="h-3.5 w-3.5 object-contain"
-                      fallback={<span className="h-2 w-2 rounded-full bg-[#42A7F2]" />}
+                      fallback={<span className="h-2 w-2 rounded-[50%] bg-[#42A7F2]" />}
                     />
                     Waypoint
                   </span>
@@ -585,7 +568,7 @@ export function CampaignGuideScreen() {
                       height={14}
                       className="h-3.5 w-3.5 object-contain"
                       fallback={
-                        <span className="h-2 w-2 rounded-full border border-[#8C7653] bg-[#141210]" />
+                        <span className="h-2 w-2 rounded-[50%] border border-[#8C7653] bg-[#141210]" />
                       }
                     />
                     Side Area
@@ -607,16 +590,16 @@ export function CampaignGuideScreen() {
           </div>
 
           {/* Right: Active Zone Step Checklist matching 05_campaign_guide.png */}
-          <div className="flex flex-col rounded-[4px] border border-[#2A251F] bg-[#141210]">
-            <div className="flex items-center justify-between border-b border-[#2A251F] bg-[#1C1915] px-4 py-2.5">
+          <PoePanel variant="recessed" className="poe-card flex flex-col">
+            <div className="poe-strip flex items-center justify-between px-4 py-2.5">
               <div className="flex items-center gap-2">
                 <h2 className="text-[14px] font-semibold text-[#EDE5D5]">
                   {activeZone?.name ?? "Select a Zone"}
                 </h2>
                 {activeZone && (
-                  <span className="rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-1.5 py-0.5 text-[10.5px] text-[#857C6E] tabular-nums">
+                  <PoePlate className="tabular-nums">
                     Lv. {activeZone.areaLevel}
-                  </span>
+                  </PoePlate>
                 )}
                 {activeZone && activeZone.id === campState.liveZoneId && (
                   <GainBadge variant="gain" className="text-[9.5px]">
@@ -629,24 +612,21 @@ export function CampaignGuideScreen() {
                 <span className="text-[11px] text-[#857C6E] tabular-nums">
                   {checklistCountLabel}
                 </span>
-                <button
-                  type="button"
+                <PoeButton
+                  size="xs"
+                  variant={editingNote ? "gold" : "iron"}
                   onClick={() => setEditingNote((v) => !v)}
                   title="Add personal zone note"
-                  className={`rounded p-1 transition-colors ${
-                    editingNote
-                      ? "bg-[#3E362A] text-[#EDE5D5]"
-                      : "text-[#857C6E] hover:bg-[#24201A] hover:text-[#EDE5D5]"
-                  }`}
+                  className="poe-icon-action"
                 >
                   <Pencil className="h-3.5 w-3.5" />
-                </button>
+                </PoeButton>
               </div>
             </div>
 
             {editingNote && activeZone && (
               <div className="border-b border-[#2A251F] bg-[#110F0D] px-3.5 py-2.5">
-                <input
+                <PoeInputWell
                   type="text"
                   value={zoneNotes[activeZone.id] ?? ""}
                   onChange={(e) =>
@@ -656,14 +636,14 @@ export function CampaignGuideScreen() {
                     }))
                   }
                   placeholder={`Personal note for ${activeZone.name}...`}
-                  className="h-[30px] w-full rounded-[3px] border border-[#2A251F] bg-[#161412] px-2.5 text-[12px] text-[#EDE5D5] placeholder-[#857C6E] focus:border-[#6E5D42] focus:outline-none"
+                  className="poe-field h-[30px] w-full"
                 />
               </div>
             )}
 
             <div className="flex flex-1 flex-col gap-1.5 p-4">
               {activeZone && zoneNotes[activeZone.id]?.trim() && !editingNote && (
-                <div className="mb-2 rounded-[3px] border border-[#4A4033]/60 bg-[#1F1C18] px-3 py-1.5 text-[12px] text-[#D9C7A3]">
+                <div className="poe-inset mb-2 border border-[#4A4033]/60 bg-[#1F1C18] px-3 py-1.5 text-[12px] text-[#D9C7A3]">
                   Note: {zoneNotes[activeZone.id]}
                 </div>
               )}
@@ -691,16 +671,13 @@ export function CampaignGuideScreen() {
                         </div>
                       )}
 
-                      <div className="group flex items-start gap-2.5 rounded-[3px] px-1.5 py-1.5 transition-colors hover:bg-[#1C1915]">
+                      <div className="group flex items-start gap-2.5 px-1.5 py-1.5 transition-colors hover:bg-[#1C1915]">
                         <button
                           type="button"
                           onClick={() => void toggleStep(step.id)}
                           aria-label={`Toggle step: ${step.text}`}
-                          className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] border transition-colors ${
-                            done
-                              ? "border-[#294D33] bg-[#1A3020] text-[#74DF84]"
-                              : "border-[#4A4033] bg-[#110F0D] text-transparent hover:border-[#8C7653]"
-                          }`}
+                          aria-pressed={done}
+                          className="poe-task-check mt-0.5 shrink-0"
                         >
                           <Check className="h-3 w-3" />
                         </button>
@@ -710,7 +687,7 @@ export function CampaignGuideScreen() {
                             <button
                               type="button"
                               onClick={() => void selectZone(targetZone.id)}
-                              className={`text-left transition-colors ${
+                              className={`poe-row-action text-left transition-colors ${
                                 done
                                   ? "text-[#857C6E] line-through"
                                   : "text-[#EDE5D5] underline decoration-[#8C7653] underline-offset-4 hover:text-[#F8E7C2]"
@@ -766,16 +743,16 @@ export function CampaignGuideScreen() {
                   : "Campaign Route"}
               </span>
             </div>
-          </div>
+          </PoePanel>
         </div>
-      </OrnateFrame>
+      </PoePanel>
 
       {/* Bottom Collapsible Preferences Bar matching 05_campaign_guide.png */}
-      <section className="rounded-[4px] border border-[#2A251F] bg-[#161412]">
+      <PoePanel variant="recessed" className="poe-card">
         <button
           type="button"
           onClick={() => setPrefsOpen((v) => !v)}
-          className="flex w-full items-center justify-between px-4 py-3 text-left transition-colors hover:bg-[#1C1915]"
+          className="poe-row-action flex w-full items-center justify-between px-4 py-3 text-left transition-colors hover:bg-[#1C1915]"
         >
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[13.5px] font-semibold text-[#EDE5D5]">
@@ -815,7 +792,7 @@ export function CampaignGuideScreen() {
                   type="checkbox"
                   checked={campaignOnly}
                   onChange={(e) => setCampaignOnly(e.target.checked)}
-                  className="h-3.5 w-3.5 accent-[#8C7653]"
+                  className="poe-check shrink-0"
                 />
                 <span>CAMPAIGN ONLY (Hide league mechanic fluff)</span>
               </label>
@@ -825,7 +802,7 @@ export function CampaignGuideScreen() {
                   type="checkbox"
                   checked={permanentUpgradesOnly}
                   onChange={(e) => setPermanentUpgradesOnly(e.target.checked)}
-                  className="h-3.5 w-3.5 accent-[#8C7653]"
+                  className="poe-check shrink-0"
                 />
                 <span>
                   PERMANENT UPGRADES &amp; UNLOCKS (Passives, Spirit, Life, Res, Benches, Runeforging, Charm, Ascendancy)
@@ -837,7 +814,7 @@ export function CampaignGuideScreen() {
                   type="checkbox"
                   checked={hideOptional}
                   onChange={(e) => setHideOptional(e.target.checked)}
-                  className="h-3.5 w-3.5 accent-[#8C7653]"
+                  className="poe-check shrink-0"
                 />
                 <span>HIDE OPTIONAL steps</span>
               </label>
@@ -847,24 +824,20 @@ export function CampaignGuideScreen() {
               {REWARD_FILTERS.map((rf) => {
                 const active = rewardFilter === rf.id;
                 return (
-                  <button
+                  <PoeButton
+                    size="xs"
+                    variant={active ? "gold" : "iron"}
                     key={rf.id}
-                    type="button"
                     onClick={() => setRewardFilter(rf.id)}
-                    className={`rounded-[3px] border px-2 py-1 text-[10.5px] font-medium tracking-wide transition-colors ${
-                      active
-                        ? "border-[#294D33] bg-[#1A3020] text-[#74DF84]"
-                        : "border-[#2A251F] bg-[#110F0D] text-[#857C6E] hover:border-[#4A4033] hover:text-[#C5BCB0]"
-                    }`}
                   >
                     {rf.label}
-                  </button>
+                  </PoeButton>
                 );
               })}
             </div>
           </div>
         )}
-      </section>
+      </PoePanel>
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { PoeButton, PoeCloseButton, PoePlate } from "@/components/poe2";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
@@ -11,7 +12,6 @@ import {
   ShieldCheck,
   Trash2,
   Wand2,
-  X,
 } from "lucide-react";
 import {
   autoCalibrateStashPane,
@@ -278,7 +278,7 @@ export function TabDetectorDiagnosticsPanel({
 
   return (
     <div
-      className={`flex flex-col gap-2.5 rounded-[4px] border border-[#6E5D42] bg-[#141210]/97 p-3 text-[11px] text-[#C5BCB0] shadow-[0_14px_36px_rgba(0,0,0,0.88)] ${
+      className={`poe-frame poe-scroll flex flex-col gap-2.5 border border-[#6E5D42] bg-[#141210]/97 p-3 text-[11px] text-[#C5BCB0] shadow-[0_14px_36px_rgba(0,0,0,0.88)] ${
         compact ? "w-[364px]" : "w-full"
       }`}
     >
@@ -289,63 +289,53 @@ export function TabDetectorDiagnosticsPanel({
           <span className="truncate text-[12px] font-semibold text-[#EDE5D5]">
             Live Tab Detector Diagnostics
           </span>
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[#2A251F] bg-[#110F0D] px-1.5 py-0.5 text-[9.5px] font-medium text-[#A48B62] tabular-nums">
+          <PoePlate tone="gold" className="shrink-0 tabular-nums">
             <span
-              className={`h-1.5 w-1.5 rounded-full ${
+              className={`h-1.5 w-1.5 ${
                 diag?.autoDetectRunning ? "bg-[#74DF84]" : "bg-[#857C6E]"
               }`}
             />
             <span>2 Hz</span>
-          </span>
+          </PoePlate>
         </div>
 
         {onClose && (
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close live tab detector diagnostics"
-            className="rounded p-0.5 text-[#857C6E] hover:bg-[#2A251F] hover:text-[#EDE5D5]"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
+          <PoeCloseButton onClick={onClose} aria-label="Close live tab detector diagnostics" />
         )}
       </div>
 
       {/* Live Classification Pill + Auto-Calibrate CTA Row */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-2.5 py-1.5">
+      <div className="poe-inset flex flex-wrap items-center justify-between gap-2 border border-[#2A251F] bg-[#110F0D] px-2.5 py-1.5">
         <div className="flex min-w-0 flex-col gap-0.5">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-[9.5px] font-medium tracking-wide text-[#857C6E] uppercase">
               Classification
             </span>
             {classification === "specialty" && matchedLabel ? (
-              <span className="inline-flex items-center gap-1 rounded-[2px] border border-[#294D33] bg-[#1A3020] px-1.5 py-0.5 text-[10px] font-semibold text-[#74DF84]">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#74DF84]" />
+              <PoePlate tone="gem">
+                <span className="h-1.5 w-1.5 bg-[#74DF84]" />
                 <span>Specialty ({matchedLabel})</span>
-              </span>
+              </PoePlate>
             ) : classification === "regular_empty" ? (
-              <span className="inline-flex items-center gap-1 rounded-[2px] border border-[#593E20] bg-[#241A10] px-1.5 py-0.5 text-[10px] font-semibold text-[#D99B38]">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#D99B38]" />
+              <PoePlate tone="gold">
+                <span className="h-1.5 w-1.5 bg-[#D99B38]" />
                 <span>Regular / Empty Stash (Suppressed)</span>
-              </span>
+              </PoePlate>
             ) : (
-              <span className="inline-flex items-center gap-1 rounded-[2px] border border-[#2A251F] bg-[#1F1C18] px-1.5 py-0.5 text-[10px] font-semibold text-[#857C6E]">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#857C6E]" />
+              <PoePlate>
+                <span className="h-1.5 w-1.5 bg-[#857C6E]" />
                 <span>Non-Stash / Closed</span>
-              </span>
+              </PoePlate>
             )}
             {diag?.chromePass !== undefined && (
-              <span
+              <PoePlate
                 title={
                   diag.chromePass
                     ? "Outer stash panel chrome verified"
                     : `Outer stash panel chrome check failed (${diag.chromeReason || "bezel"})`
                 }
-                className={`inline-flex items-center gap-1 rounded-[2px] border px-1.5 py-0.5 text-[9.5px] font-semibold ${
-                  diag.chromePass
-                    ? "border-[#294D33] bg-[#1A3020] text-[#74DF84]"
-                    : "border-[#593E20] bg-[#241A10] text-[#D99B38]"
-                }`}
+                tone={diag.chromePass ? "gem" : "gold"}
+                className="poe-tag shrink-0"
               >
                 <span>
                   Chrome:{" "}
@@ -353,7 +343,7 @@ export function TabDetectorDiagnosticsPanel({
                     ? "Pass"
                     : `Fail (${diag.chromeReason || "bezel"})`}
                 </span>
-              </span>
+              </PoePlate>
             )}
           </div>
           {diag?.suppressionReason && (
@@ -363,21 +353,21 @@ export function TabDetectorDiagnosticsPanel({
           )}
         </div>
 
-        <button
-          type="button"
+        <PoeButton
+          variant="bronze"
           disabled={busy}
           onClick={() => void runAutoCalibrate(false)}
           title="Automatically locate & lock onto PoE 2's canonical stash pane on any resolution (rejects empty/regular tabs)"
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-[3px] border border-[#8C7653] bg-[#3E362A] px-2.5 py-1 text-[11px] font-semibold text-[#EDE5D5] transition-colors hover:bg-[#4E4232] disabled:opacity-50"
+          className="shrink-0"
         >
           <Wand2 className={`h-3.5 w-3.5 text-[#DFC38E] ${autoCalRunning ? "animate-pulse" : ""}`} />
           <span>{autoCalRunning ? "Auto-Calibrating…" : "Auto-Calibrate"}</span>
-        </button>
+        </PoeButton>
       </div>
 
       {/* Critical Warnings: Black Frame or Missing WDA Exclusion */}
       {diag?.isBlackFrame && (
-        <div className="flex items-start gap-2 rounded-[3px] border border-[#6B2D2D] bg-[#291313] px-2.5 py-2 text-[11px] leading-snug text-[#F3B0B0]">
+        <div className="poe-inset flex items-start gap-2 border border-[#6B2D2D] bg-[#291313] px-2.5 py-2 text-[11px] leading-snug text-[#F3B0B0]">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#E05A5A]" />
           <span>
             <strong className="text-[#FFD6D6]">Black frame</strong> — switch PoE 2 to{" "}
@@ -388,14 +378,14 @@ export function TabDetectorDiagnosticsPanel({
       )}
 
       {!diag?.isBlackFrame && diag?.frameWarning && (
-        <div className="flex items-start gap-2 rounded-[3px] border border-[#593E20] bg-[#241A10] px-2.5 py-1.5 text-[10.5px] leading-snug text-[#E6C080]">
+        <div className="poe-inset flex items-start gap-2 border border-[#593E20] bg-[#241A10] px-2.5 py-1.5 text-[10.5px] leading-snug text-[#E6C080]">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#D99B38]" />
           <span>{diag.frameWarning}</span>
         </div>
       )}
 
       {showWdaWarn && diag?.captureExclusionWarning && (
-        <div className="flex items-start gap-2 rounded-[3px] border border-[#6B4A1E] bg-[#251A0E] px-2.5 py-1.5 text-[10.5px] leading-snug text-[#E8C27A]">
+        <div className="poe-inset flex items-start gap-2 border border-[#6B4A1E] bg-[#251A0E] px-2.5 py-1.5 text-[10.5px] leading-snug text-[#E8C27A]">
           <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#D99B38]" />
           <span>{diag.captureExclusionWarning}</span>
         </div>
@@ -403,40 +393,32 @@ export function TabDetectorDiagnosticsPanel({
 
       {/* 2x2 Telemetry Grid */}
       <div className="grid grid-cols-2 gap-1.5 tabular-nums">
-        <div className="flex items-center justify-between gap-2 rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-2 py-1.5">
+        <div className="poe-inset flex items-center justify-between gap-2 border border-[#2A251F] bg-[#110F0D] px-2 py-1.5">
           <span className="whitespace-nowrap text-[10.5px] text-[#857C6E]">PoE Foreground</span>
-          <span
-            className={`shrink-0 whitespace-nowrap rounded-[2px] px-1.5 py-0.5 text-[10px] font-semibold ${
-              diag?.poeForeground
-                ? "bg-[#1A3020] text-[#74DF84]"
-                : diag?.poeDetected
-                  ? "bg-[#241A10] text-[#D99B38]"
-                  : "bg-[#1F1C18] text-[#857C6E]"
-            }`}
+          <PoePlate
+            tone={diag?.poeForeground ? "gem" : diag?.poeDetected ? "gold" : "iron"}
+            className="poe-tag shrink-0"
           >
             {diag?.poeForeground ? "Yes" : diag?.poeDetected ? "Background" : "No"}
-          </span>
+          </PoePlate>
         </div>
 
-        <div className="flex items-center justify-between gap-2 rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-2 py-1.5">
+        <div className="poe-inset flex items-center justify-between gap-2 border border-[#2A251F] bg-[#110F0D] px-2 py-1.5">
           <span className="whitespace-nowrap text-[10.5px] text-[#857C6E]">Calibration</span>
-          <span
+          <PoePlate
             title={
               diag?.isCalibrated
                 ? "Custom locked calibration saved in SQLite"
                 : "Canonical height-proportional default (click Auto-Calibrate to lock)"
             }
-            className={`shrink-0 whitespace-nowrap rounded-[2px] px-1.5 py-0.5 text-[10px] font-semibold ${
-              diag?.isCalibrated
-                ? "bg-[#1A3020] text-[#74DF84]"
-                : "bg-[#241A10] text-[#D99B38]"
-            }`}
+            tone={diag?.isCalibrated ? "gem" : "gold"}
+            className="poe-tag shrink-0"
           >
             {diag?.isCalibrated ? "Locked" : compact ? "Default" : "Canonical Default"}
-          </span>
+          </PoePlate>
         </div>
 
-        <div className="flex flex-col gap-0.5 rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-2 py-1.5">
+        <div className="poe-inset flex flex-col gap-0.5 border border-[#2A251F] bg-[#110F0D] px-2 py-1.5">
           <span className="whitespace-nowrap text-[9.5px] tracking-wide text-[#857C6E] uppercase">
             Capture Rect (px)
           </span>
@@ -445,7 +427,7 @@ export function TabDetectorDiagnosticsPanel({
           </span>
         </div>
 
-        <div className="flex flex-col gap-0.5 rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-2 py-1.5">
+        <div className="poe-inset flex flex-col gap-0.5 border border-[#2A251F] bg-[#110F0D] px-2 py-1.5">
           <div className="flex items-center justify-between">
             <span className="text-[9.5px] tracking-wide text-[#857C6E] uppercase">Mean Luma</span>
             {isTauriRuntime() && diag?.hudExcludedFromCapture && (
@@ -477,7 +459,7 @@ export function TabDetectorDiagnosticsPanel({
       <div className="flex items-stretch gap-2.5">
         {/* Miniature Captured Crop */}
         <div className="flex shrink-0 flex-col items-center gap-1">
-          <div className="relative flex h-[96px] w-[96px] items-center justify-center overflow-hidden rounded-[3px] border border-[#4A4033] bg-[#0B0A08]">
+          <div className="poe-inset relative flex h-[96px] w-[96px] items-center justify-center overflow-hidden border border-[#4A4033] bg-[#0B0A08]">
             {diag?.thumbnailDataUrl ? (
               <>
                 <img
@@ -516,7 +498,7 @@ export function TabDetectorDiagnosticsPanel({
         </div>
 
         {/* Regular / Empty Rejection Score + Top 3 Specialty Candidates */}
-        <div className="flex min-w-0 flex-1 flex-col justify-between gap-2 rounded-[3px] border border-[#2A251F] bg-[#110F0D] p-2">
+        <div className="poe-inset flex min-w-0 flex-1 flex-col justify-between gap-2 border border-[#2A251F] bg-[#110F0D] p-2">
           {/* Regular / Empty Score Row */}
           <div className="flex flex-col gap-0.5 border-b border-[#24201A] pb-1.5 tabular-nums">
             <div className="flex items-center justify-between gap-1 text-[10px]">
@@ -531,7 +513,7 @@ export function TabDetectorDiagnosticsPanel({
                 {regularEmptyPct}%
               </span>
             </div>
-            <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-[#24201A]">
+            <div className="relative h-1.5 w-full overflow-hidden bg-[#24201A]">
               <div
                 className={`h-full transition-all ${
                   regularEmptyPct >= 52 ? "bg-[#D99B38]" : "bg-[#6E5D42]/60"
@@ -581,9 +563,9 @@ export function TabDetectorDiagnosticsPanel({
                           {cand.tabName}
                         </span>
                         {cand.usedCustomFingerprint && (
-                          <span className="shrink-0 rounded-[2px] border border-[#6E5D42] bg-[#2D2418] px-1 text-[8.5px] font-semibold text-[#DFC38E]">
+                          <PoePlate tone="gold" className="shrink-0">
                             LIVE
-                          </span>
+                          </PoePlate>
                         )}
                       </div>
                       <span
@@ -599,7 +581,7 @@ export function TabDetectorDiagnosticsPanel({
                       </span>
                     </div>
 
-                    <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-[#24201A]">
+                    <div className="relative h-1.5 w-full overflow-hidden bg-[#24201A]">
                       <div
                         className={`h-full transition-all ${
                           isMatched
@@ -644,7 +626,7 @@ export function TabDetectorDiagnosticsPanel({
       </div>
 
       {/* Hysteresis State Footer */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-2.5 py-1.5 text-[10.5px]">
+      <div className="poe-inset flex flex-wrap items-center justify-between gap-2 border border-[#2A251F] bg-[#110F0D] px-2.5 py-1.5 text-[10.5px]">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className="text-[#857C6E]">Hysteresis:</span>
           <span
@@ -678,42 +660,39 @@ export function TabDetectorDiagnosticsPanel({
         >
           {/* 1-Click Mark Regular / Empty (No Overlay) + Clear Suppressed Samples */}
           <div className="flex items-center gap-1.5">
-            <button
-              type="button"
+            <PoeButton
               disabled={busy}
               onClick={() => void handleMarkRegularEmpty()}
               title="Capture the currently open PoE 2 tab as a Regular / Empty / Mixed tab so no specialty overlay ever appears on it"
-              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-[3px] border border-[#593E20] bg-[#241A10] px-2.5 py-1.5 text-[10.5px] font-semibold text-[#E8C27A] transition-colors hover:border-[#8C6432] hover:bg-[#312314] disabled:opacity-50"
+              className="flex-1"
             >
               <Ban className="h-3.5 w-3.5 shrink-0 text-[#D99B38]" />
               <span className="truncate">
                 {suppressing ? "Saving…" : "Mark Current Tab as Regular / Empty (No Overlay)"}
               </span>
-            </button>
+            </PoeButton>
 
             {negativeSampleCount > 0 && (
-              <button
-                type="button"
+              <PoeButton
                 disabled={busy}
                 onClick={() => void handleClearSuppressed()}
                 title={`Clear ${negativeSampleCount} user-captured suppressed sample(s) for this resolution`}
-                className="inline-flex shrink-0 items-center gap-1 rounded-[3px] border border-[#4A2B2B] bg-[#241515] px-2 py-1.5 text-[10.5px] font-medium text-[#E08A8A] hover:border-[#7A3A3A] hover:text-[#F5B0B0] disabled:opacity-50"
+                className="shrink-0"
               >
                 <RotateCcw className="h-3 w-3" />
                 <span>Clear ({negativeSampleCount})</span>
-              </button>
+              </PoeButton>
             )}
           </div>
 
           {/* 1-Click Capture Live Tab Fingerprint for Active Specialty Tab */}
           {activeTabKey && activeTabIsSpecialty && (
             <div className="flex items-center gap-1.5">
-              <button
-                type="button"
+              <PoeButton
                 disabled={busy}
                 onClick={() => void handleCaptureLive()}
                 title="Sample the exact live PoE 2 background behind the calibrated box (handles custom gamma, HDR, or ultrawide)"
-                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-[3px] border border-[#4A4033] bg-[#1F1C18] px-2.5 py-1.5 text-[10.5px] font-medium text-[#EDE5D5] transition-colors hover:border-[#6E5D42] hover:bg-[#2A241C] disabled:opacity-50"
+                className="flex-1"
               >
                 <Camera className="h-3.5 w-3.5 shrink-0 text-[#DFC38E]" />
                 <span className="truncate">
@@ -721,19 +700,19 @@ export function TabDetectorDiagnosticsPanel({
                     ? "Capturing…"
                     : `Capture Live Fingerprint (${activeTabName || activeTabKey})`}
                 </span>
-              </button>
+              </PoeButton>
 
               {hasCustomForActive && (
-                <button
-                  type="button"
+                <PoeButton
+                  variant="crimson"
                   disabled={busy}
                   onClick={() => void handleDeleteCustom()}
                   title={`Reset custom live fingerprint for ${activeTabName || activeTabKey}`}
                   aria-label={`Reset custom fingerprint for ${activeTabName || activeTabKey}`}
-                  className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-[3px] border border-[#4A2B2B] bg-[#241515] text-[#E08A8A] hover:border-[#7A3A3A] hover:text-[#F5B0B0] disabled:opacity-50"
+                  className="h-[30px] w-[30px] shrink-0"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                </PoeButton>
               )}
             </div>
           )}
@@ -741,10 +720,10 @@ export function TabDetectorDiagnosticsPanel({
 
         {actionMsg && (
           <div
-            className={`flex items-start gap-1.5 rounded-[3px] border px-2 py-1.5 text-[10.5px] leading-snug ${
-              actionMsg.kind === "ok"
+            className={`poe-inset flex items-start gap-1.5 border px-2 py-1.5 text-[10.5px] leading-snug ${
+              actionMsg.kind ==="ok"
                 ? "border-[#294D33] bg-[#1A3020] text-[#74DF84]"
-                : actionMsg.kind === "info"
+                : actionMsg.kind ==="info"
                   ? "border-[#593E20] bg-[#241A10] text-[#E6C080]"
                   : "border-[#5C2B2B] bg-[#281414] text-[#F0A4A4]"
             }`}

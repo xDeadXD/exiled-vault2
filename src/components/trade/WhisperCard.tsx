@@ -1,3 +1,4 @@
+import { PoeButton, PoePlate } from "@/components/poe2";
 import { useState } from "react";
 import {
   ArrowDownLeft,
@@ -66,38 +67,24 @@ export function WhisperCard({
     }, 1400);
   };
 
-  const btnBase = isCompact
-    ? "inline-flex items-center gap-1 rounded-[2px] border px-1.5 py-0.5 text-[10px] font-medium transition-colors"
-    : "inline-flex items-center gap-1 rounded-[3px] border px-2 py-1 text-[11px] font-medium transition-colors";
-
   const actionBtnClass = (action: TradeWhisperAction, accent = false) =>
-    `${btnBase} ${
-      recentAction === action
-        ? "border-[#294D33] bg-[#1A3020] text-[#74DF84]"
-        : accent
-          ? "border-[#6E5D42] bg-[#3E362A]/75 text-[#EDE5D5] hover:bg-[#4E4333]"
-          : "border-[#362F26] bg-[#1F1C18] text-[#C5BCB0] hover:border-[#6E5D42] hover:text-[#EDE5D5]"
-    }`;
+    recentAction === action ? "poe-action-done" : accent ? "poe-action-primary" : "";
 
   return (
     <div
-      className={`rounded-[4px] border transition-colors ${
+      className={`poe-whisper-card border transition-colors ${
         whisper.inHideout
           ? "border-[#2F593A] bg-[#161C17]"
-          : whisper.status === "active"
+          : whisper.status ==="active"
             ? "border-[#3B3328] bg-[#191613]"
             : "border-[#2A251F] bg-[#141210]/85 opacity-80"
-      } ${variant === "hud" ? "px-2.5 py-2" : variant === "dock" ? "px-2.5 py-2" : "px-3.5 py-2.5"}`}
+      } ${variant ==="hud" ? "px-2.5 py-2" : variant ==="dock" ? "px-2.5 py-2" : "px-3.5 py-2.5"}`}
     >
       {/* Top Row: Direction Pill + Player + Guild + In-Hideout Dot + Price + Age */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
-          <span
-            className={`inline-flex shrink-0 items-center gap-0.5 rounded-[2px] border px-1 py-0.2 text-[9px] font-bold tracking-wider uppercase ${
-              isIncoming
-                ? "border-[#294D33] bg-[#1A3020] text-[#74DF84]"
-                : "border-[#594722] bg-[#261E10] text-[#DFC38E]"
-            }`}
+          <PoePlate tone={isIncoming ? "gem" : "gold"}
+            className="shrink-0 uppercase border"
           >
             {isIncoming ? (
               <ArrowDownLeft className="h-2.5 w-2.5" />
@@ -105,7 +92,7 @@ export function WhisperCard({
               <ArrowUpRight className="h-2.5 w-2.5" />
             )}
             <span>{isIncoming ? "IN" : "OUT"}</span>
-          </span>
+          </PoePlate>
 
           <span
             title={
@@ -125,13 +112,14 @@ export function WhisperCard({
           )}
 
           {whisper.inHideout && variant !== "dock" && (
-            <span
+            <PoePlate
+              tone="gem"
               title={`${whisper.playerName} joined your area`}
-              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#294D33] bg-[#1A3020] px-1.5 py-0.2 text-[9.5px] font-semibold text-[#74DF84]"
+              className="shrink-0 border"
             >
-              <span className="h-1.5 w-1.5 rounded-full bg-[#74DF84] animate-pulse" />
+              <span className="h-1.5 w-1.5 bg-[#74DF84] animate-pulse" />
               <span>In Hideout</span>
-            </span>
+            </PoePlate>
           )}
         </div>
 
@@ -151,22 +139,22 @@ export function WhisperCard({
           <span className="text-[10px] text-[#857C6E]">{formatRelTime(whisper.receivedAt)}</span>
           {isCompact && whisper.status === "active" && (
             <div className="ml-0.5 flex items-center gap-0.5">
-              <button
-                type="button"
+              <PoeButton
+                size="xs"
                 title="Mark trade done"
                 onClick={() => void onSetStatus(whisper.id, "done")}
-                className="rounded-[2px] border border-[#294D33] bg-[#1A3020]/80 p-0.5 text-[#74DF84] hover:bg-[#24422C]"
+                className="poe-icon-action"
               >
                 <Check className="h-2.5 w-2.5" />
-              </button>
-              <button
-                type="button"
+              </PoeButton>
+              <PoeButton
+                size="xs"
                 title="Dismiss whisper"
                 onClick={() => void onSetStatus(whisper.id, "dismissed")}
-                className="rounded-[2px] border border-[#362F26] bg-[#1F1C18] p-0.5 text-[#857C6E] hover:border-[#6E2A2A] hover:text-[#E05A5A]"
+                className="poe-icon-action"
               >
                 <X className="h-2.5 w-2.5" />
-              </button>
+              </PoeButton>
             </div>
           )}
         </div>
@@ -180,21 +168,22 @@ export function WhisperCard({
 
         <div className="flex shrink-0 items-center gap-1">
           {whisper.inHideout && variant === "dock" && (
-            <span
+            <PoePlate
+              tone="gem"
               title={`${whisper.playerName} joined your area`}
-              className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#294D33] bg-[#1A3020] px-1.5 py-0.2 text-[9px] font-semibold text-[#74DF84]"
+              className="shrink-0 border"
             >
-              <span className="h-1.5 w-1.5 rounded-full bg-[#74DF84] animate-pulse" />
+              <span className="h-1.5 w-1.5 bg-[#74DF84] animate-pulse" />
               <span>In Hideout</span>
-            </span>
+            </PoePlate>
           )}
           {whisper.stashTab && (
-            <span className="shrink-0 rounded-[2px] border border-[#2A251F] bg-[#110F0D] px-1.5 py-0.2 text-[10px] text-[#C5BCB0] tabular-nums">
+            <PoePlate className="shrink-0 tabular-nums border">
               {whisper.stashTab}
               {whisper.stashX !== null && whisper.stashY !== null
                 ? ` (${whisper.stashX}, ${whisper.stashY})`
                 : ""}
-            </span>
+            </PoePlate>
           )}
         </div>
       </div>
@@ -204,8 +193,8 @@ export function WhisperCard({
         <div className="flex flex-wrap items-center gap-1">
           {isIncoming ? (
             <>
-              <button
-                type="button"
+              <PoeButton
+                size="xs"
                 title={`Copy "/invite ${whisper.playerName}"`}
                 onClick={() => void triggerAction("invite")}
                 className={actionBtnClass("invite", true)}
@@ -216,9 +205,9 @@ export function WhisperCard({
                   <UserPlus className="h-2.5 w-2.5 text-[#DFC38E]" />
                 )}
                 <span>Invite</span>
-              </button>
-              <button
-                type="button"
+              </PoeButton>
+              <PoeButton
+                size="xs"
                 title={`Copy "/tradewith ${whisper.playerName}"`}
                 onClick={() => void triggerAction("trade")}
                 className={actionBtnClass("trade")}
@@ -229,9 +218,9 @@ export function WhisperCard({
                   <Handshake className="h-2.5 w-2.5 text-[#C2A677]" />
                 )}
                 <span>Trade</span>
-              </button>
-              <button
-                type="button"
+              </PoeButton>
+              <PoeButton
+                size="xs"
                 title={`Copy "@${whisper.playerName} 1 min, in map"`}
                 onClick={() => void triggerAction("busy")}
                 className={actionBtnClass("busy")}
@@ -242,9 +231,9 @@ export function WhisperCard({
                   <Clock className="h-2.5 w-2.5 text-[#D99B38]" />
                 )}
                 <span>Busy</span>
-              </button>
-              <button
-                type="button"
+              </PoeButton>
+              <PoeButton
+                size="xs"
                 title={`Copy "@${whisper.playerName} Thanks, gl!"`}
                 onClick={() => void triggerAction("thanks")}
                 className={actionBtnClass("thanks")}
@@ -255,9 +244,9 @@ export function WhisperCard({
                   <ThumbsUp className="h-2.5 w-2.5 text-[#74DF84]" />
                 )}
                 <span>Thanks</span>
-              </button>
-              <button
-                type="button"
+              </PoeButton>
+              <PoeButton
+                size="xs"
                 title={`Copy "/kick ${whisper.playerName}"`}
                 onClick={() => void triggerAction("kick")}
                 className={actionBtnClass("kick")}
@@ -268,9 +257,9 @@ export function WhisperCard({
                   <LogOut className="h-2.5 w-2.5 text-[#E05A5A]" />
                 )}
                 <span>Kick</span>
-              </button>
-              <button
-                type="button"
+              </PoeButton>
+              <PoeButton
+                size="xs"
                 title={`Copy item name "${whisper.itemName}" for stash search`}
                 onClick={() => void triggerAction("item")}
                 className={actionBtnClass("item")}
@@ -281,12 +270,12 @@ export function WhisperCard({
                   <Copy className="h-2.5 w-2.5 text-[#A48B62]" />
                 )}
                 <span>Item</span>
-              </button>
+              </PoeButton>
             </>
           ) : (
             <>
-              <button
-                type="button"
+              <PoeButton
+                size="xs"
                 title={`Copy "@${whisper.playerName} ${whisper.rawMessage}"`}
                 onClick={() => void triggerAction("re_whisper")}
                 className={actionBtnClass("re_whisper", true)}
@@ -297,9 +286,9 @@ export function WhisperCard({
                   <MessageSquare className="h-2.5 w-2.5 text-[#DFC38E]" />
                 )}
                 <span>Re-Whisper</span>
-              </button>
-              <button
-                type="button"
+              </PoeButton>
+              <PoeButton
+                size="xs"
                 title={`Copy "@${whisper.playerName} Thanks, gl!"`}
                 onClick={() => void triggerAction("thanks")}
                 className={actionBtnClass("thanks")}
@@ -310,17 +299,17 @@ export function WhisperCard({
                   <ThumbsUp className="h-2.5 w-2.5 text-[#74DF84]" />
                 )}
                 <span>Thanks</span>
-              </button>
+              </PoeButton>
               {onLogPurchase && (
-                <button
-                  type="button"
+                <PoeButton
+                  size="xs"
+                  variant="ghost"
                   title="Open Purchase Ledger prefilled with item, price, and seller"
                   onClick={() => onLogPurchase(whisper)}
-                  className={`${btnBase} border-[#294D33] bg-[#1A3020]/80 text-[#74DF84] hover:bg-[#23412B]`}
                 >
                   <ShoppingBag className="h-2.5 w-2.5" />
                   <span>Log Purchase</span>
-                </button>
+                </PoeButton>
               )}
             </>
           )}
@@ -331,33 +320,32 @@ export function WhisperCard({
           <div className="flex items-center gap-1">
             {whisper.status === "active" ? (
               <>
-                <button
-                  type="button"
+                <PoeButton
+                  size="xs"
                   title="Mark trade done"
                   onClick={() => void onSetStatus(whisper.id, "done")}
-                  className="rounded-[2px] border border-[#294D33] bg-[#1A3020]/70 p-1 text-[#74DF84] hover:bg-[#24422C]"
+                  className="poe-icon-action"
                 >
                   <Check className="h-3 w-3" />
-                </button>
-                <button
-                  type="button"
+                </PoeButton>
+                <PoeButton
+                  size="xs"
                   title="Dismiss whisper"
                   onClick={() => void onSetStatus(whisper.id, "dismissed")}
-                  className="rounded-[2px] border border-[#362F26] bg-[#1F1C18] p-1 text-[#857C6E] hover:border-[#6E2A2A] hover:text-[#E05A5A]"
+                  className="poe-icon-action"
                 >
                   <X className="h-3 w-3" />
-                </button>
+                </PoeButton>
               </>
             ) : (
-              <button
-                type="button"
+              <PoeButton
+                size="xs"
                 title="Restore to Active"
                 onClick={() => void onSetStatus(whisper.id, "active")}
-                className="inline-flex items-center gap-1 rounded-[2px] border border-[#362F26] bg-[#1F1C18] px-1.5 py-0.5 text-[10px] text-[#C5BCB0] hover:border-[#6E5D42] hover:text-[#EDE5D5]"
               >
                 <RotateCcw className="h-2.5 w-2.5" />
                 <span>Reopen</span>
-              </button>
+              </PoeButton>
             )}
           </div>
         )}

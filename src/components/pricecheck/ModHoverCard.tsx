@@ -1,3 +1,4 @@
+import { PoeDivider, PoePlate, type PoePlateTone } from "@/components/poe2";
 import { createPortal } from "react-dom";
 import type { CombinedModFilter, ModScoreDetail, ParsedItemMod } from "@/types/app";
 
@@ -13,58 +14,58 @@ interface ModHoverCardProps {
   anchor: ModHoverAnchor | null;
 }
 
-function groupLabel(mod: ParsedItemMod): { text: string; badgeClass: string } {
+function groupLabel(mod: ParsedItemMod): { text: string; tone: PoePlateTone } {
   if (mod.group === "fractured") {
     return {
       text: mod.affixKind ? `Fractured ${mod.affixKind}` : "Fractured",
-      badgeClass: "border-[#9F8248]/70 bg-[#2C2415] text-[#E6C782]",
+      tone: "gold",
     };
   }
   if (mod.group === "desecrated") {
     return {
       text: mod.affixKind ? `Desecrated ${mod.affixKind}` : "Desecrated",
-      badgeClass: "border-[#3D8256]/70 bg-[#14281D] text-[#7BE3A0]",
+      tone: "gem",
     };
   }
   if (mod.group === "implicit") {
     return {
       text: "Implicit",
-      badgeClass: "border-[#5D5346]/70 bg-[#221E1A] text-[#D8CEBE]",
+      tone: "iron",
     };
   }
   if (mod.group === "crafted") {
     return {
       text: "Crafted",
-      badgeClass: "border-[#4A68A0]/70 bg-[#182338] text-[#A2BDF8]",
+      tone: "magic",
     };
   }
   if (mod.group === "enchant") {
     return {
       text: "Enchantment",
-      badgeClass: "border-[#6F5898]/70 bg-[#231B33] text-[#C8B2F5]",
+      tone: "magic",
     };
   }
   if (mod.group === "rune") {
     return {
       text: mod.isBonded ? "Bonded Socketed Augment" : "Socketed Augment",
-      badgeClass: "border-[#4F483E]/70 bg-[#1D1A16] text-[#A99F91]",
+      tone: "currency",
     };
   }
   if (mod.affixKind === "Prefix") {
     return {
       text: "Prefix",
-      badgeClass: "border-[#6E5D42]/80 bg-[#272017] text-[#DFC38E]",
+      tone: "gold",
     };
   }
   if (mod.affixKind === "Suffix") {
     return {
       text: "Suffix",
-      badgeClass: "border-[#4D648A]/80 bg-[#182132] text-[#A9C2F5]",
+      tone: "magic",
     };
   }
   return {
     text: "Explicit",
-    badgeClass: "border-[#4A4033] bg-[#1F1C18] text-[#C5BCB0]",
+    tone: "iron",
   };
 }
 
@@ -117,33 +118,28 @@ export function ModHoverCard({ anchor }: ModHoverCardProps) {
   return createPortal(
     <div
       style={{ left: `${Math.round(left)}px`, top: `${Math.round(top)}px`, width: `${cardW}px` }}
-      className="pointer-events-none fixed z-[9999] rounded-[4px] border border-[#6E5D42] bg-[#13110E]/97 p-2.5 text-[#EDE5D5] shadow-[0_14px_34px_rgba(0,0,0,0.88)] backdrop-blur-[4px]"
+      className="pointer-events-none fixed z-[9999] poe-frame p-2.5 text-[#EDE5D5] shadow-[0_14px_34px_rgba(0,0,0,0.88)] backdrop-blur-[4px]"
     >
-      <div
-        aria-hidden="true"
-        className="mb-2 h-px w-full bg-gradient-to-r from-transparent via-[#9A8054]/80 to-transparent"
-      />
+      <PoeDivider />
 
       {combined ? (
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between gap-1.5">
-            <span className="rounded-[2px] border border-[#8A7045] bg-[#2B2214] px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-[#F0D59B] uppercase">
-              Combined Query
-            </span>
-            <span className="rounded-[2px] border border-[#3E362A] bg-[#1C1813] px-1.5 py-0.5 text-[10px] font-medium text-[#C5BCB0] tabular-nums">
+            <PoePlate tone="gold">Combined Query</PoePlate>
+            <PoePlate className="tabular-nums">
               {combined.pseudoStatId && combined.mode !== "count"
                 ? "Combined Total"
                 : combined.mode === "count"
                   ? `Count ≥ ${combined.countMin}`
                   : "Weighted Sum"}
-            </span>
+            </PoePlate>
           </div>
 
           <div className="font-poe text-[12px] font-semibold leading-snug text-[#F3E6C6]">
             {combined.label}
           </div>
 
-          <div className="rounded-[3px] border border-[#28231D] bg-[#191612] px-2 py-1.5 text-[11px] text-[#C5BCB0]">
+          <div className="poe-inset border border-[#28231D] bg-[#191612] px-2 py-1.5 text-[11px] text-[#C5BCB0]">
             <div className="flex items-center justify-between">
               <span className="text-[#857C6E]">Combined Value</span>
               <span className="font-semibold text-[#EDE5D5] tabular-nums">
@@ -183,14 +179,10 @@ export function ModHoverCard({ anchor }: ModHoverCardProps) {
 
           return (
             <div className="flex flex-col gap-2">
-              {/* Affix Type + Tier Pill */}
+              {/* Affix and tier */}
               <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <div className="flex items-center gap-1.5">
-                  <span
-                    className={`rounded-[2px] border px-1.5 py-0.5 text-[10px] font-semibold tracking-wide uppercase ${grp.badgeClass}`}
-                  >
-                    {grp.text}
-                  </span>
+                  <PoePlate tone={grp.tone}>{grp.text}</PoePlate>
                   {mod.modName && (
                     <span className="truncate text-[11px] font-semibold text-[#EDE5D5]">
                       "{mod.modName}"
@@ -199,18 +191,10 @@ export function ModHoverCard({ anchor }: ModHoverCardProps) {
                 </div>
 
                 {mod.tier !== null && mod.tier !== undefined && (
-                  <span
-                    className={`rounded-[2px] border px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
-                      mod.tier === 1
-                        ? "border-[#C8A14B] bg-[#362910] text-[#F9E097]"
-                        : isTopTier
-                          ? "border-[#8A7045] bg-[#261E12] text-[#E6C782]"
-                          : "border-[#3B342B] bg-[#1C1915] text-[#B8AEA0]"
-                    }`}
-                  >
+                  <PoePlate tone={mod.tier === 1 ? "rare" : isTopTier ? "gold" : "iron"}>
                     Tier {mod.tier}
                     {mod.maxTier ? ` / ${mod.maxTier}` : ""}
-                  </span>
+                  </PoePlate>
                 )}
               </div>
 
@@ -219,7 +203,7 @@ export function ModHoverCard({ anchor }: ModHoverCardProps) {
 
               {/* Mod Level & Roll Range Grid */}
               {(mod.modLevel || rangeText) && (
-                <div className="flex flex-col gap-1.5 rounded-[3px] border border-[#28231D] bg-[#191612] px-2 py-1.5 text-[11px]">
+                <div className="flex flex-col gap-1.5 poe-inset border border-[#28231D] bg-[#191612] px-2 py-1.5 text-[11px]">
                   {mod.modLevel && (
                     <div className="flex items-center justify-between">
                       <span className="text-[#857C6E]">Mod Level (Req. iLvl)</span>
@@ -250,10 +234,10 @@ export function ModHoverCard({ anchor }: ModHoverCardProps) {
                           {pct}%
                         </span>
                       </div>
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#2A251F]">
+                      <div className="h-1.5 w-full overflow-hidden bg-[#2A251F]">
                         <div
                           style={{ width: `${Math.max(4, Math.min(100, pct))}%` }}
-                          className={`h-full rounded-full ${
+                          className={`h-full ${
                             pct >= 80
                               ? "bg-gradient-to-r from-[#45A857] to-[#74DF84]"
                               : pct >= 45
@@ -270,7 +254,7 @@ export function ModHoverCard({ anchor }: ModHoverCardProps) {
               {/* Plain-English Value Reason */}
               <div className="flex items-start gap-1.5 text-[10.5px] leading-relaxed">
                 <span
-                  className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${
+                  className={`mt-1 h-1.5 w-1.5 shrink-0 ${
                     anchor.autoSelected ? "bg-[#74DF84]" : "bg-[#857C6E]"
                   }`}
                 />

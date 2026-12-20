@@ -1,3 +1,4 @@
+import { PoeButton, PoePanel, PoePlate } from "@/components/poe2";
 import { useMemo, useState } from "react";
 import {
   ArrowDown,
@@ -116,9 +117,9 @@ export function QueryResultsTable({
   };
 
   return (
-    <section className="flex shrink-0 flex-col overflow-hidden rounded-[4px] border border-[#2A251F] bg-[#161412]">
+    <PoePanel variant="recessed" className="poe-card flex shrink-0 flex-col overflow-hidden">
       {/* Summary Header Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2A251F] bg-[#141210] px-4 py-2 text-[11.5px]">
+      <div className="poe-strip flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-[11.5px]">
         <div className="flex flex-wrap items-center gap-3 tabular-nums">
           <span className="font-semibold text-[#EDE5D5]">
             {result.fetchedCount} / {result.totalMatches.toLocaleString("en-US")} matches
@@ -152,246 +153,247 @@ export function QueryResultsTable({
         </div>
 
         {result.tradeUrl && (
-          <button
-            type="button"
+          <PoeButton
+            size="xs"
+            variant="ghost"
             onClick={() => void openTradeUrlExternal(result.tradeUrl)}
-            className="inline-flex items-center gap-1 text-[11px] font-medium text-[#C2A677] hover:text-[#EDE5D5] hover:underline"
           >
             <span>Open on pathofexile.com/trade2</span>
             <ExternalLink className="h-3 w-3" />
-          </button>
+          </PoeButton>
         )}
       </div>
 
-      {/* Table Column Header */}
-      <div
-        className={`grid ${gridCols} items-center gap-2 border-b border-[#221E19] bg-[#1A1815] px-4 py-2 text-[10.5px] font-semibold text-[#857C6E] uppercase`}
-      >
-        <span>Item (Hover for Tooltip)</span>
-        {showScoreCol && (
-          <button
-            type="button"
-            onClick={() => toggleSort("score")}
-            className="inline-flex items-center justify-end gap-1 hover:text-[#EDE5D5]"
+      <div className="poe-query-ledger max-h-[414px] overflow-x-auto">
+        <div className="min-w-[890px]">
+          <div
+            className={`poe-strip sticky top-0 z-10 grid ${gridCols} items-center gap-2 border-b border-[#221E19] bg-[#1A1815] px-4 py-2 text-[10.5px] font-semibold text-[#857C6E] uppercase`}
           >
-            <span>Weight</span>
-            {renderSortIcon("score")}
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={() => toggleSort("price")}
-          className="inline-flex items-center justify-end gap-1 hover:text-[#EDE5D5]"
-        >
-          <span>Price</span>
-          {renderSortIcon("price")}
-        </button>
-        <button
-          type="button"
-          onClick={() => toggleSort("ilvl")}
-          className="inline-flex items-center justify-center gap-0.5 hover:text-[#EDE5D5]"
-        >
-          <span>iLvl</span>
-          {renderSortIcon("ilvl")}
-        </button>
-        <span className="text-center">Q%</span>
-        <span>Seller</span>
-        <button
-          type="button"
-          onClick={() => toggleSort("listed")}
-          className="inline-flex items-center justify-end gap-0.5 hover:text-[#EDE5D5]"
-        >
-          <span>Age</span>
-          {renderSortIcon("listed")}
-        </button>
-        <span className="text-right">Action</span>
-      </div>
-
-      {/* Rows */}
-      <div className="max-h-[380px] divide-y divide-[#221E19] overflow-y-auto">
-        {sortedRows.length === 0 ? (
-          <div className="flex flex-col items-center justify-center gap-2 px-6 py-9 text-center">
-            <p className="text-[12.5px] font-medium text-[#EDE5D5]">
-              0 listings matched these filters in {result.league}.
-            </p>
-            <p className="max-w-[440px] text-[11.5px] text-[#857C6E]">
-              Try loosening numeric thresholds with Auto-Relax or removing a restrictive stat row.
-            </p>
-            {onTriggerAutoRelax && (
+            <span>Item (Hover for Tooltip)</span>
+            {showScoreCol && (
               <button
                 type="button"
-                onClick={onTriggerAutoRelax}
-                className="mt-1 rounded-[3px] border border-[#294D33] bg-[#1A3020] px-3 py-1.5 text-[11.5px] font-semibold text-[#74DF84] hover:bg-[#223F2A]"
+                onClick={() => toggleSort("score")}
+                className="poe-row-action inline-flex items-center justify-end gap-1 hover:text-[#EDE5D5]"
               >
-                Auto-Relax (-{autoRelaxPct}%) &amp; Re-Run
+                <span>Weight</span>
+                {renderSortIcon("score")}
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => toggleSort("price")}
+              className="poe-row-action inline-flex items-center justify-end gap-1 hover:text-[#EDE5D5]"
+            >
+              <span>Price</span>
+              {renderSortIcon("price")}
+            </button>
+            <button
+              type="button"
+              onClick={() => toggleSort("ilvl")}
+              className="poe-row-action inline-flex items-center justify-center gap-0.5 hover:text-[#EDE5D5]"
+            >
+              <span>iLvl</span>
+              {renderSortIcon("ilvl")}
+            </button>
+            <span className="text-center">Q%</span>
+            <span>Seller</span>
+            <button
+              type="button"
+              onClick={() => toggleSort("listed")}
+              className="poe-row-action inline-flex items-center justify-end gap-0.5 hover:text-[#EDE5D5]"
+            >
+              <span>Age</span>
+              {renderSortIcon("listed")}
+            </button>
+            <span className="text-right">Action</span>
           </div>
-        ) : (
-          sortedRows.map((row) => {
-            const kind = slugToKind(row.priceCurrency);
-            const isCopied = copiedId === row.id;
-            const title = row.itemName || row.baseType || "Listed Item";
-            const rarity = row.rarity || "Rare";
 
-            return (
-              <div
-                key={row.id}
-                className={`grid ${gridCols} items-center gap-2 px-4 py-2 text-[12px] transition-colors hover:bg-[#1D1A16]`}
-              >
-                {/* Item + Tooltip */}
-                <div className="min-w-0">
-                  <PoEItemTooltip
-                    name={title}
-                    baseType={row.baseType || ""}
-                    rarity={rarity}
-                    itemJson={row.itemJson}
+          {/* Rows */}
+          <div className="divide-y divide-[#221E19]">
+            {sortedRows.length === 0 ? (
+              <div className="flex flex-col items-center justify-center gap-2 px-6 py-9 text-center">
+                <p className="text-[12.5px] font-medium text-[#EDE5D5]">
+                  0 listings matched these filters in {result.league}.
+                </p>
+                <p className="max-w-[440px] text-[11.5px] text-[#857C6E]">
+                  Try loosening numeric thresholds with Auto-Relax or removing a restrictive stat row.
+                </p>
+                {onTriggerAutoRelax && (
+                  <PoeButton
+                    variant="bronze"
+                    onClick={onTriggerAutoRelax}
+                    className="mt-1"
                   >
-                    <div className="inline-flex max-w-full cursor-default items-center gap-2.5">
-                      <div className="flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-[3px] border border-[#2C261F] bg-[#110F0D]">
-                        {row.iconUrl ? (
-                          <AssetImage
-                            src={row.iconUrl}
-                            alt={title}
-                            width={24}
-                            height={24}
-                            className="h-[24px] w-[24px] object-contain"
-                            fallback={<Gem className="h-3.5 w-3.5 text-[#6E5D42]" />}
-                          />
-                        ) : (
-                          <Gem className="h-3.5 w-3.5 text-[#6E5D42]" />
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <div className={`truncate text-[12px] font-medium ${rarityTextClass(rarity)}`}>
-                          {title}
-                        </div>
-                        {row.baseType && row.baseType !== title && (
-                          <div className="truncate text-[10.5px] text-[#857C6E]">
-                            {row.baseType}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </PoEItemTooltip>
-                </div>
-
-                {/* Weighted Sum Score Badge */}
-                {showScoreCol && (
-                  <div className="flex justify-end tabular-nums">
-                    {row.weightedScore !== null && row.weightedScore !== undefined ? (
-                      <span className="inline-flex items-center gap-1 rounded-[2px] border border-[#6E5D42] bg-[#292217] px-1.5 py-0.5 text-[11px] font-semibold text-[#DFC38E]">
-                        <Scale className="h-2.5 w-2.5 text-[#C2A677]" />
-                        {formatCompactNumber(row.weightedScore)}
-                      </span>
-                    ) : (
-                      <span className="text-[11px] text-[#6E665A]">—</span>
-                    )}
-                  </div>
+                    Auto-Relax (-{autoRelaxPct}%) &amp; Re-Run
+                  </PoeButton>
                 )}
-
-                {/* Price */}
-                <div className="flex flex-col items-end tabular-nums">
-                  <span className="inline-flex items-center gap-1 font-semibold text-[#EDE5D5]">
-                    {formatCompactNumber(row.priceAmount)}
-                    {kind ? (
-                      <CurrencyGlyph kind={kind} size={14} />
-                    ) : (
-                      <span className="text-[10.5px] font-normal text-[#A48B62]">
-                        {row.priceCurrency}
-                      </span>
-                    )}
-                  </span>
-                  {row.valueExalt !== null &&
-                    row.priceCurrency !== "exalted" &&
-                    row.priceCurrency !== "exalt" && (
-                      <span className="text-[10px] text-[#857C6E]">
-                        ≈ {formatCompactNumber(row.valueExalt)} ex
-                      </span>
-                    )}
-                </div>
-
-                {/* iLvl */}
-                <span className="text-center text-[11.5px] text-[#C5BCB0] tabular-nums">
-                  {row.itemLevel ?? "—"}
-                </span>
-
-                {/* Quality */}
-                <span className="text-center text-[11.5px] text-[#857C6E] tabular-nums">
-                  {row.itemQuality !== null ? `${row.itemQuality}%` : "—"}
-                </span>
-
-                {/* Seller + Buyout Badge */}
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <span
-                    title={row.accountName}
-                    className="truncate text-[11.5px] text-[#C5BCB0]"
-                  >
-                    {row.accountName}
-                  </span>
-                  {row.isMerchant && (
-                    <span
-                      title={
-                        row.goldFee
-                          ? `Merchant Instant Buyout (${row.goldFee.toLocaleString("en-US")} Gold fee)`
-                          : "Merchant Instant Buyout"
-                      }
-                      className="shrink-0 rounded-[2px] border border-[#6E5D42]/70 bg-[#292217] px-1 py-0.2 text-[9px] font-semibold text-[#DFC38E]"
-                    >
-                      Merchant
-                    </span>
-                  )}
-                </div>
-
-                {/* Age */}
-                <span className="text-right text-[11px] text-[#857C6E] tabular-nums">
-                  {formatAge(row.indexedAt)}
-                </span>
-
-                {/* Action (1-click ToS-safe Copy Whisper or Open Trade) */}
-                <div className="flex justify-end">
-                  {row.whisper ? (
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyWhisper(row)}
-                      title="Copy trade whisper to clipboard (1 client action)"
-                      className={`inline-flex h-[26px] items-center gap-1 rounded-[3px] border px-2 text-[10.5px] font-medium transition-colors ${
-                        isCopied
-                          ? "border-[#294D33] bg-[#1A3020] text-[#74DF84]"
-                          : "border-[#4A4033] bg-[#1F1C18] text-[#EDE5D5] hover:border-[#8C7653]"
-                      }`}
-                    >
-                      {isCopied ? (
-                        <>
-                          <Check className="h-3 w-3" />
-                          <span>Copied</span>
-                        </>
-                      ) : (
-                        <>
-                          <MessageSquare className="h-3 w-3 text-[#C2A677]" />
-                          <span>Whisper</span>
-                        </>
-                      )}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        result.tradeUrl && void openTradeUrlExternal(result.tradeUrl)
-                      }
-                      title="Merchant Instant Buyout — open listing on pathofexile.com/trade2"
-                      className="inline-flex h-[26px] items-center gap-1 rounded-[3px] border border-[#6E5D42]/80 bg-[#292217] px-2 text-[10.5px] font-medium text-[#DFC38E] hover:bg-[#3A2F1F]"
-                    >
-                      <Coins className="h-3 w-3" />
-                      <span>Buyout</span>
-                    </button>
-                  )}
-                </div>
               </div>
-            );
-          })
-        )}
+            ) : (
+              sortedRows.map((row) => {
+                const kind = slugToKind(row.priceCurrency);
+                const isCopied = copiedId === row.id;
+                const title = row.itemName || row.baseType || "Listed Item";
+                const rarity = row.rarity || "Rare";
+
+                return (
+                  <div
+                    key={row.id}
+                    className={`grid ${gridCols} items-center gap-2 px-4 py-2 text-[12px] transition-colors hover:bg-[#1D1A16]`}
+                  >
+                    {/* Item + Tooltip */}
+                    <div className="min-w-0">
+                      <PoEItemTooltip
+                        name={title}
+                        baseType={row.baseType || ""}
+                        rarity={rarity}
+                        itemJson={row.itemJson}
+                      >
+                        <div className="inline-flex max-w-full cursor-default items-center gap-2.5">
+                          <div className="poe-inset flex h-[32px] w-[32px] shrink-0 items-center justify-center border border-[#2C261F] bg-[#110F0D]">
+                            {row.iconUrl ? (
+                              <AssetImage
+                                src={row.iconUrl}
+                                alt={title}
+                                width={24}
+                                height={24}
+                                className="h-[24px] w-[24px] object-contain"
+                                fallback={<Gem className="h-3.5 w-3.5 text-[#6E5D42]" />}
+                              />
+                            ) : (
+                              <Gem className="h-3.5 w-3.5 text-[#6E5D42]" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className={`truncate text-[12px] font-medium ${rarityTextClass(rarity)}`}>
+                              {title}
+                            </div>
+                            {row.baseType && row.baseType !== title && (
+                              <div className="truncate text-[10.5px] text-[#857C6E]">
+                                {row.baseType}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </PoEItemTooltip>
+                    </div>
+
+                    {/* Weighted Sum Score Badge */}
+                    {showScoreCol && (
+                      <div className="flex justify-end tabular-nums">
+                        {row.weightedScore !== null && row.weightedScore !== undefined ? (
+                          <PoePlate tone="gold">
+                            <Scale className="h-2.5 w-2.5 text-[#C2A677]" />
+                            {formatCompactNumber(row.weightedScore)}
+                          </PoePlate>
+                        ) : (
+                          <span className="text-[11px] text-[#6E665A]">—</span>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Price */}
+                    <div className="flex flex-col items-end tabular-nums">
+                      <span className="inline-flex items-center gap-1 font-semibold text-[#EDE5D5]">
+                        {formatCompactNumber(row.priceAmount)}
+                        {kind ? (
+                          <CurrencyGlyph kind={kind} size={14} />
+                        ) : (
+                          <span className="text-[10.5px] font-normal text-[#A48B62]">
+                            {row.priceCurrency}
+                          </span>
+                        )}
+                      </span>
+                      {row.valueExalt !== null &&
+                        row.priceCurrency !== "exalted" &&
+                        row.priceCurrency !== "exalt" && (
+                          <span className="text-[10px] text-[#857C6E]">
+                            ≈ {formatCompactNumber(row.valueExalt)} ex
+                          </span>
+                        )}
+                    </div>
+
+                    {/* iLvl */}
+                    <span className="text-center text-[11.5px] text-[#C5BCB0] tabular-nums">
+                      {row.itemLevel ?? "—"}
+                    </span>
+
+                    {/* Quality */}
+                    <span className="text-center text-[11.5px] text-[#857C6E] tabular-nums">
+                      {row.itemQuality !== null ? `${row.itemQuality}%` : "—"}
+                    </span>
+
+                    {/* Seller + Buyout Badge */}
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span
+                        title={row.accountName}
+                        className="truncate text-[11.5px] text-[#C5BCB0]"
+                      >
+                        {row.accountName}
+                      </span>
+                      {row.isMerchant && (
+                        <PoePlate
+                          tone="gold"
+                          title={
+                            row.goldFee
+                              ? `Merchant Instant Buyout (${row.goldFee.toLocaleString("en-US")} Gold fee)`
+                              : "Merchant Instant Buyout"
+                          }
+                          className="shrink-0"
+                        >
+                          Merchant
+                        </PoePlate>
+                      )}
+                    </div>
+
+                    {/* Age */}
+                    <span className="text-right text-[11px] text-[#857C6E] tabular-nums">
+                      {formatAge(row.indexedAt)}
+                    </span>
+
+                    {/* Action (1-click ToS-safe Copy Whisper or Open Trade) */}
+                    <div className="flex justify-end">
+                      {row.whisper ? (
+                        <PoeButton
+                          size="xs"
+                          variant={isCopied ? "gold" : "iron"}
+                          onClick={() => void handleCopyWhisper(row)}
+                          title="Copy trade whisper to clipboard (1 client action)"
+                          className="h-[26px]"
+                        >
+                          {isCopied ? (
+                            <>
+                              <Check className="h-3 w-3" />
+                              <span>Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <MessageSquare className="h-3 w-3 text-[#C2A677]" />
+                              <span>Whisper</span>
+                            </>
+                          )}
+                        </PoeButton>
+                      ) : (
+                        <PoeButton
+                          variant="bronze"
+                          onClick={() =>
+                            result.tradeUrl && void openTradeUrlExternal(result.tradeUrl)
+                          }
+                          title="Merchant Instant Buyout — open listing on pathofexile.com/trade2"
+                          className="h-[26px]"
+                        >
+                          <Coins className="h-3 w-3" />
+                          <span>Buyout</span>
+                        </PoeButton>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
       </div>
-    </section>
+    </PoePanel>
   );
 }

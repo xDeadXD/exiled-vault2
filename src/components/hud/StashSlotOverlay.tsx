@@ -1,3 +1,5 @@
+import { SelectField } from "@/components/ui/SelectField";
+import { PoeButton, PoeCloseButton, PoePlate } from "@/components/poe2";
 import { sanitizeUserError } from "@/lib/errors";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -18,7 +20,6 @@ import {
   SlidersHorizontal,
   Sparkles,
   Wand2,
-  X,
 } from "lucide-react";
 import { TabDetectorDiagnosticsPanel } from "@/components/stash/TabDetectorDiagnosticsPanel";
 import { AssetImage } from "@/components/ui/AssetImage";
@@ -484,7 +485,7 @@ export function StashSlotOverlay({
           bottom: `${pillBottom}px`,
           width: `${pillWidth}px`,
         }}
-        className={`absolute z-20 flex flex-col gap-1.5 rounded-[4px] border border-[#6E5D42] bg-[#141210]/96 px-2.5 py-1.5 text-[11px] shadow-[0_10px_28px_rgba(0,0,0,0.9)] backdrop-blur-[4px] ${
+        className={`poe-frame poe-scroll absolute z-20 flex flex-col gap-1.5 border border-[#6E5D42] bg-[#141210]/96 px-2.5 py-1.5 text-[11px] shadow-[0_10px_28px_rgba(0,0,0,0.9)] backdrop-blur-[4px] ${
           interactive ? "pointer-events-auto" : "pointer-events-none"
         }`}
       >
@@ -492,15 +493,15 @@ export function StashSlotOverlay({
           {/* Left: Tab Icon + Selector + Prev/Next */}
           <div className="flex min-w-0 items-center gap-1">
             {interactive && payload.tabs.length > 1 && onSelectTab && (
-              <button
-                type="button"
+              <PoeButton
+                size="xs"
                 onClick={() => cycleTab(-1)}
                 title="Previous tab (Alt+Left)"
                 aria-label="Previous overlay tab"
-                className="flex h-6 w-5 shrink-0 items-center justify-center rounded-[2px] border border-[#3B3328] bg-[#1F1C18] text-[#C5BCB0] hover:border-[#6E5D42] hover:text-[#EDE5D5]"
+                className="poe-icon-action h-6 w-5 shrink-0"
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
-              </button>
+              </PoeButton>
             )}
 
             {activeTabObj?.iconUrl && (
@@ -514,27 +515,21 @@ export function StashSlotOverlay({
             )}
 
             {interactive && payload.tabs.length > 1 && onSelectTab ? (
-              <select
-                aria-label="Active overlay stash tab"
+              <SelectField
+                compact
+                ariaLabel="Active overlay stash tab"
+                wrapperClassName="w-[205px] max-w-full"
                 value={activeTabObj?.tabKey ?? ""}
-                onChange={(e) => {
-                  const chosen = payload.tabs.find((t) => t.tabKey === e.target.value);
+                onChange={(key) => {
+                  const chosen = payload.tabs.find((t) => t.tabKey === key);
                   setGridOverride(null);
-                  onSelectTab(
-                    e.target.value,
-                    chosen?.subTabs[0]?.subTabKey ?? null,
-                  );
+                  onSelectTab(key, chosen?.subTabs[0]?.subTabKey ?? null);
                 }}
-                className="h-6 max-w-[205px] truncate rounded-[2px] border border-[#4A4033] bg-[#1F1C18] px-1.5 text-[11px] font-semibold text-[#EDE5D5] focus:border-[#8C7653] focus:outline-none"
-              >
-                {payload.tabs.map((t, idx) => (
-                  <option key={t.tabKey} value={t.tabKey}>
-                    {idx + 1}/{payload.tabs.length} ·{" "}
-                    {t.tabKey === "socketables" ? "Socketables" : t.tabName}
-                    {t.layoutKind === "grid" ? ` (${t.gridSize}×${t.gridSize})` : ""}
-                  </option>
-                ))}
-              </select>
+                options={payload.tabs.map((t, idx) => ({
+                  value: t.tabKey,
+                  label: `${idx + 1}/${payload.tabs.length} · ${t.tabKey === "socketables" ? "Socketables" : t.tabName}${t.layoutKind === "grid" ? ` (${t.gridSize}×${t.gridSize})` : ""}`,
+                }))}
+              />
             ) : (
               <span className="truncate font-display text-[13px] font-semibold text-[#EDE5D5]">
                 {activeTabObj?.tabName ?? "Stash Overlay"}
@@ -542,27 +537,27 @@ export function StashSlotOverlay({
             )}
 
             {interactive && payload.tabs.length > 1 && onSelectTab && (
-              <button
-                type="button"
+              <PoeButton
+                size="xs"
                 onClick={() => cycleTab(1)}
                 title="Next tab (Alt+Right)"
                 aria-label="Next overlay tab"
-                className="flex h-6 w-5 shrink-0 items-center justify-center rounded-[2px] border border-[#3B3328] bg-[#1F1C18] text-[#C5BCB0] hover:border-[#6E5D42] hover:text-[#EDE5D5]"
+                className="poe-icon-action h-6 w-5 shrink-0"
               >
                 <ChevronRight className="h-3.5 w-3.5" />
-              </button>
+              </PoeButton>
             )}
 
             {!interactive && payload.tabs.length > 1 && (
-              <span className="shrink-0 rounded-[2px] border border-[#2A251F] bg-[#110F0D] px-1.5 py-0.5 text-[10px] text-[#A48B62] tabular-nums">
+              <PoePlate tone="gold" className="shrink-0 tabular-nums">
                 {activeTabIndex + 1}/{payload.tabs.length} · Alt+←/→
-              </span>
+              </PoePlate>
             )}
 
             {!isSpecialtyLayout && (
-              <span className="shrink-0 rounded-[2px] border border-[#2A251F] bg-[#110F0D] px-1.5 py-0.5 text-[10px] text-[#A48B62] tabular-nums">
+              <PoePlate tone="gold" className="shrink-0 tabular-nums">
                 {gridSize}×{gridSize}
-              </span>
+              </PoePlate>
             )}
           </div>
 
@@ -571,7 +566,7 @@ export function StashSlotOverlay({
             {/* Auto | Div | Ex Segmented Pill */}
             {interactive && onChangeCurrencyMode ? (
               <div
-                className="flex overflow-hidden rounded-[2px] border border-[#3B3328] bg-[#110F0D]"
+                className="poe-inset flex overflow-hidden border border-[#3B3328] bg-[#110F0D]"
                 title="Cycle currency display (Alt+Up)"
               >
                 {(
@@ -581,110 +576,94 @@ export function StashSlotOverlay({
                     { key: "exalt", label: "Ex" },
                   ] as const
                 ).map((opt) => (
-                  <button
+                  <PoeButton
+                    size="xs"
+                    variant={currencyMode === opt.key ? "gold" : "iron"}
                     key={opt.key}
-                    type="button"
                     onClick={() => onChangeCurrencyMode(opt.key)}
-                    className={`px-1.5 py-0.5 text-[10px] font-semibold ${
-                      currencyMode === opt.key
-                        ? "bg-[#4A3E2D] text-[#FFF6E0]"
-                        : "text-[#857C6E] hover:text-[#C5BCB0]"
-                    }`}
                   >
                     {opt.label}
-                  </button>
+                  </PoeButton>
                 ))}
               </div>
             ) : (
-              <span className="rounded-[2px] border border-[#2A251F] bg-[#110F0D] px-1.5 py-0.5 text-[10px] font-medium text-[#C5BCB0] uppercase">
+              <PoePlate className="uppercase">
                 {currencyMode} · Alt+↑
-              </span>
+              </PoePlate>
             )}
 
             {/* Unit | Stack toggle when synced quantities exist */}
             {activeTabObj?.hasSyncedQuantities &&
               (interactive && onChangePriceBasis ? (
-                <div className="flex overflow-hidden rounded-[2px] border border-[#3B3328] bg-[#110F0D]">
+                <div className="poe-inset flex overflow-hidden border border-[#3B3328] bg-[#110F0D]">
                   {(
                     [
                       { key: "unit", label: "Unit" },
                       { key: "stack", label: "Stack" },
                     ] as const
                   ).map((opt) => (
-                    <button
+                    <PoeButton
+                      size="xs"
+                      variant={priceBasis === opt.key ? "gold" : "iron"}
                       key={opt.key}
-                      type="button"
                       onClick={() => onChangePriceBasis(opt.key)}
-                      className={`px-1.5 py-0.5 text-[10px] font-semibold ${
-                        priceBasis === opt.key
-                          ? "bg-[#3A3022] text-[#DFC38E]"
-                          : "text-[#857C6E] hover:text-[#C5BCB0]"
-                      }`}
                     >
                       {opt.label}
-                    </button>
+                    </PoeButton>
                   ))}
                 </div>
               ) : (
-                <span className="rounded-[2px] border border-[#2A251F] bg-[#110F0D] px-1.5 py-0.5 text-[10px] text-[#DFC38E]">
+                <PoePlate tone="gold">
                   {priceBasis === "stack" ? "Stack" : "Unit"}
-                </span>
+                </PoePlate>
               ))}
 
             {/* Passive Visual Auto-Sync Badge */}
             {interactive && onToggleAutoDetect ? (
-              <button
-                type="button"
+              <PoeButton
+                size="xs"
+                variant={autoDetect.enabled ? "gold" : "iron"}
                 onClick={() => onToggleAutoDetect(!autoDetect.enabled)}
                 title="Switch between Auto-detect in Hideout and Manual Hotkey Only"
-                className={`inline-flex items-center gap-1 rounded-[2px] border px-1.5 py-0.5 text-[10px] font-medium ${
-                  autoDetect.enabled
-                    ? "border-[#294D33] bg-[#1A3020] text-[#74DF84]"
-                    : "border-[#2A251F] bg-[#110F0D] text-[#857C6E] hover:text-[#C5BCB0]"
-                }`}
               >
                 <Eye className="h-3 w-3" />
                 <span>{autoDetect.enabled ? "Auto-detect" : "Manual Hotkey"}</span>
-              </button>
+              </PoeButton>
             ) : (
               autoDetect.enabled &&
               (manualPauseSecs > 0 ? (
-                <span className="inline-flex items-center gap-1 rounded-[2px] border border-[#593E20] bg-[#241A10]/92 px-1.5 py-0.5 text-[10px] font-medium text-[#D99B38] tabular-nums">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#D99B38]" />
+                <PoePlate tone="gold" className="tabular-nums">
+                  <span className="h-1.5 w-1.5 bg-[#D99B38]" />
                   <span>Manual · {manualPauseSecs}s</span>
-                </span>
+                </PoePlate>
               ) : autoDetect.isBlackFrame ? (
-                <span className="inline-flex items-center gap-1 rounded-[2px] border border-[#6B2D2D] bg-[#291313]/92 px-1.5 py-0.5 text-[10px] font-medium text-[#F0A4A4]">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#E05A5A]" />
+                <PoePlate>
+                  <span className="h-1.5 w-1.5 bg-[#E05A5A]" />
                   <span>Capture Blocked</span>
-                </span>
+                </PoePlate>
               ) : (
-                <span className="inline-flex items-center gap-1 rounded-[2px] border border-[#294D33] bg-[#1A3020]/90 px-1.5 py-0.5 text-[10px] font-medium text-[#74DF84] tabular-nums">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#74DF84]" />
+                <PoePlate tone="gem" className="tabular-nums">
+                  <span className="h-1.5 w-1.5 bg-[#74DF84]" />
                   <span>
                     {autoDetect.detectedTabKey
                       ? `Auto · ${Math.round(autoDetect.confidence * 100)}%`
                       : "Auto"}
                   </span>
-                </span>
+                </PoePlate>
               ))
             )}
 
             {/* Real Screenshot Backdrop toggle in Vite Dev Preview */}
             {canShowBackdrop && (
-              <button
-                type="button"
+              <PoeButton
+                size="xs"
+                variant={showDevBackdrop ? "gold" : "iron"}
                 onClick={() => setShowDevBackdrop((v) => !v)}
                 title="Toggle real PoE 2 stash screenshot behind overlay badges for pixel alignment QA"
-                className={`inline-flex items-center gap-1 rounded-[2px] border px-1.5 py-0.5 text-[10px] font-medium ${
-                  showDevBackdrop
-                    ? "border-[#6E5D42] bg-[#3E362A]/85 text-[#EDE5D5]"
-                    : "border-[#2A251F] bg-[#110F0D] text-[#857C6E] hover:text-[#C5BCB0]"
-                }`}
               >
                 <ImageIcon className="h-3 w-3" />
                 <span>Ref</span>
-              </button>
+              </PoeButton>
             )}
 
             {/* Tab Total (when quantities exist) or Priced Slot Count */}
@@ -706,14 +685,7 @@ export function StashSlotOverlay({
             )}
 
             {isInAppPreview && !payload.calibrationMode && onClosePreview && (
-              <button
-                type="button"
-                onClick={onClosePreview}
-                aria-label="Close overlay preview"
-                className="rounded p-0.5 text-[#857C6E] hover:bg-[#2A251F] hover:text-[#EDE5D5]"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
+              <PoeCloseButton onClick={onClosePreview} aria-label="Close overlay preview" />
             )}
           </div>
         </div>
@@ -725,28 +697,25 @@ export function StashSlotOverlay({
               {activeTabObj.subTabs.map((st) => {
                 const isActive = st.subTabKey === activeTabObj.activeSubTab;
                 return (
-                  <button
+                  <PoeButton
+                    size="xs"
+                    variant={isActive ? "gold" : "iron"}
                     key={st.subTabKey}
-                    type="button"
                     disabled={!interactive || !onSelectTab}
                     onClick={() => onSelectTab?.(activeTabObj.tabKey, st.subTabKey)}
-                    className={`rounded-[2px] border px-1.5 py-0.5 text-[9.5px] font-semibold tracking-wide uppercase transition-colors ${
-                      isActive
-                        ? "border-[#8C7653] bg-[#3E362A] text-[#EDE5D5]"
-                        : "border-[#2A251F] bg-[#110F0D] text-[#857C6E] hover:border-[#4A4033] hover:text-[#C5BCB0]"
-                    }`}
+                    className="uppercase"
                   >
                     {st.label}
-                  </button>
+                  </PoeButton>
                 );
               })}
             </div>
-            <span
+            <PoePlate
               title="Press Alt+Down to cycle sub-tabs in-game"
-              className="shrink-0 rounded-[2px] border border-[#2A251F] bg-[#110F0D] px-1.5 py-0.5 font-mono text-[9.5px] text-[#857C6E]"
+              className="shrink-0"
             >
               Alt+↓
-            </span>
+            </PoePlate>
           </div>
         )}
       </div>
@@ -791,7 +760,7 @@ export function StashSlotOverlay({
         {/* Dynamic Suppressed Sub-Tab Notice (Tablets / Trials / Wombgifts — Zero Overlay In-Game) */}
         {isSuppressedSubTab && interactive && (
           <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-4">
-            <div className="flex max-w-[360px] flex-col items-center gap-1.5 rounded-[4px] border border-[#6E5D42] bg-[#141210]/94 px-4 py-3 text-center shadow-[0_12px_32px_rgba(0,0,0,0.92)]">
+            <div className="poe-inset flex max-w-[360px] flex-col items-center gap-1.5 border border-[#6E5D42] bg-[#141210]/94 px-4 py-3 text-center shadow-[0_12px_32px_rgba(0,0,0,0.92)]">
               <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#D99B38]">
                 <Ban className="h-3.5 w-3.5" />
                 <span>Dynamic Grid Sub-Tab — Overlay Suppressed In-Game</span>
@@ -888,7 +857,7 @@ export function StashSlotOverlay({
               onPointerUp={handlePointerUp}
               onPointerCancel={handlePointerUp}
               title="Resize width"
-              className="absolute top-1/2 -right-1.5 h-10 w-3 -translate-y-1/2 cursor-ew-resize rounded-[2px] border border-[#EDE5D5] bg-[#D99B38]"
+              className="absolute top-1/2 -right-1.5 h-10 w-3 -translate-y-1/2 cursor-ew-resize border border-[#EDE5D5] bg-[#D99B38]"
             />
 
             {/* Bottom edge resize handle */}
@@ -898,7 +867,7 @@ export function StashSlotOverlay({
               onPointerUp={handlePointerUp}
               onPointerCancel={handlePointerUp}
               title="Resize height"
-              className="absolute -bottom-1.5 left-1/2 h-3 w-10 -translate-x-1/2 cursor-ns-resize rounded-[2px] border border-[#EDE5D5] bg-[#D99B38]"
+              className="absolute -bottom-1.5 left-1/2 h-3 w-10 -translate-x-1/2 cursor-ns-resize border border-[#EDE5D5] bg-[#D99B38]"
             />
 
             {/* Bottom-right corner resize handle */}
@@ -908,7 +877,7 @@ export function StashSlotOverlay({
               onPointerUp={handlePointerUp}
               onPointerCancel={handlePointerUp}
               title="Resize stash pane box"
-              className="absolute -right-2 -bottom-2 h-4 w-4 cursor-nwse-resize rounded-[2px] border-2 border-[#EDE5D5] bg-[#D99B38] shadow"
+              className="absolute -right-2 -bottom-2 h-4 w-4 cursor-nwse-resize border-2 border-[#EDE5D5] bg-[#D99B38] shadow"
             />
           </>
         )}
@@ -921,20 +890,14 @@ export function StashSlotOverlay({
             left: `${Math.min(paneLeft + paneWidth + 14, Math.max(16, viewport.w - 336))}px`,
             top: `${Math.max(40, Math.min(paneTop, viewport.h - 520))}px`,
           }}
-          className="pointer-events-auto absolute z-30 flex max-h-[calc(100vh-112px)] w-[324px] flex-col gap-2.5 overflow-y-auto rounded-[4px] border border-[#6E5D42] bg-[#161412]/97 p-3 shadow-[0_18px_48px_rgba(0,0,0,0.92)]"
+          className="poe-frame poe-scroll pointer-events-auto absolute z-30 flex max-h-[calc(100vh-112px)] w-[324px] flex-col gap-2.5 overflow-y-auto border border-[#6E5D42] bg-[#161412]/97 p-3 shadow-[0_18px_48px_rgba(0,0,0,0.92)]"
         >
-          <div className="flex items-center justify-between border-b border-[#2A251F] pb-2">
+          <div className="poe-strip flex items-center justify-between pb-2">
             <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#EDE5D5]">
               <SlidersHorizontal className="h-3.5 w-3.5 text-[#D99B38]" />
               <span>Slot Nudge &amp; Micro-Offset</span>
             </div>
-            <button
-              type="button"
-              onClick={() => setActiveToolPanel("none")}
-              className="rounded p-0.5 text-[#857C6E] hover:text-[#EDE5D5]"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+            <PoeCloseButton onClick={() => setActiveToolPanel("none")} aria-label="Close slot editor" />
           </div>
 
           <p className="text-[11px] leading-snug text-[#857C6E]">
@@ -942,25 +905,25 @@ export function StashSlotOverlay({
             nudge its bounds or hide a slot if PoE 2 updates a layout.
           </p>
 
-          <select
-            aria-label="Choose slot to nudge"
+          <SelectField
+            compact
+            ariaLabel="Choose slot to nudge"
             value={selectedSlotId ?? ""}
-            onChange={(e) => {
-              const found = slotsToRender.find((s) => s.slotId === e.target.value);
+            onChange={(key) => {
+              const found = slotsToRender.find((s) => s.slotId === key);
               if (found) selectSlotForNudge(found);
             }}
-            className="h-[30px] rounded-[3px] border border-[#3B3328] bg-[#110F0D] px-2 text-[11.5px] text-[#EDE5D5] focus:border-[#6E5D42] focus:outline-none"
-          >
-            <option value="">Select slot…</option>
-            {slotsToRender.map((s) => (
-              <option key={s.slotId} value={s.slotId}>
-                {developerMode ? `${s.name} (${s.slotId})` : s.name}
-              </option>
-            ))}
-          </select>
+            options={[
+              { value: "", label: "Select slot…" },
+              ...slotsToRender.map((s) => ({
+                value: s.slotId,
+                label: developerMode ? `${s.name} (${s.slotId})` : s.name,
+              })),
+            ]}
+          />
 
           {slotDraft && selectedSlotId && (
-            <div className="flex flex-col gap-1.5 rounded-[3px] border border-[#2A251F] bg-[#110F0D] p-2 text-[11px] tabular-nums">
+            <div className="poe-inset flex flex-col gap-1.5 border border-[#2A251F] bg-[#110F0D] p-2 text-[11px] tabular-nums">
               {(
                 [
                   { key: "nx", label: "X" },
@@ -977,27 +940,26 @@ export function StashSlotOverlay({
                       : `${(slotDraft[key] * 100).toFixed(1)}%`}
                   </span>
                   <div className="flex items-center gap-1">
-                    <button
-                      type="button"
+                    <PoeButton
+                      size="xs"
                       onClick={() => adjustSlotDraft(key, -0.004)}
-                      className="rounded border border-[#3B3328] bg-[#1F1C18] px-1.5 py-0.5 text-[#C5BCB0] hover:border-[#6E5D42] hover:text-[#EDE5D5]"
                     >
                       −
-                    </button>
-                    <button
-                      type="button"
+                    </PoeButton>
+                    <PoeButton
+                      size="xs"
                       onClick={() => adjustSlotDraft(key, 0.004)}
-                      className="rounded border border-[#3B3328] bg-[#1F1C18] px-1.5 py-0.5 text-[#C5BCB0] hover:border-[#6E5D42] hover:text-[#EDE5D5]"
                     >
                       +
-                    </button>
+                    </PoeButton>
                   </div>
                 </div>
               ))}
 
               <div className="mt-1 flex items-center gap-1.5">
-                <button
-                  type="button"
+                <PoeButton
+                  size="xs"
+                  variant="bronze"
                   onClick={() => {
                     onSaveLayoutOverride?.({
                       tabKey: activeTabObj.tabKey,
@@ -1012,14 +974,14 @@ export function StashSlotOverlay({
                       updatedAt: Math.floor(Date.now() / 1000),
                     });
                   }}
-                  className="inline-flex flex-1 items-center justify-center gap-1 rounded-[3px] border border-[#6E5D42] bg-[#3E362A] px-2 py-1 text-[11px] font-semibold text-[#EDE5D5] hover:bg-[#4D4232]"
+                  className="flex-1"
                 >
                   <Check className="h-3 w-3 text-[#74DF84]" />
                   <span>Save Slot</span>
-                </button>
+                </PoeButton>
 
-                <button
-                  type="button"
+                <PoeButton
+                  size="xs"
                   onClick={() => {
                     onSaveLayoutOverride?.({
                       tabKey: activeTabObj.tabKey,
@@ -1037,18 +999,17 @@ export function StashSlotOverlay({
                     setSlotDraft(null);
                   }}
                   title="Hide this slot from the overlay (restore anytime below)"
-                  className="inline-flex items-center justify-center gap-1 rounded-[3px] border border-[#593E20] bg-[#241A10] px-2 py-1 text-[11px] font-medium text-[#E8C27A] hover:border-[#8C6432] hover:text-[#FFF1D4]"
                 >
                   <EyeOff className="h-3 w-3 text-[#D99B38]" />
                   <span>Hide Slot</span>
-                </button>
+                </PoeButton>
               </div>
             </div>
           )}
 
           {/* Hidden Slots Restore Drawer */}
           {hiddenSlots.length > 0 && (
-            <div className="flex flex-col gap-1.5 rounded-[3px] border border-[#3B3328] bg-[#12100E] p-2">
+            <div className="poe-inset flex flex-col gap-1.5 border border-[#3B3328] bg-[#12100E] p-2">
               <div className="flex items-center justify-between text-[10.5px]">
                 <span className="font-semibold text-[#D99B38]">
                   Hidden Slots ({hiddenSlots.length})
@@ -1059,13 +1020,13 @@ export function StashSlotOverlay({
                 {hiddenSlots.map((hs) => (
                   <div
                     key={hs.slotId}
-                    className="flex items-center justify-between gap-2 rounded-[2px] border border-[#2A251F] bg-[#1A1714] px-2 py-1 text-[10.5px]"
+                    className="poe-inset flex items-center justify-between gap-2 border border-[#2A251F] bg-[#1A1714] px-2 py-1 text-[10.5px]"
                   >
                     <span className="truncate text-[#C5BCB0]" title={`${hs.name} (${hs.slotId})`}>
                       {hs.name}
                     </span>
-                    <button
-                      type="button"
+                    <PoeButton
+                      size="xs"
                       onClick={() =>
                         onSaveLayoutOverride?.({
                           tabKey: activeTabObj.tabKey,
@@ -1080,10 +1041,10 @@ export function StashSlotOverlay({
                           updatedAt: Math.floor(Date.now() / 1000),
                         })
                       }
-                      className="shrink-0 rounded-[2px] border border-[#4A4033] bg-[#262018] px-1.5 py-0.5 text-[10px] font-medium text-[#74DF84] hover:border-[#6E5D42]"
+                      className="shrink-0"
                     >
                       Restore
-                    </button>
+                    </PoeButton>
                   </div>
                 ))}
               </div>
@@ -1104,7 +1065,7 @@ export function StashSlotOverlay({
               <p className="text-[10px] leading-snug text-[#857C6E]">
                 Optional per-tab safety net (default 0). Fine-tuning here never shifts other tabs.
               </p>
-              <div className="grid grid-cols-2 gap-2 rounded-[3px] border border-[#2A251F] bg-[#110F0D] p-2">
+              <div className="poe-inset grid grid-cols-2 gap-2 border border-[#2A251F] bg-[#110F0D] p-2">
                 {(
                   [
                     { key: "dx", label: "ΔX" },
@@ -1121,27 +1082,28 @@ export function StashSlotOverlay({
                         : `${(microDraft[key] * 100).toFixed(2)}%`}
                     </span>
                     <div className="flex shrink-0 items-center gap-0.5">
-                      <button
-                        type="button"
+                      <PoeButton
+                        size="xs"
                         onClick={() => adjustMicroDraft(key, -0.001)}
-                        className="flex h-5 w-5 items-center justify-center rounded border border-[#3B3328] bg-[#1F1C18] text-[#C5BCB0] hover:border-[#6E5D42] hover:text-[#EDE5D5]"
+                        className="poe-icon-action h-5 w-5"
                       >
                         −
-                      </button>
-                      <button
-                        type="button"
+                      </PoeButton>
+                      <PoeButton
+                        size="xs"
                         onClick={() => adjustMicroDraft(key, 0.001)}
-                        className="flex h-5 w-5 items-center justify-center rounded border border-[#3B3328] bg-[#1F1C18] text-[#C5BCB0] hover:border-[#6E5D42] hover:text-[#EDE5D5]"
+                        className="poe-icon-action h-5 w-5"
                       >
                         +
-                      </button>
+                      </PoeButton>
                     </div>
                   </div>
                 ))}
               </div>
               <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
+                <PoeButton
+                  size="xs"
+                  variant="bronze"
                   onClick={() =>
                     onSaveTabMicroOffset({
                       resolutionKey: payload.resolutionKey,
@@ -1153,40 +1115,38 @@ export function StashSlotOverlay({
                       updatedAt: Math.floor(Date.now() / 1000),
                     })
                   }
-                  className="inline-flex flex-1 items-center justify-center gap-1 rounded-[3px] border border-[#4A4033] bg-[#262018] px-2 py-1 text-[10.5px] font-medium text-[#EDE5D5] hover:border-[#6E5D42]"
+                  className="flex-1"
                 >
                   <Check className="h-3 w-3 text-[#74DF84]" />
                   <span>Save Micro-Offset</span>
-                </button>
+                </PoeButton>
                 {onResetTabMicroOffset && (
-                  <button
-                    type="button"
+                  <PoeButton
+                    size="xs"
                     onClick={() => {
                       setMicroDraft({ dx: 0, dy: 0, dw: 0, dh: 0 });
                       onResetTabMicroOffset(payload.resolutionKey, activeTabObj.tabKey);
                     }}
-                    className="rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-2 py-1 text-[10.5px] text-[#C5BCB0] hover:border-[#4A4033] hover:text-[#EDE5D5]"
                   >
                     Reset
-                  </button>
+                  </PoeButton>
                 )}
               </div>
             </div>
           )}
 
           {onResetLayoutOverrides && (
-            <button
-              type="button"
+            <PoeButton
+              size="xs"
               onClick={() => {
                 onResetLayoutOverrides(activeTabObj.tabKey);
                 setSelectedSlotId(null);
                 setSlotDraft(null);
               }}
-              className="inline-flex items-center justify-center gap-1.5 rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-2.5 py-1 text-[11px] text-[#C5BCB0] hover:border-[#4A4033] hover:text-[#EDE5D5]"
             >
               <RotateCcw className="h-3 w-3" />
               <span>Reset {activeTabObj.tabName} Layout</span>
-            </button>
+            </PoeButton>
           )}
         </div>
       )}
@@ -1219,7 +1179,7 @@ export function StashSlotOverlay({
 
       {/* Compact Non-Occluding Drag Alignment Status Strip right above Calibration Action Bar */}
       {payload.calibrationMode && !nudgePanelOpen && !fingerprintFeedback && (
-        <div className="pointer-events-none fixed bottom-[54px] left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-[3px] border border-[#4A4033] bg-[#141210]/94 px-3 py-1 text-[10.5px] whitespace-nowrap text-[#C5BCB0] shadow-[0_8px_22px_rgba(0,0,0,0.88)] tabular-nums">
+        <div className="poe-inset pointer-events-none fixed bottom-[54px] left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 border border-[#4A4033] bg-[#141210]/94 px-3 py-1 text-[10.5px] whitespace-nowrap text-[#C5BCB0] shadow-[0_8px_22px_rgba(0,0,0,0.88)] tabular-nums">
           <Move className="h-3 w-3 shrink-0 text-[#D99B38]" />
           <span className="font-medium text-[#EDE5D5]">Drag Pane to Align</span>
           <span className="text-[#6E5D42]">·</span>
@@ -1261,141 +1221,125 @@ export function StashSlotOverlay({
       {/* Feedback Banner above Calibration Bar when Live Fingerprint / Auto-Calibrate Fires */}
       {payload.calibrationMode && fingerprintFeedback && (
         <div
-          className={`pointer-events-auto fixed bottom-[54px] left-1/2 z-30 flex max-w-[92vw] -translate-x-1/2 items-center gap-2.5 rounded-[4px] border px-3.5 py-1.5 text-[11.5px] whitespace-nowrap shadow-[0_10px_28px_rgba(0,0,0,0.9)] ${
-            fingerprintFeedback.kind === "ok"
+          className={`poe-inset pointer-events-auto fixed bottom-[54px] left-1/2 z-30 flex max-w-[92vw] -translate-x-1/2 items-center gap-2.5 border px-3.5 py-1.5 text-[11.5px] whitespace-nowrap shadow-[0_10px_28px_rgba(0,0,0,0.9)] ${
+            fingerprintFeedback.kind ==="ok"
               ? "border-[#294D33] bg-[#1A3020]/96 text-[#74DF84]"
               : "border-[#6B2D2D] bg-[#291313]/96 text-[#F0A4A4]"
           }`}
         >
           <span>{fingerprintFeedback.text}</span>
-          <button
-            type="button"
+          <PoeButton
+            size="xs"
+            variant="ghost"
             onClick={() => setFingerprintFeedback(null)}
-            className="shrink-0 text-[10.5px] underline opacity-80 hover:opacity-100"
+            className="shrink-0 opacity-80"
           >
             Dismiss
-          </button>
+          </PoeButton>
         </div>
       )}
 
       {/* Floating Calibration Action Bar */}
       {payload.calibrationMode && (
-        <div className="pointer-events-auto fixed bottom-3 left-1/2 z-30 flex max-w-[96vw] -translate-x-1/2 items-center justify-center gap-1.5 rounded-[4px] border border-[#6E5D42] bg-[#161412]/97 px-2.5 py-1.5 whitespace-nowrap shadow-[0_14px_40px_rgba(0,0,0,0.92)]">
+        <div className="poe-frame poe-scroll pointer-events-auto fixed bottom-3 left-1/2 z-30 flex max-w-[96vw] -translate-x-1/2 items-center justify-center gap-1.5 border border-[#6E5D42] bg-[#161412]/97 px-2.5 py-1.5 whitespace-nowrap shadow-[0_14px_40px_rgba(0,0,0,0.92)]">
           {!isSpecialtyLayout && (
-            <div className="flex overflow-hidden rounded-[3px] border border-[#2A251F] bg-[#110F0D]">
-              <button
-                type="button"
+            <div className="poe-inset flex overflow-hidden border border-[#2A251F] bg-[#110F0D]">
+              <PoeButton
+                size="xs"
+                variant={gridSize === 12 ? "gold" : "iron"}
                 onClick={() => {
                   setGridOverride(12);
                   setDraft((d) => ({ ...d, defaultGridSize: 12 }));
                 }}
-                className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium ${
-                  gridSize === 12
-                    ? "bg-[#3E362A] text-[#EDE5D5]"
-                    : "text-[#857C6E] hover:text-[#C5BCB0]"
-                }`}
               >
                 <Grid2x2 className="h-3 w-3" />
                 <span>12×12</span>
-              </button>
-              <button
-                type="button"
+              </PoeButton>
+              <PoeButton
+                size="xs"
+                variant={gridSize === 24 ? "gold" : "iron"}
                 onClick={() => {
                   setGridOverride(24);
                   setDraft((d) => ({ ...d, defaultGridSize: 24 }));
                 }}
-                className={`inline-flex items-center gap-1 border-l border-[#2A251F] px-2 py-1 text-[11px] font-medium ${
-                  gridSize === 24
-                    ? "bg-[#3E362A] text-[#EDE5D5]"
-                    : "text-[#857C6E] hover:text-[#C5BCB0]"
-                }`}
               >
                 <Grid3x3 className="h-3 w-3" />
                 <span>24×24</span>
-              </button>
+              </PoeButton>
             </div>
           )}
 
-          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-2 py-1 text-[11px] text-[#C5BCB0]">
+          <label className="poe-inset inline-flex cursor-pointer items-center gap-1.5 border border-[#2A251F] bg-[#110F0D] px-2 py-1 text-[11px] text-[#C5BCB0]">
             <input
               type="checkbox"
               checked={lockAspect}
               onChange={(e) => setLockAspect(e.target.checked)}
-              className="h-3.5 w-3.5 accent-[#8C7653]"
+              className="poe-check shrink-0"
             />
             <span>Lock Aspect</span>
           </label>
 
-          <button
-            type="button"
+          <PoeButton
+            size="xs"
             disabled={autoCalibrating}
             onClick={() => void handleAutoCalibrate()}
             title="Automatically locate & lock onto PoE 2's canonical stash pane on any resolution (rejects empty/regular tabs)"
-            className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#8C7653] bg-[#362E22] px-2.5 py-1 text-[11px] font-semibold text-[#EDE5D5] transition-colors hover:bg-[#493D2D] disabled:opacity-50"
           >
             <Wand2 className={`h-3.5 w-3.5 text-[#DFC38E] ${autoCalibrating ? "animate-pulse" : ""}`} />
             <span>{autoCalibrating ? "Auto-Calibrating…" : "Auto-Calibrate"}</span>
-          </button>
+          </PoeButton>
 
           {isSpecialtyLayout && onSaveLayoutOverride && (
-            <button
-              type="button"
+            <PoeButton
+              size="xs"
+              variant={nudgePanelOpen ? "gold" : "iron"}
               onClick={() => setActiveToolPanel((cur) => (cur === "nudge" ? "none" : "nudge"))}
-              className={`inline-flex items-center gap-1.5 rounded-[3px] border px-2 py-1 text-[11px] font-medium transition-colors ${
-                nudgePanelOpen
-                  ? "border-[#D99B38] bg-[#241A10] text-[#D99B38]"
-                  : "border-[#3B3328] bg-[#1F1C18] text-[#C5BCB0] hover:border-[#6E5D42] hover:text-[#EDE5D5]"
-              }`}
             >
               <Crosshair className="h-3.5 w-3.5" />
               <span>{nudgePanelOpen ? "Done Nudging" : "Nudge Slots"}</span>
               {hiddenSlots.length > 0 && (
-                <span className="rounded-[2px] bg-[#241A10] px-1 text-[9.5px] text-[#D99B38] tabular-nums">
+                <PoePlate tone="gold" className="tabular-nums">
                   {hiddenSlots.length}
-                </span>
+                </PoePlate>
               )}
-            </button>
+            </PoeButton>
           )}
 
           {isSpecialtyLayout && activeTabObj && (
-            <button
-              type="button"
+            <PoeButton
+              size="xs"
               disabled={capturingFingerprint}
               onClick={() => void handleCaptureLiveFingerprint()}
               title={`Learn live appearance of '${activeTabObj.tabName}' for your monitor & gamma`}
-              className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#4A4033] bg-[#1F1C18] px-2 py-1 text-[11px] font-medium text-[#EDE5D5] transition-colors hover:border-[#6E5D42] hover:bg-[#2A241C] disabled:opacity-50"
             >
               <Camera className="h-3.5 w-3.5 text-[#DFC38E]" />
               <span>{capturingFingerprint ? "Learning…" : "Learn Tab"}</span>
               {hasCustomFingerprintForActive && (
                 <span
                   title="Custom visual sample saved for this tab"
-                  className="h-1.5 w-1.5 rounded-full bg-[#74DF84]"
+                  className="h-1.5 w-1.5 bg-[#74DF84]"
                 />
               )}
-            </button>
+            </PoeButton>
           )}
 
           {developerMode && (
-            <button
-              type="button"
+            <PoeButton
+              size="xs"
+              variant={diagnosticsOpen ? "gold" : "iron"}
               onClick={() =>
                 setActiveToolPanel((cur) => (cur === "diagnostics" ? "none" : "diagnostics"))
               }
               title="Toggle Live Tab Detector Diagnostics"
-              className={`inline-flex items-center gap-1.5 rounded-[3px] border px-2 py-1 text-[11px] font-medium transition-colors ${
-                diagnosticsOpen
-                  ? "border-[#D99B38] bg-[#241A10] text-[#D99B38]"
-                  : "border-[#3B3328] bg-[#1F1C18] text-[#C5BCB0] hover:border-[#6E5D42] hover:text-[#EDE5D5]"
-              }`}
             >
               <Activity className="h-3.5 w-3.5" />
               <span>Diagnostics</span>
-            </button>
+            </PoeButton>
           )}
 
-          <button
-            type="button"
+          <PoeButton
+            size="xs"
+            variant="bronze"
             onClick={() => {
               void setStashCalibrationDraft(null);
               onSaveCalibration({
@@ -1404,22 +1348,20 @@ export function StashSlotOverlay({
                 defaultGridSize: gridSize,
               });
             }}
-            className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#6E5D42] bg-[#3E362A] px-2.5 py-1 text-[11.5px] font-semibold text-[#EDE5D5] hover:bg-[#4E4232]"
           >
             <Check className="h-3.5 w-3.5 text-[#74DF84]" />
             <span>Save &amp; Lock</span>
-          </button>
+          </PoeButton>
 
-          <button
-            type="button"
+          <PoeButton
+            size="xs"
             onClick={() => {
               void setStashCalibrationDraft(null);
               onCancelCalibration();
             }}
-            className="rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-2 py-1 text-[11px] text-[#C5BCB0] hover:border-[#4A4033] hover:text-[#EDE5D5]"
           >
             Cancel (Esc)
-          </button>
+          </PoeButton>
         </div>
       )}
     </div>
@@ -1507,7 +1449,7 @@ function SlotPriceBadge({
       }}
       onClick={selectable ? onSelect : undefined}
       title={selectable ? (developerMode ? `${slot.name} (${slot.slotId})` : slot.name) : undefined}
-      className={`absolute overflow-hidden rounded-[2px] ${
+      className={`absolute overflow-hidden ${
         selectable ? "pointer-events-auto cursor-pointer hover:border-[#D99B38]" : "pointer-events-none"
       } ${frameClass}`}
     >
@@ -1524,7 +1466,7 @@ function SlotPriceBadge({
       {/* Optional top-right owned quantity tag in Stack mode (NEVER top-left where PoE 2 draws its stack number) */}
       {showOwnedTopRight && (
         <span
-          className="pointer-events-none absolute top-[2px] right-[3px] rounded-[2px] bg-[#0D0C0A]/82 px-1 text-[9px] font-semibold text-[#DFC38E] tabular-nums"
+          className="pointer-events-none absolute top-[2px] right-[3px] bg-[#0D0C0A]/82 px-1 text-[9px] font-semibold text-[#DFC38E] tabular-nums"
           style={{ textShadow: "0 1px 2px rgba(0,0,0,0.95)" }}
         >
           ×{slot.ownedQuantity}

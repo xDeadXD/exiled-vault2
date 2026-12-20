@@ -1,3 +1,4 @@
+import { PoeButton, PoeCloseButton, PoePanel, PoePlate, PoeTabBar, type PoePlateTone } from "@/components/poe2";
 import { useMemo, useState } from "react";
 import {
   Bell,
@@ -61,17 +62,17 @@ function isRunning(status: LiveSearchStatusCode): boolean {
   return ["connecting", "connected", "reconnecting", "polling", "rate_limited"].includes(status);
 }
 
-function pillColor(status: LiveSearchStatusCode): string {
+function liveTone(status: LiveSearchStatusCode): PoePlateTone {
   switch (status) {
     case "connected":
-      return "border-[#294D33] bg-[#1A3020] text-[#74DF84]";
+      return "gem";
     case "polling":
-      return "border-[#594722] bg-[#261E10] text-[#DFC38E]";
+      return "gold";
     case "connecting":
     case "reconnecting":
-      return "border-[#593E20] bg-[#241A10] text-[#D99B38]";
+      return "unique";
     default:
-      return "border-[#6E2A2A] bg-[#2B1414] text-[#F0A4A4]";
+      return "crimson";
   }
 }
 
@@ -195,9 +196,9 @@ export function RightDock() {
   const isMuted = dockTab === "alerts" ? alertsMuted : !settings.whisperSoundEnabled;
 
   return (
-    <aside className="flex h-full w-[320px] shrink-0 flex-col border-l border-[#2A251F] bg-[#12100E]">
+    <aside className="poe-side poe-scroll flex h-full w-[320px] shrink-0 flex-col border-l border-[#2A251F] bg-[#12100E]">
       {/* Dock Header */}
-      <div className="flex items-center justify-between border-b border-[#2A251F] px-3 py-2.5">
+      <div className="poe-strip flex items-center justify-between">
         <div className="flex items-center gap-2">
           <Radio className="h-3.5 w-3.5 text-[#C2A677]" />
           <span className="font-display text-xs font-semibold tracking-wide text-[#EDE5D5]">
@@ -205,8 +206,8 @@ export function RightDock() {
           </span>
         </div>
         <div className="flex items-center gap-1">
-          <button
-            type="button"
+          <PoeButton
+            size="xs"
             onClick={() => {
               if (dockTab === "alerts") {
                 toggleAlertsMuted();
@@ -225,93 +226,65 @@ export function RightDock() {
                   ? "Mute trade whisper chime"
                   : "Enable trade whisper chime"
             }
-            className="rounded p-1 text-[#857C6E] hover:bg-[#1F1C18] hover:text-[#EDE5D5]"
+            className="poe-icon-action"
           >
             {isMuted ? (
               <VolumeX className="h-3.5 w-3.5 text-[#E05A5A]" />
             ) : (
               <Volume2 className="h-3.5 w-3.5 text-[#C2A677]" />
             )}
-          </button>
-          <button
-            type="button"
-            onClick={toggleRightDock}
-            aria-label="Close dock"
-            className="rounded p-1 text-[#857C6E] hover:bg-[#1F1C18] hover:text-[#EDE5D5]"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
+          </PoeButton>
+          <PoeCloseButton onClick={toggleRightDock} aria-label="Close dock" />
         </div>
       </div>
 
-      {/* Tabbed Toggle: Live Alerts | Whispers */}
-      <div className="grid grid-cols-2 border-b border-[#2A251F] bg-[#161412] p-1">
-        <button
-          type="button"
-          onClick={() => setDockTab("alerts")}
-          className={`flex items-center justify-center gap-1.5 rounded-[3px] px-2 py-1.5 text-[11.5px] font-medium transition-colors ${
-            dockTab === "alerts"
-              ? "border border-[#6E5D42]/80 bg-[#3E362A]/75 text-[#EDE5D5]"
-              : "border border-transparent text-[#857C6E] hover:text-[#C5BCB0]"
-          }`}
-        >
-          <Bell className="h-3.5 w-3.5 text-[#D99B38]" />
-          <span>Live Alerts</span>
-          {unseenAlertsCount > 0 && (
-            <span className="rounded-[2px] bg-[#D99B38] px-1 text-[9.5px] font-bold text-[#0D0C0A] tabular-nums">
-              {unseenAlertsCount}
-            </span>
-          )}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setDockTab("whispers")}
-          className={`flex items-center justify-center gap-1.5 rounded-[3px] px-2 py-1.5 text-[11.5px] font-medium transition-colors ${
-            dockTab === "whispers"
-              ? "border border-[#6E5D42]/80 bg-[#3E362A]/75 text-[#EDE5D5]"
-              : "border border-transparent text-[#857C6E] hover:text-[#C5BCB0]"
-          }`}
-        >
-          <MessageSquare className="h-3.5 w-3.5 text-[#74DF84]" />
-          <span>Whispers</span>
-          {activeWhispers.length > 0 && (
-            <span className="rounded-[2px] bg-[#1A3020] border border-[#294D33] px-1 text-[9.5px] font-bold text-[#74DF84] tabular-nums">
-              {activeWhispers.length}
-            </span>
-          )}
-        </button>
-      </div>
+      <PoeTabBar
+        aria-label="Companion dock"
+        className="poe-dock-tabs"
+        value={dockTab}
+        onValueChange={setDockTab}
+        tabs={[
+          { value: "alerts", label: <>
+            <Bell className="h-3.5 w-3.5" /> Live Alerts
+            {unseenAlertsCount > 0 && <PoePlate tone="gold">{unseenAlertsCount}</PoePlate>}
+          </> },
+          { value: "whispers", label: <>
+            <MessageSquare className="h-3.5 w-3.5" /> Whispers
+            {activeWhispers.length > 0 && <PoePlate tone="gem">{activeWhispers.length}</PoePlate>}
+          </> },
+        ]}
+      />
 
       {/* Body */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-2.5">
         {dockTab === "alerts" ? (
-          <div className="flex min-h-0 flex-1 flex-col rounded-[4px] border border-[#2A251F] bg-[#161412]">
-            <div className="flex items-center justify-between border-b border-[#221E19] px-3 py-2">
+          <PoePanel variant="recessed" className="poe-card flex min-h-0 flex-1 flex-col">
+            <div className="poe-strip flex items-center justify-between px-3 py-2">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-[#EDE5D5]">
                 <Bell className="h-3.5 w-3.5 text-[#D99B38]" />
                 <span>Live Search Alerts</span>
               </div>
               <div className="flex items-center gap-1">
                 {unseenAlertsCount > 0 && (
-                  <button
-                    type="button"
+                  <PoeButton
+                    size="xs"
                     onClick={() => void markAlertsSeen(undefined, league)}
                     title="Mark all alerts read"
-                    className="rounded p-1 text-[#857C6E] hover:bg-[#1F1C18] hover:text-[#74DF84]"
+                    className="poe-icon-action"
                   >
                     <CheckCheck className="h-3.5 w-3.5" />
-                  </button>
+                  </PoeButton>
                 )}
                 {alerts.length > 0 && (
-                  <button
-                    type="button"
+                  <PoeButton
+                    size="xs"
+                    variant="crimson"
                     onClick={() => void clearAlerts(league)}
                     title="Clear alerts for league"
-                    className="rounded p-1 text-[#857C6E] hover:bg-[#2C1717] hover:text-[#E05A5A]"
+                    className="poe-icon-action"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  </PoeButton>
                 )}
               </div>
             </div>
@@ -321,50 +294,44 @@ export function RightDock() {
                 {visibleStatuses.map((sub) => (
                   <div
                     key={sub.queryId}
-                    className="flex flex-col gap-1 rounded-[3px] border border-[#24201A] bg-[#181613] px-2 py-1.5 text-[11px]"
+                    className="poe-inset flex flex-col gap-1 border border-[#24201A] bg-[#181613] px-2 py-1.5 text-[11px]"
                   >
                     <div className="flex items-center justify-between gap-1.5">
                       <span className="truncate font-medium text-[#EDE5D5]">
                         {sub.queryName}
                       </span>
                       <div className="flex shrink-0 items-center gap-1">
-                        <span
-                          className={`rounded-[2px] border px-1 py-0.2 text-[9px] font-semibold ${pillColor(
-                            sub.status,
-                          )}`}
-                        >
+                        <PoePlate tone={liveTone(sub.status)} className="poe-tag">
                           {formatDockLiveStatus(sub.status)}
-                        </span>
+                        </PoePlate>
                         {isRunning(sub.status) && (
-                          <button
-                            type="button"
+                          <PoeButton
+                            size="xs"
                             title="Stop live search"
                             onClick={() => void stopLive(sub.queryId)}
-                            className="rounded p-0.5 text-[#857C6E] hover:text-[#E05A5A]"
+                            className="poe-icon-action"
                           >
                             <Square className="h-3 w-3" />
-                          </button>
+                          </PoeButton>
                         )}
                       </div>
                     </div>
                     {(sub.status === "auth_required" || sub.status === "cloudflare_blocked") && (
                       <div className="flex items-center gap-1.5 pt-0.5">
-                        <button
-                          type="button"
+                        <PoeButton
+                          size="xs"
                           onClick={() => setActiveRoute("settings")}
-                          className="inline-flex items-center gap-1 rounded-[2px] border border-[#4A4033] bg-[#241E17] px-1.5 py-0.5 text-[9.5px] text-[#DFC38E] hover:text-[#EDE5D5]"
                         >
                           <Settings className="h-2.5 w-2.5" />
                           <span>Refresh Session</span>
-                        </button>
+                        </PoeButton>
                         {!sub.pollFallbackEnabled && (
-                          <button
-                            type="button"
+                          <PoeButton
+                            size="xs"
                             onClick={() => void togglePollFallback(sub.queryId, true, true)}
-                            className="rounded-[2px] border border-[#594722] bg-[#261E10] px-1.5 py-0.5 text-[9.5px] text-[#DFC38E] hover:text-[#EDE5D5]"
                           >
                             Auto-Check (45s)
-                          </button>
+                          </PoeButton>
                         )}
                       </div>
                     )}
@@ -381,13 +348,14 @@ export function RightDock() {
                       ? "Listening for newly listed items matching your active PoE 2 live searches…"
                       : "No live alerts yet. Start a Live Search (or 45s Auto-Check) from the Complex Query Builder."}
                   </p>
-                  <button
-                    type="button"
+                  <PoeButton
+                    size="xs"
+                    variant="bronze"
                     onClick={() => setActiveRoute("query")}
-                    className="mt-2.5 rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-2.5 py-1 text-[11px] text-[#C5BCB0] transition-colors hover:border-[#6E5D42] hover:text-[#EDE5D5]"
+                    className="mt-2.5"
                   >
                     Open Query Builder
-                  </button>
+                  </PoeButton>
                 </div>
               ) : (
                 alerts.map((alert) => {
@@ -406,7 +374,7 @@ export function RightDock() {
                       <div className="flex items-center justify-between gap-1 text-[10px]">
                         <div className="flex min-w-0 items-center gap-1.5">
                           {!alert.seen && (
-                            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#D99B38]" />
+                            <span className="h-1.5 w-1.5 shrink-0 bg-[#D99B38]" />
                           )}
                           <span className="truncate font-medium text-[#A48B62]">
                             {alert.queryName}
@@ -414,17 +382,17 @@ export function RightDock() {
                         </div>
                         <div className="flex shrink-0 items-center gap-1 text-[#857C6E] tabular-nums">
                           <span>{formatRelSecs(alert.receivedAt)}</span>
-                          <button
-                            type="button"
+                          <PoeButton
+                            size="xs"
                             aria-label="Dismiss alert"
                             onClick={(e) => {
                               e.stopPropagation();
                               void removeAlert(alert.id);
                             }}
-                            className="rounded p-0.5 opacity-0 transition-opacity group-hover:opacity-100 hover:text-[#E05A5A]"
+                            className="poe-icon-action opacity-0 group-hover:opacity-100"
                           >
                             <X className="h-3 w-3" />
-                          </button>
+                          </PoeButton>
                         </div>
                       </div>
 
@@ -438,7 +406,7 @@ export function RightDock() {
                             preferSide="left"
                           >
                             <div className="inline-flex max-w-full cursor-default items-center gap-2">
-                              <div className="flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-[3px] border border-[#2C261F] bg-[#110F0D]">
+                              <div className="poe-inset flex h-[28px] w-[28px] shrink-0 items-center justify-center border border-[#2C261F] bg-[#110F0D]">
                                 {alert.iconUrl ? (
                                   <AssetImage
                                     src={alert.iconUrl}
@@ -493,17 +461,13 @@ export function RightDock() {
                       <div className="flex items-center justify-between gap-2 text-[10.5px]">
                         <span className="truncate text-[#857C6E]">{alert.accountName}</span>
                         {alert.whisper ? (
-                          <button
-                            type="button"
+                          <PoeButton
+                            size="xs"
+                            variant={isCopied ? "gold" : "iron"}
                             onClick={(e) => {
                               e.stopPropagation();
                               void handleCopyAlertWhisper(alert);
                             }}
-                            className={`inline-flex items-center gap-1 rounded-[2px] border px-2 py-0.5 text-[10px] font-medium transition-colors ${
-                              isCopied
-                                ? "border-[#294D33] bg-[#1A3020] text-[#74DF84]"
-                                : "border-[#4A4033] bg-[#1F1C18] text-[#EDE5D5] hover:border-[#8C7653]"
-                            }`}
                           >
                             {isCopied ? (
                               <>
@@ -516,12 +480,12 @@ export function RightDock() {
                                 <span>Copy Whisper</span>
                               </>
                             )}
-                          </button>
+                          </PoeButton>
                         ) : alert.isSecurable ? (
-                          <span className="inline-flex items-center gap-1 rounded-[2px] border border-[#6E5D42]/70 bg-[#292217] px-1.5 py-0.5 text-[9.5px] font-semibold text-[#DFC38E]">
+                          <PoePlate tone="gold">
                             <Coins className="h-2.5 w-2.5" />
                             <span>Merchant</span>
-                          </span>
+                          </PoePlate>
                         ) : null}
                       </div>
                     </div>
@@ -529,28 +493,24 @@ export function RightDock() {
                 })
               )}
             </div>
-          </div>
+          </PoePanel>
         ) : (
           /* Trade Whispers Tab inside Right Dock */
-          <div className="flex min-h-0 flex-1 flex-col rounded-[4px] border border-[#2A251F] bg-[#161412]">
-            <div className="flex items-center justify-between border-b border-[#221E19] px-3 py-2">
+          <PoePanel variant="recessed" className="poe-card flex min-h-0 flex-1 flex-col">
+            <div className="poe-strip flex items-center justify-between px-3 py-2">
               <span className="text-xs font-semibold text-[#EDE5D5]">
                 {showAllWhispers ? "All Recent Whispers" : "Active Trade Whispers"}
               </span>
               <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
+                <PoeButton
+                  size="xs"
+                  variant={tradeHudOpen ? "gold" : "iron"}
                   onClick={() => void handleToggleTradeHud()}
                   title={
                     tradeHudOpen
                       ? "Hide Trade Whispers overlay card (whispers stay logged here)"
                       : "Reopen Trade Whispers overlay card"
                   }
-                  className={`inline-flex items-center gap-1 rounded-[2px] border px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
-                    tradeHudOpen
-                      ? "border-[#2A251F] bg-[#1F1C18] text-[#C5BCB0] hover:border-[#4A4033] hover:text-[#EDE5D5]"
-                      : "border-[#593E20] bg-[#241A10] text-[#D99B38] hover:border-[#8C7653]"
-                  }`}
                 >
                   {tradeHudOpen ? (
                     <Eye className="h-2.5 w-2.5 text-[#74DF84]" />
@@ -558,14 +518,13 @@ export function RightDock() {
                     <EyeOff className="h-2.5 w-2.5" />
                   )}
                   <span>{tradeHudOpen ? "HUD" : "Reopen HUD"}</span>
-                </button>
-                <button
-                  type="button"
+                </PoeButton>
+                <PoeButton
+                  size="xs"
                   onClick={() => setShowAllWhispers((v) => !v)}
-                  className="rounded-[2px] border border-[#2A251F] bg-[#1F1C18] px-1.5 py-0.5 text-[10px] text-[#C5BCB0] hover:border-[#4A4033] hover:text-[#EDE5D5]"
                 >
                   {showAllWhispers ? "Active Only" : `History (${whispers.length})`}
-                </button>
+                </PoeButton>
               </div>
             </div>
 
@@ -586,20 +545,19 @@ export function RightDock() {
                       : "No active trade whispers. Toggle History above or view the full log in Trade Hub."}
                   </p>
                   <div className="mt-2.5 flex flex-wrap gap-1.5">
-                    <button
-                      type="button"
+                    <PoeButton
+                      size="xs"
+                      variant="bronze"
                       onClick={() => setActiveRoute("trade")}
-                      className="rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-2.5 py-1 text-[10.5px] text-[#C5BCB0] hover:border-[#6E5D42] hover:text-[#EDE5D5]"
                     >
                       Open Trade Hub
-                    </button>
-                    <button
-                      type="button"
+                    </PoeButton>
+                    <PoeButton
+                      size="xs"
                       onClick={() => setActiveRoute("settings")}
-                      className="rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-2.5 py-1 text-[10.5px] text-[#857C6E] hover:border-[#4A4033] hover:text-[#EDE5D5]"
                     >
                       Configure Client.txt
-                    </button>
+                    </PoeButton>
                   </div>
                 </div>
               ) : (
@@ -617,7 +575,7 @@ export function RightDock() {
                 ))
               )}
             </div>
-          </div>
+          </PoePanel>
         )}
       </div>
     </aside>

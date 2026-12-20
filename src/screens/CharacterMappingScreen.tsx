@@ -1,3 +1,4 @@
+import { PoeButton, PoePanel, PoePlate, PoeTabBar } from "@/components/poe2";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
@@ -14,7 +15,6 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
-import { SubtabFiligree } from "@/components/ornaments/SubtabFiligree";
 import { AssetImage } from "@/components/ui/AssetImage";
 import { CurrencyGlyph } from "@/components/ui/CurrencyPill";
 import { GainBadge } from "@/components/ui/GainBadge";
@@ -286,7 +286,7 @@ export function CharacterMappingScreen() {
   });
 
   return (
-    <div className="flex h-full flex-col overflow-y-auto">
+    <div className="poe-workspace poe-scroll flex h-full flex-col overflow-y-auto">
       <input
         ref={logFileInputRef}
         type="file"
@@ -325,8 +325,8 @@ export function CharacterMappingScreen() {
           <div className="flex items-center gap-5">
             {/* Portrait Medallion */}
             <div className="relative flex flex-col items-center">
-              <div className="flex h-[64px] w-[64px] items-center justify-center rounded-full border-2 border-[#7E6A4A] bg-gradient-to-b from-[#29221A] to-[#120F0C] shadow-[0_0_16px_rgba(110,93,66,0.25)]">
-                <div className="flex h-[54px] w-[54px] items-center justify-center overflow-hidden rounded-full border border-[#4A4033] bg-[#181411]">
+              <div className="flex h-[64px] w-[64px] items-center justify-center rounded-[50%] border-2 border-[#7E6A4A] bg-gradient-to-b from-[#29221A] to-[#120F0C] shadow-[0_0_16px_rgba(110,93,66,0.25)]">
+                <div className="flex h-[54px] w-[54px] items-center justify-center overflow-hidden rounded-[50%] border border-[#4A4033] bg-[#181411]">
                   <AssetImage
                     src={charArt.crestUrl}
                     alt="Character class crest"
@@ -337,9 +337,9 @@ export function CharacterMappingScreen() {
                   />
                 </div>
               </div>
-              <span className="-mt-2 rounded-[3px] border border-[#4A4033] bg-[#141210] px-2 py-0.5 font-display text-[11px] font-semibold text-[#EDE5D5] tabular-nums">
+              <PoePlate className="tabular-nums">
                 {profile?.level ? `Lv. ${profile.level}` : "Lv. —"}
-              </span>
+              </PoePlate>
             </div>
 
             <div className="min-w-0">
@@ -347,9 +347,9 @@ export function CharacterMappingScreen() {
                 <h1 className="font-display text-[24px] font-semibold leading-tight text-[#EDE5D5]">
                   {profile?.characterName || "No Character Detected"}
                 </h1>
-                <span className="rounded-full border border-[#3A332A] bg-[#24201A] px-2.5 py-0.5 text-[11.5px] font-medium text-[#C5BCB0]">
+                <PoePlate>
                   {settings.league}
-                </span>
+                </PoePlate>
                 {profile?.className && (
                   <>
                     <span className="text-[#4A4033]">|</span>
@@ -372,7 +372,7 @@ export function CharacterMappingScreen() {
                     }`}
                   >
                     <span
-                      className={`h-1.5 w-1.5 rounded-full ${
+                      className={`h-1.5 w-1.5 ${
                         logStatus?.watching ? "bg-[#74DF84]" : "bg-[#6E5D42]"
                       }`}
                     />
@@ -403,19 +403,15 @@ export function CharacterMappingScreen() {
               />
             )}
 
-            <button
-              type="button"
+            <PoeButton
+              variant={wealthHudOpen ? "gold" : "iron"}
               onClick={() => void handleToggleWealthHud()}
               title={
                 wealthHudOpen
                   ? "Hide Currency/h overlay card (session tracking stays active)"
                   : "Reopen Currency/h overlay card"
               }
-              className={`inline-flex h-[32px] items-center gap-1.5 rounded-[3px] border px-2.5 text-[11.5px] font-medium transition-colors ${
-                wealthHudOpen
-                  ? "border-[#4A4033] bg-[#1F1C18] text-[#EDE5D5] hover:border-[#6E5D42]"
-                  : "border-[#593E20] bg-[#241A10] text-[#D99B38] hover:border-[#8C7653]"
-              }`}
+              className="h-[32px]"
             >
               {wealthHudOpen ? (
                 <Eye className="h-3.5 w-3.5 text-[#74DF84]" />
@@ -423,42 +419,40 @@ export function CharacterMappingScreen() {
                 <EyeOff className="h-3.5 w-3.5" />
               )}
               <span>{wealthHudOpen ? "Currency/h HUD" : "Reopen Currency/h HUD"}</span>
-            </button>
+            </PoeButton>
 
-            <button
-              type="button"
+            <PoeButton
+              variant="bronze"
               onClick={() =>
                 void startSession(settings.league).then(() =>
                   showToast("Started a fresh mapping session."),
                 )
               }
               title="Start a new mapping session (closes any active map cleanly)"
-              className="inline-flex h-[32px] items-center gap-1.5 rounded-[3px] border border-[#6E5D42] bg-[#3E362A]/80 px-3 text-[11.5px] font-medium text-[#EDE5D5] transition-colors hover:bg-[#4D4232]"
+              className="h-[32px]"
             >
               <Play className="h-3 w-3 text-[#DFC38E]" />
               <span>New Session</span>
-            </button>
+            </PoeButton>
 
-            <button
-              type="button"
+            <PoeButton
               onClick={() =>
                 void resetSession(settings.league).then(() =>
                   showToast("Cleared active session and started fresh."),
                 )
               }
               title="Reset current session runs"
-              className="inline-flex h-[32px] items-center gap-1 rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-2.5 text-[11.5px] text-[#C5BCB0] transition-colors hover:border-[#4A4033] hover:text-[#EDE5D5]"
+              className="h-[32px]"
             >
               <RotateCcw className="h-3 w-3" />
               <span>Reset</span>
-            </button>
+            </PoeButton>
 
-            <button
-              type="button"
+            <PoeButton
               disabled={importing}
               onClick={() => void handleImportToday()}
               title="Bounded reverse tail import of today's Client.txt events (silent, zero spam)"
-              className="inline-flex h-[32px] items-center gap-1.5 rounded-[3px] border border-[#3A332A] bg-[#1F1C18] px-3 text-[11.5px] text-[#EDE5D5] transition-colors hover:border-[#6E5D42] disabled:opacity-50"
+              className="h-[32px]"
             >
               <Download className="h-3 w-3 text-[#A48B62]" />
               <span>
@@ -468,64 +462,34 @@ export function CharacterMappingScreen() {
                     ? "Import Today's Log"
                     : "Import Log File"}
               </span>
-            </button>
+            </PoeButton>
           </div>
         </div>
 
-        {/* Filigree Sub-Tabs matching 04_character_mapping.png */}
+
         <div className="relative z-10 flex items-center justify-between px-8 pt-1 pb-2.5">
-          <div className="flex items-center gap-12">
-            {(
-              [
-                {
-                  id: "campaign",
-                  label: "Campaign",
-                  count: dashboard?.campaignRuns.length ?? 0,
-                },
-                {
-                  id: "leveling",
-                  label: "Leveling",
-                  count: dashboard?.levelingSplits.length ?? 0,
-                },
-                {
-                  id: "mapping",
-                  label: "Mapping",
-                  count: dashboard?.mapRuns.length ?? 0,
-                },
-              ] as const
-            ).map((tab) => {
-              const isActive = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`relative flex items-center gap-1.5 px-2 py-1 text-[13px] font-medium transition-colors ${
-                    isActive
-                      ? "text-[#EDE5D5]"
-                      : "text-[#857C6E] hover:text-[#C5BCB0]"
-                  }`}
-                >
-                  <span>{tab.label}</span>
-                  {tab.count > 0 && (
-                    <span className="rounded-[2px] border border-[#362F26] bg-[#1C1915] px-1.5 py-0.2 text-[10px] text-[#A48B62] tabular-nums">
-                      {tab.count}
-                    </span>
-                  )}
-                  {isActive && <SubtabFiligree />}
-                </button>
-              );
-            })}
-          </div>
+          <PoeTabBar
+            aria-label="Character history"
+            value={activeTab}
+            onValueChange={setActiveTab}
+            tabs={[
+              { value: "campaign", label: "Campaign", count: dashboard?.campaignRuns.length ?? 0 },
+              { value: "leveling", label: "Leveling", count: dashboard?.levelingSplits.length ?? 0 },
+              { value: "mapping", label: "Mapping", count: dashboard?.mapRuns.length ?? 0 },
+            ].map(({ value, label, count }) => ({
+              value: value as typeof activeTab,
+              label: <>{label}{count > 0 && <PoePlate>{count}</PoePlate>}</>,
+            }))}
+          />
 
           <div className="flex items-center gap-2">
             {toast && <GainBadge variant="gain">{toast}</GainBadge>}
             {error && (
-              <div className="flex items-center gap-2 rounded-[3px] border border-[#5C2B2B] bg-[#281414] px-2.5 py-1 text-[11px] text-[#F0A4A4]">
+              <div className="poe-inset flex items-center gap-2 border border-[#5C2B2B] bg-[#281414] px-2.5 py-1 text-[11px] text-[#F0A4A4]">
                 <span>{error}</span>
-                <button type="button" onClick={clearError} className="underline">
+                <PoeButton size="xs" variant="ghost" onClick={clearError} >
                   Dismiss
-                </button>
+                </PoeButton>
               </div>
             )}
           </div>
@@ -537,16 +501,16 @@ export function CharacterMappingScreen() {
         {activeTab === "mapping" && (
           <>
             {/* Mapping Summary 6-KPI Grid matching 04_character_mapping.png */}
-            <section className="rounded-[4px] border border-[#2A251F] bg-[#161412] p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            <PoePanel variant="recessed" className="poe-card">
+              <div className="poe-strip flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-[14px] font-semibold text-[#EDE5D5]">
                   Mapping Summary
                 </h2>
                 <div className="flex items-center gap-2 text-[11px] text-[#857C6E] tabular-nums">
                   {selectedSession && selectedSession.active && isSessionPaused && (
-                    <span className="rounded-[2px] border border-[#593E20] bg-[#241A10] px-1.5 py-0.5 text-[10px] font-medium text-[#D99B38]">
+                    <PoePlate tone="gold">
                       {pauseLabel}
-                    </span>
+                    </PoePlate>
                   )}
                   <span>
                     {selectedSession
@@ -564,7 +528,7 @@ export function CharacterMappingScreen() {
               </div>
 
               <div className="mt-3.5 grid grid-cols-2 gap-2.5 md:grid-cols-3 xl:grid-cols-6">
-                <div className="flex flex-col items-center justify-center rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-3.5 text-center">
+                <div className="poe-inset flex flex-col items-center justify-center border border-[#2A251F] bg-[#1F1C18] px-3 py-3.5 text-center">
                   <span className="text-[17px] font-semibold text-[#EDE5D5] tabular-nums">
                     {summary?.mapsCompleted ?? 0}
                   </span>
@@ -573,7 +537,7 @@ export function CharacterMappingScreen() {
                   </span>
                 </div>
 
-                <div className="flex flex-col items-center justify-center rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-3.5 text-center">
+                <div className="poe-inset flex flex-col items-center justify-center border border-[#2A251F] bg-[#1F1C18] px-3 py-3.5 text-center">
                   <span className="text-[17px] font-semibold text-[#EDE5D5] tabular-nums">
                     {(summary?.mapsPerHour ?? 0).toFixed(1)}/H
                   </span>
@@ -582,7 +546,7 @@ export function CharacterMappingScreen() {
                   </span>
                 </div>
 
-                <div className="flex flex-col items-center justify-center rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-3.5 text-center">
+                <div className="poe-inset flex flex-col items-center justify-center border border-[#2A251F] bg-[#1F1C18] px-3 py-3.5 text-center">
                   <span className="text-[17px] font-semibold text-[#EDE5D5] tabular-nums">
                     {formatDurationMMSS(summary?.avgMapSecs ?? 0)}
                   </span>
@@ -597,7 +561,7 @@ export function CharacterMappingScreen() {
                       ? `Computed from Stash Tracker snapshots taken during this session (${formatCompactNumber(summary?.currencyDivinePerHour ?? 0)} Div/hr)`
                       : "Capture 2 Stash Tracker snapshots during this session to measure real Ex/hr"
                   }
-                  className="flex flex-col items-center justify-center rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-3.5 text-center"
+                  className="poe-inset flex flex-col items-center justify-center border border-[#2A251F] bg-[#1F1C18] px-3 py-3.5 text-center"
                 >
                   <span
                     className={`inline-flex items-center gap-1 text-[17px] font-semibold tabular-nums ${
@@ -623,7 +587,7 @@ export function CharacterMappingScreen() {
                   </span>
                 </div>
 
-                <div className="flex flex-col items-center justify-center rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-3.5 text-center">
+                <div className="poe-inset flex flex-col items-center justify-center border border-[#2A251F] bg-[#1F1C18] px-3 py-3.5 text-center">
                   <span
                     className={`text-[17px] font-semibold tabular-nums ${
                       (summary?.totalDeaths ?? 0) > 0 ? "text-[#E05A5A]" : "text-[#EDE5D5]"
@@ -638,7 +602,7 @@ export function CharacterMappingScreen() {
 
                 <div
                   title={`Total Hideout time: ${formatDurationMMSS(summary?.totalHideoutSecs ?? 0)} · Total Map time: ${formatDurationMMSS(summary?.totalMapSecs ?? 0)}`}
-                  className="flex flex-col items-center justify-center rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-3.5 text-center"
+                  className="poe-inset flex flex-col items-center justify-center border border-[#2A251F] bg-[#1F1C18] px-3 py-3.5 text-center"
                 >
                   <span className="text-[17px] font-semibold text-[#EDE5D5] tabular-nums">
                     {(summary?.hideoutPct ?? 0).toFixed(1)}%
@@ -648,11 +612,11 @@ export function CharacterMappingScreen() {
                   </span>
                 </div>
               </div>
-            </section>
+            </PoePanel>
 
             {/* Map History Table matching 04_character_mapping.png */}
-            <section className="flex flex-1 flex-col rounded-[4px] border border-[#2A251F] bg-[#161412] p-4">
-              <div className="flex items-center justify-between">
+            <PoePanel variant="recessed" className="poe-card flex flex-1 flex-col">
+              <div className="poe-strip flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <h2 className="text-[14px] font-semibold text-[#EDE5D5]">Map History</h2>
                   {sortedMapRuns.length > 0 && (
@@ -661,20 +625,19 @@ export function CharacterMappingScreen() {
                     </span>
                   )}
                 </div>
-                <button
-                  type="button"
+                <PoeButton
+                  variant="bronze"
                   onClick={() => setActiveRoute("settings")}
-                  className="text-[11.5px] text-[#857C6E] underline decoration-[#4A4033] underline-offset-4 hover:text-[#EDE5D5]"
                 >
                   Configure Client.txt
-                </button>
+                </PoeButton>
               </div>
 
               <div className="mt-3.5 grid grid-cols-[1.6fr_84px_96px_88px_72px_124px_32px] items-center border-b border-[#2A251F] px-3 pb-2.5 text-[12px] font-medium text-[#857C6E]">
                 <button
                   type="button"
                   onClick={() => toggleSort("mapName")}
-                  className="flex items-center gap-1 text-left hover:text-[#EDE5D5]"
+                  className="poe-row-action flex items-center gap-1 text-left hover:text-[#EDE5D5]"
                 >
                   <span>Map name</span>
                   <SortIcon col="mapName" />
@@ -682,7 +645,7 @@ export function CharacterMappingScreen() {
                 <button
                   type="button"
                   onClick={() => toggleSort("areaLevel")}
-                  className="flex items-center justify-center gap-1 hover:text-[#EDE5D5]"
+                  className="poe-row-action flex items-center justify-center gap-1 hover:text-[#EDE5D5]"
                 >
                   <span>Area level</span>
                   <SortIcon col="areaLevel" />
@@ -690,7 +653,7 @@ export function CharacterMappingScreen() {
                 <button
                   type="button"
                   onClick={() => toggleSort("durationSecs")}
-                  className="flex items-center justify-center gap-1 hover:text-[#EDE5D5]"
+                  className="poe-row-action flex items-center justify-center gap-1 hover:text-[#EDE5D5]"
                 >
                   <span>Time spent</span>
                   <SortIcon col="durationSecs" />
@@ -698,7 +661,7 @@ export function CharacterMappingScreen() {
                 <button
                   type="button"
                   onClick={() => toggleSort("hideoutSecs")}
-                  className="flex items-center justify-center gap-1 hover:text-[#EDE5D5]"
+                  className="poe-row-action flex items-center justify-center gap-1 hover:text-[#EDE5D5]"
                 >
                   <span>Hideout</span>
                   <SortIcon col="hideoutSecs" />
@@ -706,7 +669,7 @@ export function CharacterMappingScreen() {
                 <button
                   type="button"
                   onClick={() => toggleSort("deaths")}
-                  className="flex items-center justify-center gap-1 hover:text-[#EDE5D5]"
+                  className="poe-row-action flex items-center justify-center gap-1 hover:text-[#EDE5D5]"
                 >
                   <span>Deaths</span>
                   <SortIcon col="deaths" />
@@ -714,7 +677,7 @@ export function CharacterMappingScreen() {
                 <button
                   type="button"
                   onClick={() => toggleSort("netCurrencyExalt")}
-                  className="flex items-center justify-end gap-1 hover:text-[#EDE5D5]"
+                  className="poe-row-action flex items-center justify-end gap-1 hover:text-[#EDE5D5]"
                 >
                   <span>Net Currency</span>
                   <SortIcon col="netCurrencyExalt" />
@@ -755,7 +718,7 @@ export function CharacterMappingScreen() {
                     return (
                       <div
                         key={run.id}
-                        className="group grid grid-cols-[1.6fr_84px_96px_88px_72px_124px_32px] items-center rounded-[3px] border border-[#24201B] bg-[#1F1C18] px-3 py-2.5 text-[12.5px] transition-colors hover:border-[#4A4033] hover:bg-[#25211C]"
+                        className="poe-ledger-row group grid grid-cols-[1.6fr_84px_96px_88px_72px_124px_32px] items-center border border-[#24201B] bg-[#1F1C18] px-3 py-2.5 text-[12.5px] transition-colors hover:border-[#4A4033] hover:bg-[#25211C]"
                       >
                         <div className="flex min-w-0 items-center gap-2">
                           <span className="truncate font-semibold text-[#EDE5D5]">
@@ -816,44 +779,44 @@ export function CharacterMappingScreen() {
                         </div>
 
                         <div className="flex justify-end">
-                          <button
-                            type="button"
+                          <PoeButton
+                            size="xs"
+                            variant="crimson"
                             title="Delete map run"
                             onClick={() => void removeRun(settings.league, run.id)}
-                            className="rounded p-1 text-[#857C6E] opacity-0 transition-opacity group-hover:opacity-100 hover:bg-[#2C1717] hover:text-[#E05A5A]"
+                            className="poe-icon-action opacity-0 group-hover:opacity-100"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                          </PoeButton>
                         </div>
                       </div>
                     );
                   })}
                 </div>
               )}
-            </section>
+            </PoePanel>
           </>
         )}
 
         {activeTab === "campaign" && (
           <>
             {/* Campaign Splits KPI Strip */}
-            <section className="rounded-[4px] border border-[#2A251F] bg-[#161412] p-4">
-              <div className="flex items-center justify-between">
+            <PoePanel variant="recessed" className="poe-card">
+              <div className="poe-strip flex items-center justify-between">
                 <h2 className="text-[14px] font-semibold text-[#EDE5D5]">
                   Campaign Zone Splits
                 </h2>
-                <button
-                  type="button"
+                <PoeButton
+                  variant="bronze"
                   onClick={() => setActiveRoute("campaign")}
-                  className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#6E5D42] bg-[#1F1C18] px-3 py-1 text-[11.5px] font-medium text-[#EDE5D5] hover:bg-[#3E362A]/70"
                 >
                   <Compass className="h-3.5 w-3.5 text-[#DFC38E]" />
                   <span>Open Campaign Guide</span>
-                </button>
+                </PoeButton>
               </div>
 
               <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                <div className="flex flex-col items-center rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-3 text-center">
+                <div className="poe-inset flex flex-col items-center border border-[#2A251F] bg-[#1F1C18] px-3 py-3 text-center">
                   <span className="text-[16px] font-semibold text-[#EDE5D5] tabular-nums">
                     {dashboard?.campaignSummary.zonesVisited ?? 0}
                   </span>
@@ -861,7 +824,7 @@ export function CharacterMappingScreen() {
                     ZONES VISITED
                   </span>
                 </div>
-                <div className="flex flex-col items-center rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-3 text-center">
+                <div className="poe-inset flex flex-col items-center border border-[#2A251F] bg-[#1F1C18] px-3 py-3 text-center">
                   <span className="text-[16px] font-semibold text-[#EDE5D5] tabular-nums">
                     {formatDurationHHMMSS(dashboard?.campaignSummary.totalCampaignSecs ?? 0)}
                   </span>
@@ -869,7 +832,7 @@ export function CharacterMappingScreen() {
                     CAMPAIGN TIME
                   </span>
                 </div>
-                <div className="flex flex-col items-center rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-3 text-center">
+                <div className="poe-inset flex flex-col items-center border border-[#2A251F] bg-[#1F1C18] px-3 py-3 text-center">
                   <span className="text-[16px] font-semibold text-[#EDE5D5] tabular-nums">
                     {formatDurationMMSS(dashboard?.campaignSummary.avgZoneSecs ?? 0)}
                   </span>
@@ -877,7 +840,7 @@ export function CharacterMappingScreen() {
                     AVG ZONE SPLIT
                   </span>
                 </div>
-                <div className="flex flex-col items-center rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-3 text-center">
+                <div className="poe-inset flex flex-col items-center border border-[#2A251F] bg-[#1F1C18] px-3 py-3 text-center">
                   <span
                     className={`text-[16px] font-semibold tabular-nums ${
                       (dashboard?.campaignSummary.totalDeaths ?? 0) > 0
@@ -892,10 +855,10 @@ export function CharacterMappingScreen() {
                   </span>
                 </div>
               </div>
-            </section>
+            </PoePanel>
 
             {/* Campaign Splits Table */}
-            <section className="flex flex-1 flex-col rounded-[4px] border border-[#2A251F] bg-[#161412] p-4">
+            <PoePanel variant="recessed" className="poe-card flex flex-1 flex-col">
               <div className="grid grid-cols-[1.6fr_92px_104px_80px_130px] items-center border-b border-[#2A251F] px-3 pb-2 text-[12px] font-medium text-[#857C6E]">
                 <span>Campaign Zone</span>
                 <span className="text-center">Area level</span>
@@ -921,7 +884,7 @@ export function CharacterMappingScreen() {
                   {dashboard!.campaignRuns.map((run) => (
                     <div
                       key={run.id}
-                      className="grid grid-cols-[1.6fr_92px_104px_80px_130px] items-center rounded-[3px] border border-[#24201B] bg-[#1F1C18] px-3 py-2 text-[12.5px]"
+                      className="poe-ledger-row grid grid-cols-[1.6fr_92px_104px_80px_130px] items-center border border-[#24201B] bg-[#1F1C18] px-3 py-2 text-[12.5px]"
                     >
                       <div className="flex items-center gap-2">
                         <span className="font-semibold text-[#EDE5D5]">{run.mapName}</span>
@@ -958,15 +921,15 @@ export function CharacterMappingScreen() {
                   ))}
                 </div>
               )}
-            </section>
+            </PoePanel>
           </>
         )}
 
         {activeTab === "leveling" && (
           <>
             {/* Leveling KPI Strip */}
-            <section className="rounded-[4px] border border-[#2A251F] bg-[#161412] p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            <PoePanel variant="recessed" className="poe-card">
+              <div className="poe-strip flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-[14px] font-semibold text-[#EDE5D5]">
                   Leveling Milestones &amp; Splits
                 </h2>
@@ -976,7 +939,7 @@ export function CharacterMappingScreen() {
               </div>
 
               <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                <div className="flex flex-col items-center rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-3 text-center">
+                <div className="poe-inset flex flex-col items-center border border-[#2A251F] bg-[#1F1C18] px-3 py-3 text-center">
                   <span className="text-[16px] font-semibold text-[#EDE5D5] tabular-nums">
                     {dashboard?.levelingSummary.highestLevel ?? "—"}
                   </span>
@@ -984,7 +947,7 @@ export function CharacterMappingScreen() {
                     HIGHEST LEVEL
                   </span>
                 </div>
-                <div className="flex flex-col items-center rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-3 text-center">
+                <div className="poe-inset flex flex-col items-center border border-[#2A251F] bg-[#1F1C18] px-3 py-3 text-center">
                   <span className="text-[16px] font-semibold text-[#EDE5D5] tabular-nums">
                     {dashboard?.levelingSummary.levelsLogged ?? 0}
                   </span>
@@ -992,7 +955,7 @@ export function CharacterMappingScreen() {
                     LEVEL-UPS LOGGED
                   </span>
                 </div>
-                <div className="flex flex-col items-center rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-3 text-center">
+                <div className="poe-inset flex flex-col items-center border border-[#2A251F] bg-[#1F1C18] px-3 py-3 text-center">
                   <span className="text-[16px] font-semibold text-[#EDE5D5] tabular-nums">
                     {dashboard?.levelingSummary.avgSecsPerLevel !== null &&
                     dashboard?.levelingSummary.avgSecsPerLevel !== undefined
@@ -1003,7 +966,7 @@ export function CharacterMappingScreen() {
                     AVG TIME / LEVEL
                   </span>
                 </div>
-                <div className="flex flex-col items-center rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-3 text-center">
+                <div className="poe-inset flex flex-col items-center border border-[#2A251F] bg-[#1F1C18] px-3 py-3 text-center">
                   <span className="text-[16px] font-semibold text-[#74DF84] tabular-nums">
                     {dashboard?.levelingSummary.fastestSplitSecs !== null &&
                     dashboard?.levelingSummary.fastestSplitSecs !== undefined
@@ -1015,10 +978,10 @@ export function CharacterMappingScreen() {
                   </span>
                 </div>
               </div>
-            </section>
+            </PoePanel>
 
             {/* Leveling Splits Table */}
-            <section className="flex flex-1 flex-col rounded-[4px] border border-[#2A251F] bg-[#161412] p-4">
+            <PoePanel variant="recessed" className="poe-card flex flex-1 flex-col">
               <div className="grid grid-cols-[76px_1.2fr_1.1fr_1.3fr_96px_104px_124px] items-center border-b border-[#2A251F] px-3 pb-2 text-[12px] font-medium text-[#857C6E]">
                 <span>Level</span>
                 <span>Character</span>
@@ -1047,7 +1010,7 @@ export function CharacterMappingScreen() {
                   {dashboard!.levelingSplits.map((row) => (
                     <div
                       key={row.id}
-                      className="grid grid-cols-[76px_1.2fr_1.1fr_1.3fr_96px_104px_124px] items-center rounded-[3px] border border-[#24201B] bg-[#1F1C18] px-3 py-2 text-[12.5px]"
+                      className="poe-ledger-row grid grid-cols-[76px_1.2fr_1.1fr_1.3fr_96px_104px_124px] items-center border border-[#24201B] bg-[#1F1C18] px-3 py-2 text-[12.5px]"
                     >
                       <span className="font-display font-semibold text-[#DFC38E] tabular-nums">
                         Lv. {row.level}
@@ -1080,7 +1043,7 @@ export function CharacterMappingScreen() {
                   ))}
                 </div>
               )}
-            </section>
+            </PoePanel>
           </>
         )}
       </div>

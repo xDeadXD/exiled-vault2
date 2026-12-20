@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeftRight, Check, ChevronDown, ExternalLink, RefreshCw } from "lucide-react";
+import { ArrowLeftRight, Check, ExternalLink, RefreshCw } from "lucide-react";
+import { PoeButton, PoeInputWell, PoePanel, PoePlate } from "@/components/poe2";
 import { AssetImage } from "@/components/ui/AssetImage";
 import { CurrencyGlyph, type CurrencyKind } from "@/components/ui/CurrencyPill";
 import { formatCompactNumber } from "@/lib/formatPrice";
@@ -55,7 +56,7 @@ function formatUnitRate(val: number): string {
 }
 
 function formatUpdatedAge(fetchedAt?: number | null): string {
-  if (!fetchedAt) return "Live cache";
+  if (!fetchedAt) return "Recent prices";
   const diffSec = Math.max(0, Math.floor(Date.now() / 1000) - fetchedAt);
   if (diffSec < 60) return "just now";
   const mins = Math.floor(diffSec / 60);
@@ -87,9 +88,9 @@ function CurrencyIconBadge({
           kind ? (
             <CurrencyGlyph kind={kind} size={size} />
           ) : (
-            <span className="inline-flex h-[18px] w-[18px] items-center justify-center rounded-full border border-[#5A4B35] bg-[#1F1B15] text-[9px] font-bold text-[#DFC38E]">
+            <PoePlate tone="gold">
               {alt.slice(0, 1).toUpperCase()}
-            </span>
+            </PoePlate>
           )
         }
       />
@@ -97,9 +98,9 @@ function CurrencyIconBadge({
   }
   if (kind) return <CurrencyGlyph kind={kind} size={size} />;
   return (
-    <span className="inline-flex h-[18px] w-[18px] items-center justify-center rounded-full border border-[#5A4B35] bg-[#1F1B15] text-[9px] font-bold text-[#DFC38E]">
+    <PoePlate tone="gold">
       {alt.slice(0, 1).toUpperCase()}
-    </span>
+    </PoePlate>
   );
 }
 
@@ -344,24 +345,23 @@ export function CurrencyExchangeCard({
 
   return (
     <div className="flex flex-col gap-2 px-3 pt-1 pb-2.5">
-      {/* Editable STOCK Pill */}
       <div className="flex items-center justify-center">
-        <label className="inline-flex items-center gap-1.5 rounded-[2px] border border-[#322B23] bg-[#181512] px-2.5 py-0.5 text-[11px] tracking-wider text-[#9A9081] uppercase">
+        <label className="poe-stock font-poe">
           <span>Stock:</span>
-          <input
+          <PoeInputWell
             type="text"
             inputMode="numeric"
             aria-label="Currency stock quantity"
             value={stockDraft}
             onChange={(e) => setStockDraft(e.target.value.replace(/[^0-9]/g, "").slice(0, 7))}
             onBlur={() => setStockDraft(String(stockQty))}
-            className="w-[46px] rounded-[2px] border border-[#3E352B] bg-[#0F0D0B] px-1 py-[0.5px] text-center text-[11.5px] font-semibold text-[#F2E8D5] tabular-nums focus:border-[#8C7653] focus:outline-none"
+            className="poe-range"
           />
         </label>
       </div>
 
       {/* Main Evaluate Conversion Strip: [Qty × HoveredIcon ⇄ Converted × TargetIcon] + [Sparkline + 7d %] */}
-      <div className="flex items-center justify-between gap-3 rounded-[3px] border border-[#332C24] bg-[#13110E] px-3 py-2.5">
+      <PoePanel variant="recessed" className="poe-conversion">
         <div className="flex min-w-0 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-1.5 text-[15px] font-bold text-[#F4ECE0] tabular-nums">
             <span
@@ -429,10 +429,10 @@ export function CurrencyExchangeCard({
               : ""}
           </span>
         </div>
-      </div>
+      </PoePanel>
 
       {/* Status + Trade Link + Search Trigger */}
-      <div className="flex items-center justify-between gap-2 px-0.5 text-[10.5px] text-[#8E8578]">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 text-[10.5px] text-[#8E8578]">
         <span className="tabular-nums">poe.ninja · {formatUpdatedAge(valuation.fetchedAt)}</span>
 
         {onOpenTradeSite && (
@@ -449,16 +449,16 @@ export function CurrencyExchangeCard({
           </button>
         )}
 
-        <button
-          type="button"
+        <PoeButton
+          size="xs"
+          variant="bronze"
           disabled={searchingTrade}
           onClick={onSearchTradeAnyway}
-          title="Query live trade listings instead of poe.ninja exchange cache"
-          className="inline-flex items-center gap-1 rounded-[2px] border border-[#2E2922] bg-[#181613] px-1.5 py-0.5 text-[10px] text-[#B5ACA0] transition-colors hover:border-[#6E5D42] hover:text-[#EDE5D5] disabled:opacity-50"
+          title="Search live trade listings"
         >
           <RefreshCw className={`h-2.5 w-2.5 ${searchingTrade ? "animate-spin" : ""}`} />
           <span>Listings</span>
-        </button>
+        </PoeButton>
       </div>
 
       {/* Target Currency Icon Dropdown */}
@@ -469,7 +469,7 @@ export function CurrencyExchangeCard({
           aria-haspopup="listbox"
           aria-expanded={dropdownOpen}
           onClick={() => setDropdownOpen((v) => !v)}
-          className="flex h-[30px] w-full items-center justify-between gap-2 rounded-[3px] border border-[#342E26] bg-[#151311] px-2.5 text-[12px] text-[#EAE2D3] transition-colors hover:border-[#5D4F3B] focus:outline-none"
+          className="poe-market-select"
         >
           <span className="flex min-w-0 items-center gap-2">
             <CurrencyIconBadge
@@ -480,17 +480,12 @@ export function CurrencyExchangeCard({
             />
             <span className="truncate font-medium">{selectedTarget.name}</span>
           </span>
-          <ChevronDown
-            className={`h-3.5 w-3.5 shrink-0 text-[#8B8275] transition-transform ${
-              dropdownOpen ? "rotate-180" : ""
-            }`}
-          />
         </button>
 
         {dropdownOpen && (
           <div
             role="listbox"
-            className="absolute top-[calc(100%+3px)] left-0 z-[75] max-h-[210px] w-full overflow-y-auto rounded-[3px] border border-[#3E362C] bg-[#141210] py-0.5 shadow-[0_14px_30px_rgba(0,0,0,0.92)]"
+            className="poe-market-options absolute bottom-[calc(100%+3px)] left-0 z-[75] max-h-[138px] w-full overflow-y-auto"
           >
             {targetOptions.map((opt) => {
               const active = opt.id === selectedTarget.id;

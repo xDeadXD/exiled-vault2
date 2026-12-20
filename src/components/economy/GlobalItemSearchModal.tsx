@@ -1,3 +1,4 @@
+import { PoeButton, PoePanel, PoePlate, PoeInputWell } from "@/components/poe2";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ExternalLink, Gem, Loader2, Search, X } from "lucide-react";
 import { AssetImage } from "@/components/ui/AssetImage";
@@ -161,11 +162,11 @@ export function GlobalItemSearchModal() {
       }}
       className="fixed inset-0 z-50 flex items-start justify-center bg-black/68 px-4 pt-[11vh] backdrop-blur-[2px]"
     >
-      <div className="flex w-full max-w-[640px] flex-col overflow-hidden rounded-[5px] border border-[#6E5D42] bg-[#141210] shadow-[0_24px_64px_rgba(0,0,0,0.92)]">
+      <PoePanel heading="Global Search" onClose={() => setOpen(false)} closeLabel="Close item search" className="poe-modal max-h-[84vh] flex w-full max-w-[640px] flex-col overflow-hidden">
         {/* Search Input Header */}
         <div className="flex items-center gap-2.5 border-b border-[#2A251F] bg-[#110F0D] px-3.5 py-2.5">
           <Search className="h-4 w-4 shrink-0 text-[#C2A677]" />
-          <input
+          <PoeInputWell
             ref={inputRef}
             type="text"
             value={query}
@@ -187,23 +188,23 @@ export function GlobalItemSearchModal() {
                 handleActivate(results[selectedIndex]);
               }
             }}
-            placeholder="Search all 16 Economy categories & Uniques (e.g. Aldurs Legacy, Runic Alloy, Bloodvial)..."
-            className="w-full bg-transparent text-[13.5px] text-[#EDE5D5] placeholder:text-[#857C6E] focus:outline-none"
+            placeholder="Search all market categories and unique items…"
+            className="poe-field w-full"
           />
           {query && (
-            <button
-              type="button"
+            <PoeButton
+              size="xs"
               onClick={() => {
                 setQuery("");
                 inputRef.current?.focus();
               }}
               aria-label="Clear search"
-              className="rounded-[3px] p-1 text-[#857C6E] transition-colors hover:bg-[#1F1C18] hover:text-[#EDE5D5]"
+              className="poe-icon-action"
             >
               <X className="h-3.5 w-3.5" />
-            </button>
+            </PoeButton>
           )}
-          <kbd className="rounded-[3px] border border-[#2A251F] bg-[#161412] px-1.5 py-0.5 text-[10px] font-medium text-[#857C6E]">
+          <kbd className="poe-inset border border-[#2A251F] bg-[#161412] px-1.5 py-0.5 text-[10px] font-medium text-[#857C6E]">
             ESC
           </kbd>
         </div>
@@ -220,17 +221,16 @@ export function GlobalItemSearchModal() {
               </p>
               <div className="mt-3.5 flex flex-wrap items-center justify-center gap-1.5">
                 {["Aldurs Legacy", "Runic Alloy", "Bloodvial", "Hinekoras Lock"].map((ex) => (
-                  <button
+                  <PoeButton
+                    size="xs"
                     key={ex}
-                    type="button"
                     onClick={() => {
                       setQuery(ex);
                       inputRef.current?.focus();
                     }}
-                    className="rounded-[3px] border border-[#2A251F] bg-[#161412] px-2.5 py-1 text-[11.5px] text-[#C5BCB0] transition-colors hover:border-[#6E5D42] hover:bg-[#1F1C18] hover:text-[#EDE5D5]"
                   >
                     {ex}
-                  </button>
+                  </PoeButton>
                 ))}
               </div>
             </div>
@@ -261,14 +261,14 @@ export function GlobalItemSearchModal() {
                     type="button"
                     onMouseEnter={() => setSelectedIndex(idx)}
                     onClick={() => handleActivate(item)}
-                    className={`flex w-full items-center justify-between gap-3 rounded-[4px] border px-2.5 py-2 text-left transition-colors ${
+                    className={`poe-option flex w-full items-center justify-between gap-3 border px-2.5 py-2 text-left transition-colors ${
                       active
                         ? "border-[#6E5D42] bg-[#242019]"
                         : "border-transparent bg-transparent hover:bg-[#1F1C18]"
                     }`}
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[3px] border border-[#2A251F] bg-[#161412]">
+                      <div className="poe-inset flex h-8 w-8 shrink-0 items-center justify-center border border-[#2A251F] bg-[#161412]">
                         <AssetImage
                           src={item.iconUrl}
                           alt={item.name}
@@ -287,9 +287,9 @@ export function GlobalItemSearchModal() {
                           >
                             {item.name}
                           </span>
-                          <span className="shrink-0 rounded-[2px] border border-[#2A251F] bg-[#161412] px-1.5 py-0.2 text-[10px] font-medium text-[#A89C8B]">
+                          <PoePlate className="shrink-0">
                             {item.categoryLabel}
-                          </span>
+                          </PoePlate>
                         </div>
                         {item.baseType && (
                           <div className="truncate text-[11px] text-[#857C6E]">{item.baseType}</div>
@@ -319,13 +319,13 @@ export function GlobalItemSearchModal() {
                       )}
 
                       {item.isUnique && item.tradeUrl && (
-                        <span
+                        <PoePlate
+                          tone="gold"
                           title="Open on Path of Exile 2 Trade"
-                          className="inline-flex items-center gap-1 rounded-[3px] border border-[#4A4033] bg-[#161412] px-1.5 py-0.5 text-[10px] font-medium text-[#C2A677]"
                         >
                           Trade
                           <ExternalLink className="h-2.5 w-2.5" />
-                        </span>
+                        </PoePlate>
                       )}
                     </div>
                   </button>
@@ -352,7 +352,7 @@ export function GlobalItemSearchModal() {
             <span>↵ Open</span>
           </div>
         </div>
-      </div>
+      </PoePanel>
     </div>
   );
 }

@@ -1,5 +1,6 @@
+import { PoeButton, PoeCloseButton, PoePanel, PoeInputWell } from "@/components/poe2";
 import { useState } from "react";
-import { ClipboardPaste, Flag, History, Trash2, X } from "lucide-react";
+import { ClipboardPaste, Flag, History, Trash2 } from "lucide-react";
 import { CurrencyGlyph } from "@/components/ui/CurrencyPill";
 import { GainBadge } from "@/components/ui/GainBadge";
 import { sanitizeUserError } from "@/lib/errors";
@@ -27,8 +28,8 @@ export function StashHistoryModal({
 }: StashHistoryModalProps) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/72 p-4 backdrop-blur-[2px]">
-      <div className="flex max-h-[84vh] w-full max-w-[680px] flex-col overflow-hidden rounded-[4px] border border-[#6E5D42] bg-[#161412] shadow-[0_24px_60px_rgba(0,0,0,0.88)]">
-        <div className="flex items-center justify-between border-b border-[#2A251F] bg-[#12100E] px-5 py-3.5">
+      <PoePanel className="poe-modal flex max-h-[84vh] w-full max-w-[680px] flex-col overflow-hidden">
+        <div className="poe-strip flex items-center justify-between px-5 py-3.5">
           <div className="flex items-center gap-2">
             <History className="h-4 w-4 text-[#C2A677]" />
             <div>
@@ -40,14 +41,7 @@ export function StashHistoryModal({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close history"
-            className="rounded p-1 text-[#857C6E] hover:bg-[#1F1C18] hover:text-[#EDE5D5]"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <PoeCloseButton onClick={onClose} aria-label="Close history" />
         </div>
 
         <div className="flex-1 overflow-y-auto p-4">
@@ -64,7 +58,7 @@ export function StashHistoryModal({
                 return (
                   <div
                     key={snap.id}
-                    className={`flex flex-wrap items-center justify-between gap-3 rounded-[4px] border px-3.5 py-2.5 transition-colors ${
+                    className={`poe-inset flex flex-wrap items-center justify-between gap-3 border px-3.5 py-2.5 transition-colors ${
                       isSelected
                         ? "border-[#6E5D42] bg-[#242019]"
                         : "border-[#2A251F] bg-[#1B1814] hover:border-[#4A4033]"
@@ -114,34 +108,33 @@ export function StashHistoryModal({
                       </div>
 
                       <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
+                        <PoeButton
+                          size="xs"
                           onClick={() =>
                             void onSelectSnapshot(snap.id).then(() => onClose())
                           }
-                          className="rounded-[3px] border border-[#4A4033] bg-[#1F1C18] px-2.5 py-1 text-[11.5px] text-[#EDE5D5] hover:border-[#6E5D42]"
                         >
                           Inspect
-                        </button>
+                        </PoeButton>
                         {!snap.isSessionBaseline && (
-                          <button
-                            type="button"
+                          <PoeButton
+                            size="xs"
                             onClick={() => void onSetBaseline(snap.id)}
                             title="Set as Session Start baseline"
-                            className="inline-flex items-center gap-1 rounded-[3px] border border-[#2A251F] bg-[#161412] px-2 py-1 text-[11px] text-[#C5BCB0] hover:border-[#6E5D42] hover:text-[#EDE5D5]"
                           >
                             <Flag className="h-3 w-3 text-[#C2A677]" />
                             <span>Baseline</span>
-                          </button>
+                          </PoeButton>
                         )}
-                        <button
-                          type="button"
+                        <PoeButton
+                          size="xs"
+                          variant="crimson"
                           onClick={() => void onDeleteSnapshot(snap.id)}
                           title="Delete snapshot"
-                          className="rounded p-1 text-[#857C6E] hover:bg-[#3A1B1B] hover:text-[#E05A5A]"
+                          className="poe-icon-action"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        </PoeButton>
                       </div>
                     </div>
                   </div>
@@ -150,7 +143,7 @@ export function StashHistoryModal({
             </div>
           )}
         </div>
-      </div>
+      </PoePanel>
     </div>
   );
 }
@@ -194,8 +187,8 @@ export function ClipboardScanModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/72 p-4 backdrop-blur-[2px]">
-      <div className="flex max-h-[86vh] w-full max-w-[600px] flex-col overflow-hidden rounded-[4px] border border-[#6E5D42] bg-[#161412] shadow-[0_24px_60px_rgba(0,0,0,0.88)]">
-        <div className="flex items-center justify-between border-b border-[#2A251F] bg-[#12100E] px-5 py-3.5">
+      <PoePanel className="poe-modal flex max-h-[86vh] w-full max-w-[600px] flex-col overflow-hidden">
+        <div className="poe-strip flex items-center justify-between px-5 py-3.5">
           <div className="flex items-center gap-2">
             <ClipboardPaste className="h-4 w-4 text-[#C2A677]" />
             <div>
@@ -208,14 +201,7 @@ export function ClipboardScanModal({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close clipboard scanner"
-            className="rounded p-1 text-[#857C6E] hover:bg-[#1F1C18] hover:text-[#EDE5D5]"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <PoeCloseButton onClick={onClose} aria-label="Close clipboard scanner" />
         </div>
 
         <div className="flex flex-1 flex-col gap-3.5 overflow-y-auto p-5">
@@ -223,11 +209,11 @@ export function ClipboardScanModal({
             <label className="mb-1 block text-[11.5px] font-medium text-[#C5BCB0]">
               Target Local Tab Name
             </label>
-            <input
+            <PoeInputWell
               type="text"
               value={tabName}
               onChange={(e) => setTabName(e.target.value)}
-              className="h-[34px] w-full rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-3 text-[12.5px] text-[#EDE5D5] focus:border-[#6E5D42] focus:outline-none"
+              className="poe-field h-[34px] w-full"
             />
           </div>
 
@@ -240,44 +226,41 @@ export function ClipboardScanModal({
               value={rawText}
               onChange={(e) => setRawText(e.target.value)}
               placeholder={"Item Class: Stackable Currency\nRarity: Currency\nDivine Orb\n--------\nStack Size: 5/20"}
-              className="w-full resize-none rounded-[3px] border border-[#2A251F] bg-[#110F0D] p-2.5 font-mono text-[11.5px] text-[#EDE5D5] placeholder-[#857C6E] focus:border-[#6E5D42] focus:outline-none"
+              className="poe-input-well poe-field w-full resize-none font-mono"
             />
           </div>
 
           {error && (
-            <div className="rounded-[3px] border border-[#5C2B2B] bg-[#281414] px-3 py-2 text-[12px] text-[#E08A8A]">
+            <div className="poe-inset border border-[#5C2B2B] bg-[#281414] px-3 py-2 text-[12px] text-[#E08A8A]">
               {error}
             </div>
           )}
 
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[11.5px] text-[#857C6E]">
               {items.length} scanned item{items.length === 1 ? "" : "s"} queued for {league}
             </span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              <PoeButton
                 disabled={busy}
                 onClick={() => void handleScan()}
-                className="rounded-[3px] border border-[#4A4033] bg-[#1F1C18] px-3.5 py-1.5 text-[12px] font-medium text-[#EDE5D5] hover:border-[#6E5D42] disabled:opacity-50"
               >
                 {busy ? "Scanning..." : "Add Item"}
-              </button>
-              <button
-                type="button"
+              </PoeButton>
+              <PoeButton
+                variant="bronze"
                 disabled={items.length === 0 || busy}
                 onClick={() =>
                   void onCreateSnapshot().then(() => onClose())
                 }
-                className="rounded-[3px] border border-[#6E5D42] bg-[#3E362A] px-3.5 py-1.5 text-[12px] font-semibold text-[#EDE5D5] hover:bg-[#4D4232] disabled:opacity-45"
               >
                 Value &amp; Capture Snapshot
-              </button>
+              </PoeButton>
             </div>
           </div>
 
           {items.length > 0 && (
-            <div className="mt-1 divide-y divide-[#231F1A] rounded-[3px] border border-[#2A251F] bg-[#12100E]">
+            <div className="poe-inset mt-1 divide-y divide-[#231F1A] border border-[#2A251F] bg-[#12100E]">
               {items.map((it) => (
                 <div
                   key={it.id}
@@ -292,20 +275,21 @@ export function ClipboardScanModal({
                       [{it.tabName}] · {it.rarity}
                     </span>
                   </div>
-                  <button
-                    type="button"
+                  <PoeButton
+                    size="xs"
+                    variant="crimson"
                     onClick={() => void onDeleteItem(it.id)}
                     aria-label={`Remove ${it.name}`}
-                    className="rounded p-1 text-[#857C6E] hover:bg-[#3A1B1B] hover:text-[#E05A5A]"
+                    className="poe-icon-action"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  </PoeButton>
                 </div>
               ))}
             </div>
           )}
         </div>
-      </div>
+      </PoePanel>
     </div>
   );
 }

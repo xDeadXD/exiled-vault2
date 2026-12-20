@@ -1,3 +1,5 @@
+import { SelectField } from "@/components/ui/SelectField";
+import { PoeButton, PoePanel, PoePlate, PoeInputWell } from "@/components/poe2";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as echarts from "@/lib/charts";
 import {
@@ -335,10 +337,10 @@ export function MerchantHistoryPanel() {
   return (
     <div className="flex flex-1 flex-col gap-3.5">
       {/* Auth & Rate-Limit Protection Header Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[4px] border border-[#2A251F] bg-[#161412] px-4 py-3">
+      <PoePanel variant="recessed" className="poe-card flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
+          <PoeButton
+            variant="bronze"
             disabled={!canManualSyncNow}
             onClick={() => void syncSales(settings.league, false)}
             title={
@@ -346,14 +348,14 @@ export function MerchantHistoryPanel() {
                 ? "Connect your GGG Account in Settings first"
                 : budget.blockReason ?? "Sync Merchant Tab sales from pathofexile.com"
             }
-            className="inline-flex h-[32px] items-center gap-1.5 rounded-[3px] border border-[#6E5D42] bg-[#3E362A]/85 px-3 text-[12px] font-medium text-[#EDE5D5] transition-colors hover:bg-[#4D4232] disabled:cursor-not-allowed disabled:opacity-45"
+            className="h-[32px]"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin text-[#DFC38E]" : ""}`} />
             <span>{syncing ? "Syncing..." : "Sync GGG Sales"}</span>
-          </button>
+          </PoeButton>
 
           {/* Rolling 3h Rate Budget & Cooldown Pill */}
-          <div className="inline-flex items-center gap-2 rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-2.5 py-1 text-[11.5px] tabular-nums">
+          <div className="poe-inset inline-flex items-center gap-2 border border-[#2A251F] bg-[#110F0D] px-2.5 py-1 text-[11.5px] tabular-nums">
             <ShieldCheck className="h-3.5 w-3.5 text-[#74DF84]" />
             <span className="text-[#C5BCB0]">
               Budget:{" "}
@@ -379,42 +381,41 @@ export function MerchantHistoryPanel() {
             </span>
           </div>
 
-          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-2.5 py-1 text-[11.5px] text-[#C5BCB0]">
+          <label className="poe-inset inline-flex cursor-pointer items-center gap-1.5 border border-[#2A251F] bg-[#110F0D] px-2.5 py-1 text-[11.5px] text-[#C5BCB0]">
             <input
               type="checkbox"
               checked={autoRefreshEnabled}
               onChange={(e) => setAutoRefreshEnabled(e.target.checked)}
-              className="h-3.5 w-3.5 accent-[#8C7653]"
+              className="poe-check shrink-0"
             />
             <span>Auto-Sync (15m)</span>
           </label>
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            type="button"
+          <PoeButton
+            variant="bronze"
             onClick={() => openPurchaseBar(null, null)}
-            className="inline-flex h-[32px] items-center gap-1.5 rounded-[3px] border border-[#4A4033] bg-[#1F1C18] px-3 text-[12px] font-medium text-[#EDE5D5] transition-colors hover:border-[#6E5D42] hover:bg-[#28231D]"
+            className="h-[32px]"
           >
             <Plus className="h-3.5 w-3.5 text-[#D99B38]" />
             <span>Log Purchase ({settings.hotkeys.purchaseCapture})</span>
-          </button>
+          </PoeButton>
 
-          <button
-            type="button"
+          <PoeButton
             onClick={() => void handleExportCsv()}
             disabled={trades.length === 0}
-            className="inline-flex h-[32px] items-center gap-1.5 rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 text-[12px] text-[#C5BCB0] transition-colors hover:border-[#4A4033] hover:text-[#EDE5D5] disabled:opacity-45"
+            className="h-[32px]"
           >
             <Download className="h-3.5 w-3.5" />
             <span>CSV</span>
-          </button>
+          </PoeButton>
         </div>
-      </div>
+      </PoePanel>
 
       {/* Unauthenticated or Error Diagnostic Banner */}
       {!authStatus.connected && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-[4px] border border-[#593E20] bg-[#241A10] px-4 py-2.5 text-[12px]">
+        <div className="poe-inset flex flex-wrap items-center justify-between gap-2 border border-[#593E20] bg-[#241A10] px-4 py-2.5 text-[12px]">
           <div className="flex items-center gap-2 text-[#EDE5D5]">
             <AlertTriangle className="h-4 w-4 shrink-0 text-[#D99B38]" />
             <span>
@@ -422,31 +423,30 @@ export function MerchantHistoryPanel() {
               logged anytime via <code className="text-[#DFC38E]">{settings.hotkeys.purchaseCapture}</code>.
             </span>
           </div>
-          <button
-            type="button"
+          <PoeButton
+            variant="bronze"
             onClick={() => setActiveRoute("settings")}
-            className="rounded-[3px] border border-[#6E5D42] bg-[#1A140F] px-3 py-1 text-[11.5px] font-medium text-[#EDE5D5] hover:bg-[#2A2117]"
           >
             Connect GGG Account
-          </button>
+          </PoeButton>
         </div>
       )}
 
       {error && (
-        <div className="flex items-center justify-between gap-2 rounded-[4px] border border-[#5C2B2B] bg-[#281414] px-4 py-2 text-[12px] text-[#F0A4A4]">
+        <div className="poe-inset flex items-center justify-between gap-2 border border-[#5C2B2B] bg-[#281414] px-4 py-2 text-[12px] text-[#F0A4A4]">
           <span>{error}</span>
-          <button
-            type="button"
+          <PoeButton
+            size="xs"
+            variant="ghost"
             onClick={clearError}
-            className="text-[11px] underline hover:text-white"
           >
             Dismiss
-          </button>
+          </PoeButton>
         </div>
       )}
 
       {toast && (
-        <div className="flex items-center gap-2 rounded-[4px] border border-[#294D33] bg-[#1A3020] px-4 py-2 text-[12px] text-[#74DF84]">
+        <div className="poe-inset flex items-center gap-2 border border-[#294D33] bg-[#1A3020] px-4 py-2 text-[12px] text-[#74DF84]">
           <Check className="h-3.5 w-3.5" />
           <span>{toast}</span>
         </div>
@@ -461,7 +461,7 @@ export function MerchantHistoryPanel() {
 
       {/* 5-Card KPI Strip */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <div className="rounded-[4px] border border-[#2A251F] bg-[#161412] px-3.5 py-3">
+        <div className="poe-inset border border-[#2A251F] bg-[#161412] px-3.5 py-3">
           <div className="text-[10.5px] font-medium tracking-wider text-[#857C6E] uppercase">
             Total Sales Value
           </div>
@@ -475,7 +475,7 @@ export function MerchantHistoryPanel() {
           </div>
         </div>
 
-        <div className="rounded-[4px] border border-[#2A251F] bg-[#161412] px-3.5 py-3">
+        <div className="poe-inset border border-[#2A251F] bg-[#161412] px-3.5 py-3">
           <div className="text-[10.5px] font-medium tracking-wider text-[#857C6E] uppercase">
             Total Spent
           </div>
@@ -490,7 +490,7 @@ export function MerchantHistoryPanel() {
           </div>
         </div>
 
-        <div className="rounded-[4px] border border-[#2A251F] bg-[#161412] px-3.5 py-3">
+        <div className="poe-inset border border-[#2A251F] bg-[#161412] px-3.5 py-3">
           <div className="text-[10.5px] font-medium tracking-wider text-[#857C6E] uppercase">
             Net Profit (Div / Ex)
           </div>
@@ -511,7 +511,7 @@ export function MerchantHistoryPanel() {
           </div>
         </div>
 
-        <div className="rounded-[4px] border border-[#2A251F] bg-[#161412] px-3.5 py-3">
+        <div className="poe-inset border border-[#2A251F] bg-[#161412] px-3.5 py-3">
           <div className="text-[10.5px] font-medium tracking-wider text-[#857C6E] uppercase">
             Avg Sale Value
           </div>
@@ -524,7 +524,7 @@ export function MerchantHistoryPanel() {
           </div>
         </div>
 
-        <div className="rounded-[4px] border border-[#2A251F] bg-[#161412] px-3.5 py-3 col-span-2 lg:col-span-1">
+        <div className="poe-inset border border-[#2A251F] bg-[#161412] px-3.5 py-3 col-span-2 lg:col-span-1">
           <div className="text-[10.5px] font-medium tracking-wider text-[#857C6E] uppercase">
             Top Sold Category
           </div>
@@ -540,8 +540,8 @@ export function MerchantHistoryPanel() {
       </div>
 
       {/* Sub-Tabs & Filter Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-[4px] border border-[#2A251F] bg-[#161412] p-3">
-        <div className="flex items-center gap-1 rounded-[3px] border border-[#2A251F] bg-[#110F0D] p-0.5">
+      <PoePanel variant="recessed" className="poe-card flex flex-wrap items-center justify-between gap-2.5">
+        <div className="poe-inset flex items-center gap-1 border border-[#2A251F] bg-[#110F0D] p-0.5">
           {(
             [
               { id: "all", label: `All Trades (${trades.length})` },
@@ -556,19 +556,14 @@ export function MerchantHistoryPanel() {
               { id: "analytics", label: "Analytics" },
             ] as const
           ).map((tab) => (
-            <button
+            <PoeButton
+              variant={subTab === tab.id ? "gold" : "iron"}
               key={tab.id}
-              type="button"
               onClick={() => setSubTab(tab.id)}
-              className={`inline-flex items-center gap-1.5 rounded-[2px] px-3 py-1.5 text-[11.5px] font-medium transition-colors ${
-                subTab === tab.id
-                  ? "bg-[#3E362A] text-[#EDE5D5]"
-                  : "text-[#857C6E] hover:text-[#C5BCB0]"
-              }`}
             >
               {tab.id === "analytics" && <BarChart3 className="h-3.5 w-3.5 text-[#C2A677]" />}
               <span>{tab.label}</span>
-            </button>
+            </PoeButton>
           ))}
         </div>
 
@@ -576,45 +571,46 @@ export function MerchantHistoryPanel() {
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative min-w-[200px]">
               <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#857C6E]" />
-              <input
+              <PoeInputWell
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search item, mod, notes..."
-                className="h-[30px] w-full rounded-[3px] border border-[#2A251F] bg-[#110F0D] pr-2.5 pl-8 text-[12px] text-[#EDE5D5] placeholder-[#857C6E] focus:border-[#6E5D42] focus:outline-none"
+                className="poe-field h-[30px] w-full pr-2.5 pl-8"
               />
             </div>
 
-            <select
-              aria-label="Filter by currency"
+            <SelectField
+              compact
+              ariaLabel="Filter by currency"
               value={currencyFilter}
-              onChange={(e) => setCurrencyFilter(e.target.value)}
-              className="h-[30px] rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-2.5 text-[12px] text-[#C5BCB0] focus:border-[#6E5D42] focus:outline-none"
-            >
-              <option value="all">All Currencies</option>
-              <option value="divine">Divine Orb</option>
-              <option value="exalt">Exalted Orb</option>
-              <option value="chaos">Chaos Orb</option>
-              <option value="annul">Orb of Annulment</option>
-            </select>
+              onChange={setCurrencyFilter}
+              options={[
+                { value: "all", label: "All Currencies" },
+                { value: "divine", label: "Divine Orb" },
+                { value: "exalt", label: "Exalted Orb" },
+                { value: "chaos", label: "Chaos Orb" },
+                { value: "annul", label: "Orb of Annulment" },
+              ]}
+            />
 
-            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-2.5 py-1 text-[11.5px] text-[#C5BCB0]">
+            <label className="poe-inset inline-flex cursor-pointer items-center gap-1.5 border border-[#2A251F] bg-[#110F0D] px-2.5 py-1 text-[11.5px] text-[#C5BCB0]">
               <input
                 type="checkbox"
                 checked={hideReviewed}
                 onChange={(e) => setHideReviewed(e.target.checked)}
-                className="h-3.5 w-3.5 accent-[#8C7653]"
+                className="poe-check shrink-0"
               />
               <span>Hide Reviewed</span>
             </label>
           </div>
         )}
-      </div>
+      </PoePanel>
 
       {/* Analytics Sub-Tab */}
       {subTab === "analytics" ? (
         <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
-          <section className="rounded-[4px] border border-[#2A251F] bg-[#161412] p-4">
+          <PoePanel variant="recessed" className="poe-card">
             <h3 className="text-[13.5px] font-semibold text-[#EDE5D5]">
               Daily Sales vs Purchases ({settings.league})
             </h3>
@@ -622,9 +618,9 @@ export function MerchantHistoryPanel() {
               {d2e ? `Live exchange rate on poe.ninja (1 Div = ${formatCompactNumber(d2e)} Ex).` : "Exchange prices are unavailable."}
             </p>
             <div ref={dailyChartRef} className="mt-2 h-[240px] w-full" />
-          </section>
+          </PoePanel>
 
-          <section className="rounded-[4px] border border-[#2A251F] bg-[#161412] p-4">
+          <PoePanel variant="recessed" className="poe-card">
             <h3 className="text-[13.5px] font-semibold text-[#EDE5D5]">
               Sales Revenue by Item Category
             </h3>
@@ -632,12 +628,12 @@ export function MerchantHistoryPanel() {
               Breakdown of archived Merchant Tab sales value across categories.
             </p>
             <div ref={catChartRef} className="mt-2 h-[240px] w-full" />
-          </section>
+          </PoePanel>
         </div>
       ) : (
         /* Dense PoE Overlay II Trade Table */
-        <div className="flex flex-1 flex-col rounded-[4px] border border-[#2A251F] bg-[#161412]">
-          <div className="grid grid-cols-[36px_64px_1fr_112px_138px_136px_68px] items-center border-b border-[#2A251F] px-3 py-2 text-[11.5px] font-medium text-[#857C6E]">
+        <PoePanel variant="recessed" className="poe-card poe-trade-ledger overflow-x-auto flex flex-1 flex-col">
+          <div className="poe-strip grid grid-cols-[36px_64px_1fr_112px_138px_136px_68px] items-center px-3 py-2 text-[11.5px] font-medium text-[#857C6E]">
             <span title="Mark Reviewed">Rev</span>
             <span>Type</span>
             <span>Item (Hover for Mods)</span>
@@ -676,7 +672,7 @@ export function MerchantHistoryPanel() {
                         aria-label={`Mark ${trade.itemName} reviewed`}
                         checked={trade.reviewed}
                         onChange={(e) => void toggleReviewed(trade.id, e.target.checked)}
-                        className="h-3.5 w-3.5 cursor-pointer accent-[#8C7653]"
+                        className="poe-check shrink-0"
                       />
                     </div>
 
@@ -694,7 +690,7 @@ export function MerchantHistoryPanel() {
                         itemJson={trade.itemJson}
                       >
                         <div className="flex min-w-0 cursor-default items-center gap-2.5">
-                          <div className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[4px] border border-[#2C261F] bg-[#12100E] shadow-[inset_0_2px_6px_rgba(0,0,0,0.85)]">
+                          <div className="poe-inset flex h-[34px] w-[34px] shrink-0 items-center justify-center border border-[#2C261F] bg-[#12100E] shadow-[inset_0_2px_6px_rgba(0,0,0,0.85)]">
                             <AssetImage
                               src={trade.iconUrl}
                               alt={trade.itemName}
@@ -712,9 +708,9 @@ export function MerchantHistoryPanel() {
                                 {trade.itemName}
                               </span>
                               {trade.stackSize > 1 && (
-                                <span className="rounded-[2px] border border-[#2A251F] bg-[#110F0D] px-1 text-[10px] text-[#C5BCB0] tabular-nums">
+                                <PoePlate className="tabular-nums">
                                   ×{trade.stackSize}
-                                </span>
+                                </PoePlate>
                               )}
                             </div>
                             <div className="truncate text-[11px] text-[#857C6E]">
@@ -746,29 +742,30 @@ export function MerchantHistoryPanel() {
                     </div>
 
                     <div className="flex items-center justify-end gap-1">
-                      <button
-                        type="button"
+                      <PoeButton
+                        size="xs"
                         onClick={() => setEditingTrade(trade)}
                         title="Edit entry"
-                        className="rounded p-1 text-[#857C6E] hover:bg-[#2A251F] hover:text-[#EDE5D5]"
+                        className="poe-icon-action"
                       >
                         <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
+                      </PoeButton>
+                      <PoeButton
+                        size="xs"
+                        variant="crimson"
                         onClick={() => void deleteTrade(trade.id, settings.league)}
                         title="Delete entry"
-                        className="rounded p-1 text-[#857C6E] hover:bg-[#3A1B1B] hover:text-[#E05A5A]"
+                        className="poe-icon-action"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      </PoeButton>
                     </div>
                   </div>
                 );
               })}
             </div>
           )}
-        </div>
+        </PoePanel>
       )}
 
       {editingTrade && (

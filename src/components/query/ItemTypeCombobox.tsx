@@ -1,3 +1,4 @@
+import { PoeButton, PoePlate, PoeInputWell } from "@/components/poe2";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Search, Sparkles, X } from "lucide-react";
 import type { TradeCatalogItem } from "@/types/app";
@@ -90,7 +91,7 @@ export function ItemTypeCombobox({
     <div ref={rootRef} className="relative w-full">
       <div className="relative flex items-center">
         <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[#857C6E]" />
-        <input
+        <PoeInputWell
           type="text"
           value={input}
           onFocus={() => setOpen(true)}
@@ -125,28 +126,28 @@ export function ItemTypeCombobox({
               setOpen(false);
             }
           }}
-          placeholder="Search PoE 2 base type or Unique (e.g. Heavy Belt, Headhunter)..."
-          className="h-[34px] w-full rounded-[3px] border border-[#2A251F] bg-[#110F0D] pr-7 pl-8 text-[12.5px] text-[#EDE5D5] placeholder-[#857C6E] focus:border-[#6E5D42] focus:outline-none"
+          placeholder="Base type or unique…"
+          className="poe-field h-[34px] w-full pr-7 pl-8"
         />
         {(input || name || typeName) && (
-          <button
-            type="button"
+          <PoeButton
+            size="xs"
             aria-label="Clear item base"
             onClick={() => {
               setInput("");
               onSelect({ name: null, typeName: null });
             }}
-            className="absolute right-2 rounded p-0.5 text-[#857C6E] hover:text-[#EDE5D5]"
+            className="poe-icon-action absolute right-2"
           >
             <X className="h-3.5 w-3.5" />
-          </button>
+          </PoeButton>
         )}
       </div>
 
       {open && matches.length > 0 && (
         <div
           role="listbox"
-          className="absolute top-[calc(100%+4px)] left-0 z-50 max-h-[260px] w-full overflow-y-auto rounded-[4px] border border-[#4A4033] bg-[#141210] py-1 shadow-[0_16px_32px_rgba(0,0,0,0.88)]"
+          className="poe-option-list poe-scroll absolute top-[calc(100%+4px)] left-0 z-50 max-h-[260px] w-full overflow-y-auto border border-[#4A4033] bg-[#141210] py-1 shadow-[0_16px_32px_rgba(0,0,0,0.88)]"
         >
           {matches.map((item, idx) => {
             const active = idx === highlightIdx;
@@ -159,7 +160,7 @@ export function ItemTypeCombobox({
                 aria-selected={active}
                 onMouseEnter={() => setHighlightIdx(idx)}
                 onClick={() => commitItem(item)}
-                className={`flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-[12px] transition-colors ${
+                className={`poe-option flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-[12px] transition-colors ${
                   active
                     ? "bg-[#3E362A]/80 text-[#EDE5D5]"
                     : "text-[#C5BCB0] hover:bg-[#1F1C18]"
@@ -182,9 +183,9 @@ export function ItemTypeCombobox({
                     </span>
                   )}
                 </div>
-                <span className="shrink-0 rounded-[2px] border border-[#2A251F] bg-[#110F0D] px-1.5 py-0.5 text-[10px] text-[#857C6E]">
+                <PoePlate className="shrink-0">
                   {item.groupLabel}
-                </span>
+                </PoePlate>
               </button>
             );
           })}

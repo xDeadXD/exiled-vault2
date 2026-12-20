@@ -1,0 +1,125 @@
+.poe-topbar {
+  position: relative;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  height: 40px;
+  padding: 0 9px 0 13px;
+  gap: 8px;
+  user-select: none;
+  white-space: nowrap;
+  background: linear-gradient(#302c2533, #03030388), var(--poe-surface);
+  box-shadow: inset 0 1px #564a36, inset 0 -1px #776143, inset 0 -3px #060503, 0 2px 7px #000b;
+}
+
+.poe-brand {
+  font: 600 16px "Cinzel", Georgia, serif;
+  color: var(--poe-gold);
+  text-shadow: var(--poe-etch);
+  letter-spacing: .035em;
+}
+.poe-tools, .poe-window-controls { display: flex; align-items: center; gap: 7px; }
+.poe-tools .poe-button { padding-inline: 9px; }
+.poe-tools .poe-ticker { font: 12px var(--font-sans); gap: 6px; }
+.poe-tools .poe-general-search { gap: 7px; }
+.poe-general-search kbd { font: 11px var(--font-sans); color: var(--poe-muted); padding-left: 6px; border-left: 1px solid var(--poe-patina); }
+.poe-tools .poe-account { max-width: 138px; }
+.poe-tools .poe-league { max-width: 20vw; }
+.poe-tools .poe-plate { font-size: 11px; }
+.poe-tools .poe-league-menu {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  width: max-content;
+  min-width: 220px;
+  padding: 5px;
+  box-shadow: 0 10px 22px #000e;
+}
+.poe-league-menu button { font: 14px "Fontin SmallCaps", "Cinzel", serif; cursor: pointer; }
+.poe-stud {
+  width: 6px;
+  height: 6px;
+  transform: rotate(45deg);
+  box-shadow: inset 1px 1px var(--poe-glint), 0 0 0 1px #0b0906;
+  background: var(--poe-brass);
+}
+.poe-account .poe-stud, .poe-dock-toggle .poe-stud { background: #638e76; }
+.poe-window-controls { gap: 2px; }
+.poe-window-controls .poe-button { width: 28px; padding: 0; }
+.poe-window-controls .poe-close-button { margin-inline: 4px; }
+
+.poe-section-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-height: 31px;
+  padding: 4px 9px;
+  color: var(--poe-gold);
+  text-shadow: var(--poe-etch);
+  background:
+    linear-gradient(90deg, #2115081a, #08070566),
+    url("../../assets/poe2-ui/market-section.webp") left center / 100% 100% no-repeat;
+}
+
+.poe-rail {
+  position: relative;
+  z-index: 20;
+  width: 82px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow-y: auto;
+  padding: 8px 5px 8px 4px;
+  background:
+    linear-gradient(90deg, #070606, #51483b 2px, #241f19 3px, #030303 4px, transparent 6px,
+      transparent calc(100% - 6px), #030303 calc(100% - 5px), #524a3c calc(100% - 3px), #211e18 calc(100% - 1px), #050403),
+    linear-gradient(#09080773, #0007), var(--poe-surface);
+  box-shadow: 2px 0 7px #0009;
+}
+.poe-rail-tab {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: clamp(51px, 7vh, 66px);
+  gap: 5px;
+  cursor: pointer;
+  color: #b4a994;
+  font-size: 12px;
+  text-shadow: var(--poe-etch);
+  background:
+    linear-gradient(130deg, #b7ab9211, #08070650),
+    var(--poe-surface);
+  box-shadow: inset 0 1px #62584973, inset 0 -1px #050403, inset 0 0 6px #060605;
+  clip-path: polygon(5px 0, 100% 0, 100% 100%, 5px 100%, 0 calc(100% - 5px), 0 5px);
+}
+.poe-rail-tab svg { filter: drop-shadow(0 1px 1px #000); }
+.poe-rail-tab:hover { color: var(--poe-ivory); filter: brightness(1.2); }
+.poe-rail-tab:focus-visible { outline: 1px solid var(--poe-glint); outline-offset: -2px; }
+.poe-rail-tab[aria-current] {
+  color: #f1dab0;
+  background: linear-gradient(90deg, #181108aa, #261a0d77), url("../../assets/poe2-ui/market-section.webp") left center / auto 100%;
+  box-shadow: inset 0 1px #978261, inset 0 -1px #67543b, inset 0 0 11px #000d;
+}
+.poe-rail-tab[aria-current]::after {
+  content: "";
+  position: absolute;
+  inset: 1px 0 1px auto;
+  width: 4px;
+  background: linear-gradient(90deg, #4d3d27, #c9af82 30%, #8a7049 60%, #1f1912);
+}
+@media (max-width: 1199px) {
+  .poe-rail { width: 50px; }
+  .poe-rail-tab { height: 46px; }
+  .poe-rail-tab span, .poe-topbar .poe-linked { display: none; }
+  .poe-tools { gap: 3px; }
+  .poe-tools .poe-account { max-width: 100px; }
+  .poe-tools .poe-league { max-width: 160px; }
+}

@@ -1,3 +1,4 @@
+import { PoeButton, PoePlate, PoeInputWell, type PoePlateTone } from "@/components/poe2";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Search, X } from "lucide-react";
 import { useAppStore } from "@/store/useAppStore";
@@ -10,17 +11,17 @@ interface StatSearchComboboxProps {
   onSelect: (statId: string) => void;
 }
 
-const STAT_GROUP_BADGES: Record<string, { label: string; className: string }> = {
-  explicit: { label: "Explicit", className: "border-[#2F4466] bg-[#192334] text-[#9EB8E8]" },
-  implicit: { label: "Implicit", className: "border-[#4A4033] bg-[#241E17] text-[#DFC38E]" },
-  enchant: { label: "Enchant", className: "border-[#3B5166] bg-[#18222C] text-[#A9D1F5]" },
-  rune: { label: "Rune", className: "border-[#2D5A66] bg-[#14272D] text-[#8FD4F0]" },
-  fractured: { label: "Fractured", className: "border-[#6E5D42] bg-[#292217] text-[#E4C684]" },
-  desecrated: { label: "Desecrated", className: "border-[#294D33] bg-[#172A1D] text-[#74DF84]" },
-  crafted: { label: "Crafted", className: "border-[#385278] bg-[#192538] text-[#95C8FF]" },
-  pseudo: { label: "Pseudo", className: "border-[#5D4C35] bg-[#261F16] text-[#EDE5D5]" },
-  skill: { label: "Skill", className: "border-[#524334] bg-[#231D17] text-[#D8B986]" },
-  sanctum: { label: "Sanctum", className: "border-[#4E4234] bg-[#211C16] text-[#C5BCB0]" },
+const STAT_GROUP_BADGES: Record<string, { label: string; tone: PoePlateTone }> = {
+  explicit: { label: "Explicit", tone: "magic" },
+  implicit: { label: "Implicit", tone: "currency" },
+  enchant: { label: "Enchant", tone: "magic" },
+  rune: { label: "Rune", tone: "gem" },
+  fractured: { label: "Fractured", tone: "gold" },
+  desecrated: { label: "Desecrated", tone: "gem" },
+  crafted: { label: "Crafted", tone: "magic" },
+  pseudo: { label: "Pseudo", tone: "iron" },
+  skill: { label: "Skill", tone: "gold" },
+  sanctum: { label: "Sanctum", tone: "iron" },
 };
 
 const QUICK_GROUP_FILTERS = [
@@ -139,16 +140,14 @@ export function StatSearchCombobox({
     <div ref={rootRef} className="relative min-w-0 flex-1">
       <div className="relative flex items-center">
         {selectedBadge && !open ? (
-          <span
-            className={`pointer-events-none absolute left-1.5 rounded-[2px] border px-1.5 py-0.5 text-[9.5px] font-semibold ${selectedBadge.className}`}
-          >
+          <PoePlate tone={selectedBadge.tone} className="poe-tag pointer-events-none absolute left-1.5">
             {selectedBadge.label}
-          </span>
+          </PoePlate>
         ) : (
           <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[#857C6E]" />
         )}
 
-        <input
+        <PoeInputWell
           type="text"
           value={query}
           onFocus={() => {
@@ -185,49 +184,46 @@ export function StatSearchCombobox({
             }
           }}
           placeholder="Search PoE 2 stat (e.g. maximum Life, Fire Resistance, + to Level of)..."
-          className={`h-[32px] w-full rounded-[3px] border border-[#2A251F] bg-[#110F0D] pr-7 text-[12px] text-[#EDE5D5] placeholder-[#857C6E] focus:border-[#6E5D42] focus:outline-none ${
-            selectedBadge && !open ? "pl-[68px]" : "pl-8"
+          className={`poe-field h-[32px] w-full border border-[#2A251F] bg-[#110F0D] pr-7 text-[12px] text-[#EDE5D5] placeholder-[#857C6E] focus:border-[#6E5D42] focus:outline-none ${
+            selectedBadge && !open ? "poe-field-badged" : "pl-8"
           }`}
         />
 
         {valueId && (
-          <button
-            type="button"
+          <PoeButton
+            size="xs"
             aria-label="Clear stat selection"
             onClick={() => {
               onSelect("");
               setQuery("");
               setOpen(true);
             }}
-            className="absolute right-2 rounded p-0.5 text-[#857C6E] hover:text-[#EDE5D5]"
+            className="poe-icon-action absolute right-2"
           >
             <X className="h-3 w-3" />
-          </button>
+          </PoeButton>
         )}
       </div>
 
       {open && (
         <div
-          className={`absolute left-0 z-50 w-full min-w-[340px] overflow-hidden rounded-[4px] border border-[#4A4033] bg-[#141210] shadow-[0_18px_36px_rgba(0,0,0,0.9)] ${
+          className={`poe-option-list poe-scroll absolute left-0 z-50 w-full min-w-[340px] overflow-hidden border border-[#4A4033] bg-[#141210] shadow-[0_18px_36px_rgba(0,0,0,0.9)] ${
             openUpward ? "bottom-[calc(100%+4px)]" : "top-[calc(100%+4px)]"
           }`}
         >
           {/* Quick Group Filter Bar */}
           <div className="flex flex-wrap items-center gap-1 border-b border-[#221E19] bg-[#110F0D] px-2 py-1.5">
             {QUICK_GROUP_FILTERS.map((g) => (
-              <button
+              <PoeButton
+                size="xs"
+                variant={groupFilter === g ? "gold" : "iron"}
                 key={g}
-                type="button"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => setGroupFilter(g)}
-                className={`rounded-[2px] px-1.5 py-0.5 text-[10px] font-medium capitalize transition-colors ${
-                  groupFilter === g
-                    ? "bg-[#3E362A] text-[#EDE5D5]"
-                    : "text-[#857C6E] hover:bg-[#1F1C18] hover:text-[#C5BCB0]"
-                }`}
+                className="capitalize"
               >
                 {g}
-              </button>
+              </PoeButton>
             ))}
             <span className="ml-auto text-[10px] text-[#6E665A] tabular-nums">
               {matches.length} shown
@@ -243,8 +239,8 @@ export function StatSearchCombobox({
               matches.map((st, idx) => {
                 const active = idx === highlightIdx;
                 const badge = STAT_GROUP_BADGES[st.group] ?? {
-                  label: st.group,
-                  className: "border-[#2A251F] bg-[#1A1815] text-[#C5BCB0]",
+                  label: developerMode ? st.group : "Stat",
+                  tone: "iron",
                 };
                 return (
                   <button
@@ -258,17 +254,15 @@ export function StatSearchCombobox({
                       setQuery(st.text);
                       setOpen(false);
                     }}
-                    className={`flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[11.5px] transition-colors ${
+                    className={`poe-option flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[11.5px] transition-colors ${
                       active
                         ? "bg-[#3E362A]/85 text-[#EDE5D5]"
                         : "text-[#C5BCB0] hover:bg-[#1F1C18]"
                     }`}
                   >
-                    <span
-                      className={`w-[62px] shrink-0 rounded-[2px] border px-1 py-0.5 text-center text-[9.5px] font-semibold ${badge.className}`}
-                    >
+                    <PoePlate tone={badge.tone} className="poe-tag w-[68px] shrink-0">
                       {badge.label}
-                    </span>
+                    </PoePlate>
                     <span className="min-w-0 flex-1 truncate">{st.text.replace(/\n/g, " / ")}</span>
                   </button>
                 );

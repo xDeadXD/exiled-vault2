@@ -1,3 +1,5 @@
+import { SelectField } from "@/components/ui/SelectField";
+import { PoeButton, PoePanel, PoeInputWell } from "@/components/poe2";
 import { useMemo, useState } from "react";
 import { ArrowLeftRight, Check, Copy } from "lucide-react";
 import { AssetImage } from "@/components/ui/AssetImage";
@@ -195,7 +197,7 @@ export function CurrencyConverterWidget({
 
   if (!hasLiveRates) {
     return compact ? null : (
-      <div className="mt-3 flex items-center justify-between rounded-[4px] border border-[#2A251F] bg-[#161412] px-3.5 py-2 text-[11.5px] text-[#857C6E]">
+      <div className="poe-inset mt-3 flex items-center justify-between border border-[#2A251F] bg-[#161412] px-3.5 py-2 text-[11.5px] text-[#857C6E]">
         <span>Currency Converter awaiting live poe.ninja exchange rates for {league}…</span>
       </div>
     );
@@ -219,13 +221,13 @@ export function CurrencyConverterWidget({
 
   if (compact) {
     return (
-      <div className="flex flex-wrap items-center gap-1.5 rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-2.5 py-1.5 text-[11px]">
+      <div className="poe-frame poe-scroll flex flex-wrap items-center gap-1.5 border border-[#2A251F] bg-[#110F0D] px-2.5 py-1.5 text-[11px]">
         <span className="text-[10px] font-semibold tracking-wider text-[#857C6E] uppercase">
           Convert
         </span>
-        <div className="flex items-center gap-1 rounded-[2px] border border-[#2A251F] bg-[#161412] px-1.5 py-0.5">
+        <div className="poe-inset flex items-center gap-1 border border-[#2A251F] bg-[#161412] px-1.5 py-0.5">
           {renderGlyph(fromOpt, 13)}
-          <input
+          <PoeInputWell
             aria-label="Convert from amount"
             type="text"
             inputMode="decimal"
@@ -234,34 +236,30 @@ export function CurrencyConverterWidget({
               setActiveSide("from");
               setFromInput(e.target.value.replace(",", "."));
             }}
-            className="w-[56px] bg-transparent text-right font-semibold text-[#EDE5D5] tabular-nums focus:outline-none"
+            className="poe-field w-[56px] tabular-nums text-right"
           />
-          <select
-            aria-label="From currency"
+          <SelectField
+            compact
+            ariaLabel="From currency"
+            wrapperClassName="w-[76px]"
             value={fromOpt.id}
-            onChange={(e) => setFromId(e.target.value)}
-            className="bg-[#161412] text-[10.5px] text-[#C5BCB0] focus:outline-none"
-          >
-            {options.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.shortLabel}
-              </option>
-            ))}
-          </select>
+            onChange={setFromId}
+            options={options.map((o) => ({ value: o.id, label: o.shortLabel }))}
+          />
         </div>
 
-        <button
-          type="button"
+        <PoeButton
+          size="xs"
           onClick={handleSwap}
           title="Swap currencies"
-          className="flex h-[22px] w-[22px] items-center justify-center rounded-[2px] border border-[#2A251F] bg-[#1A1714] text-[#A48B62] hover:border-[#6E5D42] hover:text-[#EDE5D5]"
+          className="h-[22px] w-[22px]"
         >
           <ArrowLeftRight className="h-3 w-3" />
-        </button>
+        </PoeButton>
 
-        <div className="flex items-center gap-1 rounded-[2px] border border-[#2A251F] bg-[#161412] px-1.5 py-0.5">
+        <div className="poe-inset flex items-center gap-1 border border-[#2A251F] bg-[#161412] px-1.5 py-0.5">
           {renderGlyph(toOpt, 13)}
-          <input
+          <PoeInputWell
             aria-label="Convert to amount"
             type="text"
             inputMode="decimal"
@@ -270,20 +268,16 @@ export function CurrencyConverterWidget({
               setActiveSide("to");
               setToInput(e.target.value.replace(",", "."));
             }}
-            className="w-[64px] bg-transparent text-right font-semibold text-[#DFC38E] tabular-nums focus:outline-none"
+            className="poe-field w-[64px] tabular-nums text-right"
           />
-          <select
-            aria-label="To currency"
+          <SelectField
+            compact
+            ariaLabel="To currency"
+            wrapperClassName="w-[76px]"
             value={toOpt.id}
-            onChange={(e) => setToId(e.target.value)}
-            className="bg-[#161412] text-[10.5px] text-[#C5BCB0] focus:outline-none"
-          >
-            {options.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.shortLabel}
-              </option>
-            ))}
-          </select>
+            onChange={setToId}
+            options={options.map((o) => ({ value: o.id, label: o.shortLabel }))}
+          />
         </div>
 
         {unitRate !== null && (
@@ -296,16 +290,16 @@ export function CurrencyConverterWidget({
   }
 
   return (
-    <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-[4px] border border-[#2A251F] bg-[#161412] px-3.5 py-2.5">
+    <PoePanel variant="recessed" className="poe-card mt-3 flex flex-wrap items-center justify-between gap-2.5">
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-display text-[12px] font-semibold tracking-wide text-[#C2A677]">
           Converter
         </span>
 
         {/* From Input + Selector */}
-        <div className="flex h-[32px] items-center gap-1.5 rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-2 focus-within:border-[#6E5D42]">
+        <div className="poe-inset flex h-[32px] items-center gap-1.5 border border-[#2A251F] bg-[#110F0D] px-2 focus-within:border-[#6E5D42]">
           {renderGlyph(fromOpt, 16)}
-          <input
+          <PoeInputWell
             aria-label="Converter source amount"
             type="text"
             inputMode="decimal"
@@ -314,36 +308,31 @@ export function CurrencyConverterWidget({
               setActiveSide("from");
               setFromInput(e.target.value.replace(",", "."));
             }}
-            className="w-[68px] bg-transparent text-right text-[12.5px] font-semibold text-[#EDE5D5] tabular-nums focus:outline-none"
+            className="poe-field w-[68px] tabular-nums text-right"
           />
-          <select
-            aria-label="Converter source currency"
+          <SelectField
+            compact
+            ariaLabel="Converter source currency"
+            wrapperClassName="w-[140px]"
             value={fromOpt.id}
-            onChange={(e) => setFromId(e.target.value)}
-            className="max-w-[140px] border-l border-[#2A251F] bg-[#110F0D] pl-1.5 text-[12px] text-[#C5BCB0] focus:outline-none"
-          >
-            {options.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.label}
-              </option>
-            ))}
-          </select>
+            onChange={setFromId}
+            options={options.map((o) => ({ value: o.id, label: o.label }))}
+          />
         </div>
 
-        <button
-          type="button"
+        <PoeButton
           onClick={handleSwap}
           aria-label="Swap converter currencies"
           title="Swap currencies"
-          className="flex h-[30px] w-[30px] items-center justify-center rounded-[3px] border border-[#3B3328] bg-[#1F1C18] text-[#C2A677] transition-colors hover:border-[#6E5D42] hover:bg-[#2C251C] hover:text-[#EDE5D5]"
+          className="h-[30px] w-[30px]"
         >
           <ArrowLeftRight className="h-3.5 w-3.5" />
-        </button>
+        </PoeButton>
 
         {/* To Input + Selector (Bidirectional) */}
-        <div className="flex h-[32px] items-center gap-1.5 rounded-[3px] border border-[#3A3124] bg-[#110F0D] px-2 focus-within:border-[#8C7653]">
+        <div className="poe-inset flex h-[32px] items-center gap-1.5 border border-[#3A3124] bg-[#110F0D] px-2 focus-within:border-[#8C7653]">
           {renderGlyph(toOpt, 16)}
-          <input
+          <PoeInputWell
             aria-label="Converter target amount"
             type="text"
             inputMode="decimal"
@@ -352,40 +341,33 @@ export function CurrencyConverterWidget({
               setActiveSide("to");
               setToInput(e.target.value.replace(",", "."));
             }}
-            className="w-[78px] bg-transparent text-right text-[12.5px] font-semibold text-[#DFC38E] tabular-nums focus:outline-none"
+            className="poe-field w-[78px] tabular-nums text-right"
           />
-          <select
-            aria-label="Converter target currency"
+          <SelectField
+            compact
+            ariaLabel="Converter target currency"
+            wrapperClassName="w-[140px]"
             value={toOpt.id}
-            onChange={(e) => setToId(e.target.value)}
-            className="max-w-[140px] border-l border-[#2A251F] bg-[#110F0D] pl-1.5 text-[12px] text-[#C5BCB0] focus:outline-none"
-          >
-            {options.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.label}
-              </option>
-            ))}
-          </select>
+            onChange={setToId}
+            options={options.map((o) => ({ value: o.id, label: o.label }))}
+          />
         </div>
 
         {/* Quick Amount Chips */}
         <div className="hidden items-center gap-1 xl:flex">
           {["1", "5", "10", "50"].map((preset) => (
-            <button
+            <PoeButton
+              size="xs"
+              variant={activeSide === "from" && fromInput === preset ? "gold" : "iron"}
               key={preset}
-              type="button"
               onClick={() => {
                 setActiveSide("from");
                 setFromInput(preset);
               }}
-              className={`h-[26px] rounded-[3px] border px-2 text-[11px] font-medium tabular-nums transition-colors ${
-                activeSide === "from" && fromInput === preset
-                  ? "border-[#6E5D42] bg-[#3E362A]/80 text-[#EDE5D5]"
-                  : "border-[#2A251F] bg-[#141210] text-[#857C6E] hover:border-[#4A4033] hover:text-[#EDE5D5]"
-              }`}
+              className="h-[26px] tabular-nums"
             >
               {preset}
-            </button>
+            </PoeButton>
           ))}
         </div>
       </div>
@@ -401,11 +383,11 @@ export function CurrencyConverterWidget({
             {toOpt.shortLabel}
           </span>
         )}
-        <button
-          type="button"
+        <PoeButton
+          size="xs"
           onClick={handleCopy}
           title="Copy converted value"
-          className="inline-flex h-[26px] items-center gap-1 rounded-[3px] border border-[#2A251F] bg-[#141210] px-2 text-[11px] text-[#C5BCB0] transition-colors hover:border-[#6E5D42] hover:text-[#EDE5D5]"
+          className="h-[26px]"
         >
           {copied ? (
             <>
@@ -418,8 +400,8 @@ export function CurrencyConverterWidget({
               <span>Copy</span>
             </>
           )}
-        </button>
+        </PoeButton>
       </div>
-    </div>
+    </PoePanel>
   );
 }

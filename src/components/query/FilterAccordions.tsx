@@ -1,3 +1,4 @@
+import { PoeButton, PoePanel, PoePlate, PoeInputWell } from "@/components/poe2";
 import { useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, RotateCcw, X } from "lucide-react";
 import { SelectField } from "@/components/ui/SelectField";
@@ -67,13 +68,15 @@ export function FilterAccordions({
       });
   }, [schemaGroups]);
 
+  const developerMode = useAppStore((s) => s.settings.developerMode);
+
   // Active filter summary chips (always visible even when accordions are collapsed)
   const activeChips = useMemo(() => {
     const labelMap = new Map<string, string>();
     const optMap = new Map<string, string>();
     for (const g of schemaGroups) {
       for (const f of g.filters) {
-        labelMap.set(`${g.id}.${f.id}`, f.text || f.id);
+        labelMap.set(`${g.id}.${f.id}`, f.text || (developerMode ? f.id : "Filter"));
         for (const o of f.options) {
           if (o.id) optMap.set(`${g.id}.${f.id}.${o.id}`, o.text);
         }
@@ -86,7 +89,7 @@ export function FilterAccordions({
         if (gid === "type_filters" && (fid === "category" || fid === "rarity")) continue;
         const parts: string[] = [];
         if (fv.option) {
-          parts.push(optMap.get(`${gid}.${fid}.${fv.option}`) ?? fv.option);
+          parts.push(optMap.get(`${gid}.${fid}.${fv.option}`) ?? (developerMode ? fv.option : "Selected"));
         }
         if (fv.input) parts.push(fv.input);
         if (fv.min !== null && fv.min !== undefined && fv.max !== null && fv.max !== undefined) {
@@ -100,14 +103,14 @@ export function FilterAccordions({
           chips.push({
             groupId: gid,
             fieldId: fid,
-            label: labelMap.get(`${gid}.${fid}`) ?? fid,
+            label: labelMap.get(`${gid}.${fid}`) ?? (developerMode ? fid : "Filter"),
             summary: parts.join(" · "),
           });
         }
       }
     }
     return chips;
-  }, [activeFilters, schemaGroups]);
+  }, [activeFilters, schemaGroups, developerMode]);
 
   const parseNumInput = (raw: string): number | null => {
     const t = raw.trim();
@@ -116,7 +119,6 @@ export function FilterAccordions({
     return Number.isFinite(n) ? n : null;
   };
 
-  const developerMode = useAppStore((s) => s.settings.developerMode);
   const renderField = (groupId: string, field: TradeFilterFieldSchema) => {
     const cur = activeFilters[groupId]?.filters[field.id] ?? {};
     const hasOptions = field.options.length > 0;
@@ -130,7 +132,7 @@ export function FilterAccordions({
     return (
       <div
         key={`${groupId}.${field.id}`}
-        className={`flex items-center justify-between gap-2 rounded-[3px] border border-[#221E19] bg-[#13110F] px-2.5 py-1.5 ${
+        className={`poe-filter-row flex items-center justify-between gap-2 border border-[#221E19] bg-[#13110F] px-2.5 py-1.5 ${
           field.fullSpan ? "col-span-full" : ""
         }`}
       >
@@ -138,12 +140,12 @@ export function FilterAccordions({
           title={developerMode ? field.id : undefined}
           className="min-w-0 truncate text-[11.5px] font-medium text-[#C5BCB0]"
         >
-          {field.text || field.id}
+          {field.text || (developerMode ? field.id : "Filter")}
         </span>
 
         <div className="flex shrink-0 items-center gap-1.5">
           {hasInput && (
-            <input
+            <PoeInputWell
               type="text"
               value={cur.input ?? ""}
               onChange={(e) =>
@@ -153,13 +155,13 @@ export function FilterAccordions({
                 })
               }
               placeholder={field.inputPlaceholder ?? "Enter value..."}
-              className="h-[28px] w-[190px] rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-2 text-[11.5px] text-[#EDE5D5] placeholder-[#857C6E] focus:border-[#6E5D42] focus:outline-none"
+              className="poe-field h-[28px] w-[190px]"
             />
           )}
 
           {hasOptions && (
             <SelectField
-              ariaLabel={field.text || field.id}
+              ariaLabel={field.text || (developerMode ? field.id : "Filter")}
               compact
               value={cur.option ?? ""}
               onChange={(val) =>
@@ -177,7 +179,7 @@ export function FilterAccordions({
 
           {field.minMax && (
             <>
-              <input
+              <PoeInputWell
                 type="number"
                 step="any"
                 aria-label={`${field.text || field.id} min`}
@@ -189,11 +191,11 @@ export function FilterAccordions({
                   })
                 }
                 placeholder="Min"
-                className={`h-[28px] rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-2 text-right text-[11.5px] text-[#EDE5D5] placeholder-[#857C6E] tabular-nums focus:border-[#6E5D42] focus:outline-none ${
+                className={`poe-field h-[28px] border border-[#2A251F] bg-[#110F0D] px-2 text-right text-[11.5px] text-[#EDE5D5] placeholder-[#857C6E] tabular-nums focus:border-[#6E5D42] focus:outline-none ${
                   field.fullSpan ? "w-[82px]" : "w-[68px]"
                 }`}
               />
-              <input
+              <PoeInputWell
                 type="number"
                 step="any"
                 aria-label={`${field.text || field.id} max`}
@@ -205,7 +207,7 @@ export function FilterAccordions({
                   })
                 }
                 placeholder="Max"
-                className={`h-[28px] rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-2 text-right text-[11.5px] text-[#EDE5D5] placeholder-[#857C6E] tabular-nums focus:border-[#6E5D42] focus:outline-none ${
+                className={`poe-field h-[28px] border border-[#2A251F] bg-[#110F0D] px-2 text-right text-[11.5px] text-[#EDE5D5] placeholder-[#857C6E] tabular-nums focus:border-[#6E5D42] focus:outline-none ${
                   field.fullSpan ? "w-[82px]" : "w-[68px]"
                 }`}
               />
@@ -221,29 +223,29 @@ export function FilterAccordions({
   }
 
   return (
-    <section className="flex shrink-0 flex-col gap-2">
+    <PoePanel variant="recessed" className="poe-card flex shrink-0 flex-col gap-2">
       {/* Active Filter Summary Chips */}
       {activeChips.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 rounded-[4px] border border-[#2A251F] bg-[#141210] px-3 py-2">
+        <div className="poe-inset flex flex-wrap items-center gap-1.5 border border-[#2A251F] bg-[#141210] px-3 py-2">
           <span className="mr-1 text-[10.5px] font-semibold tracking-wider text-[#857C6E] uppercase">
             Active Filters:
           </span>
           {activeChips.map((chip) => (
-            <span
+            <PoePlate
               key={`${chip.groupId}.${chip.fieldId}`}
-              className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#4A4033] bg-[#1F1C18] px-2 py-0.5 text-[11px] text-[#EDE5D5] tabular-nums"
+              className="tabular-nums"
             >
               <span className="text-[#A48B62]">{chip.label}:</span>
               <span>{chip.summary}</span>
-              <button
-                type="button"
+              <PoeButton
+                size="xs"
+                variant="ghost"
                 aria-label={`Remove ${chip.label} filter`}
                 onClick={() => onChangeFilter(chip.groupId, chip.fieldId, null)}
-                className="text-[#857C6E] hover:text-[#E05A5A]"
               >
                 <X className="h-3 w-3" />
-              </button>
-            </span>
+              </PoeButton>
+            </PoePlate>
           ))}
         </div>
       )}
@@ -259,46 +261,46 @@ export function FilterAccordions({
           return (
             <div
               key={grp.id}
-              className={`rounded-[4px] border border-[#2A251F] bg-[#161412] ${
+              className={`poe-inset border border-[#2A251F] bg-[#161412] ${
                 isOpen ? "xl:col-span-2" : ""
               }`}
             >
-              <div className="flex items-center justify-between bg-[#141210] px-3 py-2">
+              <div className="poe-strip flex items-center justify-between bg-[#141210] px-3 py-2">
                 <button
                   type="button"
                   onClick={() =>
                     setExpanded((prev) => ({ ...prev, [grp.id]: !prev[grp.id] }))
                   }
-                  className="flex flex-1 items-center gap-2 text-left text-[12px] font-semibold text-[#EDE5D5] hover:text-[#DFC38E]"
+                  className="poe-row-action flex flex-1 items-center gap-2 text-left text-[12px] font-semibold text-[#EDE5D5] hover:text-[#DFC38E]"
                 >
                   {isOpen ? (
                     <ChevronDown className="h-3.5 w-3.5 text-[#A48B62]" />
                   ) : (
                     <ChevronRight className="h-3.5 w-3.5 text-[#857C6E]" />
                   )}
-                  <span>{grp.title || grp.id}</span>
+                  <span>{grp.title || (developerMode ? grp.id : "Filters")}</span>
                   {activeCount > 0 && (
-                    <span className="rounded-[2px] border border-[#6E5D42] bg-[#3E362A]/75 px-1.5 py-0.2 text-[10px] font-semibold text-[#DFC38E] tabular-nums">
+                    <PoePlate tone="gold" className="tabular-nums">
                       {activeCount}
-                    </span>
+                    </PoePlate>
                   )}
                 </button>
 
                 {activeCount > 0 && (
-                  <button
-                    type="button"
+                  <PoeButton
+                    size="xs"
+                    variant="ghost"
                     onClick={() => onClearGroup(grp.id)}
-                    title={`Reset ${grp.title || grp.id}`}
-                    className="inline-flex items-center gap-1 rounded-[2px] px-1.5 py-0.5 text-[10.5px] text-[#857C6E] hover:bg-[#1F1C18] hover:text-[#EDE5D5]"
+                    title={`Reset ${grp.title || (developerMode ? grp.id : "filters")}`}
                   >
                     <RotateCcw className="h-2.5 w-2.5" />
                     <span>Clear</span>
-                  </button>
+                  </PoeButton>
                 )}
               </div>
 
               {isOpen && (
-                <div className="grid grid-cols-1 gap-2 border-t border-[#221E19] p-3 md:grid-cols-2">
+                <div className="grid grid-cols-1 gap-2 border-t border-[#221E19] p-3 poe-filter-fields">
                   {grp.filters.map((f) => renderField(grp.id, f))}
                 </div>
               )}
@@ -306,6 +308,6 @@ export function FilterAccordions({
           );
         })}
       </div>
-    </section>
+    </PoePanel>
   );
 }

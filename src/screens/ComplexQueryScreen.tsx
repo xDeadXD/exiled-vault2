@@ -1,3 +1,4 @@
+import { PoeButton, PoeHeaderBanner, PoePanel, PoePlate, PoeInputWell, type PoePlateTone } from "@/components/poe2";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -9,7 +10,6 @@ import {
   ExternalLink,
   Folder,
   FolderPlus,
-  Layers,
   Loader2,
   Pencil,
   Play,
@@ -27,7 +27,6 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { OrnateFrame } from "@/components/ornaments/OrnateFrame";
 import { FilterAccordions } from "@/components/query/FilterAccordions";
 import { ItemTypeCombobox } from "@/components/query/ItemTypeCombobox";
 import { QueryResultsTable } from "@/components/query/QueryResultsTable";
@@ -47,22 +46,22 @@ function isRunningStatus(status?: LiveSearchStatusCode): boolean {
   );
 }
 
-function statusPillClass(status?: LiveSearchStatusCode): string {
+function liveTone(status?: LiveSearchStatusCode): PoePlateTone {
   switch (status) {
     case "connected":
-      return "border-[#294D33] bg-[#1A3020] text-[#74DF84]";
+      return "gem";
     case "polling":
-      return "border-[#594722] bg-[#261E10] text-[#DFC38E]";
+      return "gold";
     case "connecting":
     case "reconnecting":
-      return "border-[#593E20] bg-[#241A10] text-[#D99B38]";
+      return "unique";
     case "auth_required":
     case "cloudflare_blocked":
     case "rate_limited":
     case "error":
-      return "border-[#6E2A2A] bg-[#2B1414] text-[#F0A4A4]";
+      return "crimson";
     default:
-      return "border-[#2A251F] bg-[#1F1C18] text-[#857C6E]";
+      return "iron";
   }
 }
 
@@ -111,6 +110,7 @@ function statusDotClass(status?: LiveSearchStatusCode): string {
 }
 
 export function ComplexQueryScreen() {
+  const developerMode = useAppStore((s) => s.settings.developerMode);
   const league = useAppStore((s) => s.settings.league);
   const setActiveRoute = useAppStore((s) => s.setActiveRoute);
   const toggleRightDock = useAppStore((s) => s.toggleRightDock);
@@ -351,7 +351,7 @@ export function ComplexQueryScreen() {
     return (
       <div
         key={q.id}
-        className={`group flex items-center justify-between gap-1.5 rounded-[3px] border px-2 py-1.5 text-[11.5px] transition-colors ${
+        className={`poe-inset group flex items-center justify-between gap-1.5 border px-2 py-1.5 text-[11.5px] transition-colors ${
           selected
             ? "border-[#6E5D42] bg-[#2B241B] text-[#EDE5D5]"
             : "border-transparent bg-[#161412]/70 text-[#C5BCB0] hover:border-[#2A251F] hover:bg-[#1F1C18]"
@@ -360,7 +360,7 @@ export function ComplexQueryScreen() {
         <button
           type="button"
           onClick={() => void selectSavedQuery(q.id)}
-          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+          className="poe-row-action flex min-w-0 flex-1 items-center gap-2 text-left"
         >
           <span
             title={
@@ -368,7 +368,7 @@ export function ComplexQueryScreen() {
                 ? `${formatLiveStatusLabel(st.status, st.statusCodeLabel)}${st.message ? `: ${st.message}` : ""}`
                 : "Idle"
             }
-            className={`h-2 w-2 shrink-0 rounded-full ${statusDotClass(st?.status)}`}
+            className={`h-2 w-2 shrink-0 ${statusDotClass(st?.status)}`}
           />
           <div className="min-w-0 flex-1">
             <div className="truncate font-medium leading-tight">{q.name}</div>
@@ -388,34 +388,32 @@ export function ComplexQueryScreen() {
         </button>
 
         <div className="flex shrink-0 items-center gap-0.5 opacity-70 transition-opacity group-hover:opacity-100">
-          <button
-            type="button"
+          <PoeButton
+            size="xs"
+            variant={running ? "gold" : "iron"}
             title={running ? "Stop Live Search" : "Start Live Search"}
             onClick={() => void toggleLiveForSaved(q.id)}
-            className={`rounded p-1 transition-colors ${
-              running
-                ? "text-[#74DF84] hover:bg-[#2C1717] hover:text-[#E05A5A]"
-                : "text-[#A48B62] hover:bg-[#2A241C] hover:text-[#EDE5D5]"
-            }`}
+            className="poe-icon-action"
           >
             {running ? <Square className="h-3 w-3" /> : <Radio className="h-3 w-3" />}
-          </button>
-          <button
-            type="button"
+          </PoeButton>
+          <PoeButton
+            size="xs"
             title="Duplicate query"
             onClick={() => void duplicateQuery(q.id)}
-            className="rounded p-1 text-[#857C6E] hover:bg-[#24201B] hover:text-[#EDE5D5]"
+            className="poe-icon-action"
           >
             <Copy className="h-3 w-3" />
-          </button>
-          <button
-            type="button"
+          </PoeButton>
+          <PoeButton
+            size="xs"
+            variant="crimson"
             title="Delete query"
             onClick={() => void deleteQuery(q.id)}
-            className="rounded p-1 text-[#857C6E] hover:bg-[#2C1717] hover:text-[#E05A5A]"
+            className="poe-icon-action"
           >
             <Trash2 className="h-3 w-3" />
-          </button>
+          </PoeButton>
         </div>
       </div>
     );
@@ -426,73 +424,66 @@ export function ComplexQueryScreen() {
   );
 
   return (
-    <div className="flex h-full overflow-hidden">
+    <div className="poe-workspace poe-scroll flex h-full overflow-hidden">
       {/* Left Saved Queries & Folders Sidebar */}
-      <aside className="flex h-full w-[252px] shrink-0 flex-col border-r border-[#2A251F] bg-[#12100E] p-3">
-        <div className="flex items-center justify-between gap-1.5 pb-2">
+      <aside className="poe-side poe-scroll flex h-full w-[252px] shrink-0 flex-col border-r border-[#2A251F] bg-[#12100E] p-3">
+        <div className="poe-strip flex items-center justify-between gap-1.5 pb-2">
           <div className="flex items-center gap-1.5">
             <span className="text-[10.5px] font-semibold tracking-[0.12em] text-[#857C6E] uppercase">
               Saved Queries
             </span>
-            <span
-              className={`rounded-[2px] border px-1.5 py-0.2 text-[9.5px] font-semibold tabular-nums ${
-                activeLiveCount > 0
-                  ? "border-[#294D33] bg-[#1A3020] text-[#74DF84]"
-                  : "border-[#2A251F] bg-[#161412] text-[#857C6E]"
-              }`}
-            >
+            <PoePlate tone={activeLiveCount > 0 ? "gem" : "iron"} className="poe-tag tabular-nums">
               {activeLiveCount}/{MAX_ACTIVE_LIVE_SEARCHES} Live
-            </span>
+            </PoePlate>
           </div>
 
           <div className="flex items-center gap-1">
-            <button
-              type="button"
+            <PoeButton
+              size="xs"
               onClick={() => setNewFolderOpen((v) => !v)}
               title="New folder"
-              className="flex h-6 w-6 items-center justify-center rounded-[3px] border border-[#2A251F] bg-[#1F1C18] text-[#C5BCB0] hover:border-[#6E5D42] hover:text-[#EDE5D5]"
+              className="poe-icon-action h-6 w-6"
             >
               <FolderPlus className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
+            </PoeButton>
+            <PoeButton
+              size="xs"
               onClick={() => startNewDraft(folderId)}
               title="New blank query"
-              className="flex h-6 w-6 items-center justify-center rounded-[3px] border border-[#2A251F] bg-[#1F1C18] text-[#C5BCB0] hover:border-[#6E5D42] hover:text-[#EDE5D5]"
+              className="poe-icon-action h-6 w-6"
             >
               <Plus className="h-3.5 w-3.5" />
-            </button>
+            </PoeButton>
           </div>
         </div>
 
         {/* Quick Sidebar Controls (Import JSON + Manual 1-Click Resume Live) */}
         <div className="mb-2.5 flex flex-col gap-1.5">
-          <button
-            type="button"
+          <PoeButton
             onClick={() => void handleOpenJsonModal()}
-            className="inline-flex w-full items-center justify-center gap-1.5 rounded-[3px] border border-[#2A251F] bg-[#161412] px-2.5 py-1.5 text-[11px] font-medium text-[#C5BCB0] transition-colors hover:border-[#6E5D42] hover:text-[#EDE5D5]"
+            className="w-full"
           >
             <Code2 className="h-3.5 w-3.5 text-[#A48B62]" />
-            <span>Import / Export Raw JSON</span>
-          </button>
+            <span>{developerMode ? "Import / Export Raw JSON" : "Import / Export Search"}</span>
+          </PoeButton>
 
           {resumableSavedCount > 0 && (
-            <button
-              type="button"
+            <PoeButton
+              variant="bronze"
               onClick={() => void resumeEnabledLive(league)}
               title="Resume saved queries marked Live Enabled (never auto-starts silently on boot)"
-              className="inline-flex w-full items-center justify-center gap-1.5 rounded-[3px] border border-[#294D33] bg-[#1A3020]/85 px-2.5 py-1.5 text-[11px] font-semibold text-[#74DF84] transition-colors hover:bg-[#223E2A]"
+              className="w-full"
             >
               <Play className="h-3 w-3" />
               <span>Resume Live ({resumableSavedCount})</span>
-            </button>
+            </PoeButton>
           )}
         </div>
 
         {/* Inline New Folder Creator */}
         {newFolderOpen && (
-          <div className="mb-2.5 flex items-center gap-1 rounded-[3px] border border-[#6E5D42]/70 bg-[#161412] p-1.5">
-            <input
+          <div className="poe-inset mb-2.5 flex items-center gap-1 border border-[#6E5D42]/70 bg-[#161412] p-1.5">
+            <PoeInputWell
               type="text"
               autoFocus
               value={newFolderName}
@@ -502,20 +493,21 @@ export function ComplexQueryScreen() {
                 if (e.key === "Escape") setNewFolderOpen(false);
               }}
               placeholder="Folder name..."
-              className="h-[26px] min-w-0 flex-1 rounded-[2px] border border-[#2A251F] bg-[#110F0D] px-2 text-[11.5px] text-[#EDE5D5] placeholder-[#857C6E] focus:border-[#6E5D42] focus:outline-none"
+              className="poe-field h-[26px] min-w-0 flex-1"
             />
-            <button
-              type="button"
+            <PoeButton
+              size="xs"
+              variant="ghost"
               onClick={() => void handleCreateFolder()}
-              className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[2px] bg-[#3E362A] text-[#EDE5D5] hover:bg-[#4D4233]"
+              className="h-[26px] w-[26px] shrink-0"
             >
               <Check className="h-3.5 w-3.5" />
-            </button>
+            </PoeButton>
           </div>
         )}
 
         {sidebarError && (
-          <div className="mb-2 rounded-[3px] border border-[#6E2A2A] bg-[#2B1414] px-2 py-1.5 text-[11px] text-[#F0A4A4]">
+          <div className="poe-inset mb-2 border border-[#6E2A2A] bg-[#2B1414] px-2 py-1.5 text-[11px] text-[#F0A4A4]">
             {sidebarError}
           </div>
         )}
@@ -523,11 +515,11 @@ export function ComplexQueryScreen() {
         {/* Folders & Saved Query Tree */}
         <div className="flex flex-1 flex-col gap-2 overflow-y-auto pr-0.5">
           {folders.length === 0 && savedQueries.length === 0 ? (
-            <div className="flex flex-1 flex-col items-center justify-center rounded-[4px] border border-dashed border-[#2A251F] bg-[#161412]/70 px-3 py-6 text-center">
+            <div className="poe-inset flex flex-1 flex-col items-center justify-center border border-dashed border-[#2A251F] bg-[#161412]/70 px-3 py-6 text-center">
               <Folder className="mb-2 h-6 w-6 text-[#4A4033]" />
               <p className="text-[12px] font-medium text-[#C5BCB0]">No saved queries yet</p>
               <p className="mt-1 text-[11px] leading-relaxed text-[#857C6E]">
-                Compose a PoE 2 search or import Trade JSON, then click Save to organize
+                Create or import a trade search, then click Save to organize
                 folders and run Live Search.
               </p>
             </div>
@@ -541,11 +533,11 @@ export function ComplexQueryScreen() {
                 return (
                   <div
                     key={folder.id}
-                    className="rounded-[4px] border border-[#221E19] bg-[#141210]"
+                    className="poe-inset border border-[#221E19] bg-[#141210]"
                   >
                     <div className="group flex items-center justify-between gap-1 px-2 py-1.5">
                       {isRenaming ? (
-                        <input
+                        <PoeInputWell
                           type="text"
                           autoFocus
                           value={renameDraft}
@@ -555,7 +547,7 @@ export function ComplexQueryScreen() {
                             if (e.key === "Enter") void handleCommitRename(folder.id);
                             if (e.key === "Escape") setRenamingFolderId(null);
                           }}
-                          className="h-[22px] min-w-0 flex-1 rounded-[2px] border border-[#6E5D42] bg-[#110F0D] px-1.5 text-[11px] text-[#EDE5D5] focus:outline-none"
+                          className="poe-field h-[22px] min-w-0 flex-1"
                         />
                       ) : (
                         <button
@@ -566,7 +558,7 @@ export function ComplexQueryScreen() {
                               [folder.id]: !prev[folder.id],
                             }))
                           }
-                          className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[11.5px] font-semibold text-[#DFC38E]"
+                          className="poe-row-action flex min-w-0 flex-1 items-center gap-1.5 text-left text-[11.5px] font-semibold text-[#DFC38E]"
                         >
                           {collapsed ? (
                             <ChevronRight className="h-3 w-3 shrink-0 text-[#857C6E]" />
@@ -583,25 +575,26 @@ export function ComplexQueryScreen() {
 
                       {!isRenaming && (
                         <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
-                          <button
-                            type="button"
+                          <PoeButton
+                            size="xs"
                             title="Rename folder"
                             onClick={() => {
                               setRenamingFolderId(folder.id);
                               setRenameDraft(folder.name);
                             }}
-                            className="rounded p-0.5 text-[#857C6E] hover:text-[#EDE5D5]"
+                            className="poe-icon-action"
                           >
                             <Pencil className="h-2.5 w-2.5" />
-                          </button>
-                          <button
-                            type="button"
+                          </PoeButton>
+                          <PoeButton
+                            size="xs"
+                            variant="crimson"
                             title="Delete folder (keeps queries)"
                             onClick={() => void deleteFolder(folder.id)}
-                            className="rounded p-0.5 text-[#857C6E] hover:text-[#E05A5A]"
+                            className="poe-icon-action"
                           >
                             <Trash2 className="h-2.5 w-2.5" />
-                          </button>
+                          </PoeButton>
                         </div>
                       )}
                     </div>
@@ -639,51 +632,33 @@ export function ComplexQueryScreen() {
       {/* Main Composer & Live Results Workspace (outer block scroll wrapper prevents flex-shrinking children) */}
       <div className="min-w-0 flex-1 overflow-y-auto p-5 pb-8">
         <div className="flex flex-col gap-3">
-        <OrnateFrame
-          className="shrink-0"
-          innerClassName="flex flex-wrap items-center justify-between gap-3 px-5 py-3"
-        >
-          <div className="flex min-w-0 items-center gap-3">
-            <Layers className="h-5 w-5 shrink-0 text-[#A48B62]" />
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="font-display text-[22px] font-semibold leading-tight text-[#EDE5D5]">
-                  Complex Query Builder
-                </h1>
-                <span
-                  className={`inline-flex items-center gap-1.5 rounded-[3px] border px-2 py-0.5 text-[10.5px] font-semibold ${statusPillClass(
-                    activeLiveState?.status,
-                  )}`}
-                >
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${statusDotClass(activeLiveState?.status)}`}
-                  />
-                  <span>
-                    {activeLiveState
-                      ? formatLiveStatusLabel(activeLiveState.status, activeLiveState.statusCodeLabel)
-                      : "Idle"}
-                  </span>
-                </span>
-              </div>
-              <p className="text-[11.5px] text-[#857C6E]">
-                PoE 2 Trade · {league}
-                {catalog
-                  ? ` · ${catalog.status.filterGroupCount ?? catalog.filters.length} filter groups · ${catalog.stats.length.toLocaleString("en-US")} modifiers`
-                  : ""}
-              </p>
-            </div>
+        <PoePanel variant="recessed" className="poe-page-heading poe-screen-heading poe-query-heading">
+          <PoeHeaderBanner as="h1">Complex Query</PoeHeaderBanner>
+          <div className="flex min-w-0 flex-[1_1_160px] flex-wrap items-center gap-x-2 gap-y-1">
+            <PoePlate tone={liveTone(activeLiveState?.status)} className="poe-tag">
+              <span
+                className={`h-1.5 w-1.5 ${statusDotClass(activeLiveState?.status)}`}
+              />
+              <span>
+                {activeLiveState
+                  ? formatLiveStatusLabel(activeLiveState.status, activeLiveState.statusCodeLabel)
+                  : "Idle"}
+              </span>
+            </PoePlate>
+            <p className="text-[11.5px] text-[#857C6E]">
+              PoE 2 Trade · {league}
+              {catalog
+                ? ` · ${catalog.status.filterGroupCount ?? catalog.filters.length} filter groups · ${catalog.stats.length.toLocaleString("en-US")} modifiers`
+                : ""}
+            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
+            <PoeButton
+              variant={soundEnabled ? "gold" : "iron"}
               onClick={() => setMeta({ soundEnabled: !soundEnabled })}
               title={soundEnabled ? "Alert chime enabled for this query" : "Alert chime muted for this query"}
-              className={`inline-flex h-[30px] items-center gap-1.5 rounded-[3px] border px-2.5 text-[11px] font-medium transition-colors ${
-                soundEnabled
-                  ? "border-[#4A4033] bg-[#1F1C18] text-[#EDE5D5]"
-                  : "border-[#2A251F] bg-[#141210] text-[#857C6E]"
-              }`}
+              className="h-[30px]"
             >
               {soundEnabled ? (
                 <Volume2 className="h-3.5 w-3.5 text-[#C2A677]" />
@@ -691,12 +666,12 @@ export function ComplexQueryScreen() {
                 <VolumeX className="h-3.5 w-3.5" />
               )}
               <span>Chime</span>
-            </button>
+            </PoeButton>
 
-            <button
-              type="button"
+            <PoeButton
+              variant="bronze"
               onClick={() => void handleSave(false)}
-              className="inline-flex h-[30px] items-center gap-1.5 rounded-[3px] border border-[#6E5D42] bg-[#3E362A]/80 px-3 text-[11.5px] font-semibold text-[#EDE5D5] transition-colors hover:bg-[#4D4233]"
+              className="h-[30px]"
             >
               {savedToast ? (
                 <Check className="h-3.5 w-3.5 text-[#74DF84]" />
@@ -714,78 +689,75 @@ export function ComplexQueryScreen() {
                         : "Saved"
                       : "Save Query"}
               </span>
-            </button>
+            </PoeButton>
 
-            <button
-              type="button"
+            <PoeButton
               onClick={() => void handleOpenJsonModal()}
-              className="inline-flex h-[30px] items-center gap-1.5 rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-2.5 text-[11.5px] text-[#C5BCB0] hover:border-[#6E5D42] hover:text-[#EDE5D5]"
+              className="h-[30px]"
             >
               <Code2 className="h-3.5 w-3.5 text-[#A48B62]" />
-              <span>Raw JSON</span>
-            </button>
+              <span>{developerMode ? "Raw JSON" : "Import / Export"}</span>
+            </PoeButton>
 
             {!rightDockOpen && (
-              <button
-                type="button"
+              <PoeButton
                 onClick={toggleRightDock}
-                className="inline-flex h-[30px] items-center gap-1.5 rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-2.5 text-[11.5px] text-[#C5BCB0] hover:border-[#6E5D42] hover:text-[#EDE5D5]"
+                className="h-[30px]"
               >
                 <Radio className="h-3.5 w-3.5 text-[#D99B38]" />
                 <span>Live Alerts Dock</span>
-              </button>
+              </PoeButton>
             )}
           </div>
-        </OrnateFrame>
+        </PoePanel>
 
         {/* Handoff Banner (from Price Check Popup / History) */}
         {handoffNotice && (
-          <div className="flex items-center justify-between gap-2 rounded-[4px] border border-[#6E5D42]/80 bg-[#241E16] px-3.5 py-2 text-[11.5px] text-[#DFC38E]">
+          <div className="poe-inset flex items-center justify-between gap-2 border border-[#6E5D42]/80 bg-[#241E16] px-3.5 py-2 text-[11.5px] text-[#DFC38E]">
             <div className="flex items-center gap-2">
               <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#DFC38E]" />
               <span>{handoffNotice}</span>
             </div>
-            <button
-              type="button"
+            <PoeButton
+              size="xs"
               onClick={clearHandoffNotice}
-              className="rounded p-0.5 text-[#A48B62] hover:text-[#EDE5D5]"
+              className="poe-icon-action"
             >
               <X className="h-3.5 w-3.5" />
-            </button>
+            </PoeButton>
           </div>
         )}
 
         {/* Catalog Sync Loading / Error Banner */}
         {catalogLoading && !catalog && (
-          <div className="flex items-center gap-2 rounded-[4px] border border-[#2A251F] bg-[#161412] px-3.5 py-2 text-[12px] text-[#C5BCB0]">
+          <div className="poe-inset flex items-center gap-2 border border-[#2A251F] bg-[#161412] px-3.5 py-2 text-[12px] text-[#C5BCB0]">
             <Loader2 className="h-3.5 w-3.5 animate-spin text-[#C2A677]" />
             <span>Syncing PoE 2 trade filters, items, and modifiers…</span>
           </div>
         )}
 
         {catalogError && (
-          <div className="flex items-center justify-between gap-2 rounded-[4px] border border-[#593E20] bg-[#241A10] px-3.5 py-2 text-[12px] text-[#D99B38]">
+          <div className="poe-inset flex items-center justify-between gap-2 border border-[#593E20] bg-[#241A10] px-3.5 py-2 text-[12px] text-[#D99B38]">
             <span>Failed to sync live PoE 2 catalog: {catalogError}</span>
-            <button
-              type="button"
+            <PoeButton
+              size="xs"
               onClick={() => void loadCatalog(true)}
-              className="inline-flex items-center gap-1 rounded-[3px] border border-[#6E5D42] bg-[#2E2417] px-2.5 py-1 text-[11px] font-medium text-[#EDE5D5]"
             >
               <RefreshCw className="h-3 w-3" />
               <span>Retry</span>
-            </button>
+            </PoeButton>
           </div>
         )}
 
         {/* Primary Query Identity + Base Item / Category / Status / Rarity Bar */}
-        <section className="grid shrink-0 grid-cols-1 gap-3 rounded-[4px] border border-[#2A251F] bg-[#161412] p-3.5 md:grid-cols-12">
+        <PoePanel variant="recessed" className="poe-card poe-query-fields grid shrink-0 grid-cols-1 gap-3 md:grid-cols-12">
           <label className="flex flex-col gap-1 md:col-span-3">
             <span className="text-[11px] font-medium text-[#857C6E]">Query Name</span>
-            <input
+            <PoeInputWell
               type="text"
               value={queryName}
               onChange={(e) => setMeta({ queryName: e.target.value })}
-              className="h-[34px] rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-2.5 text-[12.5px] text-[#EDE5D5] focus:border-[#6E5D42] focus:outline-none"
+              className="poe-field h-[34px]"
             />
           </label>
 
@@ -871,7 +843,7 @@ export function ComplexQueryScreen() {
               options={sortOptions}
             />
           </div>
-        </section>
+        </PoePanel>
 
         {/* Collapsible Live-Schema Filter Accordions */}
         <FilterAccordions
@@ -895,13 +867,13 @@ export function ComplexQueryScreen() {
         />
 
         {/* Action Bar (Run Search, Auto-Relax, Live Search, Polite Poll Fallback, Open on Trade) */}
-        <section className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 rounded-[4px] border border-[#2A251F] bg-[#161412] px-4 py-3">
+        <PoePanel variant="recessed" className="poe-card flex shrink-0 flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
+            <PoeButton
+              variant="bronze"
               disabled={searching}
               onClick={() => void runSearch(league)}
-              className="inline-flex h-[34px] items-center gap-2 rounded-[3px] border border-[#6E5D42] bg-[#3E362A] px-4 text-[12.5px] font-semibold text-[#EDE5D5] transition-colors hover:bg-[#4E4333] disabled:opacity-50"
+              className="h-[34px]"
             >
               {searching ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-[#DFC38E]" />
@@ -909,31 +881,27 @@ export function ComplexQueryScreen() {
                 <Search className="h-3.5 w-3.5 text-[#DFC38E]" />
               )}
               <span>{searching ? "Searching PoE 2 Trade…" : "Run Search"}</span>
-            </button>
+            </PoeButton>
 
             {/* Auto-Relax Controls */}
-            <div className="flex items-center overflow-hidden rounded-[3px] border border-[#2A251F]">
-              <button
-                type="button"
+            <div className="poe-inset flex items-center overflow-hidden border border-[#2A251F]">
+              <PoeButton
+                variant={zeroResultHighlight ? "gold" : "iron"}
                 disabled={searching}
                 onClick={() => void applyAutoRelax(league, true)}
                 title="Loosen all numeric minimums (stat rolls, DPS, defenses, weighted sum min) and re-run search"
-                className={`inline-flex h-[34px] items-center gap-1.5 px-3 text-[12px] font-medium transition-colors disabled:opacity-50 ${
-                  zeroResultHighlight
-                    ? "bg-[#1A3020] text-[#74DF84] ring-1 ring-inset ring-[#294D33] hover:bg-[#223F2A]"
-                    : "bg-[#1F1C18] text-[#C5BCB0] hover:bg-[#2A251E] hover:text-[#EDE5D5]"
-                }`}
+                className="h-[34px]"
               >
                 <Sparkles className="h-3.5 w-3.5 text-[#C2A677]" />
                 <span>Auto-Relax (-{autoRelaxPct}%)</span>
-              </button>
+              </PoeButton>
               <SelectField
                 ariaLabel="Auto-relax step percentage"
                 compact
                 value={String(autoRelaxPct)}
                 onChange={(v) => setMeta({ autoRelaxPct: Number(v) || 10 })}
                 wrapperClassName="w-[74px]"
-                buttonClassName="h-[34px] rounded-none border-0 border-l border-[#2A251F] bg-[#141210] tabular-nums"
+                buttonClassName="h-[34px] tabular-nums"
                 options={[
                   { value: "5", label: "5%" },
                   { value: "10", label: "10%" },
@@ -944,14 +912,13 @@ export function ComplexQueryScreen() {
             </div>
 
             {docBeforeRelax && (
-              <button
-                type="button"
+              <PoeButton
                 onClick={undoAutoRelax}
-                className="inline-flex h-[34px] items-center gap-1 rounded-[3px] border border-[#2A251F] bg-[#141210] px-2.5 text-[11.5px] text-[#C5BCB0] hover:border-[#6E5D42] hover:text-[#EDE5D5]"
+                className="h-[34px]"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 <span>Undo Relax</span>
-              </button>
+              </PoeButton>
             )}
           </div>
 
@@ -959,7 +926,7 @@ export function ComplexQueryScreen() {
           <div className="flex flex-wrap items-center gap-2">
             <label
               title="Fallback check every 45s if instant Live Search is unavailable"
-              className={`inline-flex h-[34px] cursor-pointer items-center gap-1.5 rounded-[3px] border px-2.5 text-[11px] font-medium transition-colors select-none ${
+              className={`poe-inset inline-flex h-[34px] cursor-pointer items-center gap-1.5 border px-2.5 text-[11px] font-medium transition-colors select-none ${
                 pollFallbackEnabled
                   ? "border-[#6E5D42] bg-[#292217] text-[#DFC38E]"
                   : "border-[#2A251F] bg-[#141210] text-[#857C6E] hover:text-[#C5BCB0]"
@@ -976,25 +943,24 @@ export function ComplexQueryScreen() {
                     setMeta({ pollFallbackEnabled: next });
                   }
                 }}
-                className="h-3.5 w-3.5 accent-[#A48B62]"
+                className="poe-check shrink-0"
               />
               <span>Auto-Check (45s)</span>
             </label>
 
             {activeIsRunning && activeQueryId ? (
-              <button
-                type="button"
+              <PoeButton
                 onClick={() => void stopLive(activeQueryId)}
-                className="inline-flex h-[34px] items-center gap-1.5 rounded-[3px] border border-[#6E2A2A] bg-[#2B1414] px-3.5 text-[12px] font-semibold text-[#F0A4A4] hover:bg-[#3A1A1A]"
+                className="h-[34px]"
               >
                 <Square className="h-3.5 w-3.5" />
                 <span>Stop Live Search</span>
-              </button>
+              </PoeButton>
             ) : (
-              <button
-                type="button"
+              <PoeButton
+                variant="bronze"
                 onClick={() => void startLiveForActive(league)}
-                className="inline-flex h-[34px] items-center gap-1.5 rounded-[3px] border border-[#294D33] bg-[#1A3020] px-3.5 text-[12px] font-semibold text-[#74DF84] transition-colors hover:bg-[#23402B]"
+                className="h-[34px]"
               >
                 <Radio className="h-3.5 w-3.5" />
                 <span>
@@ -1006,25 +972,24 @@ export function ComplexQueryScreen() {
                       ? "Start Auto-Check"
                       : "Start Live Search"}
                 </span>
-              </button>
+              </PoeButton>
             )}
 
             {searchResult?.tradeUrl && (
-              <button
-                type="button"
+              <PoeButton
                 onClick={() => void openTradeUrlExternal(searchResult.tradeUrl)}
-                className="inline-flex h-[34px] items-center gap-1.5 rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 text-[11.5px] text-[#C5BCB0] hover:border-[#6E5D42] hover:text-[#EDE5D5]"
+                className="h-[34px]"
               >
                 <ExternalLink className="h-3.5 w-3.5 text-[#A48B62]" />
                 <span>Trade Site</span>
-              </button>
+              </PoeButton>
             )}
           </div>
-        </section>
+        </PoePanel>
 
         {/* Auto-Relax Diff Preview Strip (human-readable stat labels) */}
         {lastRelaxResult && (
-          <div className="flex shrink-0 flex-wrap items-center gap-2 rounded-[4px] border border-[#294D33]/70 bg-[#142218] px-3.5 py-2 text-[11.5px]">
+          <div className="poe-inset flex shrink-0 flex-wrap items-center gap-2 border border-[#294D33]/70 bg-[#142218] px-3.5 py-2 text-[11.5px]">
             <span className="font-semibold text-[#74DF84]">
               Auto-Relax (-{lastRelaxResult.relaxPct}%):
             </span>
@@ -1053,13 +1018,13 @@ export function ComplexQueryScreen() {
                     }
                   }
                   return (
-                    <span
+                    <PoePlate
+                      tone="gem"
                       key={c.path}
-                      className="rounded-[2px] border border-[#294D33] bg-[#101C14] px-2 py-0.5 text-[11px] text-[#C5BCB0]"
                     >
                       {readableLabel}: <span className="text-[#857C6E]">{c.before}</span> →{" "}
                       <strong className="text-[#74DF84]">{c.after}</strong>
-                    </span>
+                    </PoePlate>
                   );
                 })}
                 {lastRelaxResult.changes.length > 8 && (
@@ -1078,7 +1043,7 @@ export function ComplexQueryScreen() {
             ["auth_required", "cloudflare_blocked", "rate_limited", "error"].includes(
               activeLiveState.status,
             ))) && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[4px] border border-[#6E2A2A] bg-[#241313] px-4 py-2.5 text-[12px] text-[#F0A4A4]">
+          <div className="poe-inset flex flex-wrap items-center justify-between gap-3 border border-[#6E2A2A] bg-[#241313] px-4 py-2.5 text-[12px] text-[#F0A4A4]">
             <div className="flex items-start gap-2">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#E05A5A]" />
               <div>
@@ -1096,34 +1061,32 @@ export function ComplexQueryScreen() {
               {(activeLiveState?.status === "auth_required" ||
                 activeLiveState?.status === "cloudflare_blocked") && (
                 <>
-                  <button
-                    type="button"
+                  <PoeButton
+                    size="xs"
                     onClick={() => setActiveRoute("settings")}
-                    className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#6E5D42] bg-[#3E362A] px-2.5 py-1 text-[11px] font-semibold text-[#EDE5D5] hover:bg-[#4E4333]"
                   >
                     <Settings className="h-3 w-3" />
                     <span>Refresh GGG Session</span>
-                  </button>
+                  </PoeButton>
                   {activeQueryId && !pollFallbackEnabled && (
-                    <button
-                      type="button"
+                    <PoeButton
+                      size="xs"
                       onClick={() => void togglePollFallback(activeQueryId, true, true)}
-                      className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#594722] bg-[#261E10] px-2.5 py-1 text-[11px] font-semibold text-[#DFC38E] hover:bg-[#352A17]"
                     >
                       <Radio className="h-3 w-3" />
                       <span>Use Auto-Check (45s)</span>
-                    </button>
+                    </PoeButton>
                   )}
                 </>
               )}
               {liveError && (
-                <button
-                  type="button"
+                <PoeButton
+                  size="xs"
                   onClick={clearLiveError}
-                  className="rounded p-1 text-[#C5BCB0] hover:text-[#EDE5D5]"
+                  className="poe-icon-action"
                 >
                   <X className="h-3.5 w-3.5" />
-                </button>
+                </PoeButton>
               )}
             </div>
           </div>
@@ -1131,26 +1094,25 @@ export function ComplexQueryScreen() {
 
         {/* Search Error / Weighted Sum Auth Hint Banner */}
         {searchError && (
-          <div className="flex items-start gap-2 rounded-[4px] border border-[#593E20] bg-[#241A10] px-4 py-2.5 text-[12px] text-[#D99B38]">
+          <div className="poe-inset flex items-start gap-2 border border-[#593E20] bg-[#241A10] px-4 py-2.5 text-[12px] text-[#D99B38]">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>{searchError}</span>
           </div>
         )}
 
         {searchResult?.requiresAuthHint && searchResult.warning && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[4px] border border-[#593E20] bg-[#241A10] px-4 py-2.5 text-[12px] text-[#DFC38E]">
+          <div className="poe-inset flex flex-wrap items-center justify-between gap-3 border border-[#593E20] bg-[#241A10] px-4 py-2.5 text-[12px] text-[#DFC38E]">
             <div className="flex items-start gap-2">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#D99B38]" />
               <span>{searchResult.warning}</span>
             </div>
-            <button
-              type="button"
+            <PoeButton
+              variant="bronze"
               onClick={() => setActiveRoute("settings")}
-              className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#6E5D42] bg-[#3E362A] px-3 py-1 text-[11.5px] font-semibold text-[#EDE5D5] hover:bg-[#4D4233]"
             >
               <Settings className="h-3.5 w-3.5" />
               <span>Connect GGG Account</span>
-            </button>
+            </PoeButton>
           </div>
         )}
 
@@ -1163,7 +1125,7 @@ export function ComplexQueryScreen() {
               onTriggerAutoRelax={() => void applyAutoRelax(league, true)}
             />
           ) : (
-            <div className="flex flex-col items-center justify-center rounded-[4px] border border-[#2A251F] bg-[#161412] px-6 py-8 text-center">
+            <div className="poe-inset flex flex-col items-center justify-center border border-[#2A251F] bg-[#161412] px-6 py-8 text-center">
               <Search className="mb-2 h-6 w-6 text-[#6E5D42]" />
               <p className="font-display text-[15px] font-semibold text-[#EDE5D5]">
                 Ready to Search Path of Exile 2 Trade

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
 
 export interface SelectOption {
   value: string;
@@ -17,98 +17,129 @@ interface SelectFieldProps {
   buttonClassName?: string;
 }
 
-/**
- * Fully custom warm dark-umber RPG dropdown menu.
- * Avoids native OS `<select>` double-chevron artifacts and white popup menus.
- */
+/** Keep focus on the trigger. The HUD measures portalled listboxes for click-through. */
 export function SelectField({
-  id,
-  ariaLabel,
-  value,
-  options,
-  onChange,
-  compact = false,
-  wrapperClassName = "",
-  buttonClassName = "",
+  id, ariaLabel, value, options, onChange, compact = false,
+  wrapperClassName = "", buttonClassName = "",
 }: SelectFieldProps) {
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
+  const menuId = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const [cursor, setCursor] = useState<number | null>(null);
+  const selected = Math.max(0, options.findIndex((opt) => opt.value === value));
+  const open = cursor !== null && options.length > 0;
+  const active = Math.min(cursor ?? selected, options.length - 1);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
-    const onMouseDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
+    const button = trigger.current!;
+    const list = menu.current!;
+    const place = () => {
+      const rect = button.getBoundingClientRect();
+      const below = window.innerHeight - rect.bottom - 8;
+      const above = rect.top - 8;
+      const up = below < Math.min(260, list.scrollHeight) && above > below;
+      const width = Math.min(window.innerWidth - 12, Math.max(rect.width, 162));
+      Object.assign(list.style, {
+        width: `${width}px`,
+        left: `${Math.max(6, Math.min(rect.left, window.innerWidth - width - 6))}px`,
+        maxHeight: `${Math.min(260, up ? above : below)}px`,
+        top: up ? "auto" : `${rect.bottom + 2}px`,
+        bottom: up ? `${window.innerHeight - rect.top + 2}px` : "auto",
+      });
     };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setOpen(false);
-      }
+    const dismiss = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Node && (list.contains(target) || button.contains(target))) return;
+      setCursor(null);
     };
-    window.addEventListener("mousedown", onMouseDown);
-    window.addEventListener("keydown", onKeyDown);
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("focusin", dismiss, true);
+    window.addEventListener("scroll", dismiss, true);
+    window.addEventListener("pointerdown", dismiss, true);
     return () => {
-      window.removeEventListener("mousedown", onMouseDown);
-      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", place);
+      window.removeEventListener("focusin", dismiss, true);
+      window.removeEventListener("scroll", dismiss, true);
+      window.removeEventListener("pointerdown", dismiss, true);
     };
-  }, [open]);
+  }, [open, options.length]);
 
-  const selected = options.find((o) => o.value === value) ?? options[0];
+  useLayoutEffect(() => {
+    if (open) menu.current?.children[active]?.scrollIntoView({ block: "nearest" });
+  }, [active, open]);
+
+  const choose = (index: number) => {
+    setCursor(null);
+    onChange(options[index].value);
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (!options.length) return;
+    switch (event.key) {
+      case "ArrowDown": setCursor(open ? Math.min(active + 1, options.length - 1) : selected); break;
+      case "ArrowUp": setCursor(open ? Math.max(0, active - 1) : selected); break;
+      case "Home": setCursor(0); break;
+      case "End": setCursor(options.length - 1); break;
+      case "Enter":
+      case " ":
+        if (open) choose(active);
+        else setCursor(selected);
+        break;
+      case "Escape":
+        if (!open) return;
+        setCursor(null);
+        break;
+      default: return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+  };
 
   return (
-    <div ref={rootRef} className={`relative inline-block ${wrapperClassName}`}>
+    <div className={`inline-block min-w-0 ${wrapperClassName}`}>
       <button
-        id={id}
+        ref={trigger}
         type="button"
+        role="combobox"
+        id={id}
         aria-label={ariaLabel}
         aria-haspopup="listbox"
         aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        className={`flex w-full items-center justify-between rounded-[3px] border border-[#2A251F] bg-[#110F0D] text-left text-[#EDE5D5] transition-colors hover:border-[#4A4033] focus:border-[#6E5D42] focus:outline-none ${
-          compact ? "h-[28px] gap-1 px-2 text-[11.5px]" : "h-[34px] gap-2 px-3 text-[12.5px]"
-        } ${buttonClassName}`}
+        aria-controls={open ? menuId : undefined}
+        aria-activedescendant={open ? `${menuId}-${active}` : undefined}
+        onClick={() => setCursor(open ? null : selected)}
+        onBlur={() => setCursor(null)}
+        onKeyDown={onKeyDown}
+        className={`poe-input-well poe-select font-poe ${compact ? "h-[28px]" : "h-[34px]"} ${buttonClassName}`}
       >
-        <span className="truncate">{selected?.label ?? value}</span>
-        <ChevronDown
-          aria-hidden="true"
-          className={`h-3.5 w-3.5 shrink-0 text-[#857C6E] transition-transform ${
-            open ? "rotate-180 text-[#C2A677]" : ""
-          }`}
-        />
+        <span className="block truncate">{options[selected]?.label ?? value}</span>
       </button>
-
-      {open && (
+      {open && createPortal(
         <div
+          ref={menu}
+          id={menuId}
           role="listbox"
-          className="absolute top-[calc(100%+4px)] left-0 z-50 max-h-[240px] min-w-full overflow-y-auto rounded-[4px] border border-[#4A4033] bg-[#161412] py-1 shadow-[0_14px_30px_rgba(0,0,0,0.82)]"
+          aria-label={ariaLabel}
+          className="poe-choice-list poe-scroll"
+          onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
+          onClick={(e) => e.stopPropagation()}
         >
-          {options.map((opt) => {
-            const active = opt.value === value;
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                role="option"
-                aria-selected={active}
-                onClick={() => {
-                  onChange(opt.value);
-                  setOpen(false);
-                }}
-                className={`flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-[12px] transition-colors ${
-                  active
-                    ? "bg-[#3E362A]/70 text-[#EDE5D5]"
-                    : "text-[#C5BCB0] hover:bg-[#1F1C18] hover:text-[#EDE5D5]"
-                }`}
-              >
-                <span className="truncate">{opt.label}</span>
-                {active && (
-                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#C2A677]" />
-                )}
-              </button>
-            );
-          })}
-        </div>
+          {options.map((opt, index) => (
+            <div
+              key={opt.value}
+              id={`${menuId}-${index}`}
+              role="option"
+              aria-selected={opt.value === value}
+              data-current={active === index || undefined}
+              onClick={() => choose(index)}
+            >
+              {opt.label}
+            </div>
+          ))}
+        </div>,
+        document.body,
       )}
     </div>
   );

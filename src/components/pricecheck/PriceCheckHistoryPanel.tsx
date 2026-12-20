@@ -1,3 +1,4 @@
+import { PoeButton, PoePanel, PoeInputWell } from "@/components/poe2";
 import { useEffect, useMemo, useState } from "react";
 import {
   ClipboardPaste,
@@ -77,89 +78,83 @@ export function PriceCheckHistoryPanel({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3">
+    <div className="flex min-h-[360px] min-w-0 flex-1 flex-col gap-3">
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-[4px] border border-[#2A251F] bg-[#161412] px-3.5 py-2.5">
+      <PoePanel variant="recessed" className="poe-card flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative w-[240px]">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[#857C6E]" />
-            <input
+            <PoeInputWell
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search price check history..."
-              className="h-[32px] w-full rounded-[3px] border border-[#2A251F] bg-[#110F0D] pr-2.5 pl-8 text-[12px] text-[#EDE5D5] placeholder-[#857C6E] focus:border-[#6E5D42] focus:outline-none"
+              className="poe-field h-[32px] w-full pr-2.5 pl-8"
             />
           </div>
 
-          <div className="inline-flex overflow-hidden rounded-[3px] border border-[#2A251F] bg-[#110F0D]">
+          <div className="poe-inset inline-flex overflow-hidden border border-[#2A251F] bg-[#110F0D]">
             {RARITY_FILTERS.map((r) => (
-              <button
+              <PoeButton
+                variant={rarityFilter === r ? "gold" : "iron"}
                 key={r}
-                type="button"
                 onClick={() => setRarityFilter(r)}
-                className={`px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
-                  rarityFilter === r
-                    ? "bg-[#3E362A] text-[#EDE5D5]"
-                    : "text-[#857C6E] hover:text-[#EDE5D5]"
-                }`}
               >
                 {r}
-              </button>
+              </PoeButton>
             ))}
           </div>
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            type="button"
+          <PoeButton
+            variant="bronze"
             onClick={onOpenNewCheck}
-            className="inline-flex h-[32px] items-center gap-1.5 rounded-[3px] border border-[#6E5D42] bg-[#3E362A]/75 px-3 text-[11.5px] font-medium text-[#EDE5D5] hover:bg-[#4D4232]"
+            className="h-[32px]"
           >
             <ClipboardPaste className="h-3.5 w-3.5 text-[#DFC38E]" />
             <span>Paste &amp; Price Check</span>
-          </button>
+          </PoeButton>
 
           {history.length > 0 && (
             confirmClear ? (
               <div className="flex items-center gap-1">
-                <button
-                  type="button"
+                <PoeButton
+                  variant="crimson"
                   onClick={() => {
                     setConfirmClear(false);
                     void clearHistory(league);
                   }}
-                  className="h-[32px] rounded-[3px] border border-[#7A2F2F] bg-[#341515] px-2.5 text-[11px] font-medium text-[#F0A4A4] hover:bg-[#451B1B]"
+                  className="h-[32px]"
                 >
                   Confirm Clear ({history.length})
-                </button>
-                <button
-                  type="button"
+                </PoeButton>
+                <PoeButton
                   onClick={() => setConfirmClear(false)}
-                  className="h-[32px] rounded-[3px] border border-[#2A251F] bg-[#141210] px-2 text-[11px] text-[#857C6E] hover:text-[#EDE5D5]"
+                  className="h-[32px]"
                 >
                   Cancel
-                </button>
+                </PoeButton>
               </div>
             ) : (
-              <button
-                type="button"
+              <PoeButton
+                variant="crimson"
                 onClick={() => setConfirmClear(true)}
-                className="inline-flex h-[32px] items-center gap-1.5 rounded-[3px] border border-[#2A251F] bg-[#141210] px-2.5 text-[11.5px] text-[#C5BCB0] hover:border-[#6E2A2A] hover:text-[#F0A4A4]"
+                className="h-[32px]"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 <span>Clear History</span>
-              </button>
+              </PoeButton>
             )
           )}
         </div>
-      </div>
+      </PoePanel>
 
       {/* Dense History Table */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[4px] border border-[#2A251F] bg-[#161412]">
+      <PoePanel variant="recessed" className="poe-card poe-history flex min-h-0 flex-1 flex-col overflow-hidden">
         <div className="flex min-h-0 flex-1 flex-col overflow-x-auto">
-          <div className="flex min-h-0 min-w-[780px] flex-1 flex-col">
-            <div className="grid grid-cols-[minmax(190px,1fr)_52px_124px_118px_62px_106px_132px] items-center gap-2.5 border-b border-[#2A251F] bg-[#141210] px-4 py-2 text-[11px] font-medium text-[#857C6E]">
+          <div className="flex min-h-0 min-w-[920px] flex-1 flex-col">
+            <div className="poe-strip sticky top-0 z-10 grid grid-cols-[minmax(190px,1fr)_52px_124px_118px_62px_106px_168px] items-center gap-2.5 px-4 py-2 text-[11px] font-medium text-[#857C6E]">
               <span className="truncate">Item (Hover for Tooltip)</span>
               <span className="text-center">iLvl</span>
               <span className="text-right">Median Value</span>
@@ -169,7 +164,7 @@ export function PriceCheckHistoryPanel({
               <span className="text-right">Actions</span>
             </div>
 
-            <div className="flex-1 divide-y divide-[#221E19] overflow-y-auto">
+            <div className="flex-1 divide-y divide-[#221E19]">
               {loading && history.length === 0 ? (
                 <div className="py-12 text-center text-[12px] text-[#857C6E]">
                   Loading price check history…
@@ -190,7 +185,7 @@ export function PriceCheckHistoryPanel({
                 filtered.map((row) => (
                   <div
                     key={row.id}
-                    className="grid grid-cols-[minmax(190px,1fr)_52px_124px_118px_62px_106px_132px] items-center gap-2.5 px-4 py-2 text-[12px] transition-colors hover:bg-[#1D1A16]"
+                    className="grid grid-cols-[minmax(190px,1fr)_52px_124px_118px_62px_106px_168px] items-center gap-2.5 px-4 py-2 text-[12px] transition-colors hover:bg-[#1D1A16]"
                   >
                     {/* Item + PoEItemTooltip (constrained to cell so text never overflows into iLvl) */}
                     <div className="min-w-0 overflow-hidden">
@@ -201,7 +196,7 @@ export function PriceCheckHistoryPanel({
                         itemJson={row.parsedItemJson}
                       >
                         <div className="inline-flex max-w-full cursor-default items-center gap-2.5 overflow-hidden">
-                      <div className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-[3px] border border-[#2C261F] bg-[#110F0D]">
+                      <div className="poe-inset flex h-[34px] w-[34px] shrink-0 items-center justify-center border border-[#2C261F] bg-[#110F0D]">
                         {row.iconUrl ? (
                           <AssetImage
                             src={row.iconUrl}
@@ -284,18 +279,18 @@ export function PriceCheckHistoryPanel({
 
                 {/* Actions */}
                 <div className="flex items-center justify-end gap-1">
-                  <button
-                    type="button"
+                  <PoeButton
+                    size="xs"
                     onClick={() => handleReopen(row)}
                     title="Reopen in Price Check popup"
-                    className="inline-flex h-[26px] items-center gap-1 rounded-[3px] border border-[#4A4033] bg-[#1F1C18] px-2 text-[10.5px] font-medium text-[#EDE5D5] hover:border-[#8C7653]"
+                    className="h-[26px]"
                   >
                     <RotateCcw className="h-3 w-3 text-[#C2A677]" />
                     <span>Reopen</span>
-                  </button>
+                  </PoeButton>
                   {row.queryJson && row.queryJson !== "{}" && (
-                    <button
-                      type="button"
+                    <PoeButton
+                      size="xs"
                       onClick={() => {
                         const suggestedName =
                           row.baseType && row.baseType !== row.itemName
@@ -309,29 +304,30 @@ export function PriceCheckHistoryPanel({
                           .catch(() => {});
                       }}
                       title="Edit in Complex Query Builder"
-                      className="flex h-[26px] w-[26px] items-center justify-center rounded-[3px] border border-[#4A4033] bg-[#1F1C18] text-[#DFC38E] hover:border-[#8C7653] hover:text-[#EDE5D5]"
+                      className="h-[26px] w-[26px]"
                     >
                       <SlidersHorizontal className="h-3 w-3" />
-                    </button>
+                    </PoeButton>
                   )}
                   {row.tradeUrl && (
-                    <button
-                      type="button"
+                    <PoeButton
+                      size="xs"
                       onClick={() => void openTradeUrlExternal(row.tradeUrl)}
                       title="Open on pathofexile.com/trade2"
-                      className="flex h-[26px] w-[26px] items-center justify-center rounded-[3px] border border-[#2A251F] bg-[#141210] text-[#A48B62] hover:border-[#6E5D42] hover:text-[#EDE5D5]"
+                      className="h-[26px] w-[26px]"
                     >
                       <ExternalLink className="h-3 w-3" />
-                    </button>
+                    </PoeButton>
                   )}
-                  <button
-                    type="button"
+                  <PoeButton
+                    size="xs"
+                    variant="crimson"
                     onClick={() => void deleteHistory(row.id)}
                     title="Delete entry"
-                    className="flex h-[26px] w-[26px] items-center justify-center rounded-[3px] border border-[#2A251F] bg-[#141210] text-[#857C6E] hover:border-[#6E2A2A] hover:text-[#E05A5A]"
+                    className="h-[26px] w-[26px]"
                   >
                     <Trash2 className="h-3 w-3" />
-                  </button>
+                  </PoeButton>
                 </div>
               </div>
             ))
@@ -339,7 +335,7 @@ export function PriceCheckHistoryPanel({
             </div>
           </div>
         </div>
-      </div>
+      </PoePanel>
     </div>
   );
 }

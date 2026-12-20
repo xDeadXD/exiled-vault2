@@ -1,3 +1,4 @@
+import { PoeButton, PoeHeaderBanner, PoePanel, PoePlate, PoeInputWell } from "@/components/poe2";
 import { useEffect, useState } from "react";
 import {
   Activity,
@@ -24,7 +25,6 @@ import {
   Wand2,
   AlertCircle,
 } from "lucide-react";
-import { OrnateFrame } from "@/components/ornaments/OrnateFrame";
 import { TabDetectorDiagnosticsPanel } from "@/components/stash/TabDetectorDiagnosticsPanel";
 import { GainBadge } from "@/components/ui/GainBadge";
 import { SelectField } from "@/components/ui/SelectField";
@@ -256,18 +256,13 @@ export function SettingsScreen() {
   };
 
   return (
-    <div className="flex h-full flex-col gap-4 overflow-y-auto p-5">
-      <OrnateFrame innerClassName="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
-        <div>
-          <h1 className="font-display text-[25px] font-semibold leading-tight text-[#EDE5D5]">
-            Settings
-          </h1>
-          <p className="mt-0.5 text-[12.5px] text-[#857C6E]">
-            Configure Path of Exile 2 integration, overlay automation, hotkeys, and account access.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
+    <div className="poe-workspace poe-scroll flex h-full flex-col gap-4 overflow-y-auto p-5">
+      <PoePanel variant="recessed" className="poe-page-heading poe-screen-heading">
+        <PoeHeaderBanner as="h1">Settings</PoeHeaderBanner>
+        <p className="text-[12.5px]">
+          Configure Path of Exile 2 integration, overlay automation, hotkeys, and account access.
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
           {saveMessage && (
             <GainBadge variant="gain" className="gap-1.5 px-2.5 py-1">
               <CheckCircle2 className="h-3.5 w-3.5" />
@@ -286,14 +281,14 @@ export function SettingsScreen() {
             </GainBadge>
           )}
         </div>
-      </OrnateFrame>
+      </PoePanel>
 
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
         {/* Left Column: Game Log & League + Floating In-Game HUD */}
         <div className="flex flex-col gap-4">
         {/* 1. Path of Exile 2 Client.txt & League */}
-        <section className="flex flex-col gap-4 rounded-[4px] border border-[#2A251F] bg-[#161412] p-4">
-          <div className="flex items-center justify-between border-b border-[#2A251F] pb-2.5">
+        <PoePanel variant="recessed" className="poe-card flex flex-col gap-4">
+          <div className="poe-strip flex items-center justify-between pb-2.5">
             <div className="flex items-center gap-2">
               <FolderSearch className="h-4 w-4 text-[#A48B62]" />
               <h2 className="text-[14px] font-semibold text-[#EDE5D5]">
@@ -318,42 +313,37 @@ export function SettingsScreen() {
               Path of Exile 2 <code className="text-[#EDE5D5]">Client.txt</code> Location
             </label>
             <div className="flex gap-2">
-              <input
+              <PoeInputWell
                 id="client-txt-input"
                 type="text"
                 value={pathDraft}
                 onChange={(e) => setPathDraft(e.target.value)}
                 placeholder="C:\Program Files (x86)\Steam\steamapps\common\Path of Exile 2\logs\Client.txt"
-                className="h-[36px] flex-1 rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-3 text-[12px] text-[#EDE5D5] placeholder-[#857C6E] focus:border-[#6E5D42] focus:outline-none"
+                className="poe-field h-[36px] flex-1"
               />
-              <button
-                type="button"
+              <PoeButton
+                variant="bronze"
                 onClick={() => void handleSavePath()}
-                className="inline-flex h-[36px] items-center gap-1.5 rounded-[3px] border border-[#6E5D42] bg-[#3E362A]/75 px-3 text-[12px] font-medium text-[#EDE5D5] transition-colors hover:bg-[#4D4232]"
+                className="h-[36px]"
               >
                 <Save className="h-3.5 w-3.5" />
                 <span>Save</span>
-              </button>
+              </PoeButton>
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-2">
-              <button
-                type="button"
+              <PoeButton
                 onClick={() => void handleBrowseClientTxt()}
-                className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-1.5 text-[11.5px] text-[#C5BCB0] transition-colors hover:border-[#4A4033] hover:text-[#EDE5D5]"
               >
                 <FolderSearch className="h-3.5 w-3.5 text-[#A48B62]" />
                 <span>Browse File...</span>
-              </button>
-              <button
-                type="button"
+              </PoeButton>
+              <PoeButton
                 onClick={() => void handleAutoDetect()}
-                className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-1.5 text-[11.5px] text-[#C5BCB0] transition-colors hover:border-[#4A4033] hover:text-[#EDE5D5]"
               >
                 <Wand2 className="h-3.5 w-3.5 text-[#A48B62]" />
                 <span>Auto-Detect PoE 2</span>
-              </button>
-              <button
-                type="button"
+              </PoeButton>
+              <PoeButton
                 disabled={importingToday || !isTauriRuntime()}
                 onClick={() =>
                   void importTodayLog(settings.league).then((res) => {
@@ -367,18 +357,17 @@ export function SettingsScreen() {
                   })
                 }
                 title="Bounded reverse scan of today's Client.txt entries (silent replay)"
-                className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#362F26] bg-[#1F1C18] px-3 py-1.5 text-[11.5px] text-[#EDE5D5] transition-colors hover:border-[#6E5D42] disabled:opacity-45"
               >
                 <Download className="h-3.5 w-3.5 text-[#DFC38E]" />
                 <span>{importingToday ? "Importing..." : "Import Today's Log"}</span>
-              </button>
+              </PoeButton>
             </div>
           </div>
 
           {/* Client.txt Live Automation Toggles & Custom Trade Whisper Regexes */}
           <div className="flex flex-col gap-2.5 border-t border-[#2A251F] pt-3.5">
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <label className="flex cursor-pointer items-center justify-between gap-2 rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-2">
+              <label className="poe-inset flex cursor-pointer items-center justify-between gap-2 border border-[#2A251F] bg-[#1F1C18] px-3 py-2">
                 <div>
                   <div className="text-[12px] font-medium text-[#EDE5D5]">
                     Campaign Auto-Advance
@@ -399,11 +388,11 @@ export function SettingsScreen() {
                       ),
                     )
                   }
-                  className="h-4 w-4 shrink-0 accent-[#8C7653]"
+                  className="poe-check shrink-0"
                 />
               </label>
 
-              <label className="flex cursor-pointer items-center justify-between gap-2 rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-2">
+              <label className="poe-inset flex cursor-pointer items-center justify-between gap-2 border border-[#2A251F] bg-[#1F1C18] px-3 py-2">
                 <div>
                   <div className="text-[12px] font-medium text-[#EDE5D5]">
                     Whisper Audio Chime
@@ -424,13 +413,13 @@ export function SettingsScreen() {
                       ),
                     )
                   }
-                  className="h-4 w-4 shrink-0 accent-[#8C7653]"
+                  className="poe-check shrink-0"
                 />
               </label>
             </div>
 
             {settings.developerMode && (
-            <div className="rounded-[3px] border border-[#2A251F] bg-[#12100E] p-3">
+            <div className="poe-inset border border-[#2A251F] bg-[#12100E] p-3">
               <div className="flex items-center justify-between">
                 <span className="text-[12px] font-medium text-[#EDE5D5]">
                   Custom Trade Whisper Regexes (Optional)
@@ -448,7 +437,7 @@ export function SettingsScreen() {
               </p>
 
               <div className="mt-2 flex flex-wrap gap-1.5">
-                <input
+                <PoeInputWell
                   type="text"
                   value={regexDraft}
                   onChange={(e) => {
@@ -456,19 +445,18 @@ export function SettingsScreen() {
                     setRegexTestRes(null);
                   }}
                   placeholder={String.raw`e.g. (?i)WTB (?P<item>.+) for (?P<price>\d+) (?P<currency>\w+)`}
-                  className="h-[30px] flex-1 min-w-[200px] rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-2.5 font-mono text-[11px] text-[#EDE5D5] placeholder-[#857C6E] focus:border-[#6E5D42] focus:outline-none"
+                  className="poe-field h-[30px] flex-1 min-w-[200px] font-mono"
                 />
-                <button
-                  type="button"
+                <PoeButton
                   onClick={() =>
                     void testCustomWhisperRegex(regexDraft, regexSample).then(setRegexTestRes)
                   }
-                  className="h-[30px] rounded-[3px] border border-[#362F26] bg-[#1F1C18] px-2.5 text-[11px] text-[#C5BCB0] hover:border-[#6E5D42] hover:text-[#EDE5D5]"
+                  className="h-[30px]"
                 >
                   Test
-                </button>
-                <button
-                  type="button"
+                </PoeButton>
+                <PoeButton
+                  variant="bronze"
                   disabled={!regexDraft.trim()}
                   onClick={async () => {
                     const check = await testCustomWhisperRegex(regexDraft);
@@ -483,20 +471,20 @@ export function SettingsScreen() {
                     setRegexTestRes(null);
                     showToast("Added custom trade whisper regex.");
                   }}
-                  className="inline-flex h-[30px] items-center gap-1 rounded-[3px] border border-[#6E5D42] bg-[#3E362A]/80 px-2.5 text-[11px] font-medium text-[#EDE5D5] hover:bg-[#4D4232] disabled:opacity-45"
+                  className="h-[30px]"
                 >
                   <Plus className="h-3 w-3" />
                   <span>Add</span>
-                </button>
+                </PoeButton>
               </div>
 
               {regexDraft.trim() && (
-                <input
+                <PoeInputWell
                   type="text"
                   value={regexSample}
                   onChange={(e) => setRegexSample(e.target.value)}
                   placeholder="Optional sample whisper body to test against..."
-                  className="mt-1.5 h-[28px] w-full rounded-[3px] border border-[#2A251F] bg-[#0D0C0A] px-2.5 text-[11px] text-[#C5BCB0] placeholder-[#857C6E] focus:border-[#6E5D42] focus:outline-none"
+                  className="poe-field mt-1.5 h-[28px] w-full"
                 />
               )}
 
@@ -527,13 +515,14 @@ export function SettingsScreen() {
                   {settings.customWhisperRegexes.map((pat) => (
                     <div
                       key={pat}
-                      className="flex items-center justify-between gap-2 rounded-[2px] border border-[#24201B] bg-[#181512] px-2 py-1"
+                      className="poe-inset flex items-center justify-between gap-2 border border-[#24201B] bg-[#181512] px-2 py-1"
                     >
                       <code className="truncate font-mono text-[10.5px] text-[#C5BCB0]">
                         {pat}
                       </code>
-                      <button
-                        type="button"
+                      <PoeButton
+                        size="xs"
+                        variant="crimson"
                         aria-label="Remove custom regex"
                         onClick={() =>
                           void updateSettings({
@@ -542,10 +531,10 @@ export function SettingsScreen() {
                             ),
                           })
                         }
-                        className="rounded p-0.5 text-[#857C6E] hover:text-[#E05A5A]"
+                        className="poe-icon-action"
                       >
                         <Trash2 className="h-3 w-3" />
-                      </button>
+                      </PoeButton>
                     </div>
                   ))}
                 </div>
@@ -577,11 +566,11 @@ export function SettingsScreen() {
               Synchronizes immediately with the Top Bar, Economy, Stash Tracker, and Query Builder.
             </p>
           </div>
-        </section>
+        </PoePanel>
 
         {/* 3. Floating HUD Overlay & Widget Layouts */}
-        <section className="flex flex-col gap-4 rounded-[4px] border border-[#2A251F] bg-[#161412] p-4">
-          <div className="flex items-center justify-between border-b border-[#2A251F] pb-2.5">
+        <PoePanel variant="recessed" className="poe-card flex flex-col gap-4">
+          <div className="poe-strip flex items-center justify-between pb-2.5">
             <div className="flex items-center gap-2">
               <LayoutTemplate className="h-4 w-4 text-[#A48B62]" />
               <h2 className="text-[14px] font-semibold text-[#EDE5D5]">
@@ -589,23 +578,22 @@ export function SettingsScreen() {
               </h2>
             </div>
 
-            <button
-              type="button"
+            <PoeButton
+              size="xs"
               onClick={() =>
                 void resetHudLayouts().then(() =>
                   showToast("HUD widget positions reset to defaults."),
                 )
               }
-              className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-2.5 py-1 text-[11.5px] text-[#C5BCB0] hover:border-[#4A4033] hover:text-[#EDE5D5]"
             >
               <RotateCcw className="h-3 w-3" />
               <span>Reset Positions</span>
-            </button>
+            </PoeButton>
           </div>
 
           {/* Master HUD Toggle + Minimize to Tray */}
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            <label className="flex cursor-pointer items-center justify-between rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-2.5">
+            <label className="poe-inset flex cursor-pointer items-center justify-between border border-[#2A251F] bg-[#1F1C18] px-3 py-2.5">
               <div>
                 <div className="text-[12.5px] font-medium text-[#EDE5D5]">Enable HUD Overlay</div>
                 <div className="text-[11px] text-[#857C6E]">Click-through overlay pinned to PoE 2</div>
@@ -614,11 +602,11 @@ export function SettingsScreen() {
                 type="checkbox"
                 checked={settings.hudEnabled}
                 onChange={(e) => void updateSettings({ hudEnabled: e.target.checked })}
-                className="h-4 w-4 accent-[#8C7653]"
+                className="poe-check shrink-0"
               />
             </label>
 
-            <label className="flex cursor-pointer items-center justify-between rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-2.5">
+            <label className="poe-inset flex cursor-pointer items-center justify-between border border-[#2A251F] bg-[#1F1C18] px-3 py-2.5">
               <div>
                 <div className="text-[12.5px] font-medium text-[#EDE5D5]">Minimize to System Tray</div>
                 <div className="text-[11px] text-[#857C6E]">
@@ -637,14 +625,14 @@ export function SettingsScreen() {
                     ),
                   )
                 }
-                className="h-4 w-4 accent-[#8C7653]"
+                className="poe-check shrink-0"
               />
             </label>
           </div>
 
           {/* Smart Campaign, Endgame & Trade HUD Visibility */}
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-            <div className="flex flex-col gap-1 rounded-[3px] border border-[#2A251F] bg-[#12100E] px-3 py-2">
+            <div className="poe-inset flex flex-col gap-1 border border-[#2A251F] bg-[#12100E] px-3 py-2">
               <span className="text-[11.5px] font-medium text-[#C5BCB0]">Act Tracker HUD</span>
               <SelectField
                 ariaLabel="Act Tracker HUD visibility mode"
@@ -662,7 +650,7 @@ export function SettingsScreen() {
               />
             </div>
 
-            <div className="flex flex-col gap-1 rounded-[3px] border border-[#2A251F] bg-[#12100E] px-3 py-2">
+            <div className="poe-inset flex flex-col gap-1 border border-[#2A251F] bg-[#12100E] px-3 py-2">
               <span className="text-[11.5px] font-medium text-[#C5BCB0]">
                 Wealth Tracker (curr/h) HUD
               </span>
@@ -682,7 +670,7 @@ export function SettingsScreen() {
               />
             </div>
 
-            <div className="flex flex-col gap-1 rounded-[3px] border border-[#2A251F] bg-[#12100E] px-3 py-2">
+            <div className="poe-inset flex flex-col gap-1 border border-[#2A251F] bg-[#12100E] px-3 py-2">
               <span className="text-[11.5px] font-medium text-[#C5BCB0]">Trade Whispers HUD</span>
               <SelectField
                 ariaLabel="Trade Whispers HUD visibility mode"
@@ -701,7 +689,7 @@ export function SettingsScreen() {
             </div>
           </div>
 
-          <div className="flex flex-col gap-2 rounded-[3px] border border-[#3B3328] bg-[#1A1714] px-3 py-2.5">
+          <div className="poe-inset flex flex-col gap-2 border border-[#3B3328] bg-[#1A1714] px-3 py-2.5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5 text-[12.5px] font-medium text-[#EDE5D5]">
@@ -761,7 +749,7 @@ export function SettingsScreen() {
                     );
                   });
                 }}
-                className="h-3.5 w-3.5 shrink-0 accent-[#8C7653]"
+                className="poe-check shrink-0"
               />
             </label>
 
@@ -779,7 +767,7 @@ export function SettingsScreen() {
                     ),
                   )
                 }
-                className="h-3.5 w-3.5 shrink-0 accent-[#8C7653]"
+                className="poe-check shrink-0"
               />
             </label>
 
@@ -788,18 +776,15 @@ export function SettingsScreen() {
                 <span className="text-[10.5px] text-[#857C6E]">
                   Developer live tab detector diagnostics
                 </span>
-                <button
-                  type="button"
+                <PoeButton
+                  size="xs"
+                  variant={detectorDiagnosticsOpen ? "gold" : "iron"}
                   onClick={() => setDetectorDiagnosticsOpen((v) => !v)}
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-[3px] border px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                    detectorDiagnosticsOpen
-                      ? "border-[#D99B38] bg-[#241A10] text-[#D99B38]"
-                      : "border-[#3B3328] bg-[#110F0D] text-[#C5BCB0] hover:border-[#6E5D42] hover:text-[#EDE5D5]"
-                  }`}
+                  className="shrink-0"
                 >
                   <Activity className="h-3 w-3" />
                   <span>{detectorDiagnosticsOpen ? "Hide Diagnostics" : "Live Diagnostics"}</span>
-                </button>
+                </PoeButton>
               </div>
             )}
 
@@ -837,7 +822,7 @@ export function SettingsScreen() {
               onChange={(e) =>
                 void updateSettings({ hudOpacity: Number(e.target.value) })
               }
-              className="ev-slider w-full"
+              className="poe-slider ev-slider w-full"
             />
           </div>
 
@@ -851,7 +836,7 @@ export function SettingsScreen() {
               return (
                 <div
                   key={widget.widgetId}
-                  className="flex items-center justify-between rounded-[3px] border border-[#2A251F] bg-[#12100E] px-3 py-2"
+                  className="poe-inset flex items-center justify-between border border-[#2A251F] bg-[#12100E] px-3 py-2"
                 >
                   <div>
                     <div className="text-[12.5px] font-medium text-[#EDE5D5]">
@@ -870,21 +855,16 @@ export function SettingsScreen() {
                     onChange={(e) =>
                       void updateHudLayout({ ...widget, visible: e.target.checked })
                     }
-                    className="h-4 w-4 accent-[#8C7653]"
+                    className="poe-check shrink-0"
                   />
                 </div>
               );
             })}
           </div>
 
-          <button
-            type="button"
+          <PoeButton
+            variant={overlayStatus.hudEditMode ? "gold" : "iron"}
             onClick={() => void toggleHudEditMode()}
-            className={`inline-flex items-center justify-center gap-2 rounded-[3px] border px-3.5 py-2 text-[12.5px] font-medium transition-colors ${
-              overlayStatus.hudEditMode
-                ? "border-[#D99B38] bg-[#241A10] text-[#D99B38]"
-                : "border-[#6E5D42] bg-[#3E362A]/65 text-[#EDE5D5] hover:bg-[#4B4030]"
-            }`}
           >
             <Move className="h-3.5 w-3.5" />
             <span>
@@ -892,33 +872,32 @@ export function SettingsScreen() {
                 ? `Exit HUD Edit Mode (${settings.hotkeys.toggleHudEdit} / Esc)`
                 : `Enter HUD Edit / Drag Mode (${settings.hotkeys.toggleHudEdit})`}
             </span>
-          </button>
-        </section>
+          </PoeButton>
+        </PoePanel>
         </div>
 
         {/* Right Column: Global Overlay Hotkeys + Account & Integrations */}
         <div className="flex flex-col gap-4">
         {/* 2. Global Hotkeys */}
-        <section className="flex flex-col gap-3.5 rounded-[4px] border border-[#2A251F] bg-[#161412] p-4">
-          <div className="flex items-center justify-between border-b border-[#2A251F] pb-2.5">
+        <PoePanel variant="recessed" className="poe-card flex flex-col gap-3.5">
+          <div className="poe-strip flex items-center justify-between pb-2.5">
             <div className="flex items-center gap-2">
               <Keyboard className="h-4 w-4 text-[#A48B62]" />
               <h2 className="text-[14px] font-semibold text-[#EDE5D5]">
                 Global Overlay Hotkeys
               </h2>
             </div>
-            <button
-              type="button"
+            <PoeButton
+              variant="bronze"
               onClick={() => void handleSaveHotkeys()}
-              className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#6E5D42] bg-[#3E362A]/75 px-3 py-1 text-[11.5px] font-medium text-[#EDE5D5] hover:bg-[#4D4232]"
             >
               <Save className="h-3.5 w-3.5" />
               <span>Apply Hotkeys</span>
-            </button>
+            </PoeButton>
           </div>
 
           <div className="flex flex-col gap-2.5">
-            <div className="flex items-center justify-between gap-3 rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-2">
+            <div className="poe-inset flex items-center justify-between gap-3 border border-[#2A251F] bg-[#1F1C18] px-3 py-2">
               <div>
                 <div className="text-[12.5px] font-medium text-[#EDE5D5]">
                   Toggle Main Window Overlay
@@ -927,18 +906,18 @@ export function SettingsScreen() {
                   Show or hide ExileVault II over Path of Exile 2
                 </div>
               </div>
-              <input
+              <PoeInputWell
                 aria-label="Toggle Main Window hotkey"
                 type="text"
                 value={hotkeyDraft.toggleMain}
                 onChange={(e) =>
                   setHotkeyDraft((h) => ({ ...h, toggleMain: e.target.value }))
                 }
-                className="h-[30px] w-[128px] rounded-[3px] border border-[#4A4033] bg-[#110F0D] px-2.5 text-center font-mono text-[12px] text-[#EDE5D5] focus:border-[#8C7653] focus:outline-none"
+                className="poe-field h-[30px] w-[128px] text-center font-mono"
               />
             </div>
 
-            <div className="flex items-center justify-between gap-3 rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-2">
+            <div className="poe-inset flex items-center justify-between gap-3 border border-[#2A251F] bg-[#1F1C18] px-3 py-2">
               <div>
                 <div className="text-[12.5px] font-medium text-[#EDE5D5]">
                   Toggle HUD Edit / Drag Mode
@@ -947,18 +926,18 @@ export function SettingsScreen() {
                   Unlocks click-through so floating HUD widgets can be repositioned
                 </div>
               </div>
-              <input
+              <PoeInputWell
                 aria-label="Toggle HUD Edit Mode hotkey"
                 type="text"
                 value={hotkeyDraft.toggleHudEdit}
                 onChange={(e) =>
                   setHotkeyDraft((h) => ({ ...h, toggleHudEdit: e.target.value }))
                 }
-                className="h-[30px] w-[128px] rounded-[3px] border border-[#4A4033] bg-[#110F0D] px-2.5 text-center font-mono text-[12px] text-[#EDE5D5] focus:border-[#8C7653] focus:outline-none"
+                className="poe-field h-[30px] w-[128px] text-center font-mono"
               />
             </div>
 
-            <div className="flex items-center justify-between gap-3 rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-2">
+            <div className="poe-inset flex items-center justify-between gap-3 border border-[#2A251F] bg-[#1F1C18] px-3 py-2">
               <div>
                 <div className="text-[12.5px] font-medium text-[#EDE5D5]">
                   Open Price Check Drawer (Cursor-Anchored HUD)
@@ -967,18 +946,18 @@ export function SettingsScreen() {
                   Opens directly inside the transparent HUD near your cursor
                 </div>
               </div>
-              <input
+              <PoeInputWell
                 aria-label="Price Check Drawer hotkey"
                 type="text"
                 value={hotkeyDraft.priceCheck}
                 onChange={(e) =>
                   setHotkeyDraft((h) => ({ ...h, priceCheck: e.target.value }))
                 }
-                className="h-[30px] w-[128px] rounded-[3px] border border-[#4A4033] bg-[#110F0D] px-2.5 text-center font-mono text-[12px] text-[#EDE5D5] focus:border-[#8C7653] focus:outline-none"
+                className="poe-field h-[30px] w-[128px] text-center font-mono"
               />
             </div>
 
-            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-[3px] border border-[#3B3328] bg-[#1A1714] px-3 py-2">
+            <label className="poe-inset flex cursor-pointer items-center justify-between gap-3 border border-[#3B3328] bg-[#1A1714] px-3 py-2">
               <div>
                 <div className="flex items-center gap-1.5 text-[12px] font-medium text-[#EDE5D5]">
                   <span>Auto-copy hovered item on Ctrl+D</span>
@@ -1004,11 +983,11 @@ export function SettingsScreen() {
                     ),
                   )
                 }
-                className="h-4 w-4 shrink-0 accent-[#8C7653]"
+                className="poe-check shrink-0"
               />
             </label>
 
-            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-[3px] border border-[#3B3328] bg-[#1A1714] px-3 py-2">
+            <label className="poe-inset flex cursor-pointer items-center justify-between gap-3 border border-[#3B3328] bg-[#1A1714] px-3 py-2">
               <div>
                 <div className="flex items-center gap-1.5 text-[12px] font-medium text-[#EDE5D5]">
                   <Sparkles className="h-3.5 w-3.5 text-[#DFC38E]" />
@@ -1035,12 +1014,12 @@ export function SettingsScreen() {
                     ),
                   )
                 }
-                className="h-4 w-4 shrink-0 accent-[#8C7653]"
+                className="poe-check shrink-0"
               />
             </label>
 
             {/* PoE 2 Live Trade Data Cache Refresh */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-[3px] border border-[#3B3328] bg-[#1A1714] px-3 py-2">
+            <div className="poe-inset flex flex-wrap items-center justify-between gap-2.5 border border-[#3B3328] bg-[#1A1714] px-3 py-2">
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 text-[12px] font-medium text-[#EDE5D5]">
                   <span>Path of Exile 2 Trade Data</span>
@@ -1058,8 +1037,8 @@ export function SettingsScreen() {
                     : "Pulls official PoE 2 modifier and item definitions for Price Check"}
                 </div>
               </div>
-              <button
-                type="button"
+              <PoeButton
+                variant="bronze"
                 disabled={refreshingTradeData}
                 onClick={() => {
                   setRefreshingTradeData(true);
@@ -1077,16 +1056,16 @@ export function SettingsScreen() {
                     })
                     .finally(() => setRefreshingTradeData(false));
                 }}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-[3px] border border-[#6E5D42] bg-[#3E362A]/75 px-2.5 py-1 text-[11px] font-medium text-[#EDE5D5] transition-colors hover:bg-[#4D4232] disabled:opacity-50"
+                className="shrink-0"
               >
                 <RefreshCw
                   className={`h-3 w-3 text-[#DFC38E] ${refreshingTradeData ? "animate-spin" : ""}`}
                 />
                 <span>{refreshingTradeData ? "Refreshing..." : "Refresh Trade Data"}</span>
-              </button>
+              </PoeButton>
             </div>
 
-            <div className="flex items-center justify-between gap-3 rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-2">
+            <div className="poe-inset flex items-center justify-between gap-3 border border-[#2A251F] bg-[#1F1C18] px-3 py-2">
               <div>
                 <div className="text-[12.5px] font-medium text-[#EDE5D5]">
                   Quick Purchase Capture (Merchant Ledger)
@@ -1095,18 +1074,18 @@ export function SettingsScreen() {
                   Copy a bought item (Ctrl+C), press hotkey to confirm price paid in 1 second
                 </div>
               </div>
-              <input
+              <PoeInputWell
                 aria-label="Quick Purchase Capture hotkey"
                 type="text"
                 value={hotkeyDraft.purchaseCapture}
                 onChange={(e) =>
                   setHotkeyDraft((h) => ({ ...h, purchaseCapture: e.target.value }))
                 }
-                className="h-[30px] w-[128px] rounded-[3px] border border-[#4A4033] bg-[#110F0D] px-2.5 text-center font-mono text-[12px] text-[#EDE5D5] focus:border-[#8C7653] focus:outline-none"
+                className="poe-field h-[30px] w-[128px] text-center font-mono"
               />
             </div>
 
-            <div className="flex items-center justify-between gap-3 rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-2">
+            <div className="poe-inset flex items-center justify-between gap-3 border border-[#2A251F] bg-[#1F1C18] px-3 py-2">
               <div>
                 <div className="text-[12.5px] font-medium text-[#EDE5D5]">
                   Clipboard Stash Scan (Private Tabs)
@@ -1115,18 +1094,18 @@ export function SettingsScreen() {
                   Catalogs the copied PoE 2 item into your local Stash Tracker snapshot
                 </div>
               </div>
-              <input
+              <PoeInputWell
                 aria-label="Clipboard Stash Scan hotkey"
                 type="text"
                 value={hotkeyDraft.stashClipboardScan}
                 onChange={(e) =>
                   setHotkeyDraft((h) => ({ ...h, stashClipboardScan: e.target.value }))
                 }
-                className="h-[30px] w-[128px] rounded-[3px] border border-[#4A4033] bg-[#110F0D] px-2.5 text-center font-mono text-[12px] text-[#EDE5D5] focus:border-[#8C7653] focus:outline-none"
+                className="poe-field h-[30px] w-[128px] text-center font-mono"
               />
             </div>
 
-            <div className="flex items-center justify-between gap-3 rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-2">
+            <div className="poe-inset flex items-center justify-between gap-3 border border-[#2A251F] bg-[#1F1C18] px-3 py-2">
               <div>
                 <div className="text-[12.5px] font-medium text-[#EDE5D5]">
                   Toggle In-Game Stash Value Overlay
@@ -1135,19 +1114,19 @@ export function SettingsScreen() {
                   Shows click-through per-slot value badges over your PoE 2 stash pane
                 </div>
               </div>
-              <input
+              <PoeInputWell
                 aria-label="Toggle Stash Value Overlay hotkey"
                 type="text"
                 value={hotkeyDraft.toggleStashOverlay}
                 onChange={(e) =>
                   setHotkeyDraft((h) => ({ ...h, toggleStashOverlay: e.target.value }))
                 }
-                className="h-[30px] w-[128px] rounded-[3px] border border-[#4A4033] bg-[#110F0D] px-2.5 text-center font-mono text-[12px] text-[#EDE5D5] focus:border-[#8C7653] focus:outline-none"
+                className="poe-field h-[30px] w-[128px] text-center font-mono"
               />
             </div>
 
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <div className="flex items-center justify-between gap-2 rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-2">
+              <div className="poe-inset flex items-center justify-between gap-2 border border-[#2A251F] bg-[#1F1C18] px-3 py-2">
                 <div className="min-w-0">
                   <div className="truncate text-[12px] font-medium text-[#EDE5D5]">
                     Next Overlay Tab
@@ -1156,18 +1135,18 @@ export function SettingsScreen() {
                     Manual cycle forward
                   </div>
                 </div>
-                <input
+                <PoeInputWell
                   aria-label="Next Overlay Tab hotkey"
                   type="text"
                   value={hotkeyDraft.stashOverlayNextTab}
                   onChange={(e) =>
                     setHotkeyDraft((h) => ({ ...h, stashOverlayNextTab: e.target.value }))
                   }
-                  className="h-[28px] w-[96px] shrink-0 rounded-[3px] border border-[#4A4033] bg-[#110F0D] px-2 text-center font-mono text-[11.5px] text-[#EDE5D5] focus:border-[#8C7653] focus:outline-none"
+                  className="poe-field h-[28px] w-[96px] shrink-0 text-center font-mono"
                 />
               </div>
 
-              <div className="flex items-center justify-between gap-2 rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-2">
+              <div className="poe-inset flex items-center justify-between gap-2 border border-[#2A251F] bg-[#1F1C18] px-3 py-2">
                 <div className="min-w-0">
                   <div className="truncate text-[12px] font-medium text-[#EDE5D5]">
                     Previous Overlay Tab
@@ -1176,18 +1155,18 @@ export function SettingsScreen() {
                     Manual cycle back
                   </div>
                 </div>
-                <input
+                <PoeInputWell
                   aria-label="Previous Overlay Tab hotkey"
                   type="text"
                   value={hotkeyDraft.stashOverlayPrevTab}
                   onChange={(e) =>
                     setHotkeyDraft((h) => ({ ...h, stashOverlayPrevTab: e.target.value }))
                   }
-                  className="h-[28px] w-[96px] shrink-0 rounded-[3px] border border-[#4A4033] bg-[#110F0D] px-2 text-center font-mono text-[11.5px] text-[#EDE5D5] focus:border-[#8C7653] focus:outline-none"
+                  className="poe-field h-[28px] w-[96px] shrink-0 text-center font-mono"
                 />
               </div>
 
-              <div className="flex items-center justify-between gap-2 rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-2">
+              <div className="poe-inset flex items-center justify-between gap-2 border border-[#2A251F] bg-[#1F1C18] px-3 py-2">
                 <div className="min-w-0">
                   <div className="truncate text-[12px] font-medium text-[#EDE5D5]">
                     Cycle Currency Mode
@@ -1196,7 +1175,7 @@ export function SettingsScreen() {
                     Auto / Divine / Exalt
                   </div>
                 </div>
-                <input
+                <PoeInputWell
                   aria-label="Cycle Overlay Currency hotkey"
                   type="text"
                   value={hotkeyDraft.stashOverlayCycleCurrency}
@@ -1206,11 +1185,11 @@ export function SettingsScreen() {
                       stashOverlayCycleCurrency: e.target.value,
                     }))
                   }
-                  className="h-[28px] w-[96px] shrink-0 rounded-[3px] border border-[#4A4033] bg-[#110F0D] px-2 text-center font-mono text-[11.5px] text-[#EDE5D5] focus:border-[#8C7653] focus:outline-none"
+                  className="poe-field h-[28px] w-[96px] shrink-0 text-center font-mono"
                 />
               </div>
 
-              <div className="flex items-center justify-between gap-2 rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-2">
+              <div className="poe-inset flex items-center justify-between gap-2 border border-[#2A251F] bg-[#1F1C18] px-3 py-2">
                 <div className="min-w-0">
                   <div className="truncate text-[12px] font-medium text-[#EDE5D5]">
                     Cycle Sub-Tab
@@ -1219,7 +1198,7 @@ export function SettingsScreen() {
                     Socketables Runes / Cores
                   </div>
                 </div>
-                <input
+                <PoeInputWell
                   aria-label="Cycle Overlay Sub-Tab hotkey"
                   type="text"
                   value={hotkeyDraft.stashOverlayNextSubTab}
@@ -1229,13 +1208,13 @@ export function SettingsScreen() {
                       stashOverlayNextSubTab: e.target.value,
                     }))
                   }
-                  className="h-[28px] w-[96px] shrink-0 rounded-[3px] border border-[#4A4033] bg-[#110F0D] px-2 text-center font-mono text-[11.5px] text-[#EDE5D5] focus:border-[#8C7653] focus:outline-none"
+                  className="poe-field h-[28px] w-[96px] shrink-0 text-center font-mono"
                 />
               </div>
             </div>
 
             {/* In-Game Quick Chat Shortcuts (F5 /hideout & F6 /dnd — Active ONLY when PoE 2 is focused) */}
-            <div className="flex flex-col gap-2 rounded-[3px] border border-[#3B3328] bg-[#1A1714] p-3">
+            <div className="poe-inset flex flex-col gap-2 border border-[#3B3328] bg-[#1A1714] p-3">
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <div className="text-[12px] font-semibold text-[#EDE5D5]">
@@ -1258,50 +1237,50 @@ export function SettingsScreen() {
                       ),
                     )
                   }
-                  className="h-4 w-4 shrink-0 accent-[#8C7653]"
+                  className="poe-check shrink-0"
                 />
               </div>
 
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <div className="flex items-center justify-between gap-2 rounded-[3px] border border-[#2A251F] bg-[#12100E] px-2.5 py-1.5">
+                <div className="poe-inset flex items-center justify-between gap-2 border border-[#2A251F] bg-[#12100E] px-2.5 py-1.5">
                   <div className="min-w-0">
                     <div className="truncate text-[11.5px] font-medium text-[#EDE5D5]">
                       Return to Hideout
                     </div>
                     <div className="truncate text-[10px] text-[#857C6E]">Sends /hideout</div>
                   </div>
-                  <input
+                  <PoeInputWell
                     aria-label="Return to Hideout hotkey"
                     type="text"
                     value={hotkeyDraft.quickHideout}
                     onChange={(e) =>
                       setHotkeyDraft((h) => ({ ...h, quickHideout: e.target.value }))
                     }
-                    className="h-[26px] w-[76px] shrink-0 rounded-[3px] border border-[#4A4033] bg-[#110F0D] px-2 text-center font-mono text-[11.5px] text-[#EDE5D5] focus:border-[#8C7653] focus:outline-none"
+                    className="poe-field h-[26px] w-[76px] shrink-0 text-center font-mono"
                   />
                 </div>
 
-                <div className="flex items-center justify-between gap-2 rounded-[3px] border border-[#2A251F] bg-[#12100E] px-2.5 py-1.5">
+                <div className="poe-inset flex items-center justify-between gap-2 border border-[#2A251F] bg-[#12100E] px-2.5 py-1.5">
                   <div className="min-w-0">
                     <div className="truncate text-[11.5px] font-medium text-[#EDE5D5]">
                       Do Not Disturb
                     </div>
                     <div className="truncate text-[10px] text-[#857C6E]">Toggles /dnd</div>
                   </div>
-                  <input
+                  <PoeInputWell
                     aria-label="Toggle Do Not Disturb hotkey"
                     type="text"
                     value={hotkeyDraft.quickDnd}
                     onChange={(e) =>
                       setHotkeyDraft((h) => ({ ...h, quickDnd: e.target.value }))
                     }
-                    className="h-[26px] w-[76px] shrink-0 rounded-[3px] border border-[#4A4033] bg-[#110F0D] px-2 text-center font-mono text-[11.5px] text-[#EDE5D5] focus:border-[#8C7653] focus:outline-none"
+                    className="poe-field h-[26px] w-[76px] shrink-0 text-center font-mono"
                   />
                 </div>
               </div>
 
               <div className="flex items-center gap-2">
-                <input
+                <PoeInputWell
                   aria-label="Custom DND message"
                   type="text"
                   value={dndDraft}
@@ -1314,12 +1293,12 @@ export function SettingsScreen() {
                     }
                   }}
                   placeholder="Optional custom /dnd message (leave blank for plain /dnd)"
-                  className="h-[28px] flex-1 rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-2.5 text-[11px] text-[#EDE5D5] placeholder-[#6E665A] focus:border-[#6E5D42] focus:outline-none"
+                  className="poe-field h-[28px] flex-1"
                 />
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-3 rounded-[3px] border border-[#2A251F]/80 bg-[#12100E] px-3 py-2">
+            <div className="poe-inset flex items-center justify-between gap-3 border border-[#2A251F]/80 bg-[#12100E] px-3 py-2">
               <div>
                 <div className="text-[12.5px] font-medium text-[#C5BCB0]">
                   Dismiss Overlay &amp; Restore Click-Through
@@ -1328,23 +1307,23 @@ export function SettingsScreen() {
                   Closes interactive overlays and returns focus to PoE 2
                 </div>
               </div>
-              <span className="rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3 py-1 font-mono text-[11.5px] text-[#A48B62]">
+              <PoePlate tone="gold">
                 Esc (Safe)
-              </span>
+              </PoePlate>
             </div>
           </div>
-        </section>
+        </PoePanel>
 
         {/* 4. GGG Account & Integrations (Honest Preview Slots) */}
-        <section className="flex flex-col gap-3.5 rounded-[4px] border border-[#2A251F] bg-[#161412] p-4">
-          <div className="flex items-center gap-2 border-b border-[#2A251F] pb-2.5">
+        <PoePanel variant="recessed" className="poe-card flex flex-col gap-3.5">
+          <div className="poe-strip flex items-center gap-2 pb-2.5">
             <ShieldCheck className="h-4 w-4 text-[#A48B62]" />
             <h2 className="text-[14px] font-semibold text-[#EDE5D5]">
               Account &amp; Integrations
             </h2>
           </div>
 
-          <div className="rounded-[3px] border border-[#2A251F] bg-[#1F1C18] p-3.5">
+          <div className="poe-inset border border-[#2A251F] bg-[#1F1C18] p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-[13px] font-medium text-[#EDE5D5]">
                 <KeyRound className="h-4 w-4 text-[#A48B62]" />
@@ -1367,7 +1346,7 @@ export function SettingsScreen() {
             </p>
 
             {authStatus.connected && (
-              <div className="mt-3 flex flex-col gap-2.5 rounded-[3px] border border-[#2A251F] bg-[#141210] p-3">
+              <div className="poe-inset mt-3 flex flex-col gap-2.5 border border-[#2A251F] bg-[#141210] p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
                   <div>
                     <span className="text-[#857C6E]">Active Account: </span>
@@ -1385,138 +1364,128 @@ export function SettingsScreen() {
 
                 {/* Optional Account#Discriminator override for Trade API exact matching */}
                 <div className="flex flex-wrap items-center gap-2">
-                  <input
+                  <PoeInputWell
                     type="text"
                     value={accountOverrideDraft}
                     onChange={(e) => setAccountOverrideDraft(e.target.value)}
                     placeholder={`Override accountName#1234 (detected: ${authStatus.detectedAccountName ?? "auto"})`}
-                    className="h-[30px] flex-1 min-w-[200px] rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-2.5 text-[11.5px] text-[#EDE5D5] placeholder-[#857C6E] focus:border-[#6E5D42] focus:outline-none"
+                    className="poe-field h-[30px] flex-1 min-w-[200px]"
                   />
-                  <button
-                    type="button"
+                  <PoeButton
+                    variant="bronze"
                     disabled={authLoading}
                     onClick={() =>
                       void setAccountOverride(accountOverrideDraft).then((ok) => {
                         if (ok) showToast("Updated GGG account handle override.");
                       })
                     }
-                    className="h-[30px] rounded-[3px] border border-[#4A4033] bg-[#1F1C18] px-2.5 text-[11.5px] text-[#EDE5D5] hover:border-[#6E5D42]"
+                    className="h-[30px]"
                   >
                     Save Handle
-                  </button>
+                  </PoeButton>
                 </div>
               </div>
             )}
 
             {authError && (
-              <div className="mt-2.5 flex items-center justify-between gap-2 rounded-[3px] border border-[#5C2B2B] bg-[#281414] px-3 py-2 text-[11.5px] text-[#F0A4A4]">
+              <div className="poe-inset mt-2.5 flex items-center justify-between gap-2 border border-[#5C2B2B] bg-[#281414] px-3 py-2 text-[11.5px] text-[#F0A4A4]">
                 <span>{authError}</span>
-                <button
-                  type="button"
+                <PoeButton
+                  size="xs"
+                  variant="ghost"
                   onClick={clearAuthError}
-                  className="text-[11px] underline hover:text-white"
                 >
                   Dismiss
-                </button>
+                </PoeButton>
               </div>
             )}
 
             <div className="mt-3 flex flex-wrap items-center gap-2">
               {!authStatus.connected ? (
                 <>
-                  <button
-                    type="button"
+                  <PoeButton
+                    variant="bronze"
                     disabled={authLoading}
                     onClick={() => void openGggLogin()}
-                    className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#6E5D42] bg-[#3E362A] px-3.5 py-1.5 text-[12px] font-medium text-[#EDE5D5] transition-colors hover:bg-[#4D4232] disabled:opacity-50"
                   >
                     <KeyRound className="h-3.5 w-3.5 text-[#DFC38E]" />
                     <span>Connect GGG Account</span>
-                  </button>
+                  </PoeButton>
 
-                  <button
-                    type="button"
+                  <PoeButton
                     onClick={() => {
                       void openGggInBrowser();
                       setShowBrowserImport(true);
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#4A4033] bg-[#161412] px-3 py-1.5 text-[12px] text-[#C5BCB0] transition-colors hover:border-[#6E5D42] hover:text-[#EDE5D5]"
                   >
                     <ExternalLink className="h-3.5 w-3.5 text-[#A48B62]" />
                     <span>Sign In via Default Browser</span>
-                  </button>
+                  </PoeButton>
 
                   {authStatus.loginWindowOpen && (
-                    <button
-                      type="button"
+                    <PoeButton
                       disabled={authLoading}
                       onClick={() =>
                         void captureGggNow().then((ok) => {
                           if (ok) showToast("Signed in to Path of Exile.");
                         })
                       }
-                      className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#294D33] bg-[#1A3020] px-3 py-1.5 text-[12px] font-medium text-[#74DF84] hover:bg-[#223E29]"
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" />
                       <span>I&apos;m Signed In — Capture Session</span>
-                    </button>
+                    </PoeButton>
                   )}
                 </>
               ) : (
                 <>
-                  <button
-                    type="button"
+                  <PoeButton
                     disabled={authLoading}
                     onClick={() =>
                       void verifyGgg().then((ok) => {
                         if (ok) showToast("GGG session verified.");
                       })
                     }
-                    className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#4A4033] bg-[#161412] px-3 py-1.5 text-[12px] text-[#EDE5D5] hover:border-[#6E5D42]"
                   >
                     <RefreshCw className={`h-3.5 w-3.5 ${authLoading ? "animate-spin" : ""}`} />
                     <span>Verify Session</span>
-                  </button>
+                  </PoeButton>
 
-                  <button
-                    type="button"
+                  <PoeButton
                     disabled={authLoading}
                     onClick={() => void openGggLogin()}
-                    className="rounded-[3px] border border-[#2A251F] bg-[#161412] px-3 py-1.5 text-[12px] text-[#C5BCB0] hover:border-[#4A4033] hover:text-[#EDE5D5]"
                   >
                     Re-Authenticate
-                  </button>
+                  </PoeButton>
 
-                  <button
-                    type="button"
+                  <PoeButton
+                    variant="crimson"
                     disabled={authLoading}
                     onClick={() =>
                       void disconnectGgg().then((ok) => {
                         if (ok) showToast("Signed out and cleared saved session.");
                       })
                     }
-                    className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#4A2B2B] bg-[#241515] px-3 py-1.5 text-[12px] text-[#E08A8A] hover:border-[#7A3A3A] hover:text-[#F5B0B0]"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     <span>Disconnect &amp; Clear Session</span>
-                  </button>
+                  </PoeButton>
                 </>
               )}
             </div>
 
             {!authStatus.connected && showBrowserImport && (
-              <div className="mt-3 flex flex-col gap-2.5 rounded-[3px] border border-[#4A4033] bg-[#141210] p-3">
+              <div className="poe-inset mt-3 flex flex-col gap-2.5 border border-[#4A4033] bg-[#141210] p-3">
                 <div className="flex items-center justify-between">
                   <span className="text-[12px] font-medium text-[#EDE5D5]">
                     Import Session from Default Browser
                   </span>
-                  <button
-                    type="button"
+                  <PoeButton
+                    size="xs"
+                    variant="ghost"
                     onClick={() => setShowBrowserImport(false)}
-                    className="text-[11px] text-[#857C6E] hover:text-[#EDE5D5]"
                   >
                     Hide
-                  </button>
+                  </PoeButton>
                 </div>
                 <p className="text-[11px] leading-relaxed text-[#857C6E]">
                   After signing in on <code className="text-[#C5BCB0]">pathofexile.com</code> in
@@ -1527,31 +1496,31 @@ export function SettingsScreen() {
                   other browsers&apos; private cookie stores automatically.
                 </p>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <input
+                  <PoeInputWell
                     type="text"
                     value={manualAccountName}
                     onChange={(e) => setManualAccountName(e.target.value)}
                     placeholder="Account Name#1234 (optional)"
-                    className="h-[32px] rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-2.5 text-[12px] text-[#EDE5D5] placeholder-[#857C6E] focus:border-[#6E5D42] focus:outline-none"
+                    className="poe-field h-[32px]"
                   />
-                  <input
+                  <PoeInputWell
                     type="password"
                     value={manualPoesessid}
                     onChange={(e) => setManualPoesessid(e.target.value)}
                     placeholder="POESESSID cookie value"
-                    className="h-[32px] rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-2.5 font-mono text-[12px] text-[#EDE5D5] placeholder-[#857C6E] focus:border-[#6E5D42] focus:outline-none"
+                    className="poe-field h-[32px] font-mono"
                   />
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <input
+                  <PoeInputWell
                     type="password"
                     value={manualCfClearance}
                     onChange={(e) => setManualCfClearance(e.target.value)}
                     placeholder="Optional cf_clearance cookie"
-                    className="h-[30px] flex-1 min-w-[200px] rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-2.5 font-mono text-[11.5px] text-[#EDE5D5] placeholder-[#857C6E] focus:border-[#6E5D42] focus:outline-none"
+                    className="poe-field h-[30px] flex-1 min-w-[200px] font-mono"
                   />
-                  <button
-                    type="button"
+                  <PoeButton
+                    variant="bronze"
                     disabled={authLoading || !manualPoesessid.trim()}
                     onClick={() =>
                       void connectManualSession({
@@ -1567,10 +1536,10 @@ export function SettingsScreen() {
                         }
                       })
                     }
-                    className="h-[30px] rounded-[3px] border border-[#6E5D42] bg-[#3E362A] px-3 text-[11.5px] font-medium text-[#EDE5D5] hover:bg-[#4D4232] disabled:opacity-45"
+                    className="h-[30px]"
                   >
                     Encrypt &amp; Connect
-                  </button>
+                  </PoeButton>
                 </div>
               </div>
             )}
@@ -1609,7 +1578,7 @@ export function SettingsScreen() {
             };
 
             return (
-              <div className="flex flex-col gap-3 rounded-[3px] border border-[#2A251F] bg-[#1F1C18] p-3.5">
+              <div className="poe-inset flex flex-col gap-3 border border-[#2A251F] bg-[#1F1C18] p-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-[13px] font-medium text-[#EDE5D5]">
                     <Video className="h-4 w-4 text-[#A48B62]" />
@@ -1632,7 +1601,7 @@ export function SettingsScreen() {
                             );
                           });
                         }}
-                        className="h-4 w-4 accent-[#8C7653]"
+                        className="poe-check shrink-0"
                       />
                       <span>Enable</span>
                     </label>
@@ -1652,7 +1621,7 @@ export function SettingsScreen() {
                     <label className="mb-1 block text-[10.5px] font-medium text-[#857C6E] uppercase">
                       OBS Host
                     </label>
-                    <input
+                    <PoeInputWell
                       aria-label="OBS WebSocket host"
                       type="text"
                       value={obsHostDraft}
@@ -1663,14 +1632,14 @@ export function SettingsScreen() {
                         }
                       }}
                       placeholder="127.0.0.1"
-                      className="h-[30px] w-full rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-2.5 font-mono text-[11.5px] text-[#EDE5D5] focus:border-[#6E5D42] focus:outline-none"
+                      className="poe-field h-[30px] w-full font-mono"
                     />
                   </div>
                   <div>
                     <label className="mb-1 block text-[10.5px] font-medium text-[#857C6E] uppercase">
                       Port
                     </label>
-                    <input
+                    <PoeInputWell
                       aria-label="OBS WebSocket port"
                       type="number"
                       min={1}
@@ -1682,22 +1651,22 @@ export function SettingsScreen() {
                           void saveObsEndpoint();
                         }
                       }}
-                      className="h-[30px] w-full rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-2.5 font-mono text-[11.5px] text-[#EDE5D5] tabular-nums focus:border-[#6E5D42] focus:outline-none"
+                      className="poe-field h-[30px] w-full tabular-nums font-mono"
                     />
                   </div>
                   <div className="flex items-end">
-                    <button
-                      type="button"
+                    <PoeButton
+                      variant="bronze"
                       onClick={() => void saveObsEndpoint()}
-                      className="h-[30px] w-full rounded-[3px] border border-[#4A4033] bg-[#161412] px-2.5 text-[11.5px] text-[#EDE5D5] hover:border-[#6E5D42] sm:w-auto"
+                      className="h-[30px] w-full sm:w-auto"
                     >
                       Save Host
-                    </button>
+                    </PoeButton>
                   </div>
                 </div>
 
                 {/* Encrypted DPAPI Password */}
-                <div className="flex flex-col gap-1.5 rounded-[3px] border border-[#2A251F] bg-[#141210] p-2.5">
+                <div className="poe-inset flex flex-col gap-1.5 border border-[#2A251F] bg-[#141210] p-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#C5BCB0]">
                       <Lock className="h-3 w-3 text-[#A48B62]" />
@@ -1711,7 +1680,7 @@ export function SettingsScreen() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <input
+                    <PoeInputWell
                       aria-label="OBS WebSocket password"
                       type="password"
                       value={obsPasswordDraft}
@@ -1721,10 +1690,10 @@ export function SettingsScreen() {
                           ? "Enter new password to replace saved password..."
                           : "Leave blank if OBS authentication is disabled"
                       }
-                      className="h-[30px] min-w-[180px] flex-1 rounded-[3px] border border-[#2A251F] bg-[#110F0D] px-2.5 font-mono text-[11.5px] text-[#EDE5D5] placeholder-[#6B6256] focus:border-[#6E5D42] focus:outline-none"
+                      className="poe-field h-[30px] min-w-[180px] flex-1 font-mono"
                     />
-                    <button
-                      type="button"
+                    <PoeButton
+                      variant="bronze"
                       disabled={obsBusy || !obsPasswordDraft.trim()}
                       onClick={async () => {
                         setObsBusy(true);
@@ -1736,13 +1705,12 @@ export function SettingsScreen() {
                           setObsBusy(false);
                         }
                       }}
-                      className="h-[30px] rounded-[3px] border border-[#6E5D42] bg-[#3E362A]/80 px-2.5 text-[11.5px] font-medium text-[#EDE5D5] hover:bg-[#4D4232] disabled:opacity-40"
+                      className="h-[30px]"
                     >
                       Save Secret
-                    </button>
+                    </PoeButton>
                     {obsStatus?.hasPassword && (
-                      <button
-                        type="button"
+                      <PoeButton
                         disabled={obsBusy}
                         onClick={async () => {
                           setObsBusy(true);
@@ -1753,10 +1721,10 @@ export function SettingsScreen() {
                             setObsBusy(false);
                           }
                         }}
-                        className="h-[30px] rounded-[3px] border border-[#4A2B2B] bg-[#241515] px-2.5 text-[11.5px] text-[#E08A8A] hover:border-[#7A3A3A]"
+                        className="h-[30px]"
                       >
                         Clear
-                      </button>
+                      </PoeButton>
                     )}
                   </div>
                 </div>
@@ -1764,7 +1732,7 @@ export function SettingsScreen() {
                 {/* Cooldown Slider */}
                 <div className="flex flex-col gap-1">
                   <div className="flex items-center justify-between text-[11.5px]">
-                    <span className="text-[#C5BCB0]">Death Replay Cooldown Debounce</span>
+                    <span className="text-[#C5BCB0]">Death Replay Cooldown</span>
                     <span className="font-semibold text-[#EDE5D5] tabular-nums">
                       {settings.obsCooldownSecs}s
                     </span>
@@ -1779,14 +1747,13 @@ export function SettingsScreen() {
                     onChange={(e) =>
                       void updateSettings({ obsCooldownSecs: Number(e.target.value) })
                     }
-                    className="ev-slider w-full"
+                    className="poe-slider ev-slider w-full"
                   />
                 </div>
 
                 {/* Test Connection & Save Replay */}
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                  <button
-                    type="button"
+                  <PoeButton
                     disabled={obsTesting}
                     onClick={() =>
                       void runObsTest({
@@ -1795,7 +1762,6 @@ export function SettingsScreen() {
                         password: obsPasswordDraft.trim() || undefined,
                       })
                     }
-                    className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#6E5D42] bg-[#3E362A] px-3 py-1.5 text-[12px] font-medium text-[#EDE5D5] transition-colors hover:bg-[#4D4232] disabled:opacity-50"
                   >
                     {obsTesting ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin text-[#DFC38E]" />
@@ -1805,7 +1771,7 @@ export function SettingsScreen() {
                     <span>
                       {obsTesting ? "Testing OBS v5..." : "Test Connection & Save Replay"}
                     </span>
-                  </button>
+                  </PoeButton>
 
                   {obsStatus?.obsVersion && (
                     <span className="text-[11px] text-[#857C6E] tabular-nums">
@@ -1819,10 +1785,10 @@ export function SettingsScreen() {
 
                 {(obsLastTest?.message || obsStatus?.lastMessage) && (
                   <div
-                    className={`rounded-[3px] border px-2.5 py-2 text-[11.5px] leading-relaxed ${
-                      obsLastTest?.ok || state === "saved"
+                    className={`poe-inset border px-2.5 py-2 text-[11.5px] leading-relaxed ${
+                      obsLastTest?.ok || state ==="saved"
                         ? "border-[#294D33] bg-[#16291D] text-[#8CEB9B]"
-                        : state === "auth_failed" || state === "error"
+                        : state ==="auth_failed" || state ==="error"
                           ? "border-[#5C2B2B] bg-[#281414] text-[#F0A4A4]"
                           : "border-[#593E20] bg-[#241A10] text-[#E6B862]"
                     }`}
@@ -1834,16 +1800,16 @@ export function SettingsScreen() {
             );
           })()}
 
-          <div className="mt-auto rounded-[3px] border border-[#2A251F]/80 bg-[#12100E] px-3.5 py-2.5 text-[11.5px] text-[#857C6E]">
+          <div className="poe-inset mt-auto border border-[#2A251F]/80 bg-[#12100E] px-3.5 py-2.5 text-[11.5px] text-[#857C6E]">
             <strong className="text-[#C5BCB0]">Strict GGG ToS Compliance:</strong> ExileVault II never
             reads game memory, injects DLLs, or sends more than one game action per manual click.
           </div>
-        </section>
+        </PoePanel>
         </div>
 
         {/* 5. Local Asset Cache & Attribution (CC BY-NC-SA 3.0) */}
-        <section className="flex flex-col gap-3.5 rounded-[4px] border border-[#2A251F] bg-[#161412] p-4 lg:col-span-2">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2A251F] pb-2.5">
+        <PoePanel variant="recessed" className="poe-card flex flex-col gap-3.5 lg:col-span-2">
+          <div className="poe-strip flex flex-wrap items-center justify-between gap-2 pb-2.5">
             <div className="flex items-center gap-2">
               <DatabaseIcon className="h-4 w-4 text-[#A48B62]" />
               <h2 className="text-[14px] font-semibold text-[#EDE5D5]">
@@ -1852,32 +1818,31 @@ export function SettingsScreen() {
             </div>
 
             <div className="flex items-center gap-2">
-              <button
-                type="button"
+              <PoeButton
+                size="xs"
                 onClick={refreshCacheStats}
-                className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-2.5 py-1 text-[11.5px] text-[#C5BCB0] transition-colors hover:border-[#4A4033] hover:text-[#EDE5D5]"
               >
                 <RefreshCw className="h-3 w-3" />
                 <span>Refresh</span>
-              </button>
-              <button
-                type="button"
+              </PoeButton>
+              <PoeButton
+                size="xs"
+                variant="crimson"
                 onClick={() =>
                   void clearAssetCache().then(() => {
                     refreshCacheStats();
                     showToast("Cleared local PoE 2 icon cache.");
                   })
                 }
-                className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#4A2B2B] bg-[#241515] px-2.5 py-1 text-[11.5px] text-[#E08A8A] transition-colors hover:border-[#7A3A3A] hover:text-[#F5B0B0]"
               >
                 <Trash2 className="h-3 w-3" />
                 <span>Clear Cached Assets</span>
-              </button>
+              </PoeButton>
             </div>
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3.5 py-2.5">
+            <div className="poe-inset border border-[#2A251F] bg-[#1F1C18] px-3.5 py-2.5">
               <div className="text-[10.5px] font-medium tracking-wider text-[#857C6E] uppercase">
                 Cached PoE 2 Icons &amp; Art
               </div>
@@ -1885,7 +1850,7 @@ export function SettingsScreen() {
                 {cacheStats ? `${cacheStats.fileCount} files` : "—"}
               </div>
             </div>
-            <div className="rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3.5 py-2.5">
+            <div className="poe-inset border border-[#2A251F] bg-[#1F1C18] px-3.5 py-2.5">
               <div className="text-[10.5px] font-medium tracking-wider text-[#857C6E] uppercase">
                 Disk Footprint
               </div>
@@ -1894,7 +1859,7 @@ export function SettingsScreen() {
               </div>
             </div>
             {settings.developerMode && (
-              <div className="rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3.5 py-2.5 sm:col-span-2">
+              <div className="poe-inset border border-[#2A251F] bg-[#1F1C18] px-3.5 py-2.5 sm:col-span-2">
                 <div className="text-[10.5px] font-medium tracking-wider text-[#857C6E] uppercase">
                   Cache Location
                 </div>
@@ -1905,7 +1870,7 @@ export function SettingsScreen() {
             )}
           </div>
 
-          <div className="rounded-[3px] border border-[#2A251F]/80 bg-[#12100E] px-3.5 py-3 text-[12px] leading-relaxed text-[#857C6E]">
+          <div className="poe-inset border border-[#2A251F]/80 bg-[#12100E] px-3.5 py-3 text-[12px] leading-relaxed text-[#857C6E]">
             <p>
               <strong className="text-[#C5BCB0]">Community Asset Attribution:</strong> Path of
               Exile 2 UI markers, world-map icons, and class illustrations cached via{" "}
@@ -1927,7 +1892,7 @@ export function SettingsScreen() {
           </div>
 
           {/* Built-In GitHub Releases Auto-Updater */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-[3px] border border-[#2A251F] bg-[#1F1C18] px-3.5 py-3">
+          <div className="poe-inset flex flex-wrap items-center justify-between gap-3 border border-[#2A251F] bg-[#1F1C18] px-3.5 py-3">
             <div>
               <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[#EDE5D5]">
                 <span>ExileVault II Updates</span>
@@ -1936,7 +1901,7 @@ export function SettingsScreen() {
                 ) : updateInfo ? (
                   <GainBadge variant="gain">Up to Date (v{updateInfo.currentVersion})</GainBadge>
                 ) : (
-                  <GainBadge variant="neutral">v1.1.4</GainBadge>
+                  <GainBadge variant="neutral">v1.1.5</GainBadge>
                 )}
               </div>
               <div className="mt-0.5 text-[11px] text-[#857C6E]">
@@ -1949,17 +1914,15 @@ export function SettingsScreen() {
 
             <div className="flex items-center gap-2">
               {updateInfo?.updateAvailable && (
-                <button
-                  type="button"
+                <PoeButton
+                  variant="bronze"
                   onClick={openUpdateModal}
-                  className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#8C7653] bg-[#3E362A] px-3 py-1.5 text-[11.5px] font-semibold text-[#EDE5D5] hover:bg-[#4F4332]"
                 >
                   <Download className="h-3.5 w-3.5 text-[#DFC38E]" />
                   <span>Install v{updateInfo.latestVersion}</span>
-                </button>
+                </PoeButton>
               )}
-              <button
-                type="button"
+              <PoeButton
                 disabled={updateChecking}
                 onClick={() =>
                   void checkForUpdates(false).then((res) => {
@@ -1970,24 +1933,22 @@ export function SettingsScreen() {
                     }
                   })
                 }
-                className="inline-flex items-center gap-1.5 rounded-[3px] border border-[#3B3328] bg-[#161412] px-3 py-1.5 text-[11.5px] text-[#C5BCB0] hover:border-[#6E5D42] hover:text-[#EDE5D5] disabled:opacity-50"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${updateChecking ? "animate-spin" : ""}`} />
                 <span>{updateChecking ? "Checking..." : "Check for Updates"}</span>
-              </button>
+              </PoeButton>
             </div>
           </div>
 
           {/* Discreet Opt-In Developer & Diagnostics Mode (Off by default for clean player UI) */}
           <div className="flex flex-col gap-2.5 border-t border-[#2A251F] pt-3">
-            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-[3px] border border-[#2A251F] bg-[#12100E] px-3.5 py-2.5">
+            <label className="poe-inset flex cursor-pointer items-center justify-between gap-3 border border-[#2A251F] bg-[#12100E] px-3.5 py-2.5">
               <div>
                 <div className="text-[12px] font-medium text-[#C5BCB0]">
                   Advanced / Developer Tools
                 </div>
                 <div className="text-[11px] text-[#857C6E]">
-                  Reveals Tab Detector Diagnostics, Custom Whisper Regexes, HUD Preview, and cache
-                  paths
+                  Show advanced options for stash detection, trade messages and overlay testing
                 </div>
               </div>
               <input
@@ -2006,12 +1967,12 @@ export function SettingsScreen() {
                     ),
                   )
                 }
-                className="h-4 w-4 shrink-0 accent-[#8C7653]"
+                className="poe-check shrink-0"
               />
             </label>
 
             {settings.developerMode && (
-              <label className="flex cursor-pointer items-center justify-between rounded-[3px] border border-[#4A3B24] bg-[#1A1510] px-3.5 py-2.5">
+              <label className="poe-inset flex cursor-pointer items-center justify-between border border-[#4A3B24] bg-[#1A1510] px-3.5 py-2.5">
                 <div>
                   <div className="flex items-center gap-1.5 text-[12px] font-medium text-[#EDE5D5]">
                     <Eye className="h-3.5 w-3.5 text-[#D99B38]" />
@@ -2025,12 +1986,12 @@ export function SettingsScreen() {
                   type="checkbox"
                   checked={settings.hudDevPreview}
                   onChange={(e) => void updateSettings({ hudDevPreview: e.target.checked })}
-                  className="h-4 w-4 accent-[#8C7653]"
+                  className="poe-check shrink-0"
                 />
               </label>
             )}
           </div>
-        </section>
+        </PoePanel>
       </div>
     </div>
   );

@@ -21,8 +21,18 @@ import {
   Scale,
   ShieldAlert,
   SlidersHorizontal,
-  X,
 } from "lucide-react";
+import {
+  PoeButton,
+  PoeCloseButton,
+  PoeDivider,
+  PoeHeaderBanner,
+  PoeInputWell,
+  PoePanel,
+  PoePlate,
+  PoeTabBar,
+} from "@/components/poe2";
+import "@/components/poe2/pricecheck.css";
 import { CurrencyConverterWidget } from "@/components/economy/CurrencyConverterWidget";
 import { PoEItemNameplate } from "@/components/items/PoEItemNameplate";
 import { PoEItemTooltip, rarityTextClass } from "@/components/items/PoEItemTooltip";
@@ -41,6 +51,7 @@ import {
   type DevSampleFixture,
 } from "@/lib/priceCheck";
 import { isTauriRuntime, type HudInteractiveRect } from "@/lib/tauri";
+import { sanitizeUserError } from "@/lib/errors";
 import { useAppStore } from "@/store/useAppStore";
 import { useComplexQueryStore } from "@/store/useComplexQueryStore";
 import { categoryCacheKey, useEconomyStore } from "@/store/useEconomyStore";
@@ -498,6 +509,7 @@ export function PriceCheckPopup({
   onPointerDraggingChange,
   onClose,
 }: PriceCheckPopupProps) {
+  const developerMode = useAppStore((s) => s.settings.developerMode);
   const parsedItem = usePriceCheckStore((s) => s.parsedItem);
   const couldValue = usePriceCheckStore((s) => s.couldValue);
   const waystoneDanger = usePriceCheckStore((s) => s.waystoneDanger);
@@ -610,10 +622,10 @@ export function PriceCheckPopup({
   }, [initialRawText, triggerNonce, league, parseAndCheck]);
 
   useEffect(() => {
-    if (!isTauriRuntime()) {
+    if (developerMode && !isTauriRuntime()) {
       void loadDevSampleFixtures().then(setDevSamples);
     }
-  }, []);
+  }, [developerMode]);
 
   const isExchangeCardMode = Boolean(
     (quickValuation?.isExchangeFastPath || exchangeUnavailable) && !forceTradeOnExchange && !result,
@@ -789,6 +801,47 @@ export function PriceCheckPopup({
     };
   }, [onInteractiveRectsChange, onPointerDraggingChange]);
 
+  // Keep window listeners as a fallback if WebView2 releases capture outside a handle.
+  const trackPointer = (
+    e: React.PointerEvent<HTMLDivElement>,
+    move: (event: PointerEvent) => void,
+    onFinish?: () => void,
+  ) => {
+    const { currentTarget: handle, pointerId } = e;
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId === pointerId) move(ev);
+    };
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onPointerEnd);
+      window.removeEventListener("pointercancel", onPointerEnd);
+      window.removeEventListener("blur", finish);
+      handle.removeEventListener("lostpointercapture", onPointerEnd);
+      if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
+      activePointerCleanupRef.current = null;
+      onPointerDraggingChange?.(false);
+    };
+    const finish = () => {
+      cleanup();
+      setInteracting(false);
+      onFinish?.();
+    };
+    const onPointerEnd = (ev: PointerEvent) => {
+      if (ev.pointerId === pointerId) finish();
+    };
+    activePointerCleanupRef.current = cleanup;
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onPointerEnd);
+    window.addEventListener("pointercancel", onPointerEnd);
+    window.addEventListener("blur", finish);
+    handle.addEventListener("lostpointercapture", onPointerEnd);
+    try {
+      handle.setPointerCapture(pointerId);
+    } catch {
+      // Window listeners still end the interaction if the native pointer has gone away.
+    }
+  };
+
   const startDragMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     if ((e.target as HTMLElement).closest("button, input, textarea")) return;
@@ -812,27 +865,7 @@ export function PriceCheckPopup({
       setPos({ left: Math.round(nextLeft), top: Math.round(nextTop) });
     };
 
-    const cleanup = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-      window.removeEventListener("blur", onUp);
-      onPointerDraggingChange?.(false);
-      if (activePointerCleanupRef.current === cleanup) {
-        activePointerCleanupRef.current = null;
-      }
-    };
-
-    const onUp = () => {
-      cleanup();
-      setInteracting(false);
-    };
-
-    activePointerCleanupRef.current = cleanup;
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
-    window.addEventListener("blur", onUp);
+    trackPointer(e, onMove);
   };
 
   const startResize = (dir: ResizeDir) => (e: React.PointerEvent<HTMLDivElement>) => {
@@ -891,28 +924,7 @@ export function PriceCheckPopup({
       }
     };
 
-    const cleanup = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-      window.removeEventListener("blur", onUp);
-      onPointerDraggingChange?.(false);
-      if (activePointerCleanupRef.current === cleanup) {
-        activePointerCleanupRef.current = null;
-      }
-    };
-
-    const onUp = () => {
-      cleanup();
-      setInteracting(false);
-      savePopupSize(sizeStorageKey, latestSize);
-    };
-
-    activePointerCleanupRef.current = cleanup;
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
-    window.addEventListener("blur", onUp);
+    trackPointer(e, onMove, () => savePopupSize(sizeStorageKey, latestSize));
   };
 
   const resetPopupSize = () => {
@@ -1551,7 +1563,10 @@ export function PriceCheckPopup({
   }, [result, displayCurr]);
 
   const displayError = error
-    ? error.replace(/^(?:Network|Api|Trade|Auth)\s+error:\s*/i, "").trim()
+    ? sanitizeUserError(error, "Price check request failed.", developerMode)
+    : null;
+  const tradeWarning = result?.warning
+    ? sanitizeUserError(result.warning, "Some listings could not be loaded.", developerMode)
     : null;
   const isTooComplexError = Boolean(
     displayError && displayError.toLowerCase().includes("too complex"),
@@ -1664,7 +1679,7 @@ export function PriceCheckPopup({
       >
         <span className="truncate">{labelText}</span>
         {canToggleBaseVsCat && (
-          <span className="rounded-[2px] border border-[#6E5D42]/70 bg-[#0E0C0A]/80 px-1 py-[0.5px] font-sans text-[8.5px] font-medium tracking-normal uppercase text-[#D8C293]">
+          <span className="border border-[#6E5D42]/70 bg-[#0E0C0A]/80 px-1 py-[0.5px] font-sans text-[8.5px] font-medium tracking-normal uppercase text-[#D8C293]">
             {filters.matchBaseType ? "Base" : "Class"}
           </span>
         )}
@@ -1713,7 +1728,8 @@ export function PriceCheckPopup({
             }
             updateFilters(patch);
           }}
-          className={`font-poe flex h-[22px] min-w-0 items-center justify-center gap-1.5 rounded-[2px] border px-2 text-[14.5px] font-normal tracking-normal transition-colors focus:outline-none ${
+          aria-pressed={active}
+          className={`poe-market-toggle font-poe ${
             active
               ? "border-[#544A3C] bg-[#1D1A16] text-[#9A9A9A]"
               : "border-transparent bg-transparent text-[#7F7F7F] hover:bg-[#161411] hover:text-[#A5A5A5]"
@@ -1728,7 +1744,7 @@ export function PriceCheckPopup({
           {prop.q20Tag && (
             <span
               title={prop.tooltip}
-              className="font-sans shrink-0 rounded-[2px] border border-[#6E5D42]/80 bg-[#241D12] px-1 py-[0.5px] text-[8.5px] font-semibold tracking-wide text-[#DFC38E] uppercase"
+              className="font-sans shrink-0 border border-[#6E5D42]/80 bg-[#241D12] px-1 py-[0.5px] text-[8.5px] font-semibold tracking-wide text-[#DFC38E] uppercase"
             >
               Q20
             </span>
@@ -1812,6 +1828,7 @@ export function PriceCheckPopup({
     void runSearch(league);
   }, [filters, scoreDetailByModIndex, updateModFilter, updateCombinedMod, runSearch, league]);
 
+  const pickerVisible = showUnidentifiedPicker && !parsing && Boolean(filters);
   const hasListingsPane = Boolean(result || (searching && !dirtyFilters));
   const viewportMaxH =
     typeof window !== "undefined" ? Math.max(320, window.innerHeight - pos.top - 12) : 860;
@@ -1830,7 +1847,8 @@ export function PriceCheckPopup({
       )}
 
       {/* Moveable & Resizable Evaluate-Style Obsidian-Gold Card */}
-      <div
+      <PoePanel
+        variant="recessed"
         ref={dialogRef}
         role="dialog"
         aria-label="ExileVault II Price Check"
@@ -1843,57 +1861,55 @@ export function PriceCheckPopup({
           height: size.height !== null ? `${size.height}px` : undefined,
           maxHeight: `${viewportMaxH}px`,
         }}
-        className={`pointer-events-auto fixed z-50 flex max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-[3px] border border-[#443A2E] bg-[#0C0B09]/[0.97] text-[#EDE5D5] shadow-[0_22px_60px_rgba(0,0,0,0.95),0_0_0_1px_rgba(110,93,66,0.24)] focus:outline-none ${
-          interacting ? "select-none" : ""
-        }`}
+        className={`poe-evaluate ${interacting ? "select-none" : ""}`}
       >
-        {/* 1. Native 28px Draggable Titlebar (Double-click resets size) */}
+        {/* The title and picker share a drag handle. Controls stay outside the drag path. */}
         <div
           onPointerDown={startDragMove}
           onDoubleClick={resetPopupSize}
           title="Drag to move · Double-click to reset size"
-          className="flex h-[28px] shrink-0 cursor-grab items-center justify-between border-b border-[#24201B] bg-[#141210] px-2.5 active:cursor-grabbing"
+          className={pickerVisible ? "poe-pick-header" : "poe-eval-bar"}
         >
-          <div className="flex min-w-0 items-center gap-1.5">
-            <Scale className="h-3.5 w-3.5 shrink-0 text-[#B39869]" />
-            <span className="truncate text-[11px] font-medium text-[#9D9487]">
-              ExileVault II · Evaluate <span className="text-[#E5DDD0]">({league})</span>
-            </span>
-          </div>
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
+          {pickerVisible ? (
+            <PoeHeaderBanner onClose={handleClose} closeLabel="Close Price Check">
+              Select Item
+            </PoeHeaderBanner>
+          ) : (
+            <div className="flex min-w-0 items-center gap-1.5">
+              <Scale size={15} className="shrink-0" />
+              <span className="truncate">Evaluate · {league}</span>
+            </div>
+          )}
+          <div
+            className="poe-eval-actions"
+            onPointerDown={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+          >
+            <PoeButton
+              size="xs"
+              variant={pasteOpen ? "gold" : "iron"}
+              aria-pressed={pasteOpen}
               onClick={() => setPasteOpen((v) => !v)}
               title="Paste Path of Exile 2 item text"
-              className={`flex h-[20px] items-center gap-1 rounded-[2px] px-1.5 text-[10px] transition-colors ${
-                pasteOpen
-                  ? "bg-[#30281E] text-[#EDE5D5]"
-                  : "text-[#8C8375] hover:bg-[#1F1C18] hover:text-[#EDE5D5]"
-              }`}
             >
               <ClipboardPaste className="h-3 w-3" />
               <span>Paste</span>
-            </button>
+            </PoeButton>
             {!isExchangeCardMode && !showUnidentifiedPicker && (
-              <button
-                type="button"
+              <PoeButton
+                size="xs"
+                variant="ghost"
                 disabled={!parsedItem}
                 onClick={() => void runSearch(league)}
                 title="Refresh live trade listings"
-                className="flex h-[20px] w-[20px] items-center justify-center rounded-[2px] text-[#8C8375] transition-colors hover:bg-[#1F1C18] hover:text-[#EDE5D5] disabled:opacity-40"
+                className="poe-eval-icon"
               >
                 <RefreshCw className={`h-3 w-3 ${searching ? "animate-spin text-[#DFC38E]" : ""}`} />
-              </button>
+              </PoeButton>
             )}
-            <button
-              type="button"
-              onClick={handleClose}
-              aria-label="Close Price Check"
-              title="Close (Esc)"
-              className="flex h-[20px] w-[20px] items-center justify-center rounded-[2px] text-[#8C8375] transition-colors hover:bg-[#2E1818] hover:text-[#F0A4A4]"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+            {!pickerVisible && (
+              <PoeCloseButton onClick={handleClose} aria-label="Close Price Check" title="Close (Esc)" />
+            )}
           </div>
         </div>
 
@@ -1902,26 +1918,27 @@ export function PriceCheckPopup({
           <div className="shrink-0 border-b border-[#2A251F] bg-[#13110E] px-3 py-2.5">
             <div className="flex items-center justify-between text-[11px] text-[#C5BCB0]">
               <span>Paste PoE 2 Ctrl+C / Ctrl+Alt+C item text</span>
-              <button
-                type="button"
+              <PoeButton
+                size="xs"
+                variant="bronze"
                 onClick={handleParseDraft}
                 disabled={!pasteDraft.trim()}
-                className="rounded-[2px] border border-[#6E5D42] bg-[#3E362A] px-2.5 py-0.5 text-[11px] font-medium text-[#EDE5D5] hover:bg-[#4F4434] disabled:opacity-45"
               >
                 Evaluate
-              </button>
+              </PoeButton>
             </div>
             <textarea
               rows={3}
               value={pasteDraft}
               onChange={(e) => setPasteDraft(e.target.value)}
               placeholder="Rarity: Rare&#10;Golem Edge&#10;Soaring Spear&#10;--------..."
-              className="mt-1.5 w-full rounded-[2px] border border-[#2A251F] bg-[#0B0A08] p-1.5 font-mono text-[10.5px] text-[#EDE5D5] placeholder-[#6E665A] focus:border-[#6E5D42] focus:outline-none"
+              className="poe-input-well poe-paste"
             />
-            {devSamples.length > 0 && (
+            {developerMode && devSamples.length > 0 && (
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {devSamples.map((s) => (
-                  <button
+                  <PoeButton
+                    size="xs"
                     key={s.id}
                     type="button"
                     onClick={() => {
@@ -1931,10 +1948,9 @@ export function PriceCheckPopup({
                       setHoverAnchor(null);
                       void parseAndCheck(league, s.rawText, true);
                     }}
-                    className="rounded-[2px] border border-[#2D2822] bg-[#1B1815] px-2 py-0.5 text-[10px] transition-colors hover:border-[#6E5D42]"
                   >
                     <span className={rarityTextClass(s.rarity)}>{s.label}</span>
-                  </button>
+                  </PoeButton>
                 ))}
               </div>
             )}
@@ -1962,7 +1978,7 @@ export function PriceCheckPopup({
               <strong className="text-[#C5BCB0]">Paste</strong> above.
             </p>
             {displayError && (
-              <div className="mt-1 rounded-[2px] border border-[#5C2B2B] bg-[#281414] px-3 py-1.5 text-[11px] text-[#F0A4A4]">
+              <div className="mt-1 border border-[#5C2B2B] bg-[#281414] px-3 py-1.5 text-[11px] text-[#F0A4A4]">
                 {displayError}
               </div>
             )}
@@ -1971,18 +1987,11 @@ export function PriceCheckPopup({
 
         {/* Active Item Content */}
         {!parsing && parsedItem && filters && (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div className="poe-eval-body flex min-h-0 flex-1 flex-col overflow-y-auto">
             {showUnidentifiedPicker ? (
               /* UNIDENTIFIED UNIQUE DISAMBIGUATION: ExileVault II "Select Item" 3-Column Art Picker */
-              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                <div className="shrink-0 border-b border-[#24201B] bg-[#110F0D] px-4 py-3 text-center">
-                  <div className="flex items-center justify-center gap-2.5">
-                    <span className="h-px w-8 bg-gradient-to-r from-transparent to-[#6E5D42]" />
-                    <h2 className="font-display text-[17px] font-semibold tracking-[0.04em] text-[#EDE5D5]">
-                      Select Item
-                    </h2>
-                    <span className="h-px w-8 bg-gradient-to-l from-transparent to-[#6E5D42]" />
-                  </div>
+              <div className="flex min-h-[238px] flex-1 flex-col overflow-hidden">
+                <div className="poe-pick-info">
                   <div className="mt-1 flex items-center justify-center gap-1.5 text-[11.5px] text-[#857C6E]">
                     <span>Unidentified</span>
                     <span className="font-poe text-[14.5px] text-[#AF6025]">
@@ -1993,12 +2002,13 @@ export function PriceCheckPopup({
                       {unidentifiedCandidates.length} Uniques
                     </span>
                   </div>
-                  <p className="mt-0.5 text-[10.5px] text-[#7D7568]">
-                    Pick the matching 2D artwork to price check unidentified listings on Trade.
+                  <p>
+                    Choose the matching artwork to search unidentified listings.
                   </p>
+                  <PoeDivider />
                 </div>
 
-                <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+                <div className="min-h-0 flex-1 overflow-y-auto px-3 py-1.5">
                   <div className="grid grid-cols-3 gap-2">
                     {unidentifiedCandidates.map((cand) => {
                       const hasPrice = Boolean(cand.priceExalt && cand.priceExalt > 0);
@@ -2016,22 +2026,15 @@ export function PriceCheckPopup({
                           key={`${cand.name}::${cand.baseType}`}
                           type="button"
                           onClick={() => void selectUnidentifiedUnique(league, cand)}
-                          className="group relative flex flex-col items-center gap-1.5 rounded-[3px] border border-[#2A251F] bg-[#161412] px-2.5 pt-3 pb-2.5 text-center transition-all hover:border-[#8C7653] hover:bg-[#1F1C18] hover:shadow-[0_0_16px_rgba(175,96,37,0.22),inset_0_1px_0_rgba(223,195,142,0.16)] focus:border-[#A48B62] focus:outline-none"
+                          className="poe-candidate group"
                         >
                           {priceLabel && (
-                            <span
-                              title="Cached market reference price"
-                              className={`absolute top-1.5 right-1.5 rounded-[2px] border px-1.5 py-[1px] text-[9.5px] font-semibold tabular-nums ${
-                                useDiv
-                                  ? "border-[#6E5D42]/85 bg-[#261E12] text-[#E6CB94]"
-                                  : "border-[#342E26] bg-[#1C1915] text-[#C5BCB0]"
-                              }`}
-                            >
+                            <PoePlate tone={useDiv ? "gold" : "currency"} className="poe-candidate-price" title="Market price">
                               {priceLabel}
-                            </span>
+                            </PoePlate>
                           )}
 
-                          <div className="flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-[3px] border border-[#2C261E] bg-[#0D0C0A] transition-colors group-hover:border-[#6E5D42]/80">
+                          <div className="poe-art-slot">
                             <AssetImage
                               src={cand.iconUrl}
                               alt={cand.name}
@@ -2044,7 +2047,7 @@ export function PriceCheckPopup({
                           </div>
 
                           <div className="flex min-w-0 w-full flex-col items-center">
-                            <span className="line-clamp-2 text-[12px] font-medium leading-[1.2] text-[#F3EEE4] group-hover:text-[#FAF2E1]">
+                            <span className="font-poe line-clamp-2 text-[14px] font-medium leading-[1.2] text-[#F3EEE4] group-hover:text-[#FAF2E1]">
                               {cand.name}
                             </span>
                             <span className="mt-0.5 w-full truncate text-[10.5px] text-[#857C6E]">
@@ -2058,15 +2061,13 @@ export function PriceCheckPopup({
                 </div>
 
                 <div className="shrink-0 border-t border-[#24201B] bg-[#110F0D] px-3 py-2">
-                  <button
-                    type="button"
+                  <PoeButton
+                    variant="bronze"
                     onClick={() => void searchAnyUnidentifiedUnique(league)}
-                    className="flex h-[30px] w-full items-center justify-center gap-1.5 rounded-[2px] border border-[#3B3328] bg-[#181512] text-[11.5px] font-medium text-[#C5BCB0] transition-colors hover:border-[#6E5D42] hover:bg-[#221D16] hover:text-[#EDE5D5]"
+                    className="w-full"
                   >
-                    <span className="text-[#A48B62]">◇</span>
                     <span>Search Any Unidentified {parsedItem.baseType}</span>
-                    <span className="text-[#A48B62]">◇</span>
-                  </button>
+                  </PoeButton>
                 </div>
               </div>
             ) : (
@@ -2085,15 +2086,14 @@ export function PriceCheckPopup({
 
                 {/* Compact "← Change Item" subbar whenever a Unique was picked (or "Search Any" was used) */}
                 {canChangeUnidentifiedItem && (
-                  <div className="mx-2.5 mb-1.5 flex shrink-0 items-center justify-between gap-2 rounded-[2px] border border-[#383024] bg-[#14120F] px-2 py-1 text-[10.5px]">
-                    <button
-                      type="button"
+                  <div className="mx-2.5 mb-1.5 flex shrink-0 items-center justify-between gap-2 border border-[#383024] bg-[#14120F] px-2 py-1 text-[10.5px]">
+                    <PoeButton
+                      size="xs"
                       onClick={reopenUnidentifiedPicker}
-                      className="inline-flex items-center gap-1 rounded-[2px] border border-[#5C4E3C] bg-[#1F1A13] px-2 py-0.5 font-medium text-[#DFC38E] transition-colors hover:border-[#8C7653] hover:bg-[#2A2217] hover:text-[#F5E6C4]"
                     >
                       <ArrowLeft className="h-3 w-3" />
                       <span>Change Item</span>
-                    </button>
+                    </PoeButton>
                     <span className="truncate text-[#857C6E]">
                       {unidentifiedSearchAny
                         ? `Searching all unidentified Unique ${parsedItem.baseType}s`
@@ -2107,13 +2107,14 @@ export function PriceCheckPopup({
               !(Number(quickValuation.exaltPerDivine) > 0)) ? (
               <div className="flex flex-1 flex-col items-center justify-center gap-3 text-[#E5C98B]">
                 Exchange prices are unavailable.
-                <button type="button" className="underline" onClick={() => {
+                <PoeButton
+                  variant="bronze" onClick={() => {
                   setForceTradeOnExchange(true);
                   void runSearch(league);
-                }}>Search trade listings</button>
+                }}>Search trade listings</PoeButton>
               </div>
             ) : isExchangeCardMode && quickValuation ? (
-              <div className="min-h-0 flex-1 overflow-y-auto">
+              <div className="shrink-0">
                 <CurrencyExchangeCard
                   league={league}
                   item={parsedItem}
@@ -2134,7 +2135,7 @@ export function PriceCheckPopup({
               <>
                 {/* Waystone Danger Callout Bar */}
                 {isWaystone && dangerousSummaryMatches.length > 0 && (
-                  <div className="mx-2.5 mb-1.5 shrink-0 rounded-[3px] border border-[#6E2A2A] bg-[#211111] px-2.5 py-1.5">
+                  <div className="mx-2.5 mb-1.5 shrink-0 border border-[#6E2A2A] bg-[#211111] px-2.5 py-1.5">
                     <div className="flex flex-wrap items-center justify-between gap-1.5">
                       <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#F28C8C]">
                         <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-[#E05A5A]" />
@@ -2142,12 +2143,12 @@ export function PriceCheckPopup({
                       </div>
                       <div className="flex items-center gap-1.5 text-[10px] font-semibold tabular-nums">
                         {(waystoneDanger?.deadlyCount ?? 0) > 0 && (
-                          <span className="rounded-[2px] border border-[#7E2D2D] bg-[#361515] px-1.5 py-[1px] text-[#FF8C8C]">
+                          <span className="border border-[#7E2D2D] bg-[#361515] px-1.5 py-[1px] text-[#FF8C8C]">
                             {waystoneDanger?.deadlyCount} Deadly
                           </span>
                         )}
                         {(waystoneDanger?.cautionCount ?? 0) > 0 && (
-                          <span className="rounded-[2px] border border-[#73511E] bg-[#2D200E] px-1.5 py-[1px] text-[#F0B85A]">
+                          <span className="border border-[#73511E] bg-[#2D200E] px-1.5 py-[1px] text-[#F0B85A]">
                             {waystoneDanger?.cautionCount} Caution
                           </span>
                         )}
@@ -2158,7 +2159,7 @@ export function PriceCheckPopup({
                         <span
                           key={`${dm.modIndex}-${dm.modId}`}
                           title={dm.description}
-                          className={`rounded-[2px] border px-1.5 py-[1px] text-[10px] font-medium ${
+                          className={`border px-1.5 py-[1px] text-[10px] font-medium ${
                             dm.severity === "Deadly"
                               ? "border-[#6E2A2A] bg-[#2D1414] text-[#F5A4A4]"
                               : "border-[#63481E] bg-[#261B0D] text-[#ECC072]"
@@ -2174,13 +2175,13 @@ export function PriceCheckPopup({
                 {/* 3. Evaluate Filter & Modifier Grid (Flex-expands cleanly when resized!) */}
                 {!isCurrency && (
                   <div
-                    className={`flex min-h-0 flex-col px-2.5 ${
-                      hasListingsPane ? "shrink min-h-[150px]" : "flex-1"
+                    className={`flex min-h-[100px] flex-col px-2.5 ${
+                      hasListingsPane ? "shrink" : "flex-1"
                     }`}
                   >
                     <div
                       onScroll={() => setHoverAnchor(null)}
-                      className={`flex flex-col gap-[2px] overflow-y-auto py-1 pr-0.5 ${
+                      className={`poe-eval-filters flex flex-col gap-[2px] overflow-y-auto py-1 pr-0.5 ${
                         hasListingsPane
                           ? size.height !== null
                             ? "max-h-[48vh]"
@@ -2192,7 +2193,7 @@ export function PriceCheckPopup({
                       {!isUnique && (
                         <div className={`grid ${gridColsClass} items-center gap-x-1.5`}>
                           <span />
-                          <div className="font-poe flex h-[22px] items-center justify-center gap-1.5 text-[14.5px] font-normal tracking-normal text-[#7F7F7F]">
+                          <div className="font-poe flex h-[22px] items-center gap-1.5 pl-1 text-[14px] text-[#b5aa96]">
                             <span>Item Rarity:</span>
                             <span className={rarityTextClass(parsedItem.rarity)}>
                               {parsedItem.rarity}
@@ -2226,16 +2227,16 @@ export function PriceCheckPopup({
                         </div>
                       )}
 
-                      {/* Clean Borderless TIERING / SCORING / MIN / MAX Header (only when combat/mod rows exist) */}
+                      {/* Keep the column strip aligned with the filter rows. */}
                       {(combatRows.length > 0 ||
                         visibleSameStatRows.length > 0 ||
                         visibleCrossCombinedRows.length > 0 ||
                         visibleModRows.length > 0) && (
                         <div
-                          className={`mt-1 grid ${gridColsClass} items-center gap-x-1.5 py-0.5 text-[9px] font-semibold tracking-wider text-[#7F7F7F] uppercase`}
+                          className={`poe-market-strip grid ${gridColsClass} items-center gap-x-1.5`}
                         >
                           <span className="text-center">Tiering</span>
-                          <span />
+                          <span className="pl-1">Stats</span>
                           {showScoringCol && <span className="pr-1 text-right">Scoring</span>}
                           <span className="text-center">Min</span>
                           <span className="text-center">Max</span>
@@ -2272,7 +2273,8 @@ export function PriceCheckPopup({
                               })
                             }
                             onMouseLeave={() => setHoverAnchor(null)}
-                            className={`font-poe flex min-h-[23px] min-w-0 items-center justify-center gap-1.5 rounded-[2px] border px-2 py-[2px] text-center text-[15px] font-normal leading-[1.15] tracking-normal transition-colors focus:outline-none ${
+                            aria-pressed={cf.enabled}
+                            className={`poe-market-toggle font-poe ${
                               cf.enabled
                                 ? "border-[#4A539E] bg-[#161A30] text-[#9E9EFF]"
                                 : "border-transparent bg-transparent text-[#8888FF] hover:bg-[#141622]"
@@ -2348,7 +2350,8 @@ export function PriceCheckPopup({
                                   })
                                 }
                                 onMouseLeave={() => setHoverAnchor(null)}
-                                className={`font-poe flex min-h-[23px] min-w-0 flex-1 items-center justify-center rounded-[2px] border px-2 py-[2px] text-center text-[14.5px] font-normal leading-[1.15] tracking-normal transition-colors focus:outline-none ${
+                                aria-pressed={cf.enabled}
+                                className={`poe-market-toggle font-poe flex-1 ${
                                   cf.enabled
                                     ? "border-[#8A6F3E] bg-[#261E12] text-[#FAF0D2]"
                                     : "border-[#322A1F] bg-[#16130F] text-[#E6D4B0] hover:border-[#6E5D42]"
@@ -2368,7 +2371,7 @@ export function PriceCheckPopup({
                                       enabled: true,
                                     })
                                   }
-                                  className={`h-[21px] shrink-0 rounded-[2px] border px-1 text-[8.5px] font-semibold uppercase tabular-nums ${
+                                  className={`h-[21px] shrink-0 border px-1 text-[8.5px] font-semibold uppercase tabular-nums ${
                                     isCount
                                       ? "border-[#4A6A9C] bg-[#18253A] text-[#A8C4FF]"
                                       : "border-[#6E5D42] bg-[#241D12] text-[#E8CF96]"
@@ -2503,7 +2506,8 @@ export function PriceCheckPopup({
                                     })
                                   }
                                   onMouseLeave={() => setHoverAnchor(null)}
-                                  className={`font-poe flex min-h-[23px] min-w-0 flex-1 items-center justify-center gap-1.5 rounded-[2px] border px-2 py-[2px] text-center text-[15px] font-normal leading-[1.15] tracking-normal transition-colors focus:outline-none ${getModButtonStyle(
+                                  aria-pressed={enabled}
+                                  className={`poe-market-toggle font-poe flex-1 ${getModButtonStyle(
                                     mod,
                                     {
                                       matched,
@@ -2518,7 +2522,7 @@ export function PriceCheckPopup({
                                   {renderModTextContent(mod)}
                                   {(isDeadly || isCaution || isBonus) && (
                                     <span
-                                      className={`font-sans shrink-0 rounded-[2px] px-1 py-[1px] text-[8.5px] font-bold uppercase ${
+                                      className={`font-sans shrink-0 px-1 py-[1px] text-[8.5px] font-bold uppercase ${
                                         isDeadly
                                           ? "bg-[#4A1919] text-[#FF9494]"
                                           : isCaution
@@ -2544,7 +2548,7 @@ export function PriceCheckPopup({
                                         ? `Matching any explicit roll (click to filter specifically as ${mod.group})`
                                         : `Filtering strictly as ${mod.group} modifier (click for any explicit)`
                                     }
-                                    className={`h-[21px] shrink-0 rounded-[2px] border px-1 text-[8.5px] font-medium transition-colors ${
+                                    className={`h-[21px] shrink-0 border px-1 text-[8.5px] font-medium transition-colors ${
                                       !filter.useExplicitStat && mod.group === "fractured"
                                         ? "border-[#7A6940] bg-[#221D13] text-[#D8C18B] hover:border-[#9F8852]"
                                         : "border-[#383128] bg-[#171513] text-[#B8AE9E] hover:border-[#6E5D42] hover:text-[#EDE5D5]"
@@ -2610,7 +2614,7 @@ export function PriceCheckPopup({
                             <button
                               type="button"
                               onClick={() => setShowHiddenMods((v) => !v)}
-                              className="mx-auto flex items-center justify-center gap-1 rounded-[2px] px-2 py-0.5 text-[10.5px] text-[#8E867A] transition-colors hover:bg-[#191714] hover:text-[#DFD6C5]"
+                              className="mx-auto flex items-center justify-center gap-1 px-2 py-0.5 text-[10.5px] text-[#8E867A] transition-colors hover:bg-[#191714] hover:text-[#DFD6C5]"
                             >
                               {showHiddenMods ? (
                                 <>
@@ -2657,7 +2661,8 @@ export function PriceCheckPopup({
                                       })
                                     }
                                     onMouseLeave={() => setHoverAnchor(null)}
-                                    className={`font-poe flex min-h-[22px] min-w-0 items-center justify-center gap-1.5 rounded-[2px] border px-2 py-[2px] text-center text-[14.5px] font-normal leading-[1.15] tracking-normal transition-colors focus:outline-none ${
+                                    aria-pressed={cf.enabled}
+                                    className={`poe-market-toggle font-poe ${
                                       cf.enabled
                                         ? "border-[#4A539E] bg-[#161A30] text-[#9E9EFF]"
                                         : "border-transparent bg-transparent text-[#8888FF] hover:bg-[#141622]"
@@ -2760,7 +2765,8 @@ export function PriceCheckPopup({
                                           })
                                         }
                                         onMouseLeave={() => setHoverAnchor(null)}
-                                        className={`font-poe flex min-h-[22px] min-w-0 items-center justify-center rounded-[2px] border px-2 py-[2px] text-center text-[14.5px] font-normal leading-[1.15] tracking-normal ${getModButtonStyle(
+                                        aria-pressed={enabled}
+                                        className={`poe-market-toggle font-poe ${getModButtonStyle(
                                           mod,
                                           {
                                             matched,
@@ -2824,21 +2830,20 @@ export function PriceCheckPopup({
 
                       {/* Discreet Refresh Trade Data strip when unmatched modifiers exist (never on Currency) */}
                       {!isCurrency && unmatchedModCount > 0 && (
-                        <div className="mt-1.5 flex items-center justify-between gap-2 rounded-[3px] border border-[#3B3328]/80 bg-[#14120F] px-2.5 py-1 text-[10.5px] text-[#A49B8D]">
+                        <div className="mt-1.5 flex items-center justify-between gap-2 border border-[#3B3328]/80 bg-[#14120F] px-2.5 py-1 text-[10.5px] text-[#A49B8D]">
                           <span>
                             {unmatchedModCount} {unmatchedModCount === 1 ? "modifier is" : "modifiers are"} not searchable on Trade yet.
                           </span>
-                          <button
-                            type="button"
+                          <PoeButton
+                            size="xs"
                             disabled={refreshingTradeData}
                             onClick={() => void handleRefreshTradeDataAndReparse()}
-                            className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[#5C4E3C] bg-[#1F1C18] px-2 py-0.5 text-[10px] font-medium text-[#DFC38E] transition-colors hover:border-[#8C7653] hover:text-[#F5E6C4] disabled:opacity-50"
                           >
                             <RefreshCw
                               className={`h-2.5 w-2.5 ${refreshingTradeData ? "animate-spin" : ""}`}
                             />
                             <span>{refreshingTradeData ? "Refreshing..." : "Refresh Trade Data"}</span>
-                          </button>
+                          </PoeButton>
                         </div>
                       )}
 
@@ -2858,7 +2863,7 @@ export function PriceCheckPopup({
                               updateFilters({ corrupted: next });
                             }}
                             title="Click to cycle Corrupted filter (Any / No / Yes)"
-                            className={`font-poe flex h-[23px] items-center justify-center rounded-[2px] border text-[14.5px] font-normal tracking-normal transition-colors focus:outline-none ${
+                            className={`poe-market-state font-poe flex h-[23px] items-center border text-[14.5px] font-normal tracking-normal transition-colors focus:outline-none ${
                               filters.corrupted === "yes"
                                 ? "border-[#632626] bg-[#220A0A]/90 text-[#D20000]"
                                 : filters.corrupted === "no"
@@ -2903,7 +2908,7 @@ export function PriceCheckPopup({
                                 updateFilters({ twiceCorrupted: next });
                               }}
                               title="Click to cycle Twice Corrupted filter (Any / Yes / No)"
-                              className={`font-poe flex h-[23px] items-center justify-center rounded-[2px] border text-[14.5px] font-normal tracking-normal transition-colors focus:outline-none ${
+                              className={`poe-market-state font-poe flex h-[23px] items-center border text-[14.5px] font-normal tracking-normal transition-colors focus:outline-none ${
                                 filters.twiceCorrupted === "yes"
                                   ? "border-[#632626] bg-[#220A0A]/90 text-[#D20000]"
                                   : filters.twiceCorrupted === "no"
@@ -2945,7 +2950,7 @@ export function PriceCheckPopup({
                                 updateFilters({ fractured: next });
                               }}
                               title="Click to cycle Fractured filter (Any / Yes / No)"
-                              className={`font-poe flex h-[23px] items-center justify-center rounded-[2px] border text-[14.5px] font-normal tracking-normal transition-colors focus:outline-none ${
+                              className={`poe-market-state font-poe flex h-[23px] items-center border text-[14.5px] font-normal tracking-normal transition-colors focus:outline-none ${
                                 filters.fractured === "yes"
                                   ? "border-[#7A6940] bg-[#221D13]/90 text-[#A29162]"
                                   : filters.fractured === "no"
@@ -2986,7 +2991,7 @@ export function PriceCheckPopup({
                                 updateFilters({ identified: next });
                               }}
                               title="Click to cycle Identified status (Unidentified / Any / Identified)"
-                              className={`font-poe flex h-[23px] items-center justify-center rounded-[2px] border text-[14.5px] font-normal tracking-normal transition-colors focus:outline-none ${
+                              className={`poe-market-state font-poe flex h-[23px] items-center border text-[14.5px] font-normal tracking-normal transition-colors focus:outline-none ${
                                 filters.identified === "no"
                                   ? "border-[#6E2D2D] bg-[#240D0D]/90 text-[#E06A6A]"
                                   : filters.identified === "yes"
@@ -3023,70 +3028,43 @@ export function PriceCheckPopup({
 
                 {/* 4. Three Clean Presets + Prominent 1-Click Base ⇄ Class Toggle */}
                 {!isCurrency && (
-                  <div className="flex shrink-0 flex-wrap items-center justify-center gap-1.5 border-t border-[#221E1A] bg-[#110F0D] px-2.5 py-1.5 text-[11px]">
-                    {(
-                      [
-                        { id: "exact_match", label: "Exact Match" },
-                        { id: "broad_10", label: "Broad (-10%)" },
-                        { id: "crafting_base", label: "Crafting Base" },
-                      ] as { id: PriceCheckPresetId; label: string }[]
-                    ).map((p) => {
-                      const active = activePreset === p.id;
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => void applyPreset(league, p.id)}
-                          className={`inline-flex items-center gap-1.5 rounded-[2px] border px-2 py-0.5 transition-colors ${
-                            active
-                              ? "border-[#7E6A49] bg-[#282015] font-medium text-[#F4E7C9]"
-                              : "border-transparent bg-transparent text-[#A39A8C] hover:border-[#3A332A] hover:bg-[#191714] hover:text-[#EDE5D5]"
-                          }`}
-                        >
-                          <span
-                            className={`text-[11px] leading-none ${
-                              active ? "text-[#E5C98B]" : "text-[#7A7062]"
-                            }`}
-                          >
-                            {active ? "◆" : "◇"}
-                          </span>
-                          <span>{p.label}</span>
-                        </button>
-                      );
-                    })}
+                  <div className="poe-presets">
+                    <PoeTabBar<PriceCheckPresetId | "">
+                      aria-label="Search presets"
+                      value={activePreset ?? ""}
+                      onValueChange={(id) => {
+                        if (id) void applyPreset(league, id);
+                      }}
+                      tabs={[
+                        { value: "exact_match", label: "Exact Match" },
+                        { value: "broad_10", label: "Broad (-10%)" },
+                        { value: "crafting_base", label: "Crafting Base" },
+                      ]}
+                    />
 
                     {canToggleBaseVsCat && (
-                      <>
-                        <span
-                          aria-hidden="true"
-                          className="mx-0.5 h-3.5 w-px bg-[#2C261F]"
-                        />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateFilters({ matchBaseType: !filters.matchBaseType })
-                          }
-                          title={
-                            filters.matchBaseType
-                              ? `Searching exact base "${parsedItem.baseType}". Click to broaden to all ${parsedItem.itemClass || "items in this class"}.`
-                              : `Searching all ${parsedItem.itemClass || "items in this class"}. Click to lock exact base "${parsedItem.baseType}".`
-                          }
-                          className={`inline-flex max-w-[200px] items-center gap-1 rounded-[2px] border px-2 py-0.5 text-[10.5px] font-medium transition-colors ${
-                            filters.matchBaseType
-                              ? "border-[#6E5D42] bg-[#221B12] text-[#E8CF96] hover:border-[#9E8458]"
-                              : "border-[#383128] bg-[#181512] text-[#C5BCB0] hover:border-[#6E5D42] hover:text-[#EDE5D5]"
-                          }`}
-                        >
-                          <span className="shrink-0 text-[9px] font-semibold tracking-wider text-[#9A8B74] uppercase">
-                            {filters.matchBaseType ? "Base" : "Class"}
-                          </span>
-                          <span className="truncate">
-                            {filters.matchBaseType
-                              ? parsedItem.baseType
-                              : parsedItem.itemClass || "Category"}
-                          </span>
-                        </button>
-                      </>
+                      <PoeButton
+                        size="xs"
+                        variant={filters.matchBaseType ? "bronze" : "iron"}
+                        onClick={() =>
+                          updateFilters({ matchBaseType: !filters.matchBaseType })
+                        }
+                        title={
+                          filters.matchBaseType
+                            ? `Searching exact base "${parsedItem.baseType}". Click to broaden to all ${parsedItem.itemClass || "items in this class"}.`
+                            : `Searching all ${parsedItem.itemClass || "items in this class"}. Click to lock exact base "${parsedItem.baseType}".`
+                        }
+                        className="poe-match-mode"
+                      >
+                        <span className="shrink-0 text-[9px] font-semibold tracking-wider text-[#9A8B74] uppercase">
+                          {filters.matchBaseType ? "Base" : "Class"}
+                        </span>
+                        <span className="truncate">
+                          {filters.matchBaseType
+                            ? parsedItem.baseType
+                            : parsedItem.itemClass || "Category"}
+                        </span>
+                      </PoeButton>
                     )}
                   </div>
                 )}
@@ -3094,34 +3072,33 @@ export function PriceCheckPopup({
                 {/* 5. Error / "Query is too complex" Login CTA + Ornate Search Button */}
                 {isTooComplexError ? (
                   <div className="mx-2.5 mt-1.5 mb-2 flex shrink-0 flex-col gap-2">
-                    <div className="flex items-start gap-2 rounded-[3px] border border-[#592626] bg-[#1D1212] px-3 py-2 text-[11.5px] text-[#E6DDD0]">
+                    <div className="flex items-start gap-2 border border-[#592626] bg-[#1D1212] px-3 py-2 text-[11.5px] text-[#E6DDD0]">
                       <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#E04F4F]" />
                       <span className="leading-snug">{displayError}</span>
                     </div>
                     <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
+                      <PoeButton
+                        size="sm"
+                        variant="bronze"
                         onClick={() => void handleOpenLogin()}
-                        className="inline-flex h-[32px] items-center justify-center gap-1.5 rounded-[2px] border border-[#8E764C] bg-[#1C1812] text-[12px] font-semibold text-[#F4E7CA] transition-colors hover:border-[#B69862] hover:bg-[#272017]"
                       >
                         <LogIn className="h-3.5 w-3.5 text-[#DFC38E]" />
                         <span>Login</span>
-                      </button>
-                      <button
-                        type="button"
+                      </PoeButton>
+                      <PoeButton
+                        size="sm"
                         disabled={searching}
                         onClick={() => void runSearch(league)}
-                        className="inline-flex h-[32px] items-center justify-center gap-1.5 rounded-[2px] border border-[#473E32] bg-[#181613] text-[12px] font-semibold text-[#EDE5D5] transition-colors hover:border-[#7E6A49] hover:bg-[#241E16] disabled:opacity-50"
                       >
                         <RefreshCw className={`h-3.5 w-3.5 ${searching ? "animate-spin" : ""}`} />
                         <span>Search</span>
-                      </button>
+                      </PoeButton>
                     </div>
                   </div>
                 ) : (
                   <>
                     {hasRateLimitBanner ? (
-                      <div className="mx-2.5 mt-1.5 flex shrink-0 items-center justify-between gap-2 rounded-[2px] border border-[#6E5228] bg-[#241A10] px-2.5 py-1.5 text-[11px] text-[#E6BA67]">
+                      <div className="mx-2.5 mt-1.5 flex shrink-0 items-center justify-between gap-2 border border-[#6E5228] bg-[#241A10] px-2.5 py-1.5 text-[11px] text-[#E6BA67]">
                         <div className="flex min-w-0 items-center gap-1.5">
                           <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#D99B38]" />
                           <span className="truncate tabular-nums">
@@ -3130,30 +3107,31 @@ export function PriceCheckPopup({
                               : "Trade API ready — retry search"}
                           </span>
                         </div>
-                        <button
-                          type="button"
+                        <PoeButton
+                          size="xs"
+                          variant="bronze"
                           onClick={() => void runSearch(league)}
-                          className="inline-flex shrink-0 items-center gap-1 rounded-[2px] border border-[#7E6A49] bg-[#2B2216] px-2 py-0.5 text-[10.5px] font-semibold text-[#F4E7C9] transition-colors hover:border-[#B59763] hover:bg-[#3A2D1D]"
                         >
                           <RefreshCw className={`h-2.5 w-2.5 ${searching ? "animate-spin" : ""}`} />
                           <span>Search</span>
-                        </button>
+                        </PoeButton>
                       </div>
                     ) : (
-                      (displayError || result?.warning) && (
-                        <div className="mx-2.5 mt-1.5 flex shrink-0 items-start gap-1.5 rounded-[2px] border border-[#593E20] bg-[#241A10] px-2.5 py-1.5 text-[10.5px] text-[#D99B38]">
+                      (displayError || tradeWarning) && (
+                        <div className="mx-2.5 mt-1.5 flex shrink-0 items-start gap-1.5 border border-[#593E20] bg-[#241A10] px-2.5 py-1.5 text-[10.5px] text-[#D99B38]">
                           <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
-                          <span className="leading-snug">{displayError || result?.warning}</span>
+                          <span className="leading-snug">{displayError || tradeWarning}</span>
                         </div>
                       )
                     )}
 
                     {!result && (
                       <div className="flex shrink-0 items-center gap-1.5 px-2.5 pt-1.5 pb-1.5">
-                        <button
-                          type="button"
+                        <PoeButton
+                          size="md"
+                          variant="bronze"
                           onClick={() => void runSearch(league)}
-                          className="flex h-[32px] flex-1 items-center justify-center gap-2 rounded-[2px] border border-[#7E6A49] bg-[#1B1712] text-[12px] font-semibold tracking-wide text-[#F3E6C8] transition-colors hover:border-[#B59763] hover:bg-[#272017]"
+                          className="flex-1"
                         >
                           {searching ? (
                             <>
@@ -3161,21 +3139,16 @@ export function PriceCheckPopup({
                               <span>Searching…</span>
                             </>
                           ) : (
-                            <>
-                              <span className="text-[#C8AE79]">◇</span>
-                              <span>Search</span>
-                              <span className="text-[#C8AE79]">◇</span>
-                            </>
+                            <span>Search</span>
                           )}
-                        </button>
+                        </PoeButton>
                         {showCancelButton && (
-                          <button
-                            type="button"
+                          <PoeButton
+                            size="xs"
                             onClick={cancelSearch}
-                            className="flex h-[32px] shrink-0 items-center justify-center rounded-[2px] border border-[#4A3B2E] bg-[#171310] px-2.5 text-[11px] font-medium text-[#C5BCB0] transition-colors hover:border-[#8C4D4D] hover:bg-[#281616] hover:text-[#F4B4B4]"
                           >
                             Cancel
-                          </button>
+                          </PoeButton>
                         )}
                       </div>
                     )}
@@ -3186,7 +3159,7 @@ export function PriceCheckPopup({
                 {hasListingsPane && (
                   <>
                     {estimatedDisplay && (
-                      <div className="flex shrink-0 items-center justify-between gap-3 border-y border-[#28241F] bg-[#0B0A08] px-3.5 py-1.5">
+                      <div className="poe-estimate">
                         <div className="flex flex-col">
                           <div className="flex items-center gap-1 text-[9.5px] tracking-wider text-[#857C6E] uppercase">
                             <span>Estimated Value</span>
@@ -3285,11 +3258,11 @@ export function PriceCheckPopup({
 
                         <div className="flex items-center gap-1">
                           {(dirtyFilters || searching) && (
-                            <button
-                              type="button"
+                            <PoeButton
+                              size="xs"
+                              variant="bronze"
                               onClick={() => void runSearch(league)}
                               title="Search immediately with current filters"
-                              className="inline-flex h-[20px] items-center gap-1 rounded-[2px] border border-[#6E5D42] bg-[#241D12] px-2 text-[10px] font-semibold text-[#F4E7C9] transition-colors hover:border-[#A48B62] hover:bg-[#302617]"
                             >
                               {searching ? (
                                 <>
@@ -3299,22 +3272,21 @@ export function PriceCheckPopup({
                               ) : (
                                 <span>Search</span>
                               )}
-                            </button>
+                            </PoeButton>
                           )}
                           {showCancelButton && (
-                            <button
-                              type="button"
+                            <PoeButton
+                              size="xs"
                               onClick={cancelSearch}
-                              className="inline-flex h-[20px] items-center rounded-[2px] border border-[#4A3B2E] bg-[#171310] px-1.5 text-[10px] text-[#C5BCB0] hover:border-[#8C4D4D] hover:text-[#F4B4B4]"
                             >
                               Cancel
-                            </button>
+                            </PoeButton>
                           )}
                           <button
                             type="button"
                             onClick={() => void runSearch(league)}
                             title="Refresh results"
-                            className="flex h-[20px] w-[20px] items-center justify-center rounded-[2px] text-[#9A9184] transition-colors hover:bg-[#1E1B17] hover:text-[#EDE5D5]"
+                            className="flex h-[20px] w-[20px] items-center justify-center text-[#9A9184] transition-colors hover:bg-[#1E1B17] hover:text-[#EDE5D5]"
                           >
                             <RefreshCw className={`h-3 w-3 ${searching ? "animate-spin" : ""}`} />
                           </button>
@@ -3373,7 +3345,7 @@ export function PriceCheckPopup({
                         size.height === null ? "max-h-[260px]" : ""
                       }`}
                     >
-                      <div className="grid shrink-0 grid-cols-[26px_96px_38px_40px_1fr_56px] items-center gap-1.5 border-y border-[#2A2622] bg-[#1A1816] px-2.5 py-1 text-[10px] font-medium text-[#B5ADA0]">
+                      <div className="poe-listing-grid poe-market-strip">
                         <span aria-hidden="true" />
                         <span className="inline-flex items-center gap-0.5 text-[#EDE5D5]">
                           <ArrowUp className="h-3 w-3 shrink-0 text-[#B8B0A2]" />
@@ -3385,54 +3357,51 @@ export function PriceCheckPopup({
                         <span className="text-right">Listed</span>
                       </div>
 
-                      <div className="min-h-0 flex-1 divide-y divide-[#1B1917] overflow-y-auto">
+                      <div className="poe-listings">
                         {searching && !result ? (
                           <div className="flex items-center justify-center gap-2.5 py-8 text-[11.5px] text-[#857C6E]">
                             <Loader2 className="h-3.5 w-3.5 animate-spin text-[#C2A677]" />
                             <span>Searching…</span>
                             {showCancelButton && (
-                              <button
-                                type="button"
+                              <PoeButton
+                                size="xs"
                                 onClick={cancelSearch}
-                                className="rounded-[2px] border border-[#4A3B2E] bg-[#171310] px-2 py-0.5 text-[10.5px] font-medium text-[#C5BCB0] transition-colors hover:border-[#8C4D4D] hover:bg-[#281616] hover:text-[#F4B4B4]"
                               >
                                 Cancel
-                              </button>
+                              </PoeButton>
                             )}
                           </div>
                         ) : result && result.listings.length === 0 ? (
                           <div className="flex flex-col items-center justify-center gap-2 px-4 py-5 text-center text-[11.5px] text-[#857C6E]">
                             <span>No matching listings for the current filters.</span>
                             <div className="flex flex-wrap items-center justify-center gap-1.5">
-                              <button
-                                type="button"
+                              <PoeButton
+                                size="xs"
+                                variant="bronze"
                                 onClick={() => {
                                   relaxAllFilters(0.15, null);
                                   void runSearch(league);
                                 }}
-                                className="rounded-[2px] border border-[#6E5D42] bg-[#221B12] px-2.5 py-1 text-[10.5px] font-medium text-[#F0DFB8] transition-colors hover:border-[#A48B62] hover:bg-[#2E2518]"
                               >
                                 Relax -15%
-                              </button>
+                              </PoeButton>
                               {canToggleBaseVsCat && filters.matchBaseType && (
-                                <button
-                                  type="button"
+                                <PoeButton
+                                  size="xs"
                                   onClick={() =>
                                     void updateFiltersAndSearch(league, { matchBaseType: false })
                                   }
-                                  className="rounded-[2px] border border-[#4A4033] bg-[#1B1814] px-2.5 py-1 text-[10.5px] font-medium text-[#DDD4C4] transition-colors hover:border-[#6E5D42] hover:text-[#EDE5D5]"
                                 >
                                   Switch to {parsedItem.itemClass || "Class"}
-                                </button>
+                                </PoeButton>
                               )}
                               {enabledModFilterCount > 0 && (
-                                <button
-                                  type="button"
+                                <PoeButton
+                                  size="xs"
                                   onClick={handleDropWeakestMod}
-                                  className="rounded-[2px] border border-[#4A4033] bg-[#1B1814] px-2.5 py-1 text-[10.5px] font-medium text-[#DDD4C4] transition-colors hover:border-[#6E5D42] hover:text-[#EDE5D5]"
                                 >
                                   Drop weakest mod
-                                </button>
+                                </PoeButton>
                               )}
                             </div>
                           </div>
@@ -3461,7 +3430,7 @@ export function PriceCheckPopup({
                             return (
                               <div
                                 key={row.id}
-                                className="group grid h-[26px] grid-cols-[26px_96px_38px_40px_1fr_56px] items-center gap-1.5 px-2.5 text-[11.5px] transition-colors hover:bg-[#1A1815]"
+                                className="poe-listing-grid group"
                               >
                                 <div className="flex items-center justify-center">
                                   <PoEItemTooltip
@@ -3473,7 +3442,7 @@ export function PriceCheckPopup({
                                   >
                                     <span
                                       aria-label="Inspect listed item tooltip"
-                                      className="flex h-[18px] w-[18px] cursor-help items-center justify-center rounded-[2px] text-[#8A8276] transition-colors hover:text-[#EDE5D5]"
+                                      className="flex h-[18px] w-[18px] cursor-help items-center justify-center text-[#8A8276] transition-colors hover:text-[#EDE5D5]"
                                     >
                                       <Eye className="h-3.5 w-3.5" />
                                     </span>
@@ -3533,7 +3502,7 @@ export function PriceCheckPopup({
                                       type="button"
                                       onClick={() => handleCopyWhisper(row)}
                                       title="Click to copy trade whisper"
-                                      className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[2px] transition-opacity ${
+                                      className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center transition-opacity ${
                                         isCopied
                                           ? "text-[#74DF84] opacity-100"
                                           : "text-[#A89E8E] opacity-40 group-hover:opacity-100 hover:text-[#EDE5D5]"
@@ -3557,7 +3526,7 @@ export function PriceCheckPopup({
                                           ? `Instant Buyout (${row.goldFee.toLocaleString("en-US")} Gold fee) — open on trade site`
                                           : "Instant Buyout — open on trade site"
                                       }
-                                      className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[2px] text-[#C2A46D] opacity-40 transition-opacity group-hover:opacity-100 hover:text-[#EDE5D5]"
+                                      className="flex h-[18px] w-[18px] shrink-0 items-center justify-center text-[#C2A46D] opacity-40 transition-opacity group-hover:opacity-100 hover:text-[#EDE5D5]"
                                     >
                                       <Coins className="h-3 w-3" />
                                     </button>
@@ -3635,7 +3604,7 @@ export function PriceCheckPopup({
 
             <span
               aria-hidden="true"
-              className="pointer-events-none absolute top-1/2 left-1/2 h-[2px] w-9 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#3A342C]"
+              className="pointer-events-none absolute top-1/2 left-1/2 h-[2px] w-9 -translate-x-1/2 -translate-y-1/2 bg-[#3A342C]"
             />
 
             <button
@@ -3689,7 +3658,7 @@ export function PriceCheckPopup({
             />
           </svg>
         </div>
-      </div>
+      </PoePanel>
 
       {/* Viewport-Clamped Fixed Portal Hover Card */}
       <ModHoverCard anchor={hoverAnchor} />
@@ -3745,7 +3714,7 @@ function InlineRangeInputs({
     return (
       <div className="col-span-2">
         <span
-          className={`flex h-[22px] w-full items-center justify-center rounded-[2px] border text-[9.5px] ${
+          className={`flex h-[22px] w-full items-center justify-center border text-[9.5px] ${
             active
               ? "border-[#4A539E] bg-[#161A30] text-[#9E9EFF]"
               : "border-[#2A251F] bg-[#161412] text-[#6E675D]"
@@ -3756,10 +3725,6 @@ function InlineRangeInputs({
       </div>
     );
   }
-
-  const inputCls = active
-    ? "border-[#544A3C] bg-[#1C1A17] text-[#EDE5D5] placeholder-[#827A6E]"
-    : "border-[#2B2620] bg-[#141210] text-[#857C6E] placeholder-[#5A544B] hover:border-[#423B33]";
 
   const parseDraft = (raw: string): { commit: boolean; value: number | null } => {
     const s = raw.replace(",", ".").trim();
@@ -3775,7 +3740,7 @@ function InlineRangeInputs({
 
   return (
     <>
-      <input
+      <PoeInputWell
         type="text"
         inputMode="decimal"
         aria-label={minLabel} title={minLabel}
@@ -3820,14 +3785,15 @@ function InlineRangeInputs({
           const parsed = parseDraft(nextRaw);
           if (parsed.commit) onChangeMin(parsed.value);
         }}
-        className={`h-[22px] w-full rounded-[2px] border px-1 text-center text-[11px] tabular-nums focus:border-[#8C7653] focus:outline-none ${inputCls}`}
+        className="poe-range"
+        data-active={active}
       />
       {hideMax ? (
-        <div className="flex h-[22px] items-center justify-center rounded-[2px] border border-[#221E1A] bg-[#12100E] text-[10px] text-[#504A42]">
+        <div className="flex h-[22px] items-center justify-center border border-[#221E1A] bg-[#12100E] text-[10px] text-[#504A42]">
           -
         </div>
       ) : (
-        <input
+        <PoeInputWell
           type="text"
           inputMode="decimal"
           aria-label={maxLabel} title={maxLabel}
@@ -3872,7 +3838,8 @@ function InlineRangeInputs({
             const parsed = parseDraft(nextRaw);
             if (parsed.commit) onChangeMax(parsed.value);
           }}
-          className={`h-[22px] w-full rounded-[2px] border px-1 text-center text-[11px] tabular-nums focus:border-[#8C7653] focus:outline-none ${inputCls}`}
+          className="poe-range"
+          data-active={active}
         />
       )}
     </>
@@ -3960,18 +3927,9 @@ function FlatSelect({
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={toggleMenu}
-        className={`flex w-full items-center justify-between gap-1 rounded-[2px] border text-left transition-colors focus:outline-none ${
-          compact
-            ? "h-[22px] border-[#302B25] bg-[#181614] px-2 text-[10px] text-[#DDD5C7] hover:border-[#4D453B]"
-            : "h-[26px] border-[#2C2722] bg-[#151311] px-2 text-[11px] text-[#DDD5C7] hover:border-[#4A433A]"
-        }`}
+        className={`poe-market-select ${compact ? "poe-market-select--compact" : ""}`}
       >
         <span className="truncate">{currentLabel}</span>
-        <ChevronDown
-          className={`h-3 w-3 shrink-0 text-[#857C6E] transition-transform ${
-            open ? "rotate-180" : ""
-          }`}
-        />
       </button>
 
       {open &&
@@ -3988,7 +3946,7 @@ function FlatSelect({
               minWidth: `${menuRect.width}px`,
               transform: menuRect.openUp ? "translateY(-100%)" : undefined,
             }}
-            className="fixed z-[9999] overflow-hidden rounded-[2px] border border-[#3B342B] bg-[#141210] py-0.5 shadow-[0_12px_26px_rgba(0,0,0,0.92)]"
+            className="poe-market-options poe-scroll fixed z-[9999] overflow-hidden"
           >
             {options.map((opt) => {
               const selected = opt.value === value;

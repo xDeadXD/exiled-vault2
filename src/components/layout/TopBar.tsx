@@ -7,9 +7,10 @@ import {
   Search,
   Square,
   UserCircle2,
-  X,
 } from "lucide-react";
 import { AppEmblem } from "@/components/ornaments/AppEmblem";
+import { PoeButton, PoeCloseButton, PoePanel, PoePlate } from "@/components/poe2";
+import "@/components/poe2/navigation.css";
 import { CurrencyGlyph } from "@/components/ui/CurrencyPill";
 import { formatSyncTimestamp } from "@/lib/formatPrice";
 import {
@@ -108,47 +109,42 @@ export function TopBar() {
   return (
     <header
       data-tauri-drag-region
-      className="flex h-[36px] w-full shrink-0 items-center justify-between border-b border-[#2A251F] bg-[#12100E] px-2.5 select-none"
+      className="poe-topbar"
     >
       {/* Left: Emblem + Display Title */}
       <div data-tauri-drag-region className="flex items-center gap-2">
         <AppEmblem size={18} />
         <span
           data-tauri-drag-region
-          className="font-display text-[15.5px] font-semibold tracking-wide text-[#EDE5D5]"
+          className="poe-brand"
         >
           ExileVault II
         </span>
         {gameWindow.detected && (
-          <span className="ml-1 inline-flex items-center gap-1 rounded-[3px] border border-[#294D33] bg-[#1A3020] px-1.5 py-0.5 text-[10px] font-medium text-[#74DF84]">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#74DF84]" />
-            PoE 2 Linked
-          </span>
+          <PoePlate tone="gem" className="poe-linked">PoE 2 Linked</PoePlate>
         )}
       </div>
 
       {/* Right: Global Search + Live Ratio Ticker + League Selector + Account + Dock Toggle + Window Controls */}
-      <div className="flex items-center gap-2.5">
+      <div className="poe-tools">
         {/* Global Cross-Category Item Search Button (`Ctrl+K` inside focused app) */}
-        <button
-          type="button"
+        <PoeButton
+          variant="bronze"
           onClick={() => setGlobalSearchOpen(true)}
           title="Search all Economy categories & Uniques (Ctrl+K)"
-          className="flex items-center gap-1.5 rounded-[3px] border border-[#2A251F] bg-[#161412] px-2 py-0.5 text-[11.5px] text-[#C5BCB0] transition-colors hover:border-[#6E5D42] hover:bg-[#1F1C18] hover:text-[#EDE5D5]"
+          className="poe-general-search"
         >
           <Search className="h-3 w-3 text-[#C2A677]" />
           <span>Search</span>
-          <kbd className="hidden rounded-[2px] border border-[#2A251F] bg-[#110F0D] px-1 py-0.2 text-[9.5px] font-medium text-[#857C6E] md:inline">
-            Ctrl+K
-          </kbd>
-        </button>
+          <kbd>Ctrl+K</kbd>
+        </PoeButton>
 
         {/* Live 1x Divine <-> Nx Exalt ticker from poe.ninja */}
-        <button
-          type="button"
+        <PoeButton
+          variant="ghost"
           onClick={() => setActiveRoute("economy")}
           title={tickerTooltip}
-          className="flex items-center gap-1.5 rounded-[3px] px-2 py-0.5 text-[12px] text-[#C5BCB0] transition-colors hover:bg-[#1F1C18] hover:text-[#EDE5D5] tabular-nums"
+          className="poe-ticker poe-number"
         >
           <span className="font-medium text-[#EDE5D5]">1×</span>
           <CurrencyGlyph kind="divine" size={16} />
@@ -157,24 +153,24 @@ export function TopBar() {
             {tickerExaltText}
           </span>
           <CurrencyGlyph kind="exalt" size={16} />
-        </button>
+        </PoeButton>
 
         <span className="h-3.5 w-px bg-[#2A251F]" aria-hidden="true" />
 
         {/* Dynamic Active League Selector */}
         <div className="relative" ref={menuRef}>
-          <button
-            type="button"
+          <PoeButton
+            variant="iron"
             onClick={() => setLeagueMenuOpen((v) => !v)}
-            className="flex items-center gap-1 rounded-[3px] px-2 py-1 text-[12px] text-[#C5BCB0] transition-colors hover:bg-[#1F1C18] hover:text-[#EDE5D5]"
+            className="poe-league"
           >
-            <span>{settings.league}</span>
+            <span className="truncate">{settings.league}</span>
             <ChevronDown className="h-3.5 w-3.5 text-[#857C6E]" />
-          </button>
+          </PoeButton>
 
           {leagueMenuOpen && (
-            <div className="absolute top-[30px] right-0 z-50 min-w-[214px] rounded-[4px] border border-[#4A4033] bg-[#161412] py-1 shadow-[0_12px_28px_rgba(0,0,0,0.75)]">
-              <div className="px-2.5 py-1 text-[10px] font-semibold tracking-wider text-[#857C6E] uppercase">
+            <PoePanel variant="recessed" className="poe-league-menu">
+              <div className="poe-section-strip font-poe">
                 PoE 2 Leagues
               </div>
               {leagueList.map((lg) => {
@@ -193,59 +189,55 @@ export function TopBar() {
                     <span className="truncate">{lg.displayName}</span>
                     <div className="flex items-center gap-1.5">
                       {lg.hardcore && (
-                        <span className="rounded-[2px] border border-[#592626] bg-[#2B1414] px-1 py-0.2 text-[9px] font-semibold text-[#E05A5A]">
-                          HC
-                        </span>
+                        <PoePlate tone="crimson">HC</PoePlate>
                       )}
-                      {active && <span className="h-1.5 w-1.5 rounded-full bg-[#C2A677]" />}
+                      {active && <span className="poe-stud" aria-hidden="true" />}
                     </div>
                   </button>
                 );
               })}
-            </div>
+            </PoePanel>
           )}
         </div>
 
         {updateInfo?.updateAvailable && (
-          <button
-            type="button"
+          <PoeButton
+            variant="gold"
+            size="xs"
             onClick={openUpdateModal}
             title={`ExileVault II v${updateInfo.latestVersion} is ready to download`}
-            className="inline-flex items-center gap-1 rounded-[3px] border border-[#8C7653] bg-[#2D2416] px-2 py-0.5 text-[11px] font-semibold text-[#F3D999] transition-colors hover:bg-[#3E3220] tabular-nums"
+            className="poe-update"
           >
             <Download className="h-3 w-3" />
             <span>Update v{updateInfo.latestVersion}</span>
-          </button>
+          </PoeButton>
         )}
 
         {/* Account Login Status Indicator (DPAPI GGG Session) */}
-        <button
-          type="button"
+        <PoeButton
+          variant="ghost"
           onClick={() => setActiveRoute("settings")}
           title={
             authStatus.connected
               ? `Signed in as ${authStatus.accountName}`
               : "Connect your GGG Account in Settings for Merchant History & Stash Sync"
           }
-          className={`flex items-center gap-1.5 rounded-[3px] border px-2 py-0.5 text-[11.5px] transition-colors ${
-            authStatus.connected
-              ? "border-[#294D33] bg-[#1A3020]/75 text-[#EDE5D5] hover:border-[#3D724B]"
-              : "border-transparent text-[#857C6E] hover:bg-[#1F1C18] hover:text-[#EDE5D5]"
-          }`}
+          className="poe-account"
         >
           {authStatus.connected ? (
-            <span className="h-1.5 w-1.5 rounded-full bg-[#74DF84]" />
+            <span className="poe-stud" aria-hidden="true" />
           ) : (
             <UserCircle2 className="h-3.5 w-3.5" />
           )}
-          <span className="hidden max-w-[130px] truncate sm:inline">
+          <span className="truncate">
             {authStatus.connected ? authStatus.accountName ?? "Connected" : "Sign In"}
           </span>
-        </button>
+        </PoeButton>
 
         {/* Optional Collapsible Right Dock Toggle (with Live Alerts Unread Badge) */}
-        <button
-          type="button"
+        <PoeButton
+          variant={rightDockOpen ? "gold" : "ghost"}
+          aria-pressed={rightDockOpen}
           onClick={toggleRightDock}
           title={
             rightDockOpen
@@ -254,52 +246,42 @@ export function TopBar() {
                 ? `Open Live Companion Dock (${unseenLiveAlerts} alerts, ${activeIncomingWhispers} whispers)`
                 : "Open Live Alerts & Whispers Dock"
           }
-          className={`relative flex h-6 items-center justify-center gap-1 rounded-[3px] px-1.5 transition-colors ${
-            rightDockOpen
-              ? "bg-[#3E362A] text-[#EDE5D5]"
-              : "text-[#857C6E] hover:bg-[#1F1C18] hover:text-[#EDE5D5]"
-          }`}
+          className="poe-dock-toggle"
         >
           <PanelRight className="h-3.5 w-3.5" />
           {activeLiveSubs > 0 && (
-            <span className="h-1.5 w-1.5 rounded-full bg-[#74DF84]" />
+            <span className="poe-stud" aria-hidden="true" />
           )}
           {dockBadgeCount > 0 && (
-            <span className="rounded-[2px] bg-[#D99B38] px-1 text-[9.5px] font-bold leading-tight text-[#0D0C0A] tabular-nums">
+            <PoePlate tone="gold" className="poe-number">
               {dockBadgeCount > 99 ? "99+" : dockBadgeCount}
-            </span>
+            </PoePlate>
           )}
-        </button>
+        </PoeButton>
 
         <span className="h-3.5 w-px bg-[#2A251F]" aria-hidden="true" />
 
         {/* Native Window Controls */}
-        <div className="flex items-center gap-0.5">
-          <button
-            type="button"
+        <div className="poe-window-controls">
+          <PoeButton
+            variant="ghost"
             aria-label="Minimize window"
             onClick={() => void windowMinimize()}
-            className="flex h-6 w-7 items-center justify-center rounded-[2px] text-[#857C6E] transition-colors hover:bg-[#1F1C18] hover:text-[#EDE5D5]"
           >
             <Minus className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
+          </PoeButton>
+          <PoeButton
+            variant="ghost"
             aria-label="Maximize or restore window"
             onClick={() => void windowToggleMaximize()}
-            className="flex h-6 w-7 items-center justify-center rounded-[2px] text-[#857C6E] transition-colors hover:bg-[#1F1C18] hover:text-[#EDE5D5]"
           >
             <Square className="h-3 w-3" />
-          </button>
-          <button
-            type="button"
+          </PoeButton>
+          <PoeCloseButton
             aria-label="Close application"
             title={settings.minimizeToTrayOnClose ? "Minimize to System Tray" : "Close ExileVault II"}
             onClick={() => void windowClose()}
-            className="flex h-6 w-7 items-center justify-center rounded-[2px] text-[#857C6E] transition-colors hover:bg-[#3A1B1B] hover:text-[#E05A5A]"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
+            />
         </div>
       </div>
     </header>
