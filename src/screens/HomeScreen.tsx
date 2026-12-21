@@ -3,6 +3,7 @@ import { Bookmark, Eye, EyeOff, Gem, RefreshCw, Shield, Store } from "lucide-rea
 import { AssetImage } from "@/components/ui/AssetImage";
 import { CurrencyGlyph } from "@/components/ui/CurrencyPill";
 import { PoeButton, PoeCloseButton, PoeDivider, PoePanel, PoePlate } from "@/components/poe2";
+import { MyCharacterPicker } from "@/components/mapping/MyCharacterPicker";
 import "@/components/poe2/home.css";
 import {
   CLASS_OVERRIDE_EVENT,
@@ -352,6 +353,9 @@ export function HomeScreen() {
                     ? `Ready for your next adventure in ${settings.league}?`
                     : "Ready for your next adventure? Configure Client.txt in Settings to start tracking."}
               </p>
+              <div className="mt-2">
+                <MyCharacterPicker league={settings.league} compact />
+              </div>
             </div>
           </div>
 

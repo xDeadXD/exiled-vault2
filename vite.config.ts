@@ -10,9 +10,9 @@ const APP_VERSION: string = (() => {
     const pkg = JSON.parse(fs.readFileSync(resolve(__dirname, "package.json"), "utf8")) as {
       version?: string;
     };
-    return typeof pkg.version === "string" && pkg.version.trim() ? pkg.version.trim() : "1.1.6";
+    return typeof pkg.version === "string" && pkg.version.trim() ? pkg.version.trim() : "1.1.7";
   } catch {
-    return "1.1.6";
+    return "1.1.7";
   }
 })();
 const DEV_UA = `ExileVaultII/${APP_VERSION} (https://github.com/xDeadXD/exiled-vault2; contact: github.com/xDeadXD/exiled-vault2/issues; dev-preview)`;

@@ -5,12 +5,19 @@ import {
   parseLocalizedSystemEvent,
   parseLocalizedTradeWhisper,
 } from "@/lib/clientLogLocales";
+import {
+  MAX_UNVERIFIED_CANDIDATES,
+  OtherPlayerTrackerTs,
+  decideActorOwnershipTs,
+  normalizeCharacterKey,
+} from "@/lib/mappingIdentity";
 import { copyTextToClipboard } from "@/lib/priceCheck";
 import { isTauriRuntime } from "@/lib/tauri";
 import type {
   CampaignGuideData,
   CampaignRouteMeta,
   CampaignStatePayload,
+  CharacterChoiceSummary,
   ClientLogStatus,
   DetectedCharacterProfile,
   ImportTodayResult,
@@ -38,11 +45,30 @@ const DEV_MAPPING_KEY = "exilevault2.slice5.mapping.v1";
 const DEV_CAMPAIGN_KEY = "exilevault2.slice5.campaign.v1";
 const DEV_WHISPERS_KEY = "exilevault2.slice5.whispers.v1";
 
+interface DevUnverifiedCandidate {
+  displayName: string;
+  className: string | null;
+  level: number | null;
+  lastSeenAt: number;
+}
+
+interface DevLeagueIdentityData {
+  leveling: LevelingSplitRow[];
+  characterProfile: DetectedCharacterProfile | null;
+  pinnedCharacterName: string | null;
+  removedCharacterNames: string[];
+  pinConflict: boolean;
+  identityRevision: number;
+  unverifiedCandidates: DevUnverifiedCandidate[];
+}
+
 interface DevMappingStoreData {
   sessions: MappingSessionRecord[];
   runs: MapRunRecord[];
-  leveling: LevelingSplitRow[];
-  characterProfile: DetectedCharacterProfile | null;
+  /** Legacy unscoped fields kept only for safe unambiguous migration. */
+  leveling?: LevelingSplitRow[];
+  characterProfile?: DetectedCharacterProfile | null;
+  byLeague?: Record<string, DevLeagueIdentityData>;
   liveZoneName: string | null;
   liveZoneKind: string;
   liveAreaLevel: number | null;
@@ -74,23 +100,341 @@ const PERMANENT_CATS = new Set([
   "bench",
 ]);
 
+function emptyDevLeagueIdentity(): DevLeagueIdentityData {
+  return {
+    leveling: [],
+    characterProfile: null,
+    pinnedCharacterName: null,
+    removedCharacterNames: [],
+    pinConflict: false,
+    identityRevision: 0,
+    unverifiedCandidates: [],
+  };
+}
+
 function devReadMapping(): DevMappingStoreData {
   try {
     const raw = window.localStorage.getItem(DEV_MAPPING_KEY);
-    if (raw) return JSON.parse(raw) as DevMappingStoreData;
+    if (raw) {
+      const parsed = JSON.parse(raw) as DevMappingStoreData;
+      if (!parsed.byLeague) parsed.byLeague = {};
+      return parsed;
+    }
   } catch {
     // ignore
   }
   return {
     sessions: [],
     runs: [],
-    leveling: [],
-    characterProfile: null,
+    byLeague: {},
     liveZoneName: null,
     liveZoneKind: "idle",
     liveAreaLevel: null,
     liveEnteredAt: null,
     nextId: 1,
+  };
+}
+
+/**
+ * Resolves per-league dev identity storage. Migrates legacy unscoped `leveling`/`characterProfile`
+ * ONLY when there is a single unambiguous session league; ambiguous legacy records stay untouched
+ * and are never spread across unrelated leagues.
+ */
+function ensureDevLeagueData(
+  store: DevMappingStoreData,
+  league: string,
+): DevLeagueIdentityData {
+  if (!store.byLeague) store.byLeague = {};
+
+  const hasLegacy =
+    (Array.isArray(store.leveling) && store.leveling.length > 0) ||
+    Boolean(store.characterProfile);
+  if (hasLegacy) {
+    const sessionLeagues = Array.from(
+      new Set(store.sessions.map((s) => s.league.trim()).filter(Boolean)),
+    );
+    if (sessionLeagues.length === 1) {
+      const targetLeague = sessionLeagues[0];
+      const existing = store.byLeague[targetLeague] ?? emptyDevLeagueIdentity();
+      if (existing.leveling.length === 0 && Array.isArray(store.leveling)) {
+        existing.leveling = [...store.leveling];
+      }
+      if (!existing.characterProfile && store.characterProfile) {
+        existing.characterProfile = { ...store.characterProfile };
+      }
+      store.byLeague[targetLeague] = existing;
+      delete store.leveling;
+      delete store.characterProfile;
+    }
+  }
+
+  if (!store.byLeague[league]) {
+    store.byLeague[league] = emptyDevLeagueIdentity();
+  }
+  const ld = store.byLeague[league];
+  if (!Array.isArray(ld.leveling)) ld.leveling = [];
+  if (!Array.isArray(ld.removedCharacterNames)) ld.removedCharacterNames = [];
+  if (!Array.isArray(ld.unverifiedCandidates)) ld.unverifiedCandidates = [];
+  if (typeof ld.identityRevision !== "number") ld.identityRevision = 0;
+  if (typeof ld.pinConflict !== "boolean") ld.pinConflict = false;
+  return ld;
+}
+
+interface DevResolvedIdentity {
+  characterProfile: DetectedCharacterProfile | null;
+  resolvedKey: string | null;
+  pinnedCharacterName: string | null;
+  pinConflict: boolean;
+  characterChoices: CharacterChoiceSummary[];
+  removedCharacterNames: string[];
+  levelingSplits: LevelingSplitRow[];
+  identityRevision: number;
+}
+
+function resolveDevLeagueIdentity(
+  store: DevMappingStoreData,
+  league: string,
+): DevResolvedIdentity {
+  const ld = ensureDevLeagueData(store, league);
+  const removedKeySet = new Set<string>();
+  for (const name of ld.removedCharacterNames) {
+    const k = normalizeCharacterKey(name);
+    if (k) removedKeySet.add(k);
+  }
+
+  interface GroupSummary {
+    key: string;
+    displayName: string;
+    className: string | null;
+    level: number | null;
+    rowCount: number;
+    lastSeenAt: number;
+    lastZoneName: string | null;
+    latestLevelId: number;
+    latestLevelTs: number;
+  }
+
+  const groups = new Map<string, GroupSummary>();
+  // Sort rows newest-first (recordedAt DESC, level DESC, id DESC)
+  const orderedRows = [...ld.leveling].sort(
+    (a, b) => b.recordedAt - a.recordedAt || b.level - a.level || b.id - a.id,
+  );
+  for (const row of orderedRows) {
+    const key = normalizeCharacterKey(row.characterName);
+    if (!key) continue;
+    const existing = groups.get(key);
+    if (!existing) {
+      groups.set(key, {
+        key,
+        displayName: row.characterName.trim(),
+        className: row.className.trim() || null,
+        level: row.level,
+        rowCount: 1,
+        lastSeenAt: row.recordedAt,
+        lastZoneName: row.zoneName.trim() || null,
+        latestLevelId: row.id,
+        latestLevelTs: row.recordedAt,
+      });
+    } else {
+      existing.rowCount += 1;
+      if (!existing.className && row.className.trim()) {
+        existing.className = row.className.trim();
+      }
+      if (!existing.lastZoneName && row.zoneName.trim()) {
+        existing.lastZoneName = row.zoneName.trim();
+      }
+    }
+  }
+
+  // Include eligible named session-only entries for the league
+  const leagueSessions = store.sessions
+    .filter((s) => s.league === league && s.characterName.trim().length > 0)
+    .sort((a, b) => b.startedAt - a.startedAt || b.id - a.id);
+  for (const sess of leagueSessions) {
+    const key = normalizeCharacterKey(sess.characterName);
+    if (!key || groups.has(key) || removedKeySet.has(key)) continue;
+    groups.set(key, {
+      key,
+      displayName: sess.characterName.trim(),
+      className: null,
+      level: null,
+      rowCount: 0,
+      lastSeenAt: sess.startedAt,
+      lastZoneName: null,
+      latestLevelId: 0,
+      latestLevelTs: 0,
+    });
+  }
+
+  // Include current in-memory profile if eligible and not already in groups
+  if (ld.characterProfile) {
+    const k = normalizeCharacterKey(ld.characterProfile.characterName);
+    if (k && !groups.has(k) && !removedKeySet.has(k)) {
+      groups.set(k, {
+        key: k,
+        displayName: ld.characterProfile.characterName.trim(),
+        className: ld.characterProfile.className,
+        level: ld.characterProfile.level,
+        rowCount: 0,
+        lastSeenAt: ld.characterProfile.updatedAt,
+        lastZoneName: ld.characterProfile.lastZoneName,
+        latestLevelId: 0,
+        latestLevelTs: 0,
+      });
+    }
+  }
+
+  const pinnedName = ld.pinnedCharacterName?.trim() || null;
+  const pinnedKey = pinnedName ? normalizeCharacterKey(pinnedName) : null;
+  const effectiveConflict = Boolean(
+    pinnedKey && (ld.pinConflict || removedKeySet.has(pinnedKey)),
+  );
+
+  let resolvedKey: string | null = null;
+  let characterProfile: DetectedCharacterProfile | null = null;
+
+  if (pinnedKey) {
+    if (!effectiveConflict) {
+      resolvedKey = pinnedKey;
+      const grp = groups.get(pinnedKey);
+      const profKey = ld.characterProfile
+        ? normalizeCharacterKey(ld.characterProfile.characterName)
+        : null;
+      const sameProf = profKey === pinnedKey ? ld.characterProfile : null;
+      characterProfile = {
+        characterName: grp?.displayName ?? sameProf?.characterName ?? pinnedName!,
+        className: grp?.className ?? sameProf?.className ?? null,
+        level: grp?.level ?? sameProf?.level ?? null,
+        lastZoneName: grp?.lastZoneName ?? sameProf?.lastZoneName ?? null,
+        updatedAt: Math.max(grp?.lastSeenAt ?? 0, sameProf?.updatedAt ?? 0),
+      };
+    }
+  } else {
+    // Auto mode: newest eligible leveling row first, then newest eligible session, then live profile
+    for (const row of orderedRows) {
+      const k = normalizeCharacterKey(row.characterName);
+      if (k && !removedKeySet.has(k)) {
+        resolvedKey = k;
+        break;
+      }
+    }
+    if (!resolvedKey) {
+      for (const sess of leagueSessions) {
+        const k = normalizeCharacterKey(sess.characterName);
+        if (k && !removedKeySet.has(k)) {
+          resolvedKey = k;
+          break;
+        }
+      }
+    }
+    if (!resolvedKey && ld.characterProfile) {
+      const k = normalizeCharacterKey(ld.characterProfile.characterName);
+      if (k && !removedKeySet.has(k)) {
+        resolvedKey = k;
+      }
+    }
+    if (resolvedKey) {
+      const grp = groups.get(resolvedKey);
+      const profKey = ld.characterProfile
+        ? normalizeCharacterKey(ld.characterProfile.characterName)
+        : null;
+      const sameProf = profKey === resolvedKey ? ld.characterProfile : null;
+      if (grp) {
+        characterProfile = {
+          characterName: grp.displayName,
+          className: grp.className ?? sameProf?.className ?? null,
+          level: grp.level ?? sameProf?.level ?? null,
+          lastZoneName: grp.lastZoneName ?? sameProf?.lastZoneName ?? null,
+          updatedAt: Math.max(grp.lastSeenAt, sameProf?.updatedAt ?? 0),
+        };
+      } else if (sameProf) {
+        characterProfile = { ...sameProf };
+      }
+    }
+  }
+
+  // Compute leveling splits ONLY for resolvedKey (empty when characterProfile === null)
+  let levelingSplits: LevelingSplitRow[] = [];
+  if (resolvedKey) {
+    const byLevel = new Map<number, LevelingSplitRow>();
+    for (const row of ld.leveling) {
+      const k = normalizeCharacterKey(row.characterName);
+      if (k !== resolvedKey) continue;
+      const existing = byLevel.get(row.level);
+      if (!existing || row.recordedAt < existing.recordedAt) {
+        byLevel.set(row.level, {
+          ...row,
+          className: row.className.trim() || existing?.className || "",
+        });
+      } else if (!existing.className && row.className.trim()) {
+        existing.className = row.className.trim();
+      }
+    }
+    const asc = Array.from(byLevel.values()).sort((a, b) => a.level - b.level);
+    const firstTs = asc[0]?.recordedAt ?? 0;
+    let prevTs: number | null = null;
+    const computed = asc.map((row) => {
+      const splitSecs = prevTs !== null ? Math.max(0, row.recordedAt - prevTs) : null;
+      const elapsedSecs = Math.max(0, row.recordedAt - firstTs);
+      prevTs = row.recordedAt;
+      return { ...row, splitSecs, elapsedSecs };
+    });
+    levelingSplits = computed.reverse();
+  }
+
+  // Build picker & cleanup choices
+  const choices: CharacterChoiceSummary[] = [];
+  for (const grp of groups.values()) {
+    const isRemoved = removedKeySet.has(grp.key);
+    choices.push({
+      characterName: grp.displayName,
+      className: grp.className,
+      level: grp.level,
+      levelRowCount: grp.rowCount,
+      lastSeenAt: grp.lastSeenAt,
+      canPin: !isRemoved,
+      canRemove: grp.rowCount > 0 && grp.key !== pinnedKey,
+      unverified: false,
+      isDisqualified: isRemoved,
+    });
+  }
+  for (const cand of ld.unverifiedCandidates) {
+    const k = normalizeCharacterKey(cand.displayName);
+    if (!k || groups.has(k) || removedKeySet.has(k)) continue;
+    choices.push({
+      characterName: cand.displayName,
+      className: cand.className,
+      level: cand.level,
+      levelRowCount: 0,
+      lastSeenAt: cand.lastSeenAt,
+      canPin: true,
+      canRemove: false,
+      unverified: true,
+      isDisqualified: false,
+    });
+  }
+  choices.sort((a, b) => {
+    const ak = normalizeCharacterKey(a.characterName);
+    const bk = normalizeCharacterKey(b.characterName);
+    const aPin = ak === pinnedKey ? 1 : 0;
+    const bPin = bk === pinnedKey ? 1 : 0;
+    if (aPin !== bPin) return bPin - aPin;
+    const aCur = ak === resolvedKey ? 1 : 0;
+    const bCur = bk === resolvedKey ? 1 : 0;
+    if (aCur !== bCur) return bCur - aCur;
+    if (a.unverified !== b.unverified) return Number(a.unverified) - Number(b.unverified);
+    return b.lastSeenAt - a.lastSeenAt || a.characterName.localeCompare(b.characterName);
+  });
+
+  return {
+    characterProfile,
+    resolvedKey,
+    pinnedCharacterName: pinnedName,
+    pinConflict: effectiveConflict,
+    characterChoices: choices,
+    removedCharacterNames: [...ld.removedCharacterNames],
+    levelingSplits,
+    identityRevision: ld.identityRevision,
   };
 }
 
@@ -294,7 +638,8 @@ function buildDevMappingDashboard(
   const campTotalSecs = campaignRuns.reduce((acc, r) => acc + Math.max(0, r.durationSecs), 0);
   const campDeaths = campaignRuns.reduce((acc, r) => acc + r.deaths, 0);
 
-  const levelingSorted = [...store.leveling].sort((a, b) => b.level - a.level);
+  const identity = resolveDevLeagueIdentity(store, league);
+  const levelingSorted = identity.levelingSplits;
   const validSplits = levelingSorted
     .map((l) => l.splitSecs)
     .filter((v): v is number => v !== null && v > 0);
@@ -321,7 +666,12 @@ function buildDevMappingDashboard(
       activeSessionElapsedSecs: sessionElapsedSecs,
       snapshotGeneratedAt: now,
     },
-    characterProfile: store.characterProfile,
+    characterProfile: identity.characterProfile,
+    pinnedCharacterName: identity.pinnedCharacterName,
+    characterChoices: identity.characterChoices,
+    removedCharacterNames: identity.removedCharacterNames,
+    pinConflict: identity.pinConflict,
+    identityRevision: identity.identityRevision,
     sessions: leagueSessions,
     selectedSession,
     mappingSummary: {
@@ -370,13 +720,17 @@ export async function fetchClientLogStatus(): Promise<ClientLogStatus> {
     return tauriInvoke<ClientLogStatus>("client_log_get_status");
   }
   const m = devReadMapping();
+  const totalLeveling = Object.values(m.byLeague ?? {}).reduce(
+    (acc, ld) => acc + (ld.leveling?.length ?? 0),
+    m.leveling?.length ?? 0,
+  );
   return {
     configuredPath: "",
     fileExists: false,
     fileSizeBytes: 0,
     watching: false,
     lastEventAt: m.liveEnteredAt,
-    eventsProcessed: m.runs.length + m.leveling.length,
+    eventsProcessed: m.runs.length + totalLeveling,
     lastZoneName: m.liveZoneName,
   };
 }
@@ -445,6 +799,7 @@ export function importClientLogTextInBrowser(
   customPatterns: string[] = [],
 ): ImportTodayResult {
   const mapStore = devReadMapping();
+  const ld = ensureDevLeagueData(mapStore, league);
   const campStore = devReadCampaign();
   const whispers = devReadWhispers();
   const now = Math.floor(Date.now() / 1000);
@@ -459,12 +814,28 @@ export function importClientLogTextInBrowser(
     }
   }
 
+  const resolvedBefore = resolveDevLeagueIdentity(mapStore, league);
+  const removedKeySet = new Set<string>();
+  for (const name of ld.removedCharacterNames) {
+    const k = normalizeCharacterKey(name);
+    if (k) removedKeySet.add(k);
+  }
+  const pinnedKey = ld.pinnedCharacterName ? normalizeCharacterKey(ld.pinnedCharacterName) : null;
+
   const lines = rawText.split(/\r?\n/);
   let eventsParsed = 0;
   let mapRunsImported = 0;
   let campaignSplitsImported = 0;
   let levelingEventsImported = 0;
   let whispersImported = 0;
+  let identityChanged = false;
+
+  let replayEstablishedKey: string | null = resolvedBefore.resolvedKey;
+  let replayEstablishedLevel: number | null = resolvedBefore.characterProfile?.level ?? null;
+  let replayAwaitingIdentity = false;
+  let replayZoneKind: string | null = null;
+  let replayZoneName: string | null = null;
+  let replayLastTs = 0;
 
   let activeSession = mapStore.sessions.find((s) => s.league === league && s.active) ?? null;
   const ensureSession = (ts: number): MappingSessionRecord => {
@@ -472,7 +843,8 @@ export function importClientLogTextInBrowser(
       activeSession = {
         id: mapStore.nextId++,
         league,
-        characterName: mapStore.characterProfile?.characterName ?? "",
+        characterName:
+          resolveDevLeagueIdentity(mapStore, league).characterProfile?.characterName ?? "",
         startedAt: ts,
         endedAt: null,
         active: true,
@@ -493,6 +865,7 @@ export function importClientLogTextInBrowser(
         lastResumedAt: number;
         pausedAt: number | null;
         transitionId?: number;
+        readOnlyDuplicate?: boolean;
       })
     | null = null;
 
@@ -656,6 +1029,134 @@ export function importClientLogTextInBrowser(
     return /^(?:act|interlude)\s+\d+$/.test(t);
   };
 
+  // Pass 1: parse all lines chronologically and harvest batch-wide other-player evidence
+  // (including joins/leaves/whispers that appear AFTER an actor's earlier level-up).
+  type ParsedLineEvent =
+    | {
+        kind: "areaGenerated";
+        ts: number;
+        areaLevel: number;
+        areaCode: string;
+        seed: string | null;
+        zoneKind: string;
+      }
+    | { kind: "zoneLabel"; ts: number; zoneName: string; fromSceneFallback: boolean }
+    | { kind: "levelUp"; ts: number; characterName: string; className: string; level: number }
+    | { kind: "playerDeath"; ts: number; characterName: string }
+    | { kind: "playerAreaPresence"; ts: number; playerName: string; joined: boolean }
+    | {
+        kind: "tradeWhisper";
+        ts: number;
+        whisper: NonNullable<ReturnType<typeof parseLocalizedTradeWhisper>>;
+      };
+
+  const parsedEvents: ParsedLineEvent[] = [];
+  const prepassKnownOthers = new Set<string>();
+
+  for (const rawLine of lines) {
+    const cleaned = rawLine.replace(/^\uFEFF/, "").trim();
+    if (!cleaned) continue;
+    const hdr = cleaned.match(
+      /^(\d{4}\/\d{2}\/\d{2})\s+(\d{2}:\d{2}:\d{2})\s+\d+\s+[0-9a-fA-F]+\s+\[(?:INFO|DEBUG|WARN|CRIT)\s+Client\s+\d+\]\s+(.*)$/,
+    );
+    if (!hdr) continue;
+
+    const tsMs = Date.parse(`${hdr[1].replace(/\//g, "-")}T${hdr[2]}`);
+    const ts = Number.isFinite(tsMs) ? Math.floor(tsMs / 1000) : now;
+    const payload = hdr[3];
+
+    const genM = payload.match(/^Generating level (\d+) area "([^"]+)"(?:\s+with seed (\d+))?/);
+    if (genM) {
+      const areaLevel = Number.parseInt(genM[1], 10);
+      const areaCode = genM[2];
+      const seed = genM[3] ?? null;
+      parsedEvents.push({
+        kind: "areaGenerated",
+        ts,
+        areaLevel,
+        areaCode,
+        seed,
+        zoneKind: classifyCode(areaCode, areaLevel),
+      });
+      continue;
+    }
+
+    const sceneM = payload.match(/^\[SCENE\]\s+Set Source\s+\[([^\]]+)\]/);
+    const sysEvent = payload.startsWith(": ")
+      ? parseLocalizedSystemEvent(payload.slice(2), isIgnoredScene)
+      : payload.startsWith("You have entered ")
+        ? parseLocalizedSystemEvent(payload, isIgnoredScene)
+        : null;
+    const rawZoneName =
+      sysEvent?.kind === "zoneEntered"
+        ? sysEvent.zoneName
+        : sceneM
+          ? sceneM[1].trim()
+          : null;
+    if (rawZoneName !== null) {
+      if (isIgnoredScene(rawZoneName)) continue;
+      parsedEvents.push({
+        kind: "zoneLabel",
+        ts,
+        zoneName: rawZoneName,
+        fromSceneFallback: sysEvent?.kind !== "zoneEntered",
+      });
+      continue;
+    }
+
+    if (sysEvent && sysEvent.kind !== "zoneEntered") {
+      if (sysEvent.kind === "levelUp") {
+        parsedEvents.push({
+          kind: "levelUp",
+          ts,
+          characterName: sysEvent.characterName,
+          className: sysEvent.className,
+          level: sysEvent.level,
+        });
+        continue;
+      }
+      if (sysEvent.kind === "playerDeath") {
+        parsedEvents.push({
+          kind: "playerDeath",
+          ts,
+          characterName: sysEvent.characterName,
+        });
+        continue;
+      }
+      if (sysEvent.kind === "playerAreaPresence") {
+        const k = normalizeCharacterKey(sysEvent.playerName);
+        if (k) prepassKnownOthers.add(k);
+        parsedEvents.push({
+          kind: "playerAreaPresence",
+          ts,
+          playerName: sysEvent.playerName,
+          joined: sysEvent.joined,
+        });
+        continue;
+      }
+    }
+
+    const dirMatch = matchWhisperDirectionPrefix(payload);
+    if (dirMatch) {
+      const parsedWhisper = parseLocalizedTradeWhisper(
+        dirMatch.direction,
+        dirMatch.rest,
+        dirMatch.localeHints,
+        customRegexes,
+      );
+      if (parsedWhisper) {
+        const k = normalizeCharacterKey(parsedWhisper.playerName);
+        if (k) prepassKnownOthers.add(k);
+        parsedEvents.push({ kind: "tradeWhisper", ts, whisper: parsedWhisper });
+      }
+    }
+  }
+
+  // Pass 2: isolated chronological replay with buffered presence & strict identity rules
+  const tracker = new OtherPlayerTrackerTs();
+  let bufferedPresence: Array<{ playerName: string; joined: boolean }> = [];
+  const MAX_BUFFERED_PRESENCE = 64;
+
   interface ReducedZoneTransition {
     identity: number;
     source: "areaGenerated" | "systemZoneEntered" | "sceneFallback";
@@ -687,6 +1188,29 @@ export function importClientLogTextInBrowser(
   let lastTransitionIdentity: number | null = null;
   let lastCampaignTransitionId: number | null = null;
 
+  const deliverPresence = (p: { playerName: string; joined: boolean }) => {
+    const key = tracker.onPresence(p.playerName, p.joined);
+    if (key && pinnedKey && key === pinnedKey) {
+      ld.pinConflict = true;
+      identityChanged = true;
+    }
+    const who = p.playerName.trim().toLowerCase();
+    for (const w of whispers) {
+      if (w.status === "active" && w.playerName.trim().toLowerCase() === who) {
+        w.inHideout = p.joined;
+      }
+    }
+  };
+
+  const drainBufferedPresence = () => {
+    if (bufferedPresence.length === 0) return;
+    const items = bufferedPresence;
+    bufferedPresence = [];
+    for (const item of items) {
+      deliverPresence(item);
+    }
+  };
+
   const commitProvisional = (p: {
     zoneName: string;
     fromSceneFallback: boolean;
@@ -708,24 +1232,32 @@ export function importClientLogTextInBrowser(
     };
   };
 
-  const flushExpiredProvisional = (nowTs: number): ReducedZoneTransition[] => {
+  const flushExpiredProvisionalAndPresence = (nowTs: number) => {
     if (provisional && nowTs - provisional.timestamp > 2) {
       const p = provisional;
       provisional = null;
-      return [commitProvisional(p)];
+      applyZoneTransition(commitProvisional(p));
+      drainBufferedPresence();
     }
-    return [];
   };
 
-  const flushAllProvisional = (): ReducedZoneTransition[] => {
-    if (!provisional) return [];
+  const flushAllProvisionalAndPresence = () => {
+    if (!provisional) {
+      drainBufferedPresence();
+      return;
+    }
     const p = provisional;
     provisional = null;
-    return [commitProvisional(p)];
+    applyZoneTransition(commitProvisional(p));
+    drainBufferedPresence();
   };
 
   const closeActiveRun = (endTs: number) => {
     if (!activeRun) return;
+    if (activeRun.readOnlyDuplicate) {
+      activeRun = null;
+      return;
+    }
     if (activeRun.pausedAt !== null) {
       activeRun.hideoutSecs += Math.min(1800, Math.max(0, endTs - activeRun.pausedAt));
     } else {
@@ -754,7 +1286,6 @@ export function importClientLogTextInBrowser(
     let matchedActId: string | null = null;
     let matchedZone: { id: string; name: string } | null = null;
 
-    // Code-first lookup across BUILTIN_DATA.acts
     if (codeLower) {
       for (const act of BUILTIN_DATA.acts) {
         const hit = act.zones.find((z) =>
@@ -767,7 +1298,6 @@ export function importClientLogTextInBrowser(
         }
       }
     }
-    // Name/alias fallback when no areaCode matched
     if (!matchedZone) {
       for (const act of BUILTIN_DATA.acts) {
         const hit = act.zones.find(
@@ -805,8 +1335,9 @@ export function importClientLogTextInBrowser(
 
     if (tr.isEnrichment) {
       if (lastTransitionIdentity !== tr.identity) return;
+      replayZoneName = tr.displayLabel;
       mapStore.liveZoneName = tr.displayLabel;
-      if (activeRun && activeRun.transitionId === tr.identity) {
+      if (activeRun && !activeRun.readOnlyDuplicate && activeRun.transitionId === tr.identity) {
         activeRun.mapName = tr.displayLabel;
       }
       return;
@@ -815,8 +1346,8 @@ export function importClientLogTextInBrowser(
     if (
       tr.source === "sceneFallback" &&
       !tr.areaCode &&
-      mapStore.liveZoneName &&
-      mapStore.liveZoneName.toLowerCase() === tr.displayLabel.toLowerCase()
+      replayZoneName &&
+      replayZoneName.toLowerCase() === tr.displayLabel.toLowerCase()
     ) {
       return;
     }
@@ -838,11 +1369,16 @@ export function importClientLogTextInBrowser(
             tr.timestamp - activeRun.pausedAt >= 0 &&
             tr.timestamp - activeRun.pausedAt <= 900)
         ) {
-          activeRun.hideoutSecs += Math.min(1800, Math.max(0, tr.timestamp - activeRun.pausedAt));
+          tracker.onNewPhysicalArea();
+          if (!activeRun.readOnlyDuplicate) {
+            activeRun.hideoutSecs += Math.min(1800, Math.max(0, tr.timestamp - activeRun.pausedAt));
+          }
           activeRun.pausedAt = null;
           activeRun.lastResumedAt = tr.timestamp;
           activeRun.transitionId = tr.identity;
           lastTransitionIdentity = tr.identity;
+          replayZoneName = activeRun.mapName;
+          replayZoneKind = activeRun.zoneKind;
           mapStore.liveZoneName = activeRun.mapName;
           mapStore.liveZoneKind = activeRun.zoneKind;
           mapStore.liveAreaLevel = activeRun.areaLevel;
@@ -850,7 +1386,10 @@ export function importClientLogTextInBrowser(
           return;
         }
       } else if (sameSeed) {
-        activeRun.durationSecs += Math.max(0, tr.timestamp - activeRun.lastResumedAt);
+        // Same-instance checkpoint respawn: preserve occupancy!
+        if (!activeRun.readOnlyDuplicate) {
+          activeRun.durationSecs += Math.max(0, tr.timestamp - activeRun.lastResumedAt);
+        }
         activeRun.lastResumedAt = tr.timestamp;
         activeRun.transitionId = tr.identity;
         lastTransitionIdentity = tr.identity;
@@ -866,12 +1405,31 @@ export function importClientLogTextInBrowser(
 
     const zoneKind = tr.areaCode ? tr.zoneKind : classifyName(tr.displayLabel);
     lastTransitionIdentity = tr.identity;
+    // Clear occupancy once per accepted new physical area before any early return!
+    tracker.onNewPhysicalArea();
+
+    // Solo G1_2 campaign reroll guard (preserve pin!)
+    if (
+      !pinnedKey &&
+      tr.areaCode?.toLowerCase() === "g1_2" &&
+      (tr.areaLevel ?? 99) <= 5 &&
+      (replayEstablishedLevel ?? 0) >= 60
+    ) {
+      replayAwaitingIdentity = true;
+      replayEstablishedKey = null;
+      replayEstablishedLevel = null;
+    }
+
+    replayZoneName = tr.displayLabel;
+    replayZoneKind = zoneKind;
 
     if (zoneKind === "hideout" || zoneKind === "town") {
       if (activeRun) {
         if (activeRun.zoneKind === "map" || activeRun.zoneKind === "pinnacle") {
           if (activeRun.pausedAt === null) {
-            activeRun.durationSecs += Math.max(0, tr.timestamp - activeRun.lastResumedAt);
+            if (!activeRun.readOnlyDuplicate) {
+              activeRun.durationSecs += Math.max(0, tr.timestamp - activeRun.lastResumedAt);
+            }
             activeRun.pausedAt = tr.timestamp;
           }
         } else {
@@ -893,12 +1451,22 @@ export function importClientLogTextInBrowser(
         r.startedAt === tr.timestamp &&
         ((tr.areaCode && r.areaCode === tr.areaCode) || r.mapName === tr.displayLabel),
     );
-    if (!dup) {
+    if (dup) {
+      activeRun = Object.assign({ ...dup }, {
+        seed: tr.seed,
+        lastResumedAt: tr.timestamp,
+        pausedAt: null,
+        transitionId: tr.identity,
+        readOnlyDuplicate: true,
+      });
+    } else {
+      const currentCharName =
+        resolveDevLeagueIdentity(mapStore, league).characterProfile?.characterName ?? "";
       const rec: MapRunRecord = {
         id: mapStore.nextId++,
         sessionId: sess.id,
         league,
-        characterName: mapStore.characterProfile?.characterName ?? "",
+        characterName: replayAwaitingIdentity ? "" : currentCharName,
         mapName: tr.displayLabel,
         areaCode: tr.areaCode ?? "",
         areaLevel: tr.areaLevel ?? 0,
@@ -919,6 +1487,7 @@ export function importClientLogTextInBrowser(
         lastResumedAt: tr.timestamp,
         pausedAt: null,
         transitionId: tr.identity,
+        readOnlyDuplicate: false,
       });
       if (zoneKind === "campaign") campaignSplitsImported++;
       else mapRunsImported++;
@@ -929,122 +1498,125 @@ export function importClientLogTextInBrowser(
     mapStore.liveEnteredAt = tr.timestamp;
   };
 
-  for (const rawLine of lines) {
-    const cleaned = rawLine.replace(/^\uFEFF/, "").trim();
-    if (!cleaned) continue;
-    const hdr = cleaned.match(
-      /^(\d{4}\/\d{2}\/\d{2})\s+(\d{2}:\d{2}:\d{2})\s+\d+\s+[0-9a-fA-F]+\s+\[(?:INFO|DEBUG|WARN|CRIT)\s+Client\s+\d+\]\s+(.*)$/,
+  const recordUnverifiedCandidate = (
+    displayName: string,
+    className: string | null,
+    level: number | null,
+    ts: number,
+  ) => {
+    const key = normalizeCharacterKey(displayName);
+    if (!key || prepassKnownOthers.has(key) || tracker.isKnownOther(key) || removedKeySet.has(key)) {
+      return;
+    }
+    const existingIdx = ld.unverifiedCandidates.findIndex(
+      (c) => normalizeCharacterKey(c.displayName) === key,
     );
-    if (!hdr) continue;
+    if (existingIdx >= 0) {
+      const prev = ld.unverifiedCandidates[existingIdx];
+      ld.unverifiedCandidates.splice(existingIdx, 1);
+      ld.unverifiedCandidates.push({
+        displayName: displayName.trim(),
+        className: className || prev.className,
+        level: level ?? prev.level,
+        lastSeenAt: Math.max(ts, prev.lastSeenAt),
+      });
+    } else {
+      while (ld.unverifiedCandidates.length >= MAX_UNVERIFIED_CANDIDATES) {
+        ld.unverifiedCandidates.shift();
+      }
+      ld.unverifiedCandidates.push({
+        displayName: displayName.trim(),
+        className,
+        level,
+        lastSeenAt: ts,
+      });
+    }
+    identityChanged = true;
+  };
 
-    const tsMs = Date.parse(`${hdr[1].replace(/\//g, "-")}T${hdr[2]}`);
-    const ts = Number.isFinite(tsMs) ? Math.floor(tsMs / 1000) : now;
-    const payload = hdr[3];
+  for (const ev of parsedEvents) {
+    replayLastTs = Math.max(replayLastTs, ev.ts);
 
-    // 1. Generating level N area "Code" with seed S
-    const genM = payload.match(/^Generating level (\d+) area "([^"]+)"(?:\s+with seed (\d+))?/);
-    if (genM) {
+    if (ev.kind === "areaGenerated") {
       eventsParsed++;
-      const areaLevel = Number.parseInt(genM[1], 10);
-      const areaCode = genM[2];
-      const seed = genM[3] ?? null;
-      const zoneKind = classifyCode(areaCode, areaLevel);
-
       let mergedLabel: { label: string; src: "scene" | "system" } | null = null;
+      let deferredPresenceToDrain = false;
       if (provisional) {
-        const dt = ts - provisional.timestamp;
-        const compat = !(zoneKind !== "hideout" && classifyName(provisional.zoneName) === "hideout");
+        const dt = ev.ts - provisional.timestamp;
+        const compat = !(ev.zoneKind !== "hideout" && classifyName(provisional.zoneName) === "hideout");
         if (compat && dt >= 0 && dt <= 2) {
           mergedLabel = {
             label: provisional.zoneName,
             src: provisional.fromSceneFallback ? "scene" : "system",
           };
           provisional = null;
+          deferredPresenceToDrain = true;
         } else {
           const p = provisional;
           provisional = null;
           applyZoneTransition(commitProvisional(p));
+          drainBufferedPresence();
         }
       }
 
       const identity = nextTransitionId++;
-      const displayLabel = mergedLabel ? mergedLabel.label : humanizeAreaCode(areaCode);
+      const displayLabel = mergedLabel ? mergedLabel.label : humanizeAreaCode(ev.areaCode);
       const labelSource = mergedLabel ? mergedLabel.src : "codeFallback";
       pendingGen = {
         identity,
-        areaCode,
-        areaLevel,
-        seed,
-        zoneKind,
+        areaCode: ev.areaCode,
+        areaLevel: ev.areaLevel,
+        seed: ev.seed,
+        zoneKind: ev.zoneKind,
         labelSource,
         displayLabel,
-        timestamp: ts,
+        timestamp: ev.ts,
       };
       applyZoneTransition({
         identity,
         source: "areaGenerated",
         labelSource,
         isEnrichment: false,
-        areaCode,
-        areaLevel,
-        seed,
-        zoneKind,
+        areaCode: ev.areaCode,
+        areaLevel: ev.areaLevel,
+        seed: ev.seed,
+        zoneKind: ev.zoneKind,
         displayLabel,
-        timestamp: ts,
+        timestamp: ev.ts,
       });
+      if (deferredPresenceToDrain) drainBufferedPresence();
       continue;
     }
 
-    // 2. `[SCENE] Set Source [<Zone>]` or localized System ZoneEntered
-    const sceneM = payload.match(/^\[SCENE\]\s+Set Source\s+\[([^\]]+)\]/);
-    const sysEvent = payload.startsWith(": ")
-      ? parseLocalizedSystemEvent(payload.slice(2), isIgnoredScene)
-      : payload.startsWith("You have entered ")
-        ? parseLocalizedSystemEvent(payload, isIgnoredScene)
-        : null;
-    const rawZoneName =
-      sysEvent?.kind === "zoneEntered"
-        ? sysEvent.zoneName
-        : sceneM
-          ? sceneM[1].trim()
-          : null;
-    if (rawZoneName !== null) {
-      if (isIgnoredScene(rawZoneName)) continue;
-      const fromSceneFallback = sysEvent?.kind !== "zoneEntered";
+    if (ev.kind === "zoneLabel") {
       eventsParsed++;
-
-      for (const flushed of flushExpiredProvisional(ts)) {
-        applyZoneTransition(flushed);
-      }
+      flushExpiredProvisionalAndPresence(ev.ts);
 
       let handledByGen = false;
       if (pendingGen) {
-        const dt = ts - pendingGen.timestamp;
+        const dt = ev.ts - pendingGen.timestamp;
         if (dt >= -2 && dt <= 20) {
           if (pendingGen.labelSource === "system") {
-            // Suppress BOTH repeated `[SCENE]` AND repeated System `: You have entered ...`
-            // echoes of the exact same zone within the pairing window so duplicates never
-            // trigger a phantom unpaired transition or split an active map run!
-            if (pendingGen.displayLabel.toLowerCase() === rawZoneName.toLowerCase()) {
+            if (pendingGen.displayLabel.toLowerCase() === ev.zoneName.toLowerCase()) {
               handledByGen = true;
             } else {
               pendingGen = null;
             }
           } else if (pendingGen.labelSource === "scene") {
-            if (fromSceneFallback) {
-              if (pendingGen.displayLabel.toLowerCase() === rawZoneName.toLowerCase()) {
+            if (ev.fromSceneFallback) {
+              if (pendingGen.displayLabel.toLowerCase() === ev.zoneName.toLowerCase()) {
                 handledByGen = true;
               } else {
                 pendingGen = null;
               }
             } else if (
               pendingGen.zoneKind !== "hideout" &&
-              classifyName(rawZoneName) === "hideout"
+              classifyName(ev.zoneName) === "hideout"
             ) {
               pendingGen = null;
             } else {
               pendingGen.labelSource = "system";
-              pendingGen.displayLabel = rawZoneName;
+              pendingGen.displayLabel = ev.zoneName;
               applyZoneTransition({
                 identity: pendingGen.identity,
                 source: "systemZoneEntered",
@@ -1054,27 +1626,27 @@ export function importClientLogTextInBrowser(
                 areaLevel: pendingGen.areaLevel,
                 seed: pendingGen.seed,
                 zoneKind: pendingGen.zoneKind,
-                displayLabel: rawZoneName,
+                displayLabel: ev.zoneName,
                 timestamp: pendingGen.timestamp,
               });
               handledByGen = true;
             }
           } else {
-            if (pendingGen.zoneKind !== "hideout" && classifyName(rawZoneName) === "hideout") {
+            if (pendingGen.zoneKind !== "hideout" && classifyName(ev.zoneName) === "hideout") {
               pendingGen = null;
             } else {
-              pendingGen.labelSource = fromSceneFallback ? "scene" : "system";
-              pendingGen.displayLabel = rawZoneName;
+              pendingGen.labelSource = ev.fromSceneFallback ? "scene" : "system";
+              pendingGen.displayLabel = ev.zoneName;
               applyZoneTransition({
                 identity: pendingGen.identity,
-                source: fromSceneFallback ? "sceneFallback" : "systemZoneEntered",
+                source: ev.fromSceneFallback ? "sceneFallback" : "systemZoneEntered",
                 labelSource: pendingGen.labelSource,
                 isEnrichment: true,
                 areaCode: pendingGen.areaCode,
                 areaLevel: pendingGen.areaLevel,
                 seed: pendingGen.seed,
                 zoneKind: pendingGen.zoneKind,
-                displayLabel: rawZoneName,
+                displayLabel: ev.zoneName,
                 timestamp: pendingGen.timestamp,
               });
               handledByGen = true;
@@ -1089,175 +1661,268 @@ export function importClientLogTextInBrowser(
 
       const lastUnpaired = getLastCommittedUnpaired();
       if (
-        fromSceneFallback &&
+        ev.fromSceneFallback &&
         lastUnpaired &&
-        lastUnpaired.zoneName.toLowerCase() === rawZoneName.toLowerCase() &&
-        Math.abs(ts - lastUnpaired.timestamp) <= 2
+        lastUnpaired.zoneName.toLowerCase() === ev.zoneName.toLowerCase() &&
+        Math.abs(ev.ts - lastUnpaired.timestamp) <= 2
       ) {
         continue;
       }
 
       if (provisional) {
         if (
-          provisional.zoneName.toLowerCase() === rawZoneName.toLowerCase() &&
-          Math.abs(ts - provisional.timestamp) <= 2
+          provisional.zoneName.toLowerCase() === ev.zoneName.toLowerCase() &&
+          Math.abs(ev.ts - provisional.timestamp) <= 2
         ) {
-          if (!fromSceneFallback && provisional.fromSceneFallback) {
+          if (!ev.fromSceneFallback && provisional.fromSceneFallback) {
             provisional.fromSceneFallback = false;
-            provisional.zoneName = rawZoneName;
+            provisional.zoneName = ev.zoneName;
           }
           continue;
         }
         const prev = provisional;
         provisional = null;
         applyZoneTransition(commitProvisional(prev));
+        drainBufferedPresence();
       }
 
-      provisional = { zoneName: rawZoneName, fromSceneFallback, timestamp: ts };
+      provisional = {
+        zoneName: ev.zoneName,
+        fromSceneFallback: ev.fromSceneFallback,
+        timestamp: ev.ts,
+      };
       continue;
     }
 
-    // Flush held provisional zone before non-zone gameplay events so deaths/levelups attribute properly
-    if (payload.startsWith(": ")) {
-      for (const flushed of flushAllProvisional()) {
-        applyZoneTransition(flushed);
-      }
-    }
-
-    // 2b. Remaining localized System `: ` lines (LevelUp, PlayerDeath, PlayerAreaPresence)
-    if (sysEvent && sysEvent.kind !== "zoneEntered") {
-      if (sysEvent.kind === "levelUp") {
-        eventsParsed++;
-        const charName = sysEvent.characterName;
-        const cls = sysEvent.className;
-        const lvl = sysEvent.level;
-        mapStore.characterProfile = {
-          characterName: charName,
-          className: cls || mapStore.characterProfile?.className || null,
-          level: lvl,
-          lastZoneName: mapStore.liveZoneName,
-          updatedAt: ts,
-        };
-        if (activeSession) activeSession.characterName = charName;
-        if (!mapStore.leveling.some((e) => e.characterName === charName && e.level === lvl)) {
-          const prev = [...mapStore.leveling]
-            .filter((e) => e.characterName === charName && e.level < lvl)
-            .sort((a, b) => b.level - a.level)[0];
-          const firstTs =
-            mapStore.leveling
-              .filter((e) => e.characterName === charName)
-              .reduce((m, e) => Math.min(m, e.recordedAt), ts) ?? ts;
-          mapStore.leveling.push({
-            id: mapStore.nextId++,
-            characterName: charName,
-            className: cls,
-            level: lvl,
-            zoneName: mapStore.liveZoneName ?? "",
-            splitSecs: prev ? Math.max(0, ts - prev.recordedAt) : null,
-            elapsedSecs: Math.max(0, ts - firstTs),
-            recordedAt: ts,
-          });
-          levelingEventsImported++;
-        }
-        continue;
-      }
-
-      if (sysEvent.kind === "playerDeath") {
-        eventsParsed++;
-        const currentRun = getActiveRun();
-        if (currentRun) currentRun.deaths += 1;
-        if (!mapStore.characterProfile) {
-          mapStore.characterProfile = {
-            characterName: sysEvent.characterName,
-            className: null,
-            level: null,
-            lastZoneName: mapStore.liveZoneName,
-            updatedAt: ts,
-          };
-        }
-        continue;
-      }
-
-      if (sysEvent.kind === "playerAreaPresence") {
-        eventsParsed++;
-        const who = sysEvent.playerName.trim().toLowerCase();
-        const joined = sysEvent.joined;
-        for (const w of whispers) {
-          if (w.status === "active" && w.playerName.trim().toLowerCase() === who) {
-            w.inHideout = joined;
-          }
-        }
-        continue;
-      }
-    }
-
-    // 3. Multi-language Trade-only whispers (longest verified localized direction prefix)
-    const dirMatch = matchWhisperDirectionPrefix(payload);
-    if (dirMatch) {
-      const parsedWhisper = parseLocalizedTradeWhisper(
-        dirMatch.direction,
-        dirMatch.rest,
-        dirMatch.localeHints,
-        customRegexes,
-      );
-      if (!parsedWhisper) continue;
-
-      const {
-        direction,
-        guild,
-        playerName,
-        itemName,
-        priceAmount,
-        priceCurrency,
-        league: wLeague,
-        stashTab,
-        stashX,
-        stashY,
-        rawMessage: rawMsg,
-      } = parsedWhisper;
-
+    if (ev.kind === "playerAreaPresence") {
       eventsParsed++;
+      if (provisional) {
+        if (bufferedPresence.length >= MAX_BUFFERED_PRESENCE) {
+          flushAllProvisionalAndPresence();
+          deliverPresence(ev);
+        } else {
+          bufferedPresence.push({ playerName: ev.playerName, joined: ev.joined });
+        }
+      } else {
+        deliverPresence(ev);
+      }
+      continue;
+    }
+
+    if (ev.kind === "tradeWhisper") {
+      eventsParsed++;
+      const w = ev.whisper;
+      const wKey = tracker.onTradeCounterparty(w.playerName);
+      if (wKey && pinnedKey && wKey === pinnedKey) {
+        ld.pinConflict = true;
+        identityChanged = true;
+      }
       const dupW = whispers.some(
-        (w) =>
-          w.direction === direction &&
-          w.playerName === playerName &&
-          w.rawMessage === rawMsg &&
-          w.receivedAt === ts,
+        (existing) =>
+          existing.direction === w.direction &&
+          existing.playerName === w.playerName &&
+          existing.rawMessage === w.rawMessage &&
+          existing.receivedAt === ev.ts,
       );
       if (!dupW) {
-        const isFresh = now - ts <= 600;
+        const isFresh = now - ev.ts <= 600;
         whispers.unshift({
           id: mapStore.nextId++,
-          direction,
-          playerName,
-          guild,
-          itemName,
-          priceAmount,
-          priceCurrency,
-          league: wLeague,
-          stashTab,
-          stashX,
-          stashY,
-          rawMessage: rawMsg,
+          direction: w.direction,
+          playerName: w.playerName,
+          guild: w.guild,
+          itemName: w.itemName,
+          priceAmount: w.priceAmount,
+          priceCurrency: w.priceCurrency,
+          league: w.league,
+          stashTab: w.stashTab,
+          stashX: w.stashX,
+          stashY: w.stashY,
+          rawMessage: w.rawMessage,
           status: isFresh ? "active" : "done",
           inHideout: false,
-          receivedAt: ts,
+          receivedAt: ev.ts,
         });
         whispersImported++;
       }
+      continue;
+    }
+
+    // Flush held provisional zone + buffered presence BEFORE LevelUp/PlayerDeath
+    flushAllProvisionalAndPresence();
+
+    if (ev.kind === "levelUp") {
+      eventsParsed++;
+      const key = normalizeCharacterKey(ev.characterName);
+      if (!key) continue;
+      const isKnownOther = tracker.isKnownOther(key) || prepassKnownOthers.has(key);
+      if (pinnedKey && key === pinnedKey && isKnownOther) {
+        ld.pinConflict = true;
+        identityChanged = true;
+      }
+      const curRun = getActiveRun();
+      const hasUnpausedEndgameRun = Boolean(
+        curRun &&
+          curRun.pausedAt === null &&
+          (curRun.zoneKind === "map" || curRun.zoneKind === "pinnacle"),
+      );
+      const { decision } = decideActorOwnershipTs(ev.characterName, {
+        actorKind: "levelUp",
+        pinnedKey,
+        pinConflict: ld.pinConflict,
+        establishedKey: replayEstablishedKey,
+        awaitingIdentity: replayAwaitingIdentity,
+        isKnownOther,
+        isRemoved: removedKeySet.has(key),
+        isDisqualifiedReview: false,
+        otherPlayersInArea: tracker.otherPlayersInCurrentArea(),
+        zoneKind: replayZoneKind,
+        hasUnpausedEndgameRun,
+        streamUncertain: false,
+      });
+
+      if (decision === "rejectOfferUnverified") {
+        recordUnverifiedCandidate(ev.characterName, ev.className || null, ev.level, ev.ts);
+        continue;
+      }
+      if (decision !== "acceptCurrent" && decision !== "acceptSoloSwitch") {
+        continue;
+      }
+
+      const canonicalName =
+        ld.leveling.find((r) => normalizeCharacterKey(r.characterName) === key)?.characterName ??
+        ev.characterName.trim();
+      replayEstablishedKey = key;
+      replayEstablishedLevel = Math.max(replayEstablishedLevel ?? 0, ev.level);
+      replayAwaitingIdentity = false;
+
+      const existingRow = ld.leveling.find(
+        (e) => normalizeCharacterKey(e.characterName) === key && e.level === ev.level,
+      );
+      if (!existingRow) {
+        const sameCharRows = ld.leveling.filter(
+          (e) => normalizeCharacterKey(e.characterName) === key,
+        );
+        const prev = [...sameCharRows]
+          .filter((e) => e.level < ev.level)
+          .sort((a, b) => b.level - a.level)[0];
+        const firstTs = sameCharRows.reduce((m, e) => Math.min(m, e.recordedAt), ev.ts);
+        ld.leveling.push({
+          id: mapStore.nextId++,
+          characterName: canonicalName,
+          className: ev.className,
+          level: ev.level,
+          zoneName: replayZoneName ?? "",
+          splitSecs: prev ? Math.max(0, ev.ts - prev.recordedAt) : null,
+          elapsedSecs: Math.max(0, ev.ts - firstTs),
+          recordedAt: ev.ts,
+        });
+        levelingEventsImported++;
+        identityChanged = true;
+      } else {
+        if (!existingRow.className && ev.className) {
+          existingRow.className = ev.className;
+          identityChanged = true;
+        }
+        if (ev.ts < existingRow.recordedAt) {
+          existingRow.recordedAt = ev.ts;
+          identityChanged = true;
+        }
+      }
+
+      // Never rewind a newer live profile!
+      const prevProfKey = ld.characterProfile
+        ? normalizeCharacterKey(ld.characterProfile.characterName)
+        : null;
+      if (
+        !ld.characterProfile ||
+        ev.ts >= ld.characterProfile.updatedAt ||
+        (prevProfKey === key && ev.level > (ld.characterProfile.level ?? 0))
+      ) {
+        const preservedClass =
+          ev.className || (prevProfKey === key ? ld.characterProfile?.className ?? null : null);
+        ld.characterProfile = {
+          characterName: canonicalName,
+          className: preservedClass,
+          level:
+            prevProfKey === key
+              ? Math.max(ld.characterProfile?.level ?? 0, ev.level)
+              : ev.level,
+          lastZoneName: replayZoneName ?? ld.characterProfile?.lastZoneName ?? null,
+          updatedAt: Math.max(ld.characterProfile?.updatedAt ?? 0, ev.ts),
+        };
+        identityChanged = true;
+      }
+      if (activeSession && (!activeSession.characterName || decision === "acceptSoloSwitch")) {
+        activeSession.characterName = canonicalName;
+      }
+      continue;
+    }
+
+    if (ev.kind === "playerDeath") {
+      eventsParsed++;
+      const key = normalizeCharacterKey(ev.characterName);
+      if (!key) continue;
+      const isKnownOther = tracker.isKnownOther(key) || prepassKnownOthers.has(key);
+      if (pinnedKey && key === pinnedKey && isKnownOther) {
+        ld.pinConflict = true;
+        identityChanged = true;
+      }
+      const curRun = getActiveRun();
+      const hasUnpausedEndgameRun = Boolean(
+        curRun &&
+          curRun.pausedAt === null &&
+          (curRun.zoneKind === "map" || curRun.zoneKind === "pinnacle"),
+      );
+      const { decision } = decideActorOwnershipTs(ev.characterName, {
+        actorKind: "playerDeath",
+        pinnedKey,
+        pinConflict: ld.pinConflict,
+        establishedKey: replayEstablishedKey,
+        awaitingIdentity: replayAwaitingIdentity,
+        isKnownOther,
+        isRemoved: removedKeySet.has(key),
+        isDisqualifiedReview: false,
+        otherPlayersInArea: tracker.otherPlayersInCurrentArea(),
+        zoneKind: replayZoneKind,
+        hasUnpausedEndgameRun,
+        streamUncertain: false,
+      });
+
+      if (decision === "rejectOfferUnverified") {
+        recordUnverifiedCandidate(ev.characterName, null, null, ev.ts);
+        continue;
+      }
+      if (decision !== "acceptCurrent") {
+        continue;
+      }
+
+      const currentRun = getActiveRun();
+      if (
+        currentRun &&
+        !currentRun.readOnlyDuplicate &&
+        currentRun.pausedAt === null &&
+        replayZoneKind === currentRun.zoneKind
+      ) {
+        currentRun.deaths += 1;
+      }
+      continue;
     }
   }
 
-  // Flush any trailing provisional zone transition at EOF
-  for (const flushed of flushAllProvisional()) {
-    applyZoneTransition(flushed);
+  // Flush any trailing provisional zone + buffered presence at EOF
+  flushAllProvisionalAndPresence();
+
+  // Finalize replay-only open run at last observed historical timestamp (never leave orphan open run)
+  if (getActiveRun()) {
+    closeActiveRun(replayLastTs || mapStore.liveEnteredAt || now);
   }
 
-  // Finalize open run if >15 min old
-  if (getActiveRun() && now - (mapStore.liveEnteredAt ?? now) > 900) {
-    closeActiveRun(mapStore.liveEnteredAt ?? now);
+  if (identityChanged) {
+    ld.identityRevision += 1;
   }
 
+  const resolvedAfter = resolveDevLeagueIdentity(mapStore, league);
   devWriteMapping(mapStore);
   devWriteCampaign(campStore);
   devWriteWhispers(whispers);
@@ -1270,7 +1935,7 @@ export function importClientLogTextInBrowser(
     campaignSplitsImported,
     levelingEventsImported,
     whispersImported,
-    detectedCharacter: mapStore.characterProfile?.characterName ?? null,
+    detectedCharacter: resolvedAfter.characterProfile?.characterName ?? null,
     truncatedByCap: false,
   };
 }
@@ -1310,10 +1975,11 @@ export async function startMappingSession(
       s.endedAt = s.endedAt ?? now;
     }
   }
+  const resolved = resolveDevLeagueIdentity(store, league);
   const created: MappingSessionRecord = {
     id: store.nextId++,
     league,
-    characterName: store.characterProfile?.characterName ?? "",
+    characterName: resolved.characterProfile?.characterName ?? "",
     startedAt: now,
     endedAt: null,
     active: true,
@@ -1355,6 +2021,145 @@ export async function deleteMapRun(
   }
   const store = devReadMapping();
   store.runs = store.runs.filter((r) => r.id !== runId);
+  devWriteMapping(store);
+  return buildDevMappingDashboard(league, sessionId);
+}
+
+export async function setPinnedCharacter(
+  league: string,
+  characterName: string | null,
+  sessionId: number | null,
+  identityRevision: number,
+): Promise<MappingDashboardPayload> {
+  if (isTauriRuntime()) {
+    return tauriInvoke<MappingDashboardPayload>("mapping_set_pinned_character", {
+      league,
+      characterName,
+      sessionId,
+      identityRevision,
+    });
+  }
+  const store = devReadMapping();
+  const ld = ensureDevLeagueData(store, league);
+  if (identityRevision !== ld.identityRevision) {
+    throw new Error("Character list changed. Please retry your selection.");
+  }
+  if (sessionId !== null) {
+    const owns = store.sessions.some((s) => s.id === sessionId && s.league === league);
+    if (!owns) throw new Error("Selected session does not belong to this league.");
+  }
+  if (characterName === null || characterName.trim() === "") {
+    ld.pinnedCharacterName = null;
+    ld.pinConflict = false;
+  } else {
+    const key = normalizeCharacterKey(characterName);
+    if (!key) throw new Error("Invalid character name.");
+    const removedSet = new Set(
+      ld.removedCharacterNames.map(normalizeCharacterKey).filter(Boolean),
+    );
+    if (removedSet.has(key)) {
+      throw new Error("Allow future detection for this name before pinning it.");
+    }
+    const resolved = resolveDevLeagueIdentity(store, league);
+    const matchingChoice = resolved.characterChoices.find(
+      (c) => normalizeCharacterKey(c.characterName) === key && c.canPin,
+    );
+    if (!matchingChoice) {
+      throw new Error("Character is not available to pin in this league.");
+    }
+    ld.pinnedCharacterName = matchingChoice.characterName;
+    ld.pinConflict = false;
+    ld.unverifiedCandidates = ld.unverifiedCandidates.filter(
+      (c) => normalizeCharacterKey(c.displayName) !== key,
+    );
+  }
+  ld.identityRevision += 1;
+  devWriteMapping(store);
+  return buildDevMappingDashboard(league, sessionId);
+}
+
+export async function removeCharacterHistory(
+  league: string,
+  characterName: string,
+  expectedRowCount: number,
+  sessionId: number | null,
+  identityRevision: number,
+): Promise<MappingDashboardPayload> {
+  if (isTauriRuntime()) {
+    return tauriInvoke<MappingDashboardPayload>("mapping_remove_character_history", {
+      league,
+      characterName,
+      expectedRowCount,
+      sessionId,
+      identityRevision,
+    });
+  }
+  const store = devReadMapping();
+  const ld = ensureDevLeagueData(store, league);
+  if (identityRevision !== ld.identityRevision) {
+    throw new Error("Character list changed. Please reopen history and retry.");
+  }
+  const key = normalizeCharacterKey(characterName);
+  if (!key) throw new Error("Invalid character name.");
+  const pinnedKey = ld.pinnedCharacterName ? normalizeCharacterKey(ld.pinnedCharacterName) : null;
+  if (pinnedKey && pinnedKey === key) {
+    throw new Error("Switch to Auto or pin another character before removing this entry.");
+  }
+  const matchingCount = ld.leveling.filter(
+    (r) => normalizeCharacterKey(r.characterName) === key,
+  ).length;
+  if (matchingCount !== expectedRowCount || matchingCount === 0) {
+    throw new Error("Character record count changed. Please refresh and retry.");
+  }
+
+  ld.leveling = ld.leveling.filter((r) => normalizeCharacterKey(r.characterName) !== key);
+  if (ld.characterProfile && normalizeCharacterKey(ld.characterProfile.characterName) === key) {
+    ld.characterProfile = null;
+  }
+  ld.unverifiedCandidates = ld.unverifiedCandidates.filter(
+    (c) => normalizeCharacterKey(c.displayName) !== key,
+  );
+  if (!ld.removedCharacterNames.some((n) => normalizeCharacterKey(n) === key)) {
+    ld.removedCharacterNames.push(characterName.trim());
+  }
+
+  // Repair active session label only if it named the removed key
+  const activeSess = store.sessions.find((s) => s.league === league && s.active);
+  if (activeSess && normalizeCharacterKey(activeSess.characterName) === key) {
+    const nextResolved = resolveDevLeagueIdentity(store, league);
+    activeSess.characterName = nextResolved.characterProfile?.characterName ?? "";
+  }
+
+  ld.identityRevision += 1;
+  devWriteMapping(store);
+  return buildDevMappingDashboard(league, sessionId);
+}
+
+export async function allowCharacterDetection(
+  league: string,
+  characterName: string,
+  sessionId: number | null,
+  identityRevision: number,
+): Promise<MappingDashboardPayload> {
+  if (isTauriRuntime()) {
+    return tauriInvoke<MappingDashboardPayload>("mapping_allow_character_detection", {
+      league,
+      characterName,
+      sessionId,
+      identityRevision,
+    });
+  }
+  const store = devReadMapping();
+  const ld = ensureDevLeagueData(store, league);
+  if (identityRevision !== ld.identityRevision) {
+    throw new Error("Character list changed. Please retry.");
+  }
+  const key = normalizeCharacterKey(characterName);
+  if (!key) throw new Error("Invalid character name.");
+  ld.removedCharacterNames = ld.removedCharacterNames.filter(
+    (n) => normalizeCharacterKey(n) !== key,
+  );
+  ld.identityRevision += 1;
   devWriteMapping(store);
   return buildDevMappingDashboard(league, sessionId);
 }

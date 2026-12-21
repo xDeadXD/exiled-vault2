@@ -50,6 +50,28 @@ impl WhisperDirection {
     }
 }
 
+/// Minimal private chronological evidence collected from the final widening startup tail window
+/// for 2-pass party-safe hydration (never serialized to UI events; never stores raw DMs).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HydrationEvidenceEvent {
+    ZoneTransition(ZoneTransition),
+    PlayerAreaPresence {
+        player_name: String,
+        joined: bool,
+        timestamp: i64,
+    },
+    TradeCounterparty {
+        player_name: String,
+        timestamp: i64,
+    },
+    LevelCandidate {
+        character_name: String,
+        class_name: Option<String>,
+        level: u32,
+        timestamp: i64,
+    },
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct HydratedLogState {
@@ -64,6 +86,10 @@ pub struct HydratedLogState {
     #[serde(default)]
     pub confirmed_campaign: bool,
     pub last_event_timestamp: Option<i64>,
+    #[serde(skip, default)]
+    pub evidence: Vec<HydrationEvidenceEvent>,
+    #[serde(skip, default)]
+    pub stream_reset: bool,
 }
 
 impl HydratedLogState {
@@ -434,9 +460,27 @@ pub fn is_endgame_town(zone_name: Option<&str>, area_code: Option<&str>) -> bool
 }
 
 /// Silently scans a UTF-8-safe byte slice from the tail of `Client.txt` to resolve the player's
-/// latest zone, `area_code`, `area_level`, `zone_kind`, and character level without triggering
-/// whisper chimes, stash syncs, deaths, or OBS recordings.
+/// latest zone, `area_code`, `area_level`, `zone_kind`, and party-safe character level without
+/// triggering whisper chimes, stash syncs, deaths, or OBS recordings.
 pub fn hydrate_state_from_tail_bytes(tail_bytes: &[u8], started_mid_file: bool) -> HydratedLogState {
+    hydrate_state_from_tail_bytes_with_regexes(tail_bytes, started_mid_file, &[])
+}
+
+/// Settings-aware silent startup tail hydration using the same compiled custom whisper regexes
+/// as live tailing & import, performing a 2-pass party-safe reduction and capturing chronological
+/// private evidence for `MappingService`.
+pub fn hydrate_state_from_tail_bytes_with_regexes(
+    tail_bytes: &[u8],
+    started_mid_file: bool,
+    custom_regexes: &[Regex],
+) -> HydratedLogState {
+    use std::collections::HashSet;
+
+    use crate::mapping::identity::{
+        decide_actor_ownership, normalize_character_key, ActorEventKind, IdentityDecision,
+        IdentityDecisionContext, OtherPlayerTracker,
+    };
+
     if tail_bytes.is_empty() {
         return HydratedLogState::default();
     }
@@ -462,18 +506,77 @@ pub fn hydrate_state_from_tail_bytes(tail_bytes: &[u8], started_mid_file: bool) 
     let mut reduced_events: Vec<ClientLogEvent> = Vec::new();
 
     for raw_line in text.lines() {
-        let Some(event) = parse_client_log_line(raw_line, &[]) else {
+        let Some(event) = parse_client_log_line(raw_line, custom_regexes) else {
             continue;
         };
         reduced_events.extend(reducer.push_event(event));
     }
-    for tr in reducer.flush_all() {
-        reduced_events.push(ClientLogEvent::ZoneTransition(tr));
-    }
+    reduced_events.extend(reducer.flush_all_events());
 
+    // Pass 1: Build private evidence & collect ALL batch-local presence/trade counterparties
+    // (including players whose leave/whisper appears AFTER their LevelUp in the same tail window).
+    let mut batch_known_others: HashSet<String> = HashSet::new();
     for event in reduced_events {
         match event {
             ClientLogEvent::ZoneTransition(tr) => {
+                state.evidence.push(HydrationEvidenceEvent::ZoneTransition(tr));
+            }
+            ClientLogEvent::PlayerAreaPresence {
+                player_name,
+                joined,
+                timestamp,
+            } => {
+                if let Some(k) = normalize_character_key(&player_name) {
+                    batch_known_others.insert(k);
+                }
+                state.evidence.push(HydrationEvidenceEvent::PlayerAreaPresence {
+                    player_name,
+                    joined,
+                    timestamp,
+                });
+            }
+            ClientLogEvent::TradeWhisper {
+                player_name,
+                timestamp,
+                ..
+            } => {
+                if let Some(k) = normalize_character_key(&player_name) {
+                    batch_known_others.insert(k);
+                }
+                state.evidence.push(HydrationEvidenceEvent::TradeCounterparty {
+                    player_name,
+                    timestamp,
+                });
+            }
+            ClientLogEvent::LevelUp {
+                character_name,
+                class_name,
+                level,
+                timestamp,
+            } => {
+                state.evidence.push(HydrationEvidenceEvent::LevelCandidate {
+                    character_name,
+                    class_name,
+                    level,
+                    timestamp,
+                });
+            }
+            _ => {}
+        }
+    }
+
+    // Pass 2: Replay chronologically using the shared identity reducer so legacy summary fields
+    // are already party-safe (never picking a party member or inheriting a prior character's class).
+    let mut tracker = OtherPlayerTracker::new();
+    let mut established_key: Option<String> = None;
+    let mut awaiting_identity = false;
+
+    for ev in &state.evidence {
+        match ev {
+            HydrationEvidenceEvent::ZoneTransition(tr) => {
+                if !tr.is_enrichment {
+                    tracker.on_new_physical_area();
+                }
                 if let (Some(ref code), Some(lvl)) = (&tr.area_code, tr.area_level) {
                     if tr.zone_kind == ZoneKind::Campaign
                         && lvl < 65
@@ -484,50 +587,117 @@ pub fn hydrate_state_from_tail_bytes(tail_bytes: &[u8], started_mid_file: bool) 
                             state.detected_character_name = None;
                             state.detected_class_name = None;
                             state.detected_level = None;
+                            established_key = None;
+                            awaiting_identity = true;
                         }
                     } else if matches!(tr.zone_kind, ZoneKind::Map | ZoneKind::Pinnacle)
                         || (tr.zone_kind != ZoneKind::Hideout && lvl >= 65)
                     {
                         state.confirmed_campaign = false;
                     }
-                    state.current_zone_name = Some(tr.display_label);
+                    state.current_zone_name = Some(tr.display_label.clone());
                     state.current_area_code = Some(code.clone());
                     state.current_area_level = Some(lvl);
                     state.zone_kind = Some(tr.zone_kind);
                 } else {
                     let resolved_kind =
                         classify_zone_name(&tr.display_label, state.current_area_level);
-                    state.current_zone_name = Some(tr.display_label);
+                    state.current_zone_name = Some(tr.display_label.clone());
                     state.zone_kind = Some(resolved_kind);
                     if resolved_kind == ZoneKind::Hideout || resolved_kind == ZoneKind::Town {
                         state.current_area_code = None;
                         state.current_area_level = None;
                     }
                 }
-                state.last_event_timestamp = Some(tr.timestamp);
+                state.last_event_timestamp = Some(
+                    state
+                        .last_event_timestamp
+                        .map_or(tr.timestamp, |prev| prev.max(tr.timestamp)),
+                );
             }
-            ClientLogEvent::LevelUp {
+            HydrationEvidenceEvent::PlayerAreaPresence {
+                player_name,
+                joined,
+                timestamp,
+            } => {
+                tracker.on_presence(player_name, *joined);
+                state.last_event_timestamp = Some(
+                    state
+                        .last_event_timestamp
+                        .map_or(*timestamp, |prev| prev.max(*timestamp)),
+                );
+            }
+            HydrationEvidenceEvent::TradeCounterparty {
+                player_name,
+                timestamp,
+            } => {
+                tracker.on_trade_counterparty(player_name);
+                state.last_event_timestamp = Some(
+                    state
+                        .last_event_timestamp
+                        .map_or(*timestamp, |prev| prev.max(*timestamp)),
+                );
+            }
+            HydrationEvidenceEvent::LevelCandidate {
                 character_name,
                 class_name,
                 level,
                 timestamp,
             } => {
-                if level >= 65 {
-                    state.confirmed_campaign = false;
+                let is_batch_other = normalize_character_key(character_name)
+                    .as_deref()
+                    .is_some_and(|k| batch_known_others.contains(k) || tracker.is_known_other(k));
+                let ctx = IdentityDecisionContext {
+                    actor_kind: ActorEventKind::LevelUp,
+                    pinned_key: None,
+                    pin_conflict: false,
+                    established_key: established_key.as_deref(),
+                    awaiting_identity,
+                    is_known_other: is_batch_other,
+                    is_removed: false,
+                    is_disqualified_review: false,
+                    other_players_in_area: tracker.other_players_in_current_area(),
+                    zone_kind: state.zone_kind,
+                    has_unpaused_endgame_run: false,
+                    stream_uncertain: false,
+                };
+                let (norm_key, decision) = decide_actor_ownership(character_name, &ctx);
+                match decision {
+                    IdentityDecision::AcceptCurrent => {
+                        if *level >= 65 {
+                            state.confirmed_campaign = false;
+                        }
+                        awaiting_identity = false;
+                        state.detected_character_name = Some(character_name.clone());
+                        if let Some(cls) = class_name {
+                            state.detected_class_name = Some(cls.clone());
+                        }
+                        state.detected_level = Some(*level);
+                        state.last_event_timestamp = Some(
+                            state
+                                .last_event_timestamp
+                                .map_or(*timestamp, |prev| prev.max(*timestamp)),
+                        );
+                    }
+                    IdentityDecision::AcceptSoloSwitch => {
+                        if *level >= 65 {
+                            state.confirmed_campaign = false;
+                        }
+                        awaiting_identity = false;
+                        established_key = norm_key;
+                        state.detected_character_name = Some(character_name.clone());
+                        // Clear old class on character switch so we NEVER inherit a prior alt's class!
+                        state.detected_class_name = class_name.clone();
+                        state.detected_level = Some(*level);
+                        state.last_event_timestamp = Some(
+                            state
+                                .last_event_timestamp
+                                .map_or(*timestamp, |prev| prev.max(*timestamp)),
+                        );
+                    }
+                    _ => {}
                 }
-                state.detected_character_name = Some(character_name);
-                if let Some(cls) = class_name {
-                    state.detected_class_name = Some(cls);
-                }
-                state.detected_level = Some(level);
-                state.last_event_timestamp = Some(
-                    state
-                        .last_event_timestamp
-                        .map(|prev| prev.max(timestamp))
-                        .unwrap_or(timestamp),
-                );
             }
-            _ => {}
         }
     }
 

@@ -359,7 +359,7 @@ impl Database {
         Ok(db)
     }
 
-    #[cfg(test)]
+    #[doc(hidden)]
     pub fn open_in_memory() -> AppResult<Self> {
         let mut conn = Connection::open_in_memory()?;
         conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;")?;
@@ -413,7 +413,11 @@ impl Database {
                 .conn
                 .lock()
                 .map_err(|e| AppError::StateLock(e.to_string()))?;
-            let mut stmt = conn.prepare("SELECT key, value FROM app_settings")?;
+            let mut stmt = conn.prepare(
+                "SELECT key, value FROM app_settings
+                 WHERE key NOT LIKE 'waystone_regex_preset_extra:%'
+                   AND key NOT IN ('pinned_character_name', 'removed_character_names')",
+            )?;
             let rows = stmt.query_map([], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
             })?;
@@ -975,6 +979,50 @@ impl Database {
                 row.get(0)
             })?;
         Ok(ts)
+    }
+
+    #[doc(hidden)]
+    pub fn schema_version(&self) -> AppResult<i64> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+        let version: i64 = conn.query_row(
+            "SELECT MAX(version) FROM schema_migrations",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(version)
+    }
+
+    #[doc(hidden)]
+    pub fn get_raw_app_setting(&self, key: &str) -> AppResult<Option<String>> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+        let mut stmt = conn.prepare("SELECT value FROM app_settings WHERE key = ?1")?;
+        let mut rows = stmt.query(params![key])?;
+        if let Some(row) = rows.next()? {
+            Ok(Some(row.get(0)?))
+        } else {
+            Ok(None)
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn set_raw_app_setting(&self, key: &str, value: &str) -> AppResult<()> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+        let now = unix_timestamp();
+        conn.execute(
+            "INSERT INTO app_settings (key, value, updated_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            params![key, value, now],
+        )?;
+        Ok(())
     }
 }
 

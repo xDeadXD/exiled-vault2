@@ -26,7 +26,7 @@ use crate::stash::poe2scout::{normalize_scout_icon_url, UniquePriceEntry};
 const RAW_UNIQUE_ICON_MANIFEST_JSON: &str =
     include_str!("../../../data/unique_icon_urls_poe2.json");
 
-pub const UNIQUE_ICON_CACHE_VERSION: &str = "1.1.6";
+pub const UNIQUE_ICON_CACHE_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const UNIQUE_ICON_STALE_SECS: i64 = 24 * 60 * 60;
 pub const UNIQUE_ICON_MAX_URLS_PER_PAIR: usize = 3;
 pub const UNIQUE_ICON_TOTAL_PAIR_CAP: usize = 4_096;

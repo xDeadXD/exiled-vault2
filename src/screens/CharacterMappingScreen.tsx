@@ -16,6 +16,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { AssetImage } from "@/components/ui/AssetImage";
+import { MyCharacterPicker } from "@/components/mapping/MyCharacterPicker";
 import { CurrencyGlyph } from "@/components/ui/CurrencyPill";
 import { GainBadge } from "@/components/ui/GainBadge";
 import { SelectField } from "@/components/ui/SelectField";
@@ -383,6 +384,10 @@ export function CharacterMappingScreen() {
                         : "Configure Client.txt in Settings to auto-log map runs"}
                   </span>
                 )}
+              </div>
+
+              <div className="mt-2.5">
+                <MyCharacterPicker league={settings.league} />
               </div>
             </div>
           </div>

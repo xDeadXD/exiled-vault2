@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::db::{LevelingEventRecord, MapRunRecord, MappingSessionRecord};
+use crate::mapping::identity::normalize_character_key;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -204,9 +205,14 @@ pub fn compute_leveling_splits(
     for (idx, ev) in sorted.iter().enumerate() {
         let split_secs = if idx > 0 {
             let prev = &sorted[idx - 1];
-            if prev.character_name.eq_ignore_ascii_case(&ev.character_name)
-                && ev.recorded_at >= prev.recorded_at
-            {
+            let same_char = match (
+                normalize_character_key(&prev.character_name),
+                normalize_character_key(&ev.character_name),
+            ) {
+                (Some(a), Some(b)) => a == b,
+                _ => prev.character_name.eq_ignore_ascii_case(&ev.character_name),
+            };
+            if same_char && ev.recorded_at >= prev.recorded_at {
                 let delta = ev.recorded_at - prev.recorded_at;
                 if delta > 0 {
                     split_durations.push(delta);

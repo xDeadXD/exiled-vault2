@@ -2,12 +2,35 @@ use tauri::{AppHandle, State};
 
 use crate::cheatsheets::{CheatSheetsPayload, CheatSheetsService};
 use crate::db::{Database, UpsertWaystoneRegexPreset, WaystoneRegexPresetRecord};
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::obs::{ObsRuntimeStatus, ObsService, ObsTestResult};
 use crate::waystone::{
-    compile_waystone_regex, compile_waystone_regex_for_locale, CompiledWaystoneRegex,
-    WaystoneCatalog, WaystoneRegexSelection, WaystoneService,
+    compile_waystone_regex_for_locale, evaluate_waystone_tooltip, CompiledWaystoneRegex,
+    WaystoneCatalog, WaystoneRegexSelection, WaystoneService, WaystoneTestResult,
 };
+
+fn recompile_preset_record_for_view(
+    catalog: &WaystoneCatalog,
+    game_language: Option<&str>,
+    mut record: WaystoneRegexPresetRecord,
+) -> WaystoneRegexPresetRecord {
+    if record.needs_review {
+        record.generated_regex.clear();
+        record.char_count = 0;
+        return record;
+    }
+    let compiled = compile_waystone_regex_for_locale(catalog, &record.to_selection(), game_language);
+    if compiled.errors.is_empty() {
+        record.generated_regex = compiled.regex;
+        record.char_count = compiled.char_count as i32;
+    } else {
+        record.needs_review = true;
+        record.sidecar_warning = Some(compiled.errors[0].message.clone());
+        record.generated_regex.clear();
+        record.char_count = 0;
+    }
+    record
+}
 
 #[tauri::command]
 pub fn waystone_get_catalog(waystone: State<'_, WaystoneService>) -> WaystoneCatalog {
@@ -26,8 +49,29 @@ pub fn waystone_compile_regex(
 }
 
 #[tauri::command]
-pub fn waystone_list_presets(db: State<'_, Database>) -> AppResult<Vec<WaystoneRegexPresetRecord>> {
-    db.list_waystone_regex_presets()
+pub fn waystone_test_regex(
+    db: State<'_, Database>,
+    waystone: State<'_, WaystoneService>,
+    selection: WaystoneRegexSelection,
+    tooltip: String,
+) -> WaystoneTestResult {
+    let catalog = waystone.load_catalog();
+    let lang = db.get_settings().ok().map(|s| s.game_language);
+    evaluate_waystone_tooltip(&catalog, &selection, &tooltip, lang.as_deref())
+}
+
+#[tauri::command]
+pub fn waystone_list_presets(
+    db: State<'_, Database>,
+    waystone: State<'_, WaystoneService>,
+) -> AppResult<Vec<WaystoneRegexPresetRecord>> {
+    let catalog = waystone.load_catalog();
+    let lang = db.get_settings().ok().map(|s| s.game_language);
+    let rows = db.list_waystone_regex_presets()?;
+    Ok(rows
+        .into_iter()
+        .map(|row| recompile_preset_record_for_view(&catalog, lang.as_deref(), row))
+        .collect())
 }
 
 #[tauri::command]
@@ -37,31 +81,49 @@ pub fn waystone_save_preset(
     preset: UpsertWaystoneRegexPreset,
 ) -> AppResult<WaystoneRegexPresetRecord> {
     let catalog = waystone.load_catalog();
-    let compiled = compile_waystone_regex(
-        &catalog,
-        &WaystoneRegexSelection {
-            avoid_mod_ids: preset.avoid_mod_ids.clone(),
-            want_mod_ids: preset.want_mod_ids.clone(),
-            custom_include: preset.custom_include.clone(),
-            custom_exclude: preset.custom_exclude.clone(),
-            min_iir: preset.min_iir,
-            min_pack_size: preset.min_pack_size,
-            min_waystone_chance: preset.min_waystone_chance,
-        },
-    );
+    let lang = db.get_settings().ok().map(|s| s.game_language);
+    let selection = preset.to_selection();
+    let compiled = compile_waystone_regex_for_locale(&catalog, &selection, lang.as_deref());
+    if let Some(first_err) = compiled.errors.first() {
+        return Err(AppError::InvalidInput(first_err.message.clone()));
+    }
+    if compiled.exceeds_limit || compiled.exceeds_utf16_limit {
+        return Err(AppError::InvalidInput(
+            compiled.warning.unwrap_or_else(|| {
+                format!(
+                    "Search exceeds PoE 2's {} character limit and cannot be saved.",
+                    compiled.max_chars
+                )
+            }),
+        ));
+    }
+
     let mut normalized = preset;
     normalized.generated_regex = compiled.regex;
     normalized.char_count = compiled.char_count as i32;
-    db.save_waystone_regex_preset(&normalized)
+    let saved = db.save_waystone_regex_preset(&normalized)?;
+    Ok(recompile_preset_record_for_view(
+        &catalog,
+        lang.as_deref(),
+        saved,
+    ))
 }
 
 #[tauri::command]
 pub fn waystone_rename_preset(
     db: State<'_, Database>,
+    waystone: State<'_, WaystoneService>,
     id: i64,
     new_name: String,
 ) -> AppResult<WaystoneRegexPresetRecord> {
-    db.rename_waystone_regex_preset(id, &new_name)
+    let catalog = waystone.load_catalog();
+    let lang = db.get_settings().ok().map(|s| s.game_language);
+    let renamed = db.rename_waystone_regex_preset(id, &new_name)?;
+    Ok(recompile_preset_record_for_view(
+        &catalog,
+        lang.as_deref(),
+        renamed,
+    ))
 }
 
 #[tauri::command]

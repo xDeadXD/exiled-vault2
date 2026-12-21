@@ -11,6 +11,7 @@ const readJson = (rel) =>
 const localesManifest = readJson("../data/poe2_client_locales.json");
 const uniqueIconManifest = readJson("../data/unique_icon_urls_poe2.json");
 const waystoneCatalog = readJson("../data/waystone_mods_poe2.json");
+const waystoneExamples = readJson("../data/waystone_examples_poe2.json");
 const campaignData = readJson("../data/campaign_poe2.json");
 
 const v116Stats = readJson("../src-tauri/tests/fixtures/v116/stats.json");
@@ -65,9 +66,17 @@ const clientLogLocales = loadTs("lib/clientLogLocales", {
 const clipboardParser = loadTs("lib/clipboardParser", {
   "@/lib/clipboardLocales": clipboardLocales,
 });
+const waystoneRegex = loadTs("lib/waystoneRegex");
 const slice6 = loadTs("lib/slice6", {
   "../../data/waystone_mods_poe2.json": { default: waystoneCatalog },
+  "../../data/waystone_examples_poe2.json": { default: waystoneExamples },
   "../../data/cheatsheets_poe2.json": { default: { categories: [] } },
+  "@/lib/waystoneRegex": waystoneRegex,
+  "@/lib/waystoneWorkerClient": {
+    createWaystoneTestWorker: () => {
+      throw new Error("Worker unavailable in Node test");
+    },
+  },
   "@/lib/tauri": { isTauriRuntime: () => false },
 });
 const modScorer = loadTs("lib/modScorer", {
@@ -103,9 +112,11 @@ const priceCheck = loadTs("lib/priceCheck", {
   },
 });
 
+const mappingIdentity = loadTs("lib/mappingIdentity");
 const slice5 = loadTs("lib/slice5", {
   "../../data/campaign_poe2.json": { default: campaignData },
   "@/lib/clientLogLocales": clientLogLocales,
+  "@/lib/mappingIdentity": mappingIdentity,
   "@/lib/priceCheck": priceCheck,
   "@/lib/tauri": { isTauriRuntime: () => false },
 });

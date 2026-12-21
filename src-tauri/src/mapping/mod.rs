@@ -1,5 +1,7 @@
 pub mod analytics;
+pub mod identity;
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -11,20 +13,24 @@ use tracing::debug;
 
 use crate::client_log::parser::{
     classify_zone_name, humanize_area_code, is_confirmed_campaign_area_code, is_endgame_town,
-    is_ignored_scene_name, ClientLogEvent, ZoneKind,
+    is_ignored_scene_name, ClientLogEvent, HydratedLogState, HydrationEvidenceEvent, ZoneKind,
 };
 use crate::client_log::transitions::{
     TransitionIdentity, TransitionSource, ZoneTransition, ZoneTransitionReducer,
 };
 use crate::client_log::PlayerDiedEvent;
 use crate::db::{
-    unix_timestamp, Database, DetectedCharacterProfile, MapRunRecord, MapRunUpdate,
-    MappingSessionRecord, NewMapRun,
+    unix_timestamp, Database, DbCharacterHistorySummary, DetectedCharacterProfile, MapRunRecord,
+    MapRunUpdate, MappingSessionRecord, NewMapRun,
 };
 use crate::error::{AppError, AppResult};
 use crate::mapping::analytics::{
     compute_campaign_summary, compute_leveling_splits, compute_mapping_summary,
     CampaignSplitsSummary, LevelingSplitRow, LevelingSummaryMetrics, MappingSummaryMetrics,
+};
+use crate::mapping::identity::{
+    decide_actor_ownership, normalize_character_key, ActorEventKind, IdentityDecision,
+    IdentityDecisionContext, OtherPlayerTracker, UnverifiedCandidateTracker,
 };
 use crate::state::OverlayRuntimeState;
 
@@ -65,6 +71,8 @@ struct ActiveRunState {
     paused_offline_at: Option<i64>,
     deaths: u32,
     stash_start_snapshot_id: Option<i64>,
+    /// True during historical replay for pre-existing duplicate runs (protected from ALL replay writes).
+    read_only_duplicate: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -77,18 +85,6 @@ pub enum GamePhase {
 }
 
 /// Resolves whether the player is currently in PoE 2's Campaign Acts 1-6 or Endgame.
-///
-/// Key PoE 2 `1.0` rules:
-/// - Hideouts log `level 60` or `level 65` (`Generating level 65 area "Hideout..."`). When briefly
-///   visiting a Hideout mid-campaign (`prev == Campaign` and character level `< 65`), keep `Campaign`
-///   sticky so Act Tracker HUD stays visible; otherwise (Endgame / unknown / `Lv 65+`) Hideouts
-///   resolve to `Endgame`.
-/// - Maps, Pinnacles, Endgame Towns (`The Ziggurat Refuge`), and `area_level >= 65` zones resolve
-///   immediately to `Endgame`.
-/// - **NEVER** revert a `Lv >= 65` player or active `Endgame` session back to `Campaign` on Hideout,
-///   generic `[SCENE]` lines with `area_level == None`, or Town visits — ONLY switch back to `Campaign`
-///   when entering a confirmed low-level Campaign zone (`G1_..G6_` / `C_G*` / `I1_..I3_` / `P1_..P3_`
-///   with confirmed `area_level < 65`, e.g., logging into a low-level leveling alt).
 pub fn classify_game_phase(
     prev: GamePhase,
     zone_kind: Option<ZoneKind>,
@@ -147,6 +143,20 @@ pub fn classify_game_phase(
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CharacterChoiceSummary {
+    pub character_name: String,
+    pub class_name: Option<String>,
+    pub level: Option<u32>,
+    pub level_row_count: usize,
+    pub last_seen_at: i64,
+    pub can_pin: bool,
+    pub can_remove: bool,
+    pub unverified: bool,
+    pub is_disqualified: bool,
+}
+
 #[derive(Debug)]
 struct LiveMappingRuntime {
     transition_reducer: ZoneTransitionReducer,
@@ -159,9 +169,25 @@ struct LiveMappingRuntime {
     zone_entered_at: Option<i64>,
     active_run: Option<ActiveRunState>,
     awaiting_identity: bool,
+    last_trusted_key_before_await: Option<String>,
     detected_character_name: Option<String>,
     detected_class_name: Option<String>,
     detected_level: Option<u32>,
+    last_level_event_ts: Option<i64>,
+    // Party-play isolation state
+    active_league: Option<String>,
+    identity_revision: u64,
+    other_players: OtherPlayerTracker,
+    unverified_candidates: UnverifiedCandidateTracker,
+    pinned_character_name: Option<String>,
+    pin_conflict: bool,
+    removed_character_keys: HashSet<String>,
+    removed_character_names: Vec<String>,
+    disqualified_review_keys: HashSet<String>,
+    stream_uncertain: bool,
+    cached_db_league: Option<String>,
+    cached_db_summaries: Vec<DbCharacterHistorySummary>,
+    // Activity / pause tracking
     is_poe2_running: bool,
     is_poe2_focused: bool,
     last_activity_at: Option<i64>,
@@ -171,15 +197,185 @@ struct LiveMappingRuntime {
 }
 
 impl LiveMappingRuntime {
-    fn accepts_profile(&self, name: &str) -> bool {
-        !self.awaiting_identity
-            && self
-                .detected_character_name
-                .as_deref()
-                .is_none_or(|n| n == name)
+    fn bump_identity_revision(&mut self) {
+        self.identity_revision = self.identity_revision.saturating_add(1);
+    }
+
+    fn pinned_key(&self) -> Option<String> {
+        self.pinned_character_name
+            .as_deref()
+            .and_then(normalize_character_key)
+    }
+
+    fn established_key(&self) -> Option<String> {
+        self.detected_character_name
+            .as_deref()
+            .and_then(normalize_character_key)
+    }
+
+    fn is_key_disqualified(&self, key: &str) -> bool {
+        self.other_players.is_known_other(key)
+            || self.removed_character_keys.contains(key)
+            || self.disqualified_review_keys.contains(key)
+    }
+
+    fn has_unpaused_endgame_run(&self) -> bool {
+        self.active_run.as_ref().is_some_and(|r| {
+            matches!(r.zone_kind, ZoneKind::Map | ZoneKind::Pinnacle)
+                && r.paused_in_hideout_at.is_none()
+        })
+    }
+
+    fn clear_detected_profile(&mut self) {
+        self.detected_character_name = None;
+        self.detected_class_name = None;
+        self.detected_level = None;
+        self.last_level_event_ts = None;
+    }
+
+    fn resolve_profile_from_cache(&self, now: i64) -> Option<DetectedCharacterProfile> {
+        if let Some(pin_name) = self.pinned_character_name.as_deref() {
+            let pin_key = normalize_character_key(pin_name)?;
+            if self.pin_conflict || self.is_key_disqualified(&pin_key) {
+                return None;
+            }
+            let db_match = self.cached_db_summaries.iter().find(|s| s.key == pin_key);
+            let same_runtime = self.established_key().as_deref() == Some(pin_key.as_str());
+            return Some(DetectedCharacterProfile {
+                character_name: db_match
+                    .map(|s| s.character_name.clone())
+                    .unwrap_or_else(|| pin_name.to_string()),
+                class_name: (if same_runtime {
+                    self.detected_class_name.clone()
+                } else {
+                    None
+                })
+                .or_else(|| db_match.and_then(|s| s.class_name.clone())),
+                level: (if same_runtime { self.detected_level } else { None })
+                    .or_else(|| db_match.and_then(|s| s.level)),
+                last_zone_name: self
+                    .current_zone_name
+                    .clone()
+                    .or_else(|| db_match.and_then(|s| s.last_zone_name.clone())),
+                updated_at: db_match.map(|s| s.last_seen_at).unwrap_or(now),
+            });
+        }
+
+        if self.awaiting_identity {
+            return None;
+        }
+
+        if let Some(est_name) = self.detected_character_name.as_deref() {
+            if let Some(est_key) = normalize_character_key(est_name) {
+                if !self.is_key_disqualified(&est_key) {
+                    let db_match = self.cached_db_summaries.iter().find(|s| s.key == est_key);
+                    return Some(DetectedCharacterProfile {
+                        character_name: est_name.to_string(),
+                        class_name: self
+                            .detected_class_name
+                            .clone()
+                            .or_else(|| db_match.and_then(|s| s.class_name.clone())),
+                        level: self
+                            .detected_level
+                            .or_else(|| db_match.and_then(|s| s.level)),
+                        last_zone_name: self
+                            .current_zone_name
+                            .clone()
+                            .or_else(|| db_match.and_then(|s| s.last_zone_name.clone())),
+                        updated_at: now,
+                    });
+                }
+            }
+        }
+
+        // Bootstrap from first eligible DB history record (leveling_events first, then session fallback)
+        self.cached_db_summaries
+            .iter()
+            .find(|s| !self.is_key_disqualified(&s.key))
+            .map(|s| DetectedCharacterProfile {
+                character_name: s.character_name.clone(),
+                class_name: s.class_name.clone(),
+                level: s.level,
+                last_zone_name: self
+                    .current_zone_name
+                    .clone()
+                    .or_else(|| s.last_zone_name.clone()),
+                updated_at: s.last_seen_at,
+            })
+    }
+
+    fn apply_resolved_profile_to_runtime(&mut self, now: i64) {
+        if let Some(profile) = self.resolve_profile_from_cache(now) {
+            let next_key = normalize_character_key(&profile.character_name);
+            let cur_key = self.established_key();
+            if cur_key != next_key {
+                self.detected_character_name = Some(profile.character_name);
+                self.detected_class_name = profile.class_name;
+                self.detected_level = profile.level;
+            } else {
+                if self.detected_class_name.is_none() {
+                    self.detected_class_name = profile.class_name;
+                }
+                if self.detected_level.is_none() {
+                    self.detected_level = profile.level;
+                }
+            }
+        } else {
+            self.clear_detected_profile();
+        }
+        self.game_phase = classify_game_phase(
+            self.game_phase,
+            self.location_kind,
+            self.current_area_level,
+            self.current_zone_name.as_deref(),
+            self.current_area_code.as_deref(),
+            self.detected_level,
+        );
+    }
+
+    /// Re-evaluates whether an active pin or current Auto profile was just disqualified by
+    /// new presence/trade evidence. Returns `true` if identity state changed.
+    fn handle_newly_disqualified_key(&mut self, key: &str, now: i64) -> bool {
+        let mut changed = false;
+        self.unverified_candidates.remove_key(key);
+
+        if self.pinned_key().as_deref() == Some(key) {
+            if !self.pin_conflict {
+                self.pin_conflict = true;
+                self.disqualified_review_keys.insert(key.to_string());
+                self.clear_detected_profile();
+                self.bump_identity_revision();
+                changed = true;
+            }
+            return changed;
+        }
+
+        if self.established_key().as_deref() == Some(key) {
+            self.disqualified_review_keys.insert(key.to_string());
+            self.clear_detected_profile();
+            self.apply_resolved_profile_to_runtime(now);
+            self.bump_identity_revision();
+            changed = true;
+        }
+        changed
     }
 
     fn check_campaign_transition(&mut self, confirmed_in_tail: bool) {
+        // An explicit pin is NEVER demoted by low campaign entry
+        if self.pinned_character_name.is_some() {
+            if confirmed_in_tail
+                || (self.location_kind == Some(ZoneKind::Campaign)
+                    && self.current_area_level.is_some_and(|level| level < 65)
+                    && self
+                        .current_area_code
+                        .as_deref()
+                        .is_some_and(is_confirmed_campaign_area_code))
+            {
+                self.game_phase = GamePhase::Campaign;
+            }
+            return;
+        }
+
         if confirmed_in_tail
             || (self.location_kind == Some(ZoneKind::Campaign)
                 && self.current_area_level.is_some_and(|level| level < 65)
@@ -192,11 +388,99 @@ impl LiveMappingRuntime {
             if self.detected_level.is_some_and(|level| level < 65) {
                 return;
             }
-            self.detected_character_name = None;
-            self.detected_class_name = None;
-            self.detected_level = None;
+            if let Some(prev_key) = self.established_key() {
+                self.last_trusted_key_before_await = Some(prev_key);
+            }
+            self.clear_detected_profile();
             self.awaiting_identity = true;
+            self.bump_identity_revision();
         }
+    }
+
+    fn build_character_choices(&self, resolved: Option<&DetectedCharacterProfile>) -> Vec<CharacterChoiceSummary> {
+        let pinned_key = self.pinned_key();
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut choices: Vec<CharacterChoiceSummary> = Vec::new();
+
+        // 1. All DB-recorded characters in this league (including known polluted ones for cleanup!)
+        for summary in &self.cached_db_summaries {
+            seen.insert(summary.key.clone());
+            let is_disq = self.is_key_disqualified(&summary.key);
+            let is_pinned = pinned_key.as_deref() == Some(summary.key.as_str()) && !self.pin_conflict;
+            let can_remove = summary.level_row_count > 0 && !is_pinned;
+            let can_pin = !is_disq;
+            choices.push(CharacterChoiceSummary {
+                character_name: summary.character_name.clone(),
+                class_name: summary.class_name.clone(),
+                level: summary.level,
+                level_row_count: summary.level_row_count,
+                last_seen_at: summary.last_seen_at,
+                can_pin,
+                can_remove,
+                unverified: false,
+                is_disqualified: is_disq,
+            });
+        }
+
+        // 2. Currently resolved profile if not yet persisted in DB (e.g., pinned custom or fresh solo)
+        if let Some(prof) = resolved {
+            if let Some(key) = normalize_character_key(&prof.character_name) {
+                if seen.insert(key.clone()) {
+                    let is_disq = self.is_key_disqualified(&key);
+                    choices.push(CharacterChoiceSummary {
+                        character_name: prof.character_name.clone(),
+                        class_name: prof.class_name.clone(),
+                        level: prof.level,
+                        level_row_count: 0,
+                        last_seen_at: prof.updated_at,
+                        can_pin: !is_disq,
+                        can_remove: false,
+                        unverified: false,
+                        is_disqualified: is_disq,
+                    });
+                }
+            }
+        }
+
+        // 3. Pinned name if conflicted or without DB rows so the user can see/clear it
+        if let Some(pin_name) = self.pinned_character_name.as_deref() {
+            if let Some(key) = normalize_character_key(pin_name) {
+                if seen.insert(key.clone()) {
+                    let is_disq = self.is_key_disqualified(&key) || self.pin_conflict;
+                    choices.push(CharacterChoiceSummary {
+                        character_name: pin_name.to_string(),
+                        class_name: None,
+                        level: None,
+                        level_row_count: 0,
+                        last_seen_at: 0,
+                        can_pin: !is_disq,
+                        can_remove: false,
+                        unverified: false,
+                        is_disqualified: is_disq,
+                    });
+                }
+            }
+        }
+
+        // 4. Bounded in-memory unverified candidates observed during cold-start party/map play
+        for cand in self.unverified_candidates.list_newest_first() {
+            if self.is_key_disqualified(&cand.key) || !seen.insert(cand.key.clone()) {
+                continue;
+            }
+            choices.push(CharacterChoiceSummary {
+                character_name: cand.character_name,
+                class_name: cand.class_name,
+                level: cand.level,
+                level_row_count: 0,
+                last_seen_at: cand.last_seen_at,
+                can_pin: true,
+                can_remove: false,
+                unverified: true,
+                is_disqualified: false,
+            });
+        }
+
+        choices
     }
 }
 
@@ -213,9 +497,23 @@ impl Default for LiveMappingRuntime {
             zone_entered_at: None,
             active_run: None,
             awaiting_identity: false,
+            last_trusted_key_before_await: None,
             detected_character_name: None,
             detected_class_name: None,
             detected_level: None,
+            last_level_event_ts: None,
+            active_league: None,
+            identity_revision: 1,
+            other_players: OtherPlayerTracker::new(),
+            unverified_candidates: UnverifiedCandidateTracker::default(),
+            pinned_character_name: None,
+            pin_conflict: false,
+            removed_character_keys: HashSet::new(),
+            removed_character_names: Vec::new(),
+            disqualified_review_keys: HashSet::new(),
+            stream_uncertain: false,
+            cached_db_league: None,
+            cached_db_summaries: Vec::new(),
             is_poe2_running: false,
             is_poe2_focused: false,
             last_activity_at: None,
@@ -256,6 +554,11 @@ pub struct MappingDashboardPayload {
     pub league: String,
     pub live_state: LiveMappingStateSnapshot,
     pub character_profile: Option<DetectedCharacterProfile>,
+    pub pinned_character_name: Option<String>,
+    pub character_choices: Vec<CharacterChoiceSummary>,
+    pub removed_character_names: Vec<String>,
+    pub pin_conflict: bool,
+    pub identity_revision: u64,
     pub sessions: Vec<MappingSessionRecord>,
     pub selected_session: Option<MappingSessionRecord>,
     pub mapping_summary: MappingSummaryMetrics,
@@ -276,6 +579,9 @@ pub struct ReplayMappingStats {
 
 #[derive(Default)]
 pub struct MappingService {
+    /// Serializes all mutating identity/replay/session/event operations cleanly.
+    /// Strict lock order: `write_gate` -> `runtime` -> `db` (never emit while locked).
+    write_gate: Mutex<()>,
     runtime: Mutex<LiveMappingRuntime>,
     /// True while `Client.txt` reports a full-screen UI scene (`[SCENE] Set Source [Atlas]`,
     /// `[Act 1..6]`, `[WorldMap]`, etc.) so stash overlay polling pauses immediately (`0% CPU`).
@@ -283,37 +589,97 @@ pub struct MappingService {
 }
 
 impl MappingService {
-    /// Hydrates `detected_character_name`, `detected_class_name`, `detected_level`, and initial
-    /// `game_phase` from SQLite `leveling_events` on startup so high-level mappers (e.g. Lv 92)
-    /// whose last `LevelUp` line fell outside the 128 KB `Client.txt` startup tail never boot into
-    /// `Campaign` / `Unknown` phase.
+    fn sync_league_state_from_db_locked(
+        db: &Database,
+        league: &str,
+        rt: &mut LiveMappingRuntime,
+        force_reload: bool,
+    ) {
+        let league_changed = rt.active_league.as_deref() != Some(league);
+        let cache_stale = force_reload || league_changed || rt.cached_db_league.as_deref() != Some(league);
+        if !cache_stale {
+            return;
+        }
+
+        if league_changed {
+            rt.active_league = Some(league.to_string());
+            rt.clear_detected_profile();
+            rt.awaiting_identity = false;
+            rt.last_trusted_key_before_await = None;
+            rt.disqualified_review_keys.clear();
+            rt.unverified_candidates.clear();
+            rt.pin_conflict = false;
+            rt.bump_identity_revision();
+        }
+
+        match db.get_pinned_character(league) {
+            Ok(pin) => {
+                rt.pinned_character_name = pin;
+                // Check if loaded pin conflicts with already-known other players
+                if let Some(pin_key) = rt.pinned_key() {
+                    rt.pin_conflict = rt.other_players.is_known_other(&pin_key)
+                        || rt.disqualified_review_keys.contains(&pin_key);
+                } else {
+                    rt.pin_conflict = false;
+                }
+            }
+            Err(_) => {
+                // Fail closed on corrupt/unreadable pin data — never silently relax a pin!
+                rt.pin_conflict = true;
+            }
+        }
+
+        if let Ok((removed_keys, removed_names)) = db.list_removed_characters(league) {
+            rt.removed_character_keys = removed_keys;
+            rt.removed_character_names = removed_names;
+        }
+
+        if let Ok(summaries) = db.list_league_character_summaries(league) {
+            rt.cached_db_summaries = summaries;
+            rt.cached_db_league = Some(league.to_string());
+        }
+
+        let now = unix_timestamp();
+        rt.apply_resolved_profile_to_runtime(now);
+    }
+
+    /// Seeds pin, manual removals, and eligible DB identity before the watcher starts.
     pub fn hydrate_character_from_db(&self, db: &Database, league: &str) {
-        let Ok(Some(profile)) = db.get_latest_detected_character(league) else {
+        let Ok(_gate) = self.write_gate.lock() else {
             return;
         };
         let Ok(mut rt) = self.runtime.lock() else {
             return;
         };
-        if !rt.accepts_profile(&profile.character_name) {
+        Self::sync_league_state_from_db_locked(db, league, &mut rt, true);
+    }
+
+    /// Resets stream/league-scoped identity state cleanly when league or `Client.txt` path changes.
+    pub fn on_league_or_log_path_changed(&self, db: &Database, league: &str, path_changed: bool) {
+        let Ok(_gate) = self.write_gate.lock() else {
             return;
+        };
+        let Ok(mut rt) = self.runtime.lock() else {
+            return;
+        };
+        if path_changed {
+            rt.transition_reducer.reset_stream();
+            rt.last_transition_identity = None;
+            rt.other_players.reset_all();
+            rt.unverified_candidates.clear();
+            rt.disqualified_review_keys.clear();
+            rt.stream_uncertain = false;
         }
-        if rt.detected_character_name.is_none() && !profile.character_name.trim().is_empty() {
-            rt.detected_character_name = Some(profile.character_name);
+        Self::sync_league_state_from_db_locked(db, league, &mut rt, true);
+        rt.bump_identity_revision();
+    }
+
+    /// Marks the live event stream uncertain after broadcast lag until resynchronized by a clean zone boundary.
+    pub fn on_broadcast_lag(&self) {
+        if let Ok(mut rt) = self.runtime.lock() {
+            rt.stream_uncertain = true;
+            rt.other_players.on_new_physical_area();
         }
-        if rt.detected_class_name.is_none() {
-            rt.detected_class_name = profile.class_name;
-        }
-        if rt.detected_level.is_none() {
-            rt.detected_level = profile.level;
-        }
-        rt.game_phase = classify_game_phase(
-            rt.game_phase,
-            rt.location_kind,
-            rt.current_area_level,
-            rt.current_zone_name.as_deref(),
-            rt.current_area_code.as_deref(),
-            rt.detected_level,
-        );
     }
 
     /// Lightweight synchronous snapshot for `tab_detector.rs` Hideout-only gating.
@@ -325,7 +691,6 @@ impl MappingService {
     }
 
     /// Updates the lock-free full-screen UI-scene overlay flag (`Atlas`, `Act 1..6`, `WorldMap`).
-    /// Returns `true` when the flag transitioned.
     pub fn set_ui_scene_overlay_active(&self, active: bool) -> bool {
         self.ui_scene_overlay_active.swap(active, Ordering::SeqCst) != active
     }
@@ -343,6 +708,9 @@ impl MappingService {
                     Ok(ev) => ev,
                     Err(broadcast::error::RecvError::Lagged(n)) => {
                         debug!("MappingService subscriber lagged by {n} events");
+                        if let Some(mapping) = app.try_state::<MappingService>() {
+                            mapping.on_broadcast_lag();
+                        }
                         continue;
                     }
                     Err(broadcast::error::RecvError::Closed) => break,
@@ -363,7 +731,6 @@ impl MappingService {
                             let _ = app.emit("player-died", &died_evt);
                         }
                         if outcome.state_changed {
-                            // Immediately auto-hide Stash Overlay when leaving Hideout!
                             let (zone_kind, _, _) = mapping.current_zone_snapshot();
                             if !crate::stash::tab_detector::is_stash_auto_detect_allowed(
                                 zone_kind,
@@ -388,9 +755,7 @@ impl MappingService {
         });
     }
 
-    /// Lightweight 5-second background ticker that accumulates active in-game session seconds
-    /// ONLY while PoE 2 is running (and focused or recently active via `Client.txt`), freezing
-    /// both session duration and any open map/hideout timer during offline/idle periods.
+    /// Lightweight 5-second background ticker accumulating active in-game session seconds.
     pub fn spawn_session_ticker(app: AppHandle) {
         tauri::async_runtime::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(5));
@@ -404,7 +769,7 @@ impl MappingService {
                 ) else {
                     continue;
                 };
-                if overlay.is_quitting.load(std::sync::atomic::Ordering::SeqCst) {
+                if overlay.is_quitting.load(Ordering::SeqCst) {
                     break;
                 }
                 let league = db.get_settings().map(|s| s.league).unwrap_or_default();
@@ -418,8 +783,8 @@ impl MappingService {
                 match mapping.sync_activity_tick(&db, &league, poe2_running, poe2_focused, now) {
                     Ok(pause_state_changed) => {
                         ticks_since_emit = ticks_since_emit.saturating_add(1);
-                        let should_emit = pause_state_changed
-                            || (poe2_running && ticks_since_emit >= 3);
+                        let should_emit =
+                            pause_state_changed || (poe2_running && ticks_since_emit >= 3);
                         if should_emit {
                             ticks_since_emit = 0;
                             if let Ok(dash) = mapping.get_dashboard(&db, &league, None) {
@@ -435,9 +800,6 @@ impl MappingService {
         });
     }
 
-    /// Synchronizes PoE 2 running/focus state, freezes/unfreezes any open `active_run` during
-    /// offline or unfocused-idle gaps, and persists active session seconds to SQLite.
-    /// Returns `true` when `session_paused` or `session_pause_reason` transitioned.
     pub fn sync_activity_tick(
         &self,
         db: &Database,
@@ -458,8 +820,6 @@ impl MappingService {
         rt.is_poe2_running = poe2_running;
         rt.is_poe2_focused = poe2_running && poe2_focused;
 
-        // While PoE 2 is actively focused (e.g. Hideout crafting or long Pinnacle boss fight),
-        // or on the exact transition when PoE 2 launches, refresh the activity heartbeat.
         if poe2_running && (!was_running || poe2_focused) {
             rt.last_activity_at = Some(now_ts);
         }
@@ -480,7 +840,6 @@ impl MappingService {
         rt.session_pause_reason = next_reason.clone();
 
         if next_paused {
-            // Freeze any open active_run cleanly so offline/idle hours are never attributed to it
             if let Some(ref mut run) = rt.active_run {
                 if run.paused_offline_at.is_none() {
                     if let Some(ho_ts) = run.paused_in_hideout_at {
@@ -508,7 +867,6 @@ impl MappingService {
             }
             rt.last_tick_at = None;
         } else {
-            // Unfreeze open active_run without adding the paused/offline gap
             if let Some(ref mut run) = rt.active_run {
                 if run.paused_offline_at.take().is_some() {
                     run.last_resumed_at = now_ts;
@@ -534,8 +892,9 @@ impl MappingService {
         Ok(prev_paused != next_paused || prev_reason != next_reason)
     }
 
-    /// Safeguard 2: Silent historical replay for "Import Today's Log".
-    /// Never broadcasts to live channel, never emits `"player-died"`, never triggers stash sync.
+    /// Safeguard 2: Silent, isolated 2-pass historical replay for "Import Today's Log".
+    /// Never feeds historical transitions into live runtime, never mutates pre-existing duplicate
+    /// runs, never broadcasts live alerts/OBS deaths, and merges newly learned counterparties cleanly.
     pub fn replay_historical_events(
         &self,
         db: &Database,
@@ -543,14 +902,99 @@ impl MappingService {
         events: &[ClientLogEvent],
         now_ts: i64,
     ) -> AppResult<ReplayMappingStats> {
+        let _gate = self
+            .write_gate
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+
+        // Snapshot current live identity & known-other state to seed the isolated replay runtime
+        let mut replay_rt = {
+            let mut live_rt = self
+                .runtime
+                .lock()
+                .map_err(|e| AppError::StateLock(e.to_string()))?;
+            Self::sync_league_state_from_db_locked(db, league, &mut live_rt, true);
+
+            let mut iso = LiveMappingRuntime {
+                active_league: Some(league.to_string()),
+                pinned_character_name: live_rt.pinned_character_name.clone(),
+                pin_conflict: live_rt.pin_conflict,
+                removed_character_keys: live_rt.removed_character_keys.clone(),
+                removed_character_names: live_rt.removed_character_names.clone(),
+                disqualified_review_keys: live_rt.disqualified_review_keys.clone(),
+                cached_db_league: live_rt.cached_db_league.clone(),
+                cached_db_summaries: live_rt.cached_db_summaries.clone(),
+                other_players: live_rt.other_players.clone(),
+                ..Default::default()
+            };
+            iso.other_players.on_new_physical_area();
+            if let Some(prof) = live_rt.resolve_profile_from_cache(now_ts) {
+                iso.detected_character_name = Some(prof.character_name);
+                iso.detected_class_name = prof.class_name;
+                iso.detected_level = prof.level;
+            }
+            iso
+        };
+
+        // Pass 1: Pre-reduce raw events with an isolated reducer & collect ALL batch-local
+        // presence/trade counterparties (handles >500 unique names without losing disqualifications).
+        let mut replay_reducer = ZoneTransitionReducer::new();
+        let mut normalized_events: Vec<ClientLogEvent> = Vec::with_capacity(events.len());
+        let mut batch_known_others: HashSet<String> = HashSet::new();
+        let mut replay_learned_others = OtherPlayerTracker::new();
+
+        for ev in events {
+            match ev {
+                ClientLogEvent::ZoneTransition(tr) => {
+                    normalized_events.push(ClientLogEvent::ZoneTransition(tr.clone()));
+                }
+                ClientLogEvent::Hydrated(_) => {}
+                other => {
+                    normalized_events.extend(replay_reducer.push_event(other.clone()));
+                }
+            }
+        }
+        normalized_events.extend(replay_reducer.flush_all_events());
+
+        for ev in &normalized_events {
+            match ev {
+                ClientLogEvent::PlayerAreaPresence { player_name, .. } => {
+                    if let Some(key) = normalize_character_key(player_name) {
+                        batch_known_others.insert(key.clone());
+                        replay_learned_others.record_known_key(key);
+                    }
+                }
+                ClientLogEvent::TradeWhisper { player_name, .. } => {
+                    if let Some(key) = normalize_character_key(player_name) {
+                        batch_known_others.insert(key.clone());
+                        replay_learned_others.record_known_key(key);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // Check if any prepass counterparty disqualifies the seeded pin/profile
+        for key in &batch_known_others {
+            replay_rt.handle_newly_disqualified_key(key, now_ts);
+        }
+
+        // Pass 2: Chronologically replay onto the isolated runtime (NEVER mutating live runtime!)
         let mut stats = ReplayMappingStats::default();
         let mut last_event_ts: Option<i64> = None;
 
-        for event in events {
-            let ev_ts = event_timestamp(event);
+        for ev in &normalized_events {
+            let ev_ts = event_timestamp(ev);
             last_event_ts = Some(ev_ts);
 
-            let outcome = self.handle_event(db, league, event, true)?;
+            let outcome = self.apply_single_event_locked(
+                db,
+                league,
+                &mut replay_rt,
+                ev,
+                true,
+                Some(&batch_known_others),
+            )?;
             if outcome.inserted_map_run {
                 stats.map_runs_imported += 1;
             }
@@ -562,47 +1006,17 @@ impl MappingService {
             }
         }
 
-        // Flush any trailing provisional zone transition from raw-event replay callers.
-        let trailing = {
-            let mut rt = self
-                .runtime
-                .lock()
-                .map_err(|e| AppError::StateLock(e.to_string()))?;
-            rt.transition_reducer.flush_all()
-        };
-        for tr in trailing {
-            last_event_ts = Some(tr.timestamp);
-            let outcome = self.handle_event(db, league, &ClientLogEvent::ZoneTransition(tr), true)?;
-            if outcome.inserted_map_run {
-                stats.map_runs_imported += 1;
-            }
-            if outcome.inserted_campaign_run {
-                stats.campaign_splits_imported += 1;
-            }
-        }
-
-        // If replay left a historical map/campaign run open from >15 min ago, close it cleanly
+        // Finalize any newly created replay-only run at `last_event_ts` so replay NEVER leaves
+        // an orphaned second active run (while strictly protecting read_only_duplicate runs!).
         if let Some(last_ts) = last_event_ts {
-            let mut rt = self
-                .runtime
-                .lock()
-                .map_err(|e| AppError::StateLock(e.to_string()))?;
-            if let Some(run) = rt.active_run.as_ref() {
-                let stale = now_ts.saturating_sub(last_ts) > NO_SEED_PORTAL_REENTRY_WINDOW_SECS;
-                let ended_in_ho_or_town = matches!(
-                    rt.location_kind,
-                    Some(ZoneKind::Hideout | ZoneKind::Town)
-                );
-                if stale || (ended_in_ho_or_town && run.zone_kind == ZoneKind::Campaign) {
-                    if let Some(open_run) = rt.active_run.take() {
-                        close_active_run_in_db(db, &open_run, last_ts, true)?;
-                    }
+            if let Some(open_run) = replay_rt.active_run.take() {
+                if !open_run.read_only_duplicate {
+                    close_active_run_in_db(db, &open_run, last_ts, true)?;
                 }
             }
-            stats.detected_character = rt.detected_character_name.clone();
         }
 
-        // Sync active_elapsed_secs floor on the active session from replayed map/hideout time
+        // Idempotent active-time floor sync on the active session
         if let Some(last_ts) = last_event_ts {
             if let Ok(Some(sess)) = db.get_active_mapping_session(league) {
                 if let Ok(runs) = db.list_map_runs_for_session(sess.id, 300) {
@@ -616,11 +1030,69 @@ impl MappingService {
             }
         }
 
+        // Merge newly learned bounded counterparties into live runtime without replacing live
+        // occupancy, evicting newer live evidence, or rewinding a newer live profile!
+        {
+            let mut live_rt = self
+                .runtime
+                .lock()
+                .map_err(|e| AppError::StateLock(e.to_string()))?;
+            live_rt
+                .other_players
+                .merge_historical_known_without_evicting_live(&replay_learned_others);
+            for key in &batch_known_others {
+                live_rt.handle_newly_disqualified_key(key, now_ts);
+            }
+            Self::sync_league_state_from_db_locked(db, league, &mut live_rt, true);
+
+            // Fill unknown live profile or advance to newer replay identity without rewinding live
+            if live_rt.pinned_character_name.is_none() && !live_rt.awaiting_identity {
+                if let Some(rep_name) = replay_rt.detected_character_name.clone() {
+                    if let Some(rep_key) = normalize_character_key(&rep_name) {
+                        if !live_rt.is_key_disqualified(&rep_key) {
+                            let rep_ts = replay_rt.last_level_event_ts.unwrap_or(0);
+                            let live_ts = live_rt.last_level_event_ts.unwrap_or(0);
+                            let same_live =
+                                live_rt.established_key().as_deref() == Some(rep_key.as_str());
+                            if live_rt.detected_character_name.is_none()
+                                || (rep_ts > live_ts && !same_live)
+                            {
+                                live_rt.detected_character_name = Some(rep_name);
+                                live_rt.detected_class_name = replay_rt.detected_class_name.clone();
+                                live_rt.detected_level = replay_rt.detected_level;
+                                live_rt.last_level_event_ts = replay_rt.last_level_event_ts;
+                            } else if same_live {
+                                if live_rt.detected_class_name.is_none() {
+                                    live_rt.detected_class_name =
+                                        replay_rt.detected_class_name.clone();
+                                }
+                                if let Some(rl) = replay_rt.detected_level {
+                                    live_rt.detected_level = Some(
+                                        live_rt.detected_level.map_or(rl, |cur| cur.max(rl)),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            live_rt.game_phase = classify_game_phase(
+                live_rt.game_phase,
+                live_rt.location_kind,
+                live_rt.current_area_level,
+                live_rt.current_zone_name.as_deref(),
+                live_rt.current_area_code.as_deref(),
+                live_rt.detected_level,
+            );
+            live_rt.bump_identity_revision();
+            stats.detected_character = live_rt
+                .resolve_profile_from_cache(now_ts)
+                .map(|p| p.character_name);
+        }
+
         Ok(stats)
     }
 
-    /// Called by `StashService::sync_snapshot` when a real stash snapshot is saved.
-    /// Correlates session & recent map run currency deltas strictly from SQLite snapshots.
     pub fn on_stash_snapshot_captured(
         &self,
         app: &AppHandle,
@@ -663,12 +1135,297 @@ impl MappingService {
         }
     }
 
+    // -----------------------------------------------------------------------
+    // User Character Picker & Safe History Cleanup Mutations (§3.3)
+    // -----------------------------------------------------------------------
+
+    pub fn set_pinned_character(
+        &self,
+        db: &Database,
+        league: &str,
+        character_name: Option<&str>,
+        requested_session_id: Option<i64>,
+        expected_revision: Option<u64>,
+    ) -> AppResult<MappingDashboardPayload> {
+        let _gate = self
+            .write_gate
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+
+        let now = unix_timestamp();
+        let league_trimmed = league.trim();
+        if league_trimmed.is_empty() {
+            return Err(AppError::InvalidInput("Active league is required.".to_string()));
+        }
+
+        // Validate session ownership if specified
+        if let Some(sid) = requested_session_id {
+            let sess = db.get_mapping_session_by_id(sid)?;
+            if sess.as_ref().is_none_or(|s| s.league != league_trimmed) {
+                return Err(AppError::InvalidInput(
+                    "Selected session does not belong to the active league.".to_string(),
+                ));
+            }
+        }
+
+        let target_display: Option<String> = {
+            let mut rt = self
+                .runtime
+                .lock()
+                .map_err(|e| AppError::StateLock(e.to_string()))?;
+            Self::sync_league_state_from_db_locked(db, league_trimmed, &mut rt, false);
+            if let Some(exp) = expected_revision {
+                if rt.identity_revision != exp {
+                    return Err(AppError::InvalidInput(
+                        "Character list updated in the background. Please try again.".to_string(),
+                    ));
+                }
+            }
+
+            match character_name.map(str::trim).filter(|s| !s.is_empty()) {
+                None => None, // Auto mode
+                Some(raw_name) => {
+                    let Some(norm_key) = normalize_character_key(raw_name) else {
+                        return Err(AppError::InvalidInput("Invalid character name.".to_string()));
+                    };
+                    if rt.is_key_disqualified(&norm_key) {
+                        return Err(AppError::InvalidInput(
+                            "That player is a party or trade counterparty and cannot be pinned as your character."
+                                .to_string(),
+                        ));
+                    }
+                    // Must match a known eligible history record, current profile, or unverified candidate
+                    let valid_candidate = rt
+                        .cached_db_summaries
+                        .iter()
+                        .find(|s| s.key == norm_key)
+                        .map(|s| s.character_name.clone())
+                        .or_else(|| {
+                            rt.unverified_candidates
+                                .find_by_key(&norm_key)
+                                .map(|c| c.character_name.clone())
+                        })
+                        .or_else(|| {
+                            rt.detected_character_name.as_ref().and_then(|d| {
+                                (normalize_character_key(d).as_deref() == Some(norm_key.as_str()))
+                                    .then(|| d.clone())
+                            })
+                        });
+                    let Some(canonical) = valid_candidate else {
+                        return Err(AppError::InvalidInput(
+                            "Select a detected character from the list or switch to Auto."
+                                .to_string(),
+                        ));
+                    };
+                    Some(canonical)
+                }
+            }
+        };
+
+        // Write DB FIRST (never update runtime before DB commits!)
+        let saved_pin = db.set_pinned_character(league_trimmed, target_display.as_deref())?;
+
+        {
+            let mut rt = self
+                .runtime
+                .lock()
+                .map_err(|e| AppError::StateLock(e.to_string()))?;
+            rt.pinned_character_name = saved_pin.clone();
+            rt.pin_conflict = false;
+            rt.clear_detected_profile();
+            if let Some(ref pin_name) = saved_pin {
+                rt.awaiting_identity = false;
+                rt.last_trusted_key_before_await = None;
+                if let Some(k) = normalize_character_key(pin_name) {
+                    if let Some(cand) = rt.unverified_candidates.find_by_key(&k).cloned() {
+                        rt.detected_character_name = Some(pin_name.clone());
+                        rt.detected_class_name = cand.class_name;
+                        rt.detected_level = cand.level;
+                        rt.unverified_candidates.remove_key(&k);
+                    }
+                }
+            }
+            Self::sync_league_state_from_db_locked(db, league_trimmed, &mut rt, true);
+            rt.apply_resolved_profile_to_runtime(now);
+            rt.bump_identity_revision();
+        }
+
+        self.get_dashboard(db, league_trimmed, requested_session_id)
+    }
+
+    pub fn remove_character_history(
+        &self,
+        db: &Database,
+        league: &str,
+        character_name: &str,
+        expected_row_count: usize,
+        requested_session_id: Option<i64>,
+        expected_revision: Option<u64>,
+    ) -> AppResult<MappingDashboardPayload> {
+        let _gate = self
+            .write_gate
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+
+        let now = unix_timestamp();
+        let league_trimmed = league.trim();
+        if league_trimmed.is_empty() {
+            return Err(AppError::InvalidInput("Active league is required.".to_string()));
+        }
+        let Some(norm_key) = normalize_character_key(character_name) else {
+            return Err(AppError::InvalidInput("Invalid character name.".to_string()));
+        };
+        if let Some(sid) = requested_session_id {
+            let sess = db.get_mapping_session_by_id(sid)?;
+            if sess.as_ref().is_none_or(|s| s.league != league_trimmed) {
+                return Err(AppError::InvalidInput(
+                    "Selected session does not belong to the active league.".to_string(),
+                ));
+            }
+        }
+
+        let (display_name, replacement_char) = {
+            let mut rt = self
+                .runtime
+                .lock()
+                .map_err(|e| AppError::StateLock(e.to_string()))?;
+            Self::sync_league_state_from_db_locked(db, league_trimmed, &mut rt, true);
+            if let Some(exp) = expected_revision {
+                if rt.identity_revision != exp {
+                    return Err(AppError::InvalidInput(
+                        "Character history changed. Refresh and confirm again.".to_string(),
+                    ));
+                }
+            }
+            // Refuse removing the currently active pinned character (require Auto or another pin first)
+            if !rt.pin_conflict && rt.pinned_key().as_deref() == Some(norm_key.as_str()) {
+                return Err(AppError::InvalidInput(
+                    "Switch to Auto or pin another character before removing this character's history."
+                        .to_string(),
+                ));
+            }
+            let Some(target) = rt.cached_db_summaries.iter().find(|s| s.key == norm_key) else {
+                return Err(AppError::InvalidInput(
+                    "No leveling records found for that character in this league.".to_string(),
+                ));
+            };
+            if target.level_row_count == 0 {
+                return Err(AppError::InvalidInput(
+                    "No leveling records exist to remove for that character.".to_string(),
+                ));
+            }
+            // Compute the next eligible replacement name for active session repair (if needed)
+            let next_eligible = rt
+                .cached_db_summaries
+                .iter()
+                .find(|s| s.key != norm_key && !rt.is_key_disqualified(&s.key))
+                .map(|s| s.character_name.clone());
+            (target.character_name.clone(), next_eligible)
+        };
+
+        // Atomic DB removal + exclusion write + active session repair
+        db.remove_character_history_tx(
+            league_trimmed,
+            &norm_key,
+            &display_name,
+            expected_row_count,
+            replacement_char.as_deref(),
+        )?;
+
+        {
+            let mut rt = self
+                .runtime
+                .lock()
+                .map_err(|e| AppError::StateLock(e.to_string()))?;
+            rt.unverified_candidates.remove_key(&norm_key);
+            if rt.established_key().as_deref() == Some(norm_key.as_str()) {
+                rt.clear_detected_profile();
+            }
+            Self::sync_league_state_from_db_locked(db, league_trimmed, &mut rt, true);
+            rt.apply_resolved_profile_to_runtime(now);
+            rt.bump_identity_revision();
+        }
+
+        self.get_dashboard(db, league_trimmed, requested_session_id)
+    }
+
+    pub fn allow_character_detection(
+        &self,
+        db: &Database,
+        league: &str,
+        character_name: &str,
+        requested_session_id: Option<i64>,
+        expected_revision: Option<u64>,
+    ) -> AppResult<MappingDashboardPayload> {
+        let _gate = self
+            .write_gate
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+
+        let now = unix_timestamp();
+        let league_trimmed = league.trim();
+        if league_trimmed.is_empty() {
+            return Err(AppError::InvalidInput("Active league is required.".to_string()));
+        }
+        let Some(norm_key) = normalize_character_key(character_name) else {
+            return Err(AppError::InvalidInput("Invalid character name.".to_string()));
+        };
+        if let Some(sid) = requested_session_id {
+            let sess = db.get_mapping_session_by_id(sid)?;
+            if sess.as_ref().is_none_or(|s| s.league != league_trimmed) {
+                return Err(AppError::InvalidInput(
+                    "Selected session does not belong to the active league.".to_string(),
+                ));
+            }
+        }
+
+        {
+            let mut rt = self
+                .runtime
+                .lock()
+                .map_err(|e| AppError::StateLock(e.to_string()))?;
+            Self::sync_league_state_from_db_locked(db, league_trimmed, &mut rt, false);
+            if let Some(exp) = expected_revision {
+                if rt.identity_revision != exp {
+                    return Err(AppError::InvalidInput(
+                        "Character list updated in the background. Please try again.".to_string(),
+                    ));
+                }
+            }
+        }
+
+        // Remove ONLY the manual exclusion (never rewrites history; user can reimport if desired)
+        db.allow_removed_character(league_trimmed, &norm_key)?;
+
+        {
+            let mut rt = self
+                .runtime
+                .lock()
+                .map_err(|e| AppError::StateLock(e.to_string()))?;
+            rt.disqualified_review_keys.remove(&norm_key);
+            Self::sync_league_state_from_db_locked(db, league_trimmed, &mut rt, true);
+            rt.apply_resolved_profile_to_runtime(now);
+            rt.bump_identity_revision();
+        }
+
+        self.get_dashboard(db, league_trimmed, requested_session_id)
+    }
+
+    // -----------------------------------------------------------------------
+    // Session CRUD & Dashboard
+    // -----------------------------------------------------------------------
+
     pub fn start_new_session(
         &self,
         db: &Database,
         league: &str,
         notes: Option<&str>,
     ) -> AppResult<MappingDashboardPayload> {
+        let _gate = self
+            .write_gate
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+
         let now = unix_timestamp();
         let latest_snap_id = db
             .list_stash_snapshots(league, 1)?
@@ -680,10 +1437,13 @@ impl MappingService {
                 .runtime
                 .lock()
                 .map_err(|e| AppError::StateLock(e.to_string()))?;
+            Self::sync_league_state_from_db_locked(db, league, &mut rt, false);
             if let Some(open) = rt.active_run.take() {
                 close_active_run_in_db(db, &open, now, false)?;
             }
-            rt.detected_character_name.clone().unwrap_or_default()
+            rt.resolve_profile_from_cache(now)
+                .map(|p| p.character_name)
+                .unwrap_or_default()
         };
 
         let sess = db.create_mapping_session(
@@ -703,15 +1463,19 @@ impl MappingService {
     ) -> AppResult<MappingDashboardPayload> {
         let now = unix_timestamp();
         {
+            let _gate = self
+                .write_gate
+                .lock()
+                .map_err(|e| AppError::StateLock(e.to_string()))?;
             let mut rt = self
                 .runtime
                 .lock()
                 .map_err(|e| AppError::StateLock(e.to_string()))?;
             rt.active_run = None;
-        }
-        if let Some(active) = db.get_active_mapping_session(league)? {
-            db.clear_runs_for_session(active.id)?;
-            db.end_mapping_session(active.id, now)?;
+            if let Some(active) = db.get_active_mapping_session(league)? {
+                db.clear_runs_for_session(active.id)?;
+                db.end_mapping_session(active.id, now)?;
+            }
         }
         self.start_new_session(db, league, Some("Reset session"))
     }
@@ -724,6 +1488,10 @@ impl MappingService {
     ) -> AppResult<MappingDashboardPayload> {
         let now = unix_timestamp();
         {
+            let _gate = self
+                .write_gate
+                .lock()
+                .map_err(|e| AppError::StateLock(e.to_string()))?;
             let mut rt = self
                 .runtime
                 .lock()
@@ -734,8 +1502,8 @@ impl MappingService {
                     close_active_run_in_db(db, &open, now, false)?;
                 }
             }
+            db.end_mapping_session(session_id, now)?;
         }
-        db.end_mapping_session(session_id, now)?;
         self.get_dashboard(db, league, Some(session_id))
     }
 
@@ -747,6 +1515,10 @@ impl MappingService {
         selected_session_id: Option<i64>,
     ) -> AppResult<MappingDashboardPayload> {
         {
+            let _gate = self
+                .write_gate
+                .lock()
+                .map_err(|e| AppError::StateLock(e.to_string()))?;
             let mut rt = self
                 .runtime
                 .lock()
@@ -754,8 +1526,8 @@ impl MappingService {
             if rt.active_run.as_ref().map(|r| r.run_id) == Some(run_id) {
                 rt.active_run = None;
             }
+            db.delete_map_run(run_id)?;
         }
-        db.delete_map_run(run_id)?;
         self.get_dashboard(db, league, selected_session_id)
     }
 
@@ -772,7 +1544,12 @@ impl MappingService {
                 .iter()
                 .find(|s| s.id == id)
                 .cloned()
-                .or_else(|| db.get_mapping_session_by_id(id).ok().flatten()),
+                .or_else(|| {
+                    db.get_mapping_session_by_id(id)
+                        .ok()
+                        .flatten()
+                        .filter(|s| s.league == league)
+                }),
             None => sessions
                 .iter()
                 .find(|s| s.active)
@@ -785,7 +1562,6 @@ impl MappingService {
             None => Vec::new(),
         };
 
-        // Compute real session stash delta strictly from SQLite snapshots (None if unavailable)
         let session_stash_delta = selected_session.as_ref().and_then(|sess| {
             let start_id = sess.start_stash_snapshot_id?;
             let end_id = sess.latest_stash_snapshot_id?;
@@ -815,54 +1591,23 @@ impl MappingService {
             .collect();
         let campaign_summary = compute_campaign_summary(&campaign_runs);
 
-        let db_char = db.get_latest_detected_character(league)?;
-        let (live_state, character_profile) = {
+        // Coherent snapshot of identity, choices, and live state under runtime lock
+        let (
+            live_state,
+            character_profile,
+            pinned_character_name,
+            character_choices,
+            removed_character_names,
+            pin_conflict,
+            identity_revision,
+        ) = {
             let mut rt = self
                 .runtime
                 .lock()
                 .map_err(|e| AppError::StateLock(e.to_string()))?;
-
-            let db_char = db_char.filter(|p| rt.accepts_profile(&p.character_name));
-            if let Some(ref existing) = db_char {
-                if rt.detected_character_name.is_none() && !existing.character_name.trim().is_empty()
-                {
-                    rt.detected_character_name = Some(existing.character_name.clone());
-                }
-                if rt.detected_class_name.is_none() {
-                    rt.detected_class_name = existing.class_name.clone();
-                }
-                if rt.detected_level.is_none() && existing.level.is_some() {
-                    rt.detected_level = existing.level;
-                    rt.game_phase = classify_game_phase(
-                        rt.game_phase,
-                        rt.location_kind,
-                        rt.current_area_level,
-                        rt.current_zone_name.as_deref(),
-                        rt.current_area_code.as_deref(),
-                        rt.detected_level,
-                    );
-                }
-            }
-
-            let profile = match (&rt.detected_character_name, db_char) {
-                (Some(name), existing) => Some(DetectedCharacterProfile {
-                    character_name: name.clone(),
-                    class_name: rt
-                        .detected_class_name
-                        .clone()
-                        .or_else(|| existing.as_ref().and_then(|p| p.class_name.clone())),
-                    level: rt
-                        .detected_level
-                        .or_else(|| existing.as_ref().and_then(|p| p.level)),
-                    last_zone_name: rt
-                        .current_zone_name
-                        .clone()
-                        .or_else(|| existing.as_ref().and_then(|p| p.last_zone_name.clone())),
-                    updated_at: now,
-                }),
-                (None, Some(existing)) => Some(existing),
-                (None, None) => None,
-            };
+            Self::sync_league_state_from_db_locked(db, league, &mut rt, false);
+            let profile = rt.resolve_profile_from_cache(now);
+            let choices = rt.build_character_choices(profile.as_ref());
 
             let (
                 active_run_id,
@@ -962,19 +1707,36 @@ impl MappingService {
                 snapshot_generated_at: now,
             };
 
-            (live_state, profile)
+            (
+                live_state,
+                profile,
+                rt.pinned_character_name.clone(),
+                choices,
+                rt.removed_character_names.clone(),
+                rt.pin_conflict,
+                rt.identity_revision,
+            )
         };
 
-        let char_filter = character_profile
+        // Never fall back to unrestricted `list_leveling_events(league, None)`: no identity => empty splits!
+        let raw_leveling = match character_profile
             .as_ref()
-            .map(|p| p.character_name.as_str());
-        let raw_leveling = db.list_leveling_events(league, char_filter)?;
+            .and_then(|p| normalize_character_key(&p.character_name))
+        {
+            Some(ref norm_key) => db.list_leveling_events_for_key(league, norm_key)?,
+            None => Vec::new(),
+        };
         let (leveling_summary, leveling_splits) = compute_leveling_splits(&raw_leveling);
 
         Ok(MappingDashboardPayload {
             league: league.to_string(),
             live_state,
             character_profile,
+            pinned_character_name,
+            character_choices,
+            removed_character_names,
+            pin_conflict,
+            identity_revision,
             sessions,
             selected_session,
             mapping_summary,
@@ -986,57 +1748,38 @@ impl MappingService {
         })
     }
 
-    pub(crate) fn handle_event(
+    #[doc(hidden)]
+    pub fn handle_event(
         &self,
         db: &Database,
         league: &str,
         event: &ClientLogEvent,
         is_historical_replay: bool,
     ) -> AppResult<HandleEventOutcome> {
+        let _gate = self
+            .write_gate
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
         let mut rt = self
             .runtime
             .lock()
             .map_err(|e| AppError::StateLock(e.to_string()))?;
+        Self::sync_league_state_from_db_locked(db, league, &mut rt, false);
+        self.apply_single_event_locked(db, league, &mut rt, event, is_historical_replay, None)
+    }
 
-        // Any live gameplay Client.txt event counts as a real activity heartbeat
-        if !is_historical_replay && !matches!(event, ClientLogEvent::Hydrated(_)) {
-            rt.last_activity_at = Some(event_timestamp(event));
-        }
-
+    fn apply_single_event_locked(
+        &self,
+        db: &Database,
+        league: &str,
+        rt: &mut LiveMappingRuntime,
+        event: &ClientLogEvent,
+        is_historical_replay: bool,
+        batch_known_others: Option<&HashSet<String>>,
+    ) -> AppResult<HandleEventOutcome> {
         match event {
             ClientLogEvent::Hydrated(state) => {
-                if let Some(level) = state.detected_level {
-                    if !rt.awaiting_identity || level < 65 {
-                        rt.awaiting_identity = false;
-                        rt.detected_character_name.clone_from(&state.detected_character_name);
-                        rt.detected_class_name.clone_from(&state.detected_class_name);
-                        rt.detected_level = Some(level);
-                    }
-                } else if !rt.awaiting_identity && rt.detected_level.is_none() {
-                    if let Ok(Some(profile)) = db.get_latest_detected_character(league) {
-                        if rt.accepts_profile(&profile.character_name) {
-                            rt.detected_character_name = Some(profile.character_name);
-                            rt.detected_class_name = profile.class_name;
-                            rt.detected_level = profile.level;
-                        }
-                    }
-                }
-                if state.has_zone() {
-                    rt.location_kind = state.zone_kind;
-                    rt.current_zone_name = state.current_zone_name.clone();
-                    rt.current_area_code = state.current_area_code.clone();
-                    rt.current_area_level = state.current_area_level;
-                    rt.zone_entered_at = state.last_event_timestamp;
-                    rt.check_campaign_transition(state.confirmed_campaign);
-                }
-                rt.game_phase = classify_game_phase(
-                    rt.game_phase,
-                    rt.location_kind,
-                    rt.current_area_level,
-                    rt.current_zone_name.as_deref(),
-                    rt.current_area_code.as_deref(),
-                    rt.detected_level,
-                );
+                self.apply_hydrated_state_locked(db, league, rt, state);
                 Ok(HandleEventOutcome {
                     state_changed: true,
                     ..Default::default()
@@ -1044,7 +1787,10 @@ impl MappingService {
             }
 
             ClientLogEvent::ZoneTransition(tr) => {
-                self.apply_zone_transition_locked(db, league, &mut rt, tr, is_historical_replay)
+                if !is_historical_replay {
+                    rt.last_activity_at = Some(tr.timestamp);
+                }
+                self.apply_zone_transition_locked(db, league, rt, tr, is_historical_replay)
             }
 
             ClientLogEvent::AreaGenerated {
@@ -1056,26 +1802,23 @@ impl MappingService {
             } => {
                 if !is_historical_replay {
                     self.ui_scene_overlay_active.store(false, Ordering::SeqCst);
+                    rt.last_activity_at = Some(*timestamp);
                 }
-                let transitions = rt.transition_reducer.push_area_generated(
+                let reduced = rt.transition_reducer.push_area_generated_events(
                     *area_level,
                     area_code.clone(),
                     *seed,
                     *zone_kind,
                     *timestamp,
                 );
-                let mut combined = HandleEventOutcome::default();
-                for tr in &transitions {
-                    let part = self.apply_zone_transition_locked(
-                        db,
-                        league,
-                        &mut rt,
-                        tr,
-                        is_historical_replay,
-                    )?;
-                    combined.merge(part);
-                }
-                Ok(combined)
+                self.apply_reduced_events_locked(
+                    db,
+                    league,
+                    rt,
+                    &reduced,
+                    is_historical_replay,
+                    batch_known_others,
+                )
             }
 
             ClientLogEvent::ZoneEntered {
@@ -1088,22 +1831,85 @@ impl MappingService {
                 }
                 if !is_historical_replay {
                     self.ui_scene_overlay_active.store(false, Ordering::SeqCst);
+                    rt.last_activity_at = Some(*timestamp);
                 }
-                let transitions = rt.transition_reducer.push_zone_entered(
+                let reduced = rt.transition_reducer.push_zone_entered_events(
                     zone_name.clone(),
                     *from_scene_fallback,
                     *timestamp,
                 );
+                self.apply_reduced_events_locked(
+                    db,
+                    league,
+                    rt,
+                    &reduced,
+                    is_historical_replay,
+                    batch_known_others,
+                )
+            }
+
+            ClientLogEvent::PlayerAreaPresence {
+                player_name,
+                joined,
+                timestamp,
+            } => {
+                if !is_historical_replay {
+                    rt.last_activity_at = Some(*timestamp);
+                }
+                // Route through reducer so presence after an uncommitted provisional zone stays ordered
+                let reduced = rt.transition_reducer.push_event(event.clone());
                 let mut combined = HandleEventOutcome::default();
-                for tr in &transitions {
-                    let part = self.apply_zone_transition_locked(
-                        db,
-                        league,
-                        &mut rt,
-                        tr,
-                        is_historical_replay,
-                    )?;
-                    combined.merge(part);
+                for sub in reduced {
+                    match sub {
+                        ClientLogEvent::ZoneTransition(ref tr) => {
+                            let part = self.apply_zone_transition_locked(
+                                db,
+                                league,
+                                rt,
+                                tr,
+                                is_historical_replay,
+                            )?;
+                            combined.merge(part);
+                        }
+                        ClientLogEvent::PlayerAreaPresence {
+                            ref player_name,
+                            joined,
+                            timestamp,
+                        } => {
+                            if let Some(key) = rt.other_players.on_presence(player_name, joined) {
+                                if rt.handle_newly_disqualified_key(&key, timestamp) {
+                                    combined.state_changed = true;
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                let _ = (player_name, joined);
+                Ok(combined)
+            }
+
+            ClientLogEvent::TradeWhisper {
+                player_name,
+                timestamp,
+                ..
+            } => {
+                if !is_historical_replay {
+                    rt.last_activity_at = Some(*timestamp);
+                }
+                let expired = rt.transition_reducer.flush_expired_events(*timestamp);
+                let mut combined = self.apply_reduced_events_locked(
+                    db,
+                    league,
+                    rt,
+                    &expired,
+                    is_historical_replay,
+                    batch_known_others,
+                )?;
+                if let Some(key) = rt.other_players.on_trade_counterparty(player_name) {
+                    if rt.handle_newly_disqualified_key(&key, *timestamp) {
+                        combined.state_changed = true;
+                    }
                 }
                 Ok(combined)
             }
@@ -1113,57 +1919,107 @@ impl MappingService {
                 timestamp,
                 ..
             } => {
-                let flushed = rt.transition_reducer.flush_all();
-                for tr in &flushed {
-                    let _ = self.apply_zone_transition_locked(
-                        db,
-                        league,
-                        &mut rt,
-                        tr,
-                        is_historical_replay,
-                    )?;
-                }
-                if !character_name.trim().is_empty() {
-                    rt.detected_character_name = Some(character_name.clone());
-                }
-                if let Some(ref mut active) = rt.active_run {
-                    active.deaths = active.deaths.saturating_add(1);
-                    let dur = if active.paused_in_hideout_at.is_some() {
-                        active.accumulated_map_secs
-                    } else {
-                        active.accumulated_map_secs + (*timestamp - active.last_resumed_at).max(0)
-                    };
-                    db.update_map_run(
-                        active.run_id,
-                        &MapRunUpdate {
-                            ended_at: None,
-                            duration_secs: dur,
-                            hideout_secs: active.accumulated_hideout_secs,
-                            deaths: active.deaths,
-                            net_currency_exalt: None,
-                            net_currency_divine: None,
-                            stash_end_snapshot_id: None,
-                        },
-                    )?;
-                }
+                // Flush pending provisional zones AND buffered presence FIRST; preserve flushed outcomes!
+                let flushed = rt.transition_reducer.flush_all_events();
+                let mut combined = self.apply_reduced_events_locked(
+                    db,
+                    league,
+                    rt,
+                    &flushed,
+                    is_historical_replay,
+                    batch_known_others,
+                )?;
 
-                // Safeguard 2: Never emit `"player-died"` during historical log import!
-                let player_died = if is_historical_replay {
-                    None
-                } else {
-                    Some(PlayerDiedEvent {
-                        character_name: character_name.clone(),
-                        zone_name: rt.current_zone_name.clone(),
-                        area_level: rt.current_area_level,
-                        timestamp: *timestamp,
-                    })
+                let norm_opt = normalize_character_key(character_name);
+                let is_known_other = norm_opt.as_deref().is_some_and(|k| {
+                    rt.other_players.is_known_other(k)
+                        || batch_known_others.is_some_and(|b| b.contains(k))
+                });
+                let is_removed = norm_opt
+                    .as_deref()
+                    .is_some_and(|k| rt.removed_character_keys.contains(k));
+                let is_disq_review = norm_opt
+                    .as_deref()
+                    .is_some_and(|k| rt.disqualified_review_keys.contains(k));
+
+                let pinned_key = rt.pinned_key();
+                let established_key = rt.established_key();
+                let ctx = IdentityDecisionContext {
+                    actor_kind: ActorEventKind::PlayerDeath,
+                    pinned_key: pinned_key.as_deref(),
+                    pin_conflict: rt.pin_conflict,
+                    established_key: established_key.as_deref(),
+                    awaiting_identity: rt.awaiting_identity,
+                    is_known_other,
+                    is_removed,
+                    is_disqualified_review: is_disq_review,
+                    other_players_in_area: rt.other_players.other_players_in_current_area(),
+                    zone_kind: rt.location_kind,
+                    has_unpaused_endgame_run: rt.has_unpaused_endgame_run(),
+                    stream_uncertain: rt.stream_uncertain,
                 };
 
-                Ok(HandleEventOutcome {
-                    state_changed: true,
-                    player_died,
-                    ..Default::default()
-                })
+                let (_, decision) = decide_actor_ownership(character_name, &ctx);
+                match decision {
+                    IdentityDecision::AcceptCurrent => {
+                        if !is_historical_replay {
+                            rt.last_activity_at = Some(*timestamp);
+                        }
+                        // Count local death at most once ONLY in a matching active combat run
+                        // (NEVER charge a paused map for a Town/Hideout death, and NEVER mutate a duplicate replay run!)
+                        let in_combat_zone = matches!(
+                            rt.location_kind,
+                            Some(ZoneKind::Map | ZoneKind::Pinnacle | ZoneKind::Campaign)
+                        );
+                        if in_combat_zone {
+                            if let Some(ref mut active) = rt.active_run {
+                                if active.paused_in_hideout_at.is_none()
+                                    && !active.read_only_duplicate
+                                {
+                                    active.deaths = active.deaths.saturating_add(1);
+                                    let dur = active.accumulated_map_secs
+                                        + (*timestamp - active.last_resumed_at).max(0);
+                                    db.update_map_run(
+                                        active.run_id,
+                                        &MapRunUpdate {
+                                            ended_at: None,
+                                            duration_secs: dur,
+                                            hideout_secs: active.accumulated_hideout_secs,
+                                            deaths: active.deaths,
+                                            net_currency_exalt: None,
+                                            net_currency_divine: None,
+                                            stash_end_snapshot_id: None,
+                                        },
+                                    )?;
+                                }
+                            }
+                        }
+
+                        // Live local death still emits ONE `player-died` even without an open run
+                        if !is_historical_replay {
+                            combined.player_died = Some(PlayerDiedEvent {
+                                character_name: character_name.clone(),
+                                zone_name: rt.current_zone_name.clone(),
+                                area_level: rt.current_area_level,
+                                timestamp: *timestamp,
+                            });
+                        }
+                        combined.state_changed = true;
+                        Ok(combined)
+                    }
+                    IdentityDecision::RejectOfferUnverified => {
+                        if !is_historical_replay {
+                            rt.unverified_candidates
+                                .record(character_name, None, None, *timestamp);
+                            rt.bump_identity_revision();
+                            combined.state_changed = true;
+                        }
+                        Ok(combined)
+                    }
+                    IdentityDecision::RejectDisqualified
+                    | IdentityDecision::RejectMismatch
+                    | IdentityDecision::AcceptSoloSwitch => Ok(combined),
+                }
             }
 
             ClientLogEvent::LevelUp {
@@ -1172,65 +2028,411 @@ impl MappingService {
                 level,
                 timestamp,
             } => {
-                let flushed = rt.transition_reducer.flush_all();
-                for tr in &flushed {
-                    let _ = self.apply_zone_transition_locked(
+                // Flush pending provisional zones AND buffered presence FIRST; preserve flushed outcomes!
+                let flushed = rt.transition_reducer.flush_all_events();
+                let mut combined = self.apply_reduced_events_locked(
+                    db,
+                    league,
+                    rt,
+                    &flushed,
+                    is_historical_replay,
+                    batch_known_others,
+                )?;
+
+                let norm_opt = normalize_character_key(character_name);
+                let is_known_other = norm_opt.as_deref().is_some_and(|k| {
+                    rt.other_players.is_known_other(k)
+                        || batch_known_others.is_some_and(|b| b.contains(k))
+                });
+                let is_removed = norm_opt
+                    .as_deref()
+                    .is_some_and(|k| rt.removed_character_keys.contains(k));
+                let is_disq_review = norm_opt
+                    .as_deref()
+                    .is_some_and(|k| rt.disqualified_review_keys.contains(k));
+
+                let pinned_key = rt.pinned_key();
+                let established_key = rt.established_key();
+                let ctx = IdentityDecisionContext {
+                    actor_kind: ActorEventKind::LevelUp,
+                    pinned_key: pinned_key.as_deref(),
+                    pin_conflict: rt.pin_conflict,
+                    established_key: established_key.as_deref(),
+                    awaiting_identity: rt.awaiting_identity,
+                    is_known_other,
+                    is_removed,
+                    is_disqualified_review: is_disq_review,
+                    other_players_in_area: rt.other_players.other_players_in_current_area(),
+                    zone_kind: rt.location_kind,
+                    has_unpaused_endgame_run: rt.has_unpaused_endgame_run(),
+                    stream_uncertain: rt.stream_uncertain,
+                };
+
+                let (norm_key, decision) = decide_actor_ownership(character_name, &ctx);
+                match decision {
+                    IdentityDecision::AcceptCurrent | IdentityDecision::AcceptSoloSwitch => {
+                        let zone = rt.current_zone_name.clone().unwrap_or_default();
+                        // Commit DB split (+ active session label on live events) BEFORE updating runtime
+                        let (saved_rec, inserted_new) = db.upsert_leveling_event_canonical_tx(
+                            league,
+                            character_name,
+                            class_name.as_deref().unwrap_or(""),
+                            *level,
+                            &zone,
+                            *timestamp,
+                            !is_historical_replay,
+                        )?;
+
+                        if !is_historical_replay {
+                            rt.last_activity_at = Some(*timestamp);
+                        }
+                        if let Some(ref k) = norm_key {
+                            rt.unverified_candidates.remove_key(k);
+                        }
+
+                        if decision == IdentityDecision::AcceptSoloSwitch {
+                            rt.awaiting_identity = false;
+                            rt.last_trusted_key_before_await = None;
+                            rt.detected_character_name = Some(saved_rec.character_name.clone());
+                            rt.detected_class_name = class_name
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(ToString::to_string);
+                            rt.detected_level = Some(*level);
+                            rt.last_level_event_ts = Some(*timestamp);
+                        } else {
+                            rt.awaiting_identity = false;
+                            rt.detected_character_name = Some(saved_rec.character_name.clone());
+                            if let Some(cls) = class_name
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                            {
+                                rt.detected_class_name = Some(cls.to_string());
+                            }
+                            // Monotonic display level/time for same character on older replay rows
+                            let should_advance_display =
+                                rt.last_level_event_ts.is_none_or(|prev| *timestamp >= prev);
+                            if should_advance_display {
+                                rt.detected_level = Some(
+                                    rt.detected_level
+                                        .map_or(*level, |cur| cur.max(*level)),
+                                );
+                                rt.last_level_event_ts = Some(*timestamp);
+                            } else if rt.detected_level.is_none() {
+                                rt.detected_level = Some(*level);
+                            }
+                        }
+
+                        rt.game_phase = classify_game_phase(
+                            rt.game_phase,
+                            rt.location_kind,
+                            rt.current_area_level,
+                            rt.current_zone_name.as_deref(),
+                            rt.current_area_code.as_deref(),
+                            rt.detected_level,
+                        );
+                        if !is_historical_replay {
+                            if let Ok(summaries) = db.list_league_character_summaries(league) {
+                                rt.cached_db_summaries = summaries;
+                                rt.cached_db_league = Some(league.to_string());
+                            }
+                            rt.bump_identity_revision();
+                        }
+
+                        combined.state_changed = true;
+                        combined.inserted_leveling_event = inserted_new;
+                        Ok(combined)
+                    }
+                    IdentityDecision::RejectOfferUnverified => {
+                        if !is_historical_replay {
+                            rt.unverified_candidates.record(
+                                character_name,
+                                class_name.as_deref(),
+                                Some(*level),
+                                *timestamp,
+                            );
+                            rt.bump_identity_revision();
+                            combined.state_changed = true;
+                        }
+                        Ok(combined)
+                    }
+                    IdentityDecision::RejectDisqualified | IdentityDecision::RejectMismatch => {
+                        Ok(combined)
+                    }
+                }
+            }
+        }
+    }
+
+    fn apply_reduced_events_locked(
+        &self,
+        db: &Database,
+        league: &str,
+        rt: &mut LiveMappingRuntime,
+        events: &[ClientLogEvent],
+        is_historical_replay: bool,
+        batch_known_others: Option<&HashSet<String>>,
+    ) -> AppResult<HandleEventOutcome> {
+        let mut combined = HandleEventOutcome::default();
+        for ev in events {
+            match ev {
+                ClientLogEvent::ZoneTransition(tr) => {
+                    let part = self.apply_zone_transition_locked(
                         db,
                         league,
-                        &mut rt,
+                        rt,
                         tr,
                         is_historical_replay,
                     )?;
+                    combined.merge(part);
                 }
-                rt.awaiting_identity = false;
-                rt.detected_character_name = Some(character_name.clone());
-                if let Some(cls) = class_name {
-                    rt.detected_class_name = Some(cls.clone());
+                ClientLogEvent::PlayerAreaPresence {
+                    player_name,
+                    joined,
+                    timestamp,
+                } => {
+                    if let Some(key) = rt.other_players.on_presence(player_name, *joined) {
+                        if rt.handle_newly_disqualified_key(&key, *timestamp) {
+                            combined.state_changed = true;
+                        }
+                    }
                 }
-                rt.detected_level = Some(*level);
-                rt.game_phase = classify_game_phase(
-                    rt.game_phase,
-                    rt.location_kind,
-                    rt.current_area_level,
-                    rt.current_zone_name.as_deref(),
-                    rt.current_area_code.as_deref(),
-                    rt.detected_level,
-                );
-
-                let existing = db.list_leveling_events(league, Some(character_name))?;
-                let earliest_ts = existing
-                    .iter()
-                    .map(|e| e.recorded_at)
-                    .min()
-                    .unwrap_or(*timestamp);
-                let elapsed_secs = (*timestamp - earliest_ts).max(0);
-                let zone = rt.current_zone_name.clone().unwrap_or_default();
-
-                db.upsert_leveling_event(
-                    league,
-                    character_name,
-                    class_name.as_deref().unwrap_or(""),
-                    *level,
-                    &zone,
-                    elapsed_secs,
-                    *timestamp,
-                )?;
-
-                if let Some(active_sess) = db.get_active_mapping_session(league)? {
-                    db.update_mapping_session_character(active_sess.id, character_name)?;
+                other => {
+                    let part = self.apply_single_event_locked(
+                        db,
+                        league,
+                        rt,
+                        other,
+                        is_historical_replay,
+                        batch_known_others,
+                    )?;
+                    combined.merge(part);
                 }
-
-                Ok(HandleEventOutcome {
-                    state_changed: true,
-                    inserted_leveling_event: true,
-                    ..Default::default()
-                })
-            }
-
-            ClientLogEvent::PlayerAreaPresence { .. } | ClientLogEvent::TradeWhisper { .. } => {
-                Ok(HandleEventOutcome::default())
             }
         }
+        Ok(combined)
+    }
+
+    /// 2-pass party-safe silent startup hydration (never writes DB rows, never opens/closes runs,
+    /// never triggers chimes, stash syncs, or OBS clips).
+    fn apply_hydrated_state_locked(
+        &self,
+        db: &Database,
+        league: &str,
+        rt: &mut LiveMappingRuntime,
+        state: &HydratedLogState,
+    ) {
+        let now = state.last_event_timestamp.unwrap_or_else(unix_timestamp);
+        if state.stream_reset {
+            rt.transition_reducer.reset_stream();
+            rt.last_transition_identity = None;
+            rt.other_players.on_new_physical_area();
+            rt.stream_uncertain = false;
+            Self::sync_league_state_from_db_locked(db, league, rt, true);
+        }
+
+        if !state.evidence.is_empty() {
+            // Pass 1: Collect ALL batch-local presence/trade counterparties (even >500 unique names)
+            // and retain the newest 500 in `rt.other_players`.
+            let mut batch_others: HashSet<String> = HashSet::new();
+            for ev in &state.evidence {
+                match ev {
+                    HydrationEvidenceEvent::PlayerAreaPresence { player_name, .. }
+                    | HydrationEvidenceEvent::TradeCounterparty { player_name, .. } => {
+                        if let Some(k) = normalize_character_key(player_name) {
+                            batch_others.insert(k.clone());
+                            rt.other_players.record_known_key(k);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for key in &batch_others {
+                rt.handle_newly_disqualified_key(key, now);
+            }
+
+            // Pass 2: Replay chronologically to derive occupancy, zone, phase, and eligible identity
+            for ev in &state.evidence {
+                match ev {
+                    HydrationEvidenceEvent::ZoneTransition(tr) => {
+                        if !tr.is_enrichment {
+                            rt.other_players.on_new_physical_area();
+                        }
+                        if let (Some(ref code), Some(lvl)) = (&tr.area_code, tr.area_level) {
+                            rt.location_kind = Some(tr.zone_kind);
+                            rt.current_zone_name = Some(tr.display_label.clone());
+                            rt.current_area_code = Some(code.clone());
+                            rt.current_area_level = Some(lvl);
+                            rt.zone_entered_at = Some(tr.timestamp);
+                            rt.check_campaign_transition(false);
+                        } else {
+                            let resolved_kind =
+                                classify_zone_name(&tr.display_label, rt.current_area_level);
+                            rt.location_kind = Some(resolved_kind);
+                            rt.current_zone_name = Some(tr.display_label.clone());
+                            if resolved_kind == ZoneKind::Hideout || resolved_kind == ZoneKind::Town
+                            {
+                                rt.current_area_code = None;
+                                rt.current_area_level = None;
+                            }
+                            rt.zone_entered_at = Some(tr.timestamp);
+                        }
+                    }
+                    HydrationEvidenceEvent::PlayerAreaPresence {
+                        player_name,
+                        joined,
+                        timestamp,
+                    } => {
+                        if let Some(k) = rt.other_players.on_presence(player_name, *joined) {
+                            rt.handle_newly_disqualified_key(&k, *timestamp);
+                        }
+                    }
+                    HydrationEvidenceEvent::TradeCounterparty {
+                        player_name,
+                        timestamp,
+                    } => {
+                        if let Some(k) = rt.other_players.on_trade_counterparty(player_name) {
+                            rt.handle_newly_disqualified_key(&k, *timestamp);
+                        }
+                    }
+                    HydrationEvidenceEvent::LevelCandidate {
+                        character_name,
+                        class_name,
+                        level,
+                        timestamp,
+                    } => {
+                        let norm_opt = normalize_character_key(character_name);
+                        let is_other = norm_opt.as_deref().is_some_and(|k| {
+                            batch_others.contains(k) || rt.other_players.is_known_other(k)
+                        });
+                        let is_removed = norm_opt
+                            .as_deref()
+                            .is_some_and(|k| rt.removed_character_keys.contains(k));
+                        let is_disq_review = norm_opt
+                            .as_deref()
+                            .is_some_and(|k| rt.disqualified_review_keys.contains(k));
+                        let pinned_key = rt.pinned_key();
+                        let established_key = rt.established_key();
+                        let ctx = IdentityDecisionContext {
+                            actor_kind: ActorEventKind::LevelUp,
+                            pinned_key: pinned_key.as_deref(),
+                            pin_conflict: rt.pin_conflict,
+                            established_key: established_key.as_deref(),
+                            awaiting_identity: rt.awaiting_identity,
+                            is_known_other: is_other,
+                            is_removed,
+                            is_disqualified_review: is_disq_review,
+                            other_players_in_area: rt.other_players.other_players_in_current_area(),
+                            zone_kind: rt.location_kind,
+                            has_unpaused_endgame_run: false,
+                            stream_uncertain: false,
+                        };
+                        let (_, dec) = decide_actor_ownership(character_name, &ctx);
+                        match dec {
+                            IdentityDecision::AcceptCurrent => {
+                                rt.awaiting_identity = false;
+                                rt.detected_character_name = Some(character_name.clone());
+                                if let Some(cls) = class_name {
+                                    rt.detected_class_name = Some(cls.clone());
+                                }
+                                rt.detected_level = Some(*level);
+                                rt.last_level_event_ts = Some(*timestamp);
+                            }
+                            IdentityDecision::AcceptSoloSwitch => {
+                                rt.awaiting_identity = false;
+                                rt.last_trusted_key_before_await = None;
+                                rt.detected_character_name = Some(character_name.clone());
+                                rt.detected_class_name = class_name.clone();
+                                rt.detected_level = Some(*level);
+                                rt.last_level_event_ts = Some(*timestamp);
+                            }
+                            IdentityDecision::RejectOfferUnverified => {
+                                rt.unverified_candidates.record(
+                                    character_name,
+                                    class_name.as_deref(),
+                                    Some(*level),
+                                    *timestamp,
+                                );
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        } else {
+            // Legacy synthetic `HydratedLogState` without `evidence` vector
+            if state.has_zone() {
+                rt.other_players.on_new_physical_area();
+                rt.location_kind = state.zone_kind;
+                rt.current_zone_name = state.current_zone_name.clone();
+                rt.current_area_code = state.current_area_code.clone();
+                rt.current_area_level = state.current_area_level;
+                rt.zone_entered_at = state.last_event_timestamp;
+                rt.check_campaign_transition(state.confirmed_campaign);
+            }
+            if let (Some(name), Some(level)) =
+                (state.detected_character_name.as_deref(), state.detected_level)
+            {
+                let norm_opt = normalize_character_key(name);
+                let is_other = norm_opt
+                    .as_deref()
+                    .is_some_and(|k| rt.other_players.is_known_other(k));
+                let is_removed = norm_opt
+                    .as_deref()
+                    .is_some_and(|k| rt.removed_character_keys.contains(k));
+                let is_disq_review = norm_opt
+                    .as_deref()
+                    .is_some_and(|k| rt.disqualified_review_keys.contains(k));
+                let pinned_key = rt.pinned_key();
+                let established_key = rt.established_key();
+                let ctx = IdentityDecisionContext {
+                    actor_kind: ActorEventKind::LevelUp,
+                    pinned_key: pinned_key.as_deref(),
+                    pin_conflict: rt.pin_conflict,
+                    established_key: established_key.as_deref(),
+                    awaiting_identity: rt.awaiting_identity,
+                    is_known_other: is_other,
+                    is_removed,
+                    is_disqualified_review: is_disq_review,
+                    other_players_in_area: rt.other_players.other_players_in_current_area(),
+                    zone_kind: rt.location_kind,
+                    has_unpaused_endgame_run: false,
+                    stream_uncertain: false,
+                };
+                let (_, dec) = decide_actor_ownership(name, &ctx);
+                match dec {
+                    IdentityDecision::AcceptCurrent => {
+                        rt.awaiting_identity = false;
+                        rt.detected_character_name = Some(name.to_string());
+                        if let Some(ref cls) = state.detected_class_name {
+                            rt.detected_class_name = Some(cls.clone());
+                        }
+                        rt.detected_level = Some(level);
+                    }
+                    IdentityDecision::AcceptSoloSwitch => {
+                        rt.awaiting_identity = false;
+                        rt.detected_character_name = Some(name.to_string());
+                        rt.detected_class_name = state.detected_class_name.clone();
+                        rt.detected_level = Some(level);
+                    }
+                    IdentityDecision::RejectOfferUnverified => {
+                        rt.unverified_candidates.record(
+                            name,
+                            state.detected_class_name.as_deref(),
+                            Some(level),
+                            now,
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        // Fill from eligible DB history if still unresolved and not awaiting a solo reroll alt
+        rt.apply_resolved_profile_to_runtime(now);
+        rt.bump_identity_revision();
     }
 
     fn apply_zone_transition_locked(
@@ -1258,7 +2460,7 @@ impl MappingService {
         }
 
         // Enrichment of an already-applied transition identity: update display name ONLY,
-        // never open/close another run and never undo a proven `area_code` zone_kind!
+        // preserve current-area occupancy, and NEVER mutate a read_only_duplicate replay run!
         if tr.is_enrichment {
             if rt.last_transition_identity != Some(tr.identity) {
                 return Ok(HandleEventOutcome::default());
@@ -1266,7 +2468,8 @@ impl MappingService {
             let name_changed = rt.current_zone_name.as_deref() != Some(resolved_zone_name.as_str());
             rt.current_zone_name = Some(resolved_zone_name.clone());
             if let Some(ref mut active) = rt.active_run {
-                if active.transition_identity == Some(tr.identity)
+                if !active.read_only_duplicate
+                    && active.transition_identity == Some(tr.identity)
                     && active.map_name != resolved_zone_name
                 {
                     active.map_name = resolved_zone_name.clone();
@@ -1288,6 +2491,7 @@ impl MappingService {
         }
 
         // Skip duplicate unpaired `[SCENE]` fallback for the exact zone we are already standing in
+        // (preserve occupancy!)
         if tr.source == TransitionSource::SceneFallback && tr.area_code.is_none() {
             if let Some(ref cur) = rt.current_zone_name {
                 if cur.eq_ignore_ascii_case(&resolved_zone_name) {
@@ -1317,6 +2521,8 @@ impl MappingService {
                         && (timestamp - paused_ts) <= NO_SEED_PORTAL_REENTRY_WINDOW_SECS;
 
                     if same_seed || no_seed_portal_reentry {
+                        // Portal return is a physical area transition -> clear occupancy once before returning!
+                        let ro_dup = active.read_only_duplicate;
                         if active.paused_offline_at.take().is_none() {
                             let interim_ho =
                                 (timestamp - paused_ts).clamp(0, MAX_SINGLE_HIDEOUT_GAP_SECS);
@@ -1335,19 +2541,23 @@ impl MappingService {
                         let code = active.area_code.clone();
                         let lvl = active.area_level;
 
-                        db.update_map_run(
-                            run_id,
-                            &MapRunUpdate {
-                                ended_at: None,
-                                duration_secs: dur,
-                                hideout_secs: ho,
-                                deaths,
-                                net_currency_exalt: None,
-                                net_currency_divine: None,
-                                stash_end_snapshot_id: None,
-                            },
-                        )?;
+                        if !ro_dup {
+                            db.update_map_run(
+                                run_id,
+                                &MapRunUpdate {
+                                    ended_at: None,
+                                    duration_secs: dur,
+                                    hideout_secs: ho,
+                                    deaths,
+                                    net_currency_exalt: None,
+                                    net_currency_divine: None,
+                                    stash_end_snapshot_id: None,
+                                },
+                            )?;
+                        }
 
+                        rt.other_players.on_new_physical_area();
+                        rt.stream_uncertain = false;
                         rt.last_transition_identity = Some(tr.identity);
                         rt.location_kind = Some(kind);
                         rt.current_zone_name = Some(name);
@@ -1369,6 +2579,8 @@ impl MappingService {
                         });
                     }
                 } else if same_seed {
+                    // Same-instance checkpoint respawn: preserve occupancy!
+                    let ro_dup = active.read_only_duplicate;
                     if active.paused_offline_at.take().is_some() {
                         active.last_resumed_at = timestamp;
                     }
@@ -1380,18 +2592,20 @@ impl MappingService {
                     let run_id = active.run_id;
                     let ho = active.accumulated_hideout_secs;
                     let deaths = active.deaths;
-                    db.update_map_run(
-                        run_id,
-                        &MapRunUpdate {
-                            ended_at: None,
-                            duration_secs: dur,
-                            hideout_secs: ho,
-                            deaths,
-                            net_currency_exalt: None,
-                            net_currency_divine: None,
-                            stash_end_snapshot_id: None,
-                        },
-                    )?;
+                    if !ro_dup {
+                        db.update_map_run(
+                            run_id,
+                            &MapRunUpdate {
+                                ended_at: None,
+                                duration_secs: dur,
+                                hideout_secs: ho,
+                                deaths,
+                                net_currency_exalt: None,
+                                net_currency_divine: None,
+                                stash_end_snapshot_id: None,
+                            },
+                        )?;
+                    }
                     rt.last_transition_identity = Some(tr.identity);
                     rt.zone_entered_at = Some(timestamp);
                     return Ok(HandleEventOutcome {
@@ -1425,6 +2639,9 @@ impl MappingService {
             (k, String::new(), 0, None)
         };
 
+        // Accepted new physical area -> clear current-area occupancy ONCE before any early return!
+        rt.other_players.on_new_physical_area();
+        rt.stream_uncertain = false;
         rt.last_transition_identity = Some(tr.identity);
 
         // Entering Hideout or Town
@@ -1437,22 +2654,26 @@ impl MappingService {
                                 (timestamp - active.last_resumed_at).max(0);
                         }
                         active.paused_in_hideout_at = Some(timestamp);
-                        db.update_map_run(
-                            active.run_id,
-                            &MapRunUpdate {
-                                ended_at: None,
-                                duration_secs: active.accumulated_map_secs,
-                                hideout_secs: active.accumulated_hideout_secs,
-                                deaths: active.deaths,
-                                net_currency_exalt: None,
-                                net_currency_divine: None,
-                                stash_end_snapshot_id: None,
-                            },
-                        )?;
+                        if !active.read_only_duplicate {
+                            db.update_map_run(
+                                active.run_id,
+                                &MapRunUpdate {
+                                    ended_at: None,
+                                    duration_secs: active.accumulated_map_secs,
+                                    hideout_secs: active.accumulated_hideout_secs,
+                                    deaths: active.deaths,
+                                    net_currency_exalt: None,
+                                    net_currency_divine: None,
+                                    stash_end_snapshot_id: None,
+                                },
+                            )?;
+                        }
                     }
                 } else {
                     let open = rt.active_run.take().unwrap();
-                    close_active_run_in_db(db, &open, timestamp, is_historical_replay)?;
+                    if !open.read_only_duplicate {
+                        close_active_run_in_db(db, &open, timestamp, is_historical_replay)?;
+                    }
                 }
             }
 
@@ -1481,10 +2702,32 @@ impl MappingService {
         }
 
         // Entering a NEW Map, Pinnacle, or Campaign combat zone:
-        // Close any previously active run first.
+        // Close any previously active run first (skipping DB mutations on read_only_duplicate).
         if let Some(prev) = rt.active_run.take() {
-            close_active_run_in_db(db, &prev, timestamp, is_historical_replay)?;
+            if !prev.read_only_duplicate {
+                close_active_run_in_db(db, &prev, timestamp, is_historical_replay)?;
+            }
         }
+
+        // Update zone metadata & run `check_campaign_transition` BEFORE naming the new run!
+        rt.location_kind = Some(zone_kind);
+        rt.current_zone_name = Some(resolved_zone_name.clone());
+        rt.current_area_code = if area_code.is_empty() {
+            None
+        } else {
+            Some(area_code.clone())
+        };
+        rt.current_area_level = if area_level > 0 { Some(area_level) } else { None };
+        rt.zone_entered_at = Some(timestamp);
+        rt.check_campaign_transition(false);
+        rt.game_phase = classify_game_phase(
+            rt.game_phase,
+            rt.location_kind,
+            rt.current_area_level,
+            rt.current_zone_name.as_deref(),
+            rt.current_area_code.as_deref(),
+            rt.detected_level,
+        );
 
         let latest_snap_id = if is_historical_replay {
             None
@@ -1492,7 +2735,11 @@ impl MappingService {
             db.list_stash_snapshots(league, 1)?.first().map(|s| s.id)
         };
 
-        let char_name = rt.detected_character_name.clone().unwrap_or_default();
+        // Name newly created sessions/runs from the verified identity resolver
+        let char_name = rt
+            .resolve_profile_from_cache(timestamp)
+            .map(|p| p.character_name)
+            .unwrap_or_default();
         let session = db.get_or_create_active_mapping_session(
             league,
             &char_name,
@@ -1505,6 +2752,7 @@ impl MappingService {
 
         let mut inserted_map_run = false;
         let mut inserted_campaign_run = false;
+        let mut read_only_duplicate = false;
 
         let run_id = if is_historical_replay {
             if let Some(existing_id) = db.find_duplicate_map_run_by_code_or_name(
@@ -1513,6 +2761,7 @@ impl MappingService {
                 &resolved_zone_name,
                 timestamp,
             )? {
+                read_only_duplicate = true;
                 existing_id
             } else {
                 let created = db.insert_map_run(&NewMapRun {
@@ -1571,8 +2820,8 @@ impl MappingService {
             run_id,
             session_id: session.id,
             transition_identity: Some(tr.identity),
-            map_name: resolved_zone_name.clone(),
-            area_code: area_code.clone(),
+            map_name: resolved_zone_name,
+            area_code,
             area_level,
             seed,
             zone_kind,
@@ -1584,26 +2833,8 @@ impl MappingService {
             paused_offline_at: None,
             deaths: 0,
             stash_start_snapshot_id: latest_snap_id,
+            read_only_duplicate,
         });
-
-        rt.location_kind = Some(zone_kind);
-        rt.current_zone_name = Some(resolved_zone_name);
-        rt.current_area_code = if area_code.is_empty() {
-            None
-        } else {
-            Some(area_code)
-        };
-        rt.current_area_level = if area_level > 0 { Some(area_level) } else { None };
-        rt.zone_entered_at = Some(timestamp);
-        rt.check_campaign_transition(false);
-        rt.game_phase = classify_game_phase(
-            rt.game_phase,
-            rt.location_kind,
-            rt.current_area_level,
-            rt.current_zone_name.as_deref(),
-            rt.current_area_code.as_deref(),
-            rt.detected_level,
-        );
 
         Ok(HandleEventOutcome {
             state_changed: true,
@@ -1614,8 +2845,9 @@ impl MappingService {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct HandleEventOutcome {
+#[doc(hidden)]
+#[derive(Debug, Default)]
+pub struct HandleEventOutcome {
     pub state_changed: bool,
     pub inserted_map_run: bool,
     pub inserted_campaign_run: bool,
@@ -1641,11 +2873,12 @@ fn close_active_run_in_db(
     end_ts: i64,
     is_historical_replay: bool,
 ) -> AppResult<()> {
+    if run.read_only_duplicate {
+        return Ok(());
+    }
     let mut final_map_secs = run.accumulated_map_secs;
     let mut final_ho_secs = run.accumulated_hideout_secs;
 
-    // If the run was already frozen while offline/idle, preserve its exact snapshotted
-    // active duration without adding the offline gap!
     if run.paused_offline_at.is_none() {
         if let Some(paused_ts) = run.paused_in_hideout_at {
             final_ho_secs += (end_ts - paused_ts).clamp(0, MAX_SINGLE_HIDEOUT_GAP_SECS);
@@ -1654,7 +2887,6 @@ fn close_active_run_in_db(
         }
     }
 
-    // Minimum valid run guard: discard <2s zero-death zero-hideout loading-screen flickers
     if final_map_secs < MIN_VALID_RUN_DURATION_SECS && final_ho_secs == 0 && run.deaths == 0 {
         return db.delete_map_run(run.run_id);
     }
@@ -1731,6 +2963,19 @@ mod tests {
         let db = Database::open_in_memory().expect("open db");
         let svc = MappingService::default();
         let league = "Forbidden Rites";
+
+        // Seed established local character identity before entering map (§6.2)
+        db.upsert_leveling_event(
+            league,
+            "xDeadGEM",
+            "Stormweaver",
+            90,
+            "Limestone Hideout",
+            0,
+            1_759_999_000,
+        )
+        .expect("seed self");
+        svc.hydrate_character_from_db(&db, league);
 
         // 1. Open map instance (level 81, seed 4242)
         svc.handle_event(
@@ -1829,19 +3074,59 @@ mod tests {
         .unwrap();
 
         let dash = svc.get_dashboard(&db, league, None).expect("dashboard");
-        // Must have ONLY 2 map runs total (Exhumed Ruins NOT duplicated on portal re-entry!)
         assert_eq!(dash.map_runs.len(), 2);
         let exhumed = dash
             .map_runs
             .iter()
             .find(|r| r.map_name == "Exhumed Ruins")
             .expect("exhumed ruins");
-        assert_eq!(exhumed.area_level, 81); // preserved!
-        // Run opens immediately on AreaGenerated (t=0..102 = 102s) and closes on next AreaGenerated (147..226 = 79s)
+        assert_eq!(exhumed.area_level, 81);
         assert_eq!(exhumed.duration_secs, 181);
-        assert_eq!(exhumed.hideout_secs, 45); // interim hideout accumulated!
+        assert_eq!(exhumed.hideout_secs, 45);
         assert_eq!(exhumed.deaths, 1);
         assert!(exhumed.ended_at.is_some());
+    }
+
+    #[test]
+    fn unknown_identity_death_in_map_is_rejected_and_offered_as_unverified_candidate_only() {
+        let db = Database::open_in_memory().expect("open db");
+        let svc = MappingService::default();
+        let league = "Conquerors of Wraeclast";
+
+        svc.handle_event(
+            &db,
+            league,
+            &ClientLogEvent::AreaGenerated {
+                area_level: 80,
+                area_code: "MapExhumedRuins".to_string(),
+                seed: Some(77),
+                zone_kind: ZoneKind::Map,
+                timestamp: 1_760_000_000,
+            },
+            false,
+        )
+        .unwrap();
+
+        let death_out = svc
+            .handle_event(
+                &db,
+                league,
+                &ClientLogEvent::PlayerDeath {
+                    character_name: "UnknownHost".to_string(),
+                    zone_name: None,
+                    timestamp: 1_760_000_030,
+                },
+                false,
+            )
+            .unwrap();
+        assert!(death_out.player_died.is_none());
+        let dash = svc.get_dashboard(&db, league, None).unwrap();
+        assert!(dash.character_profile.is_none());
+        assert_eq!(dash.map_runs[0].deaths, 0);
+        assert!(dash
+            .character_choices
+            .iter()
+            .any(|c| c.character_name == "UnknownHost" && c.unverified && c.can_pin));
     }
 
     #[test]
@@ -1865,7 +3150,6 @@ mod tests {
 
     #[test]
     fn game_phase_transitions_handle_campaign_towns_hideout_lv60_endgame_and_alts() {
-        // Sitting in Clearfell Encampment (Campaign Town lv 1) => Campaign
         assert_eq!(
             classify_game_phase(
                 GamePhase::Unknown,
@@ -1878,7 +3162,6 @@ mod tests {
             GamePhase::Campaign
         );
 
-        // PoE 2 Hideout (level 60): mid-campaign (< Lv 65) keeps Campaign sticky; Endgame / Lv 65+ => Endgame!
         assert_eq!(
             classify_game_phase(
                 GamePhase::Campaign,
@@ -1913,7 +3196,6 @@ mod tests {
             GamePhase::Endgame
         );
 
-        // Entering an Endgame Map => Endgame
         assert_eq!(
             classify_game_phase(
                 GamePhase::Unknown,
@@ -1926,7 +3208,6 @@ mod tests {
             GamePhase::Endgame
         );
 
-        // Switching to a leveling alt entering Act 1 Clearfell => returns cleanly to Campaign!
         assert_eq!(
             classify_game_phase(
                 GamePhase::Endgame,
@@ -1939,7 +3220,6 @@ mod tests {
             GamePhase::Campaign
         );
 
-        // The Ziggurat Refuge (Endgame Town) => Endgame, while Act 5/6 towns (< lv65) => Campaign
         assert_eq!(
             classify_game_phase(
                 GamePhase::Campaign,
@@ -1974,7 +3254,6 @@ mod tests {
             GamePhase::Campaign
         );
 
-        // Character level >= 65 with no active low-level zone => Endgame
         assert_eq!(
             classify_game_phase(GamePhase::Unknown, None, None, None, None, Some(65)),
             GamePhase::Endgame
@@ -1989,8 +3268,19 @@ mod tests {
         let svc = MappingService::default();
         let league = "Conquerors of Wraeclast";
 
-        // Exact real PoE 2 1.0 Client.txt sequence including `(null)`, death + same-seed
-        // checkpoint respawn, Hideout return, and opening/closing Atlas UI!
+        // Seed established local character identity before entering map
+        db.upsert_leveling_event(
+            league,
+            "xDeadonuyom",
+            "Master at Arms",
+            92,
+            "Labyrinth Hideout",
+            0,
+            1_760_000_000,
+        )
+        .expect("seed self");
+        svc.hydrate_character_from_db(&db, league);
+
         let lines = [
             r#"2026/12/13 15:46:52 45942125 2caa05ff [DEBUG Client 4616] Generating level 79 area "MapMothersoul_Male_Quest" with seed 1914887549"#,
             r#"2026/12/13 15:46:52 45942203 775ae813 [INFO Client 4616] [SCENE] Set Source [(null)]"#,
@@ -2020,7 +3310,7 @@ mod tests {
         assert_eq!(run.map_name, "The Patriarch Halls");
         assert_eq!(run.area_level, 79);
         assert_eq!(run.deaths, 1);
-        assert_eq!(run.duration_secs, 442); // 15:46:52 -> 15:54:14 Hideout AreaGenerated = 7m22s
+        assert_eq!(run.duration_secs, 442);
     }
 
     #[test]
@@ -2031,7 +3321,6 @@ mod tests {
         let league = "Conquerors of Wraeclast";
         let t0 = 1_760_000_000i64;
 
-        // Launch PoE 2 focused and start a map at t0
         svc.sync_activity_tick(&db, league, true, true, t0).unwrap();
         svc.handle_event(
             &db,
@@ -2058,8 +3347,6 @@ mod tests {
         )
         .unwrap();
 
-        // Focused for 12 minutes (720s > 10m idle threshold) with NO Client.txt events:
-        // Must STAY active because PoE 2 is focused!
         for step in 1..=144 {
             svc.sync_activity_tick(&db, league, true, true, t0 + step * 5)
                 .unwrap();
@@ -2068,7 +3355,6 @@ mod tests {
         assert!(!d_focused.live_state.session_paused);
         assert_eq!(d_focused.selected_session.as_ref().unwrap().active_elapsed_secs, 720);
 
-        // Alt-Tab away (unfocused) for >10 minutes -> must auto-pause as "idle"
         let t_unfocus = t0 + 720;
         svc.sync_activity_tick(&db, league, true, false, t_unfocus + 605)
             .unwrap();
@@ -2076,7 +3362,6 @@ mod tests {
         assert!(d_idle.live_state.session_paused);
         assert_eq!(d_idle.live_state.session_pause_reason.as_deref(), Some("idle"));
 
-        // Close PoE 2 overnight (12 hours offline) -> must pause as "offline" and add 0s
         let t_close = t_unfocus + 610;
         svc.sync_activity_tick(&db, league, false, false, t_close)
             .unwrap();
@@ -2090,19 +3375,16 @@ mod tests {
             d_offline.live_state.session_pause_reason.as_deref(),
             Some("offline")
         );
-        // Must NOT have accumulated the 12-hour offline gap on session OR active run!
         assert_eq!(
             d_offline.selected_session.as_ref().unwrap().active_elapsed_secs,
             720
         );
-        // Active run duration frozen before idle/offline gap (720 + 605 = 1325s, NOT +43200s!)
         assert!(
             d_offline.live_state.active_run_elapsed_secs <= 1400,
             "active run must exclude 12h offline gap, got {}",
             d_offline.live_state.active_run_elapsed_secs
         );
 
-        // Reopen PoE 2 next day -> resumes cleanly without jumping 12h
         svc.sync_activity_tick(&db, league, true, true, t_next_day + 5)
             .unwrap();
         svc.sync_activity_tick(&db, league, true, true, t_next_day + 10)
@@ -2126,7 +3408,6 @@ mod tests {
         assert!(svc.is_ui_scene_overlay_active());
         assert!(!svc.set_ui_scene_overlay_active(true));
 
-        // Historical replay must NOT clear live UI-scene suppression
         svc.handle_event(
             &db,
             league,
@@ -2140,7 +3421,6 @@ mod tests {
         .unwrap();
         assert!(svc.is_ui_scene_overlay_active());
 
-        // Live ZoneEntered clears UI-scene suppression cleanly
         svc.handle_event(
             &db,
             league,
@@ -2154,7 +3434,6 @@ mod tests {
         .unwrap();
         assert!(!svc.is_ui_scene_overlay_active());
 
-        // Re-activating and receiving live AreaGenerated also clears it cleanly
         assert!(svc.set_ui_scene_overlay_active(true));
         svc.handle_event(
             &db,
@@ -2181,7 +3460,6 @@ mod tests {
         let db = Database::open_in_memory().expect("in-memory db");
         let league = "Conquerors of Wraeclast";
 
-        // Seed SQLite `leveling_events` with historical Lv 92 level-up (hours before Client.txt tail)
         db.upsert_leveling_event(
             league,
             "xDeadonuyom",
@@ -2193,7 +3471,6 @@ mod tests {
         )
         .expect("seed lv92 event");
 
-        // Verify PoE 2 1.0 endgame area codes never fall through to Campaign
         assert_eq!(
             classify_area_code("Conquerors_QuarryCamp_Endgame", 80),
             ZoneKind::Map
@@ -2218,18 +3495,15 @@ mod tests {
             classify_area_code("IncursionHubEndgame", 65),
             ZoneKind::Map
         );
-        // Low-level campaign Conquerors zone (no `_Endgame`, lv 55) stays Campaign
         assert_eq!(
             classify_area_code("Conquerors_QuarryCamp", 55),
             ZoneKind::Campaign
         );
 
         let svc = MappingService::default();
-        // 1. Startup hydration from SQLite sets Endgame immediately even before Client.txt events!
         svc.hydrate_character_from_db(&db, league);
         assert_eq!(svc.current_zone_snapshot().1, GamePhase::Endgame);
 
-        // 2. Client.txt 128 KB tail hydration with NO LevelUp line & Hideout lv 65 (or lv 60) stays Endgame
         svc.handle_event(
             &db,
             league,
@@ -2243,24 +3517,21 @@ mod tests {
                 detected_level: None,
                 confirmed_campaign: false,
                 last_event_timestamp: Some(1_760_010_000),
+                ..Default::default()
             }),
             false,
         )
         .unwrap();
         assert_eq!(svc.current_zone_snapshot().1, GamePhase::Endgame);
 
-        // 3. Real PoE 2 1.0 mapping sequence: Conquerors Endgame map -> unpaired [SCENE] ->
-        //    Castle Pinnacle -> Hideout lv 60 -> Act 6 Town visit -> Expedition Logbook -> stays Endgame 100%!
         let lines = [
             r#"2026/12/16 03:10:00 1000 2caa [DEBUG Client 4616] Generating level 80 area "Conquerors_QuarryCamp_Endgame" with seed 777"#,
             r#"2026/12/16 03:10:01 1001 775a [INFO Client 4616] [SCENE] Set Source [Quarry Camp]"#,
-            // Unpaired `[SCENE]` line >20s later with NO AreaGenerated (`area_level == None`)
             r#"2026/12/16 03:12:30 1002 775a [INFO Client 4616] [SCENE] Set Source [Noble Cemetery]"#,
             r#"2026/12/16 03:15:00 1003 2caa [DEBUG Client 4616] Generating level 82 area "Conquerors_Castle_Vampire" with seed 888"#,
             r#"2026/12/16 03:15:01 1004 775a [INFO Client 4616] [SCENE] Set Source [Vampire Castle]"#,
             r#"2026/12/16 03:18:00 1005 2caa [DEBUG Client 4616] Generating level 60 area "HideoutLimestone" with seed 1"#,
             r#"2026/12/16 03:18:01 1006 775a [INFO Client 4616] [SCENE] Set Source [Limestone Hideout]"#,
-            // Visiting Act 6 Town (`G6_town`, lv 64) as Lv 92 must NEVER revert to Campaign!
             r#"2026/12/16 03:19:00 1007 2caa [DEBUG Client 4616] Generating level 64 area "G6_town" with seed 1"#,
             r#"2026/12/16 03:19:01 1008 775a [INFO Client 4616] [SCENE] Set Source [All That Remains]"#,
             r#"2026/12/16 03:20:00 1009 2caa [DEBUG Client 4616] Generating level 81 area "ExpeditionLogBook_Tundra" with seed 999"#,
@@ -2278,8 +3549,6 @@ mod tests {
             }
         }
 
-        // 4. Logging into a low-level alt entering confirmed Campaign Act 1 (`G1_2`, lv 2)
-        //    cleanly switches back to Campaign!
         let alt_lines = [
             r#"2026/12/16 03:30:00 1011 2caa [DEBUG Client 4616] Generating level 2 area "G1_2" with seed 1234"#,
             r#"2026/12/16 03:30:01 1012 775a [INFO Client 4616] [SCENE] Set Source [Clearfell]"#,
@@ -2297,7 +3566,10 @@ mod tests {
         }
         let restart = MappingService::default();
         restart.hydrate_character_from_db(&db, league);
-        let tail = format!("{}\n2026/12/16 03:31:00 1013 2caa [DEBUG Client 4616] Generating level 1 area \"G1_town\" with seed 1\n", alt_lines.join("\n"));
+        let tail = format!(
+            "{}\n2026/12/16 03:31:00 1013 2caa [DEBUG Client 4616] Generating level 1 area \"G1_town\" with seed 1\n",
+            alt_lines.join("\n")
+        );
         let hydrated =
             crate::client_log::parser::hydrate_state_from_tail_bytes(tail.as_bytes(), false);
         restart
@@ -2321,14 +3593,14 @@ mod tests {
             false,
         )
         .unwrap();
-        assert_eq!(
-            svc.get_dashboard(&db, league, None)
-                .unwrap()
-                .character_profile
-                .unwrap()
-                .level,
-            Some(3)
-        );
+        let alt_prof = svc
+            .get_dashboard(&db, league, None)
+            .unwrap()
+            .character_profile
+            .unwrap();
+        assert_eq!(alt_prof.character_name, "Alt");
+        assert_eq!(alt_prof.level, Some(3));
+        assert!(alt_prof.class_name.is_none());
         assert_eq!(svc.current_zone_snapshot().1, GamePhase::Campaign);
     }
 }

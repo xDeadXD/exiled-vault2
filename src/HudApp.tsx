@@ -135,6 +135,7 @@ export function HudApp() {
         useEconomyStore.getState().refreshWarmedLeague(league);
       }),
       listenTauriEvent<AppSettings>("settings-updated", (s) => {
+        const prevLeague = useAppStore.getState().settings.league;
         setSettingsDirect(s);
         void fetchStashOverlayPayload(s.league)
           .then(setStashOverlay)
@@ -146,6 +147,9 @@ export function HudApp() {
           .getState()
           .loadCategory(s.league, "currency", false)
           .catch(() => {});
+        if (s.league !== prevLeague) {
+          void useMappingStore.getState().hydrate(s.league, null).catch(() => {});
+        }
       }),
       listenTauriEvent<HudWidgetLayout[]>("hud-layouts-updated", (layouts) =>
         setHudLayoutsDirect(layouts),
@@ -209,7 +213,9 @@ export function HudApp() {
         }, 6000);
       }),
       listenTauriEvent<MappingDashboardPayload>("mapping-state-updated", (dash) => {
-        useMappingStore.getState().setDashboardDirect(dash);
+        useMappingStore
+          .getState()
+          .setDashboardDirect(dash, useAppStore.getState().settings.league);
       }),
       listenTauriEvent<CampaignStatePayload>("campaign-state-updated", (camp) => {
         useCampaignStore.getState().setStateDirect(camp);

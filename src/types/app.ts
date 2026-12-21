@@ -1675,10 +1675,27 @@ export interface LevelingSummaryMetrics {
   totalElapsedSecs: number;
 }
 
+export interface CharacterChoiceSummary {
+  characterName: string;
+  className: string | null;
+  level: number | null;
+  levelRowCount: number;
+  lastSeenAt: number;
+  canPin: boolean;
+  canRemove: boolean;
+  unverified: boolean;
+  isDisqualified: boolean;
+}
+
 export interface MappingDashboardPayload {
   league: string;
   liveState: LiveMappingStateSnapshot;
   characterProfile: DetectedCharacterProfile | null;
+  pinnedCharacterName: string | null;
+  characterChoices: CharacterChoiceSummary[];
+  removedCharacterNames: string[];
+  pinConflict: boolean;
+  identityRevision: number;
   sessions: MappingSessionRecord[];
   selectedSession: MappingSessionRecord | null;
   mappingSummary: MappingSummaryMetrics;
@@ -1769,7 +1786,31 @@ export interface PurchasePrefillDraft {
 // Slice 6: Waystone Danger Regex Builder, PoE 2 Cheat Sheets & OBS WebSocket v5
 // ---------------------------------------------------------------------------
 
-export interface WaystoneStarterPreset {
+export type WaystoneTriState = "any" | "only" | "exclude";
+export type WaystoneRarityFilter = "any" | "normal" | "magic" | "rare";
+export type WaystoneWantMode = "any" | "all";
+
+export interface WaystoneExtraFields {
+  minTier?: number | null;
+  maxTier?: number | null;
+  minRevives?: number | null;
+  maxRevives?: number | null;
+  maxIir?: number | null;
+  maxPackSize?: number | null;
+  minMonsterRarity?: number | null;
+  maxMonsterRarity?: number | null;
+  minMonsterEffectiveness?: number | null;
+  maxMonsterEffectiveness?: number | null;
+  maxWaystoneChance?: number | null;
+  corrupted?: WaystoneTriState;
+  unidentified?: WaystoneTriState;
+  delirious?: WaystoneTriState;
+  overrunByAbyss?: WaystoneTriState;
+  rarity?: WaystoneRarityFilter;
+  wantMode?: WaystoneWantMode;
+}
+
+export interface WaystoneStarterPreset extends WaystoneExtraFields {
   id: string;
   name: string;
   description: string;
@@ -1793,6 +1834,7 @@ export interface WaystoneModDefinition {
   kind: "avoid" | "want" | string;
   severity: "Deadly" | "Caution" | "Annoying" | "Bonus" | string;
   category: string;
+  availability?: "current" | "legacy" | string | null;
   description: string;
 }
 
@@ -1812,47 +1854,113 @@ export interface WaystoneRegexSelection {
   minIir: number | null;
   minPackSize: number | null;
   minWaystoneChance: number | null;
+  minTier: number | null;
+  maxTier: number | null;
+  minRevives: number | null;
+  maxRevives: number | null;
+  maxIir: number | null;
+  maxPackSize: number | null;
+  minMonsterRarity: number | null;
+  maxMonsterRarity: number | null;
+  minMonsterEffectiveness: number | null;
+  maxMonsterEffectiveness: number | null;
+  maxWaystoneChance: number | null;
+  corrupted: WaystoneTriState;
+  unidentified: WaystoneTriState;
+  delirious: WaystoneTriState;
+  overrunByAbyss: WaystoneTriState;
+  rarity: WaystoneRarityFilter;
+  wantMode: WaystoneWantMode;
+}
+
+export type WaystoneRegexSelectionInput = Partial<WaystoneRegexSelection>;
+
+export interface CompiledWaystoneClause {
+  section: "avoid" | "want" | "props" | "status" | "custom" | string;
+  key: string;
+  text: string;
+  pattern: string;
+  negated: boolean;
+  label: string;
+}
+
+export interface WaystoneSectionCounts {
+  avoid: number;
+  want: number;
+  props: number;
+  status: number;
+  custom: number;
+}
+
+export interface WaystoneValidationError {
+  field: string;
+  message: string;
 }
 
 export interface CompiledWaystoneRegex {
   regex: string;
   charCount: number;
+  utf16Len: number;
   maxChars: number;
   exceedsLimit: boolean;
+  exceedsUtf16Limit: boolean;
   overageChars: number;
   savedChars: number;
   avoidClause: string | null;
   wantClause: string | null;
   numericClauses: string[];
+  clauses: CompiledWaystoneClause[];
+  sectionCounts: WaystoneSectionCounts;
+  errors: WaystoneValidationError[];
   warning: string | null;
 }
 
-export interface WaystoneRegexPresetRecord {
+export interface WaystoneClauseOutcome {
+  section: string;
+  key: string;
+  label: string;
+  text: string;
+  pattern: string;
+  negated: boolean;
+  passed: boolean;
+  matchedText: string | null;
+  matchedLine: string | null;
+  lineNumber: number | null;
+  reason: string;
+}
+
+export interface WaystoneTestResult {
+  status: "match" | "excluded" | "invalid" | string;
+  query: string;
+  summary: string;
+  error: string | null;
+  firstFailure: WaystoneClauseOutcome | null;
+  failures: WaystoneClauseOutcome[];
+  clauses: WaystoneClauseOutcome[];
+}
+
+export interface WaystoneExampleItem {
+  id: string;
+  name: string;
+  provenance: string;
+  summary: string;
+  tooltip: string;
+}
+
+export interface WaystoneRegexPresetRecord extends WaystoneRegexSelection {
   id: number;
   name: string;
-  avoidModIds: string[];
-  wantModIds: string[];
-  customInclude: string;
-  customExclude: string;
-  minIir: number | null;
-  minPackSize: number | null;
-  minWaystoneChance: number | null;
   generatedRegex: string;
   charCount: number;
   createdAt: number;
   updatedAt: number;
+  needsReview?: boolean;
+  sidecarWarning?: string | null;
 }
 
-export interface UpsertWaystoneRegexPreset {
+export interface UpsertWaystoneRegexPreset extends WaystoneRegexSelection {
   id: number | null;
   name: string;
-  avoidModIds: string[];
-  wantModIds: string[];
-  customInclude: string;
-  customExclude: string;
-  minIir: number | null;
-  minPackSize: number | null;
-  minWaystoneChance: number | null;
   generatedRegex: string;
   charCount: number;
 }

@@ -1,13 +1,136 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::db::{unix_timestamp, Database};
 use crate::error::{AppError, AppResult};
+use crate::mapping::identity::normalize_character_key;
 
 /// Maximum number of retained trade whisper log rows in SQLite.
 pub const MAX_TRADE_WHISPER_LOG_ROWS: i64 = 500;
+pub const PINNED_CHARACTER_SETTING_KEY: &str = "pinned_character_name";
+pub const REMOVED_CHARACTERS_SETTING_KEY: &str = "removed_character_names";
+const IDENTITY_SETTING_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredPinnedCharacters {
+    v: u32,
+    #[serde(default)]
+    by_league: HashMap<String, String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredRemovedCharacters {
+    v: u32,
+    #[serde(default)]
+    by_league: HashMap<String, Vec<String>>,
+    #[serde(default)]
+    display_by_league: HashMap<String, HashMap<String, String>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DbCharacterHistorySummary {
+    pub key: String,
+    pub character_name: String,
+    pub class_name: Option<String>,
+    pub level: Option<u32>,
+    pub last_zone_name: Option<String>,
+    pub level_row_count: usize,
+    pub last_seen_at: i64,
+    pub from_session_only: bool,
+}
+
+fn read_pinned_characters_conn(
+    conn: &Connection,
+    active_league: &str,
+) -> AppResult<StoredPinnedCharacters> {
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT value FROM app_settings WHERE key = ?1",
+            params![PINNED_CHARACTER_SETTING_KEY],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(raw_str) = raw else {
+        return Ok(StoredPinnedCharacters {
+            v: IDENTITY_SETTING_VERSION,
+            by_league: HashMap::new(),
+        });
+    };
+    let trimmed = raw_str.trim();
+    if trimmed.is_empty() {
+        return Ok(StoredPinnedCharacters {
+            v: IDENTITY_SETTING_VERSION,
+            by_league: HashMap::new(),
+        });
+    }
+    if trimmed.starts_with('{') {
+        let parsed: StoredPinnedCharacters = serde_json::from_str(trimmed).map_err(|_| {
+            AppError::InvalidInput(
+                "Saved character pin could not be read. Re-select your character in the picker."
+                    .to_string(),
+            )
+        })?;
+        if parsed.v != IDENTITY_SETTING_VERSION {
+            return Err(AppError::InvalidInput(format!(
+                "Saved character pin uses an unsupported format (v{}).",
+                parsed.v
+            )));
+        }
+        return Ok(parsed);
+    }
+    // Legacy plain-string pin fallback for the active league only
+    if normalize_character_key(trimmed).is_some() {
+        let mut by_league = HashMap::new();
+        by_league.insert(active_league.to_string(), trimmed.to_string());
+        return Ok(StoredPinnedCharacters {
+            v: IDENTITY_SETTING_VERSION,
+            by_league,
+        });
+    }
+    Err(AppError::InvalidInput(
+        "Saved character pin data is invalid.".to_string(),
+    ))
+}
+
+fn read_removed_characters_conn(conn: &Connection) -> AppResult<StoredRemovedCharacters> {
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT value FROM app_settings WHERE key = ?1",
+            params![REMOVED_CHARACTERS_SETTING_KEY],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(raw_str) = raw else {
+        return Ok(StoredRemovedCharacters {
+            v: IDENTITY_SETTING_VERSION,
+            by_league: HashMap::new(),
+            display_by_league: HashMap::new(),
+        });
+    };
+    let trimmed = raw_str.trim();
+    if trimmed.is_empty() {
+        return Ok(StoredRemovedCharacters {
+            v: IDENTITY_SETTING_VERSION,
+            by_league: HashMap::new(),
+            display_by_league: HashMap::new(),
+        });
+    }
+    let parsed: StoredRemovedCharacters = serde_json::from_str(trimmed).map_err(|_| {
+        AppError::InvalidInput("Saved character cleanup list could not be read.".to_string())
+    })?;
+    if parsed.v != IDENTITY_SETTING_VERSION {
+        return Err(AppError::InvalidInput(format!(
+            "Saved character cleanup list uses an unsupported format (v{}).",
+            parsed.v
+        )));
+    }
+    Ok(parsed)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -670,6 +793,543 @@ impl Database {
             out.push(row?);
         }
         Ok(out)
+    }
+
+    // -----------------------------------------------------------------------
+    // Party-Safe Character Pin, Cleanup Exclusion & Unified History Resolver
+    // -----------------------------------------------------------------------
+
+    pub fn get_pinned_character(&self, league: &str) -> AppResult<Option<String>> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+        let stored = read_pinned_characters_conn(&conn, league)?;
+        Ok(stored
+            .by_league
+            .get(league)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()))
+    }
+
+    pub fn set_pinned_character(
+        &self,
+        league: &str,
+        display_name: Option<&str>,
+    ) -> AppResult<Option<String>> {
+        let now = unix_timestamp();
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+        let tx = conn.transaction()?;
+        let mut stored = match read_pinned_characters_conn(&tx, league) {
+            Ok(s) => s,
+            // Explicit user selection of Auto or a new valid pin repairs corrupt pin JSON cleanly
+            Err(_) => StoredPinnedCharacters {
+                v: IDENTITY_SETTING_VERSION,
+                by_league: HashMap::new(),
+            },
+        };
+
+        let result = if let Some(name) = display_name.map(str::trim).filter(|s| !s.is_empty()) {
+            if normalize_character_key(name).is_none() {
+                return Err(AppError::InvalidInput("Invalid character name.".to_string()));
+            }
+            stored.by_league.insert(league.to_string(), name.to_string());
+            Some(name.to_string())
+        } else {
+            stored.by_league.remove(league);
+            None
+        };
+
+        if stored.by_league.is_empty() {
+            tx.execute(
+                "DELETE FROM app_settings WHERE key = ?1",
+                params![PINNED_CHARACTER_SETTING_KEY],
+            )?;
+        } else {
+            let encoded = serde_json::to_string(&stored)?;
+            tx.execute(
+                "INSERT INTO app_settings (key, value, updated_at)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(key) DO UPDATE SET
+                   value = excluded.value,
+                   updated_at = excluded.updated_at",
+                params![PINNED_CHARACTER_SETTING_KEY, encoded, now],
+            )?;
+        }
+        tx.commit()?;
+        Ok(result)
+    }
+
+    /// Returns `(normalized_keys, display_names)` explicitly removed from history in `league`.
+    pub fn list_removed_characters(
+        &self,
+        league: &str,
+    ) -> AppResult<(HashSet<String>, Vec<String>)> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+        let stored = read_removed_characters_conn(&conn)?;
+        let keys_vec = stored.by_league.get(league).cloned().unwrap_or_default();
+        let disp_map = stored
+            .display_by_league
+            .get(league)
+            .cloned()
+            .unwrap_or_default();
+
+        let mut key_set = HashSet::new();
+        let mut display_list = Vec::new();
+        for key in keys_vec {
+            if let Some(norm) = normalize_character_key(&key) {
+                if key_set.insert(norm.clone()) {
+                    let disp = disp_map.get(&norm).cloned().unwrap_or(norm);
+                    display_list.push(disp);
+                }
+            }
+        }
+        Ok((key_set, display_list))
+    }
+
+    pub fn allow_removed_character(
+        &self,
+        league: &str,
+        character_name_or_key: &str,
+    ) -> AppResult<Vec<String>> {
+        let Some(norm_key) = normalize_character_key(character_name_or_key) else {
+            return Err(AppError::InvalidInput("Invalid character name.".to_string()));
+        };
+        let now = unix_timestamp();
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+        let tx = conn.transaction()?;
+        let mut stored = read_removed_characters_conn(&tx)?;
+        if let Some(list) = stored.by_league.get_mut(league) {
+            list.retain(|k| normalize_character_key(k).as_deref() != Some(norm_key.as_str()));
+            if list.is_empty() {
+                stored.by_league.remove(league);
+            }
+        }
+        if let Some(dmap) = stored.display_by_league.get_mut(league) {
+            dmap.remove(&norm_key);
+            if dmap.is_empty() {
+                stored.display_by_league.remove(league);
+            }
+        }
+
+        if stored.by_league.is_empty() {
+            tx.execute(
+                "DELETE FROM app_settings WHERE key = ?1",
+                params![REMOVED_CHARACTERS_SETTING_KEY],
+            )?;
+        } else {
+            let encoded = serde_json::to_string(&stored)?;
+            tx.execute(
+                "INSERT INTO app_settings (key, value, updated_at)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(key) DO UPDATE SET
+                   value = excluded.value,
+                   updated_at = excluded.updated_at",
+                params![REMOVED_CHARACTERS_SETTING_KEY, encoded, now],
+            )?;
+        }
+        tx.commit()?;
+        drop(conn);
+        let (_, display_list) = self.list_removed_characters(league)?;
+        Ok(display_list)
+    }
+
+    /// Unified full-league character history resolver (NO 200-row cap, Unicode-aware grouping).
+    /// Orders leveling rows by `recorded_at DESC, level DESC, id DESC`, then falls back to distinct
+    /// named `mapping_sessions` ordered `started_at DESC, id DESC`.
+    pub fn list_league_character_summaries(
+        &self,
+        league: &str,
+    ) -> AppResult<Vec<DbCharacterHistorySummary>> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+
+        let mut stmt = conn.prepare(
+            "SELECT id, league, character_name, class_name, level, zone_name, elapsed_secs, recorded_at
+             FROM leveling_events
+             WHERE league = ?1
+             ORDER BY recorded_at DESC, level DESC, id DESC",
+        )?;
+        let rows = stmt.query_map(params![league], map_leveling_row)?;
+
+        let mut order: Vec<String> = Vec::new();
+        let mut by_key: HashMap<String, DbCharacterHistorySummary> = HashMap::new();
+
+        for row in rows {
+            let ev = row?;
+            let Some(key) = normalize_character_key(&ev.character_name) else {
+                continue;
+            };
+            let cls = if ev.class_name.trim().is_empty() {
+                None
+            } else {
+                Some(ev.class_name.trim().to_string())
+            };
+            let zn = if ev.zone_name.trim().is_empty() {
+                None
+            } else {
+                Some(ev.zone_name.trim().to_string())
+            };
+            if let Some(existing) = by_key.get_mut(&key) {
+                existing.level_row_count += 1;
+                if existing.class_name.is_none() && cls.is_some() {
+                    existing.class_name = cls;
+                }
+                if existing.last_zone_name.is_none() && zn.is_some() {
+                    existing.last_zone_name = zn;
+                }
+                if existing.level.is_none_or(|l| ev.level > l) {
+                    existing.level = Some(ev.level);
+                }
+                if ev.recorded_at > existing.last_seen_at {
+                    existing.last_seen_at = ev.recorded_at;
+                }
+            } else {
+                order.push(key.clone());
+                by_key.insert(
+                    key.clone(),
+                    DbCharacterHistorySummary {
+                        key,
+                        character_name: ev.character_name.trim().to_string(),
+                        class_name: cls,
+                        level: Some(ev.level),
+                        last_zone_name: zn,
+                        level_row_count: 1,
+                        last_seen_at: ev.recorded_at,
+                        from_session_only: false,
+                    },
+                );
+            }
+        }
+        drop(stmt);
+
+        let mut sess_stmt = conn.prepare(
+            "SELECT character_name, started_at
+             FROM mapping_sessions
+             WHERE league = ?1 AND character_name != ''
+             ORDER BY started_at DESC, id DESC",
+        )?;
+        let sess_rows = sess_stmt.query_map(params![league], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        for row in sess_rows {
+            let (raw_name, started_at) = row?;
+            let Some(key) = normalize_character_key(&raw_name) else {
+                continue;
+            };
+            if !by_key.contains_key(&key) {
+                order.push(key.clone());
+                by_key.insert(
+                    key.clone(),
+                    DbCharacterHistorySummary {
+                        key,
+                        character_name: raw_name.trim().to_string(),
+                        class_name: None,
+                        level: None,
+                        last_zone_name: None,
+                        level_row_count: 0,
+                        last_seen_at: started_at,
+                        from_session_only: true,
+                    },
+                );
+            }
+        }
+
+        let mut out = Vec::with_capacity(order.len());
+        for key in order {
+            if let Some(summary) = by_key.remove(&key) {
+                out.push(summary);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Reads all `leveling_events` in `league` matching Unicode-normalized `norm_key`,
+    /// deduplicating case-variant rows at the same `(norm_key, level)` by earliest `recorded_at`
+    /// while preserving a non-empty class name from the same key.
+    pub fn list_leveling_events_for_key(
+        &self,
+        league: &str,
+        norm_key: &str,
+    ) -> AppResult<Vec<LevelingEventRecord>> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+        let mut stmt = conn.prepare(
+            "SELECT id, league, character_name, class_name, level, zone_name, elapsed_secs, recorded_at
+             FROM leveling_events
+             WHERE league = ?1
+             ORDER BY level ASC, recorded_at ASC, id ASC",
+        )?;
+        let rows = stmt.query_map(params![league], map_leveling_row)?;
+
+        let mut canonical_name: Option<String> = None;
+        let mut by_level: HashMap<u32, LevelingEventRecord> = HashMap::new();
+        for row in rows {
+            let ev = row?;
+            if normalize_character_key(&ev.character_name).as_deref() != Some(norm_key) {
+                continue;
+            }
+            if canonical_name.is_none() {
+                canonical_name = Some(ev.character_name.clone());
+            }
+            if let Some(existing) = by_level.get_mut(&ev.level) {
+                if ev.recorded_at < existing.recorded_at {
+                    existing.recorded_at = ev.recorded_at;
+                    existing.id = ev.id;
+                }
+                if existing.class_name.trim().is_empty() && !ev.class_name.trim().is_empty() {
+                    existing.class_name = ev.class_name;
+                }
+                if existing.zone_name.trim().is_empty() && !ev.zone_name.trim().is_empty() {
+                    existing.zone_name = ev.zone_name;
+                }
+                if existing.elapsed_secs == 0 && ev.elapsed_secs > 0 {
+                    existing.elapsed_secs = ev.elapsed_secs;
+                }
+            } else {
+                by_level.insert(ev.level, ev);
+            }
+        }
+
+        let mut out: Vec<LevelingEventRecord> = by_level.into_values().collect();
+        if let Some(ref canon) = canonical_name {
+            for ev in &mut out {
+                ev.character_name = canon.clone();
+            }
+        }
+        out.sort_by_key(|e| (e.level, e.recorded_at, e.id));
+        Ok(out)
+    }
+
+    /// Upserts a leveling split onto the canonical existing spelling for `(league, norm_key)` and
+    /// optionally updates the active mapping session's character name in ONE transaction.
+    /// Returns `(record, inserted_new)` so replay counts never double-count existing splits.
+    #[allow(clippy::too_many_arguments)]
+    pub fn upsert_leveling_event_canonical_tx(
+        &self,
+        league: &str,
+        character_name: &str,
+        class_name: &str,
+        level: u32,
+        zone_name: &str,
+        recorded_at: i64,
+        update_active_session: bool,
+    ) -> AppResult<(LevelingEventRecord, bool)> {
+        let trimmed_name = character_name.trim();
+        let Some(norm_key) = normalize_character_key(trimmed_name) else {
+            return Err(AppError::InvalidInput("Invalid character name.".to_string()));
+        };
+
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+        let tx = conn.transaction()?;
+
+        // Find canonical spelling, earliest recorded_at, and whether (norm_key, level) already exists
+        let mut canonical_spelling = trimmed_name.to_string();
+        let mut earliest_ts = recorded_at;
+        let mut existing_level_spelling: Option<String> = None;
+
+        {
+            let mut stmt = tx.prepare(
+                "SELECT character_name, level, recorded_at
+                 FROM leveling_events
+                 WHERE league = ?1
+                 ORDER BY recorded_at ASC, id ASC",
+            )?;
+            let rows = stmt.query_map(params![league], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?.max(0) as u32,
+                    row.get::<_, i64>(2)?,
+                ))
+            })?;
+            let mut saw_canonical = false;
+            for row in rows {
+                let (name, lvl, ts) = row?;
+                if normalize_character_key(&name).as_deref() != Some(norm_key.as_str()) {
+                    continue;
+                }
+                if !saw_canonical {
+                    canonical_spelling = name.trim().to_string();
+                    saw_canonical = true;
+                }
+                if ts < earliest_ts {
+                    earliest_ts = ts;
+                }
+                if lvl == level && existing_level_spelling.is_none() {
+                    existing_level_spelling = Some(name);
+                }
+            }
+        }
+
+        let target_spelling = existing_level_spelling
+            .as_deref()
+            .unwrap_or(canonical_spelling.as_str());
+        let inserted_new = existing_level_spelling.is_none();
+        let elapsed_secs = (recorded_at - earliest_ts).max(0);
+
+        tx.execute(
+            "INSERT INTO leveling_events (
+                league, character_name, class_name, level, zone_name, elapsed_secs, recorded_at
+             )
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(league, character_name, level) DO UPDATE SET
+                class_name = CASE WHEN excluded.class_name != '' THEN excluded.class_name ELSE leveling_events.class_name END,
+                zone_name = CASE WHEN excluded.zone_name != '' THEN excluded.zone_name ELSE leveling_events.zone_name END,
+                elapsed_secs = CASE WHEN excluded.elapsed_secs > 0 THEN excluded.elapsed_secs ELSE leveling_events.elapsed_secs END,
+                recorded_at = MIN(leveling_events.recorded_at, excluded.recorded_at)",
+            params![
+                league,
+                target_spelling,
+                class_name.trim(),
+                i64::from(level),
+                zone_name.trim(),
+                elapsed_secs,
+                recorded_at,
+            ],
+        )?;
+
+        let rec = tx.query_row(
+            "SELECT id, league, character_name, class_name, level, zone_name, elapsed_secs, recorded_at
+             FROM leveling_events
+             WHERE league = ?1 AND character_name = ?2 AND level = ?3",
+            params![league, target_spelling, i64::from(level)],
+            map_leveling_row,
+        )?;
+
+        if update_active_session {
+            tx.execute(
+                "UPDATE mapping_sessions
+                 SET character_name = ?2
+                 WHERE league = ?1 AND active = 1 AND (character_name = '' OR character_name != ?2)",
+                params![league, canonical_spelling],
+            )?;
+        }
+
+        tx.commit()?;
+        Ok((rec, inserted_new))
+    }
+
+    /// Atomically removes ONLY matching `leveling_events` spellings for `(league, norm_key)`,
+    /// records the explicit exclusion in `app_settings['removed_character_names']`, and repairs
+    /// the active session label ONLY if it named `norm_key` (leaving closed sessions, all map runs,
+    /// aggregates, other leagues, and unrelated settings untouched).
+    pub fn remove_character_history_tx(
+        &self,
+        league: &str,
+        norm_key: &str,
+        display_name: &str,
+        expected_row_count: usize,
+        replacement_session_char: Option<&str>,
+    ) -> AppResult<usize> {
+        let now = unix_timestamp();
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+        let tx = conn.transaction()?;
+
+        let mut matching_ids: Vec<i64> = Vec::new();
+        {
+            let mut stmt = tx.prepare(
+                "SELECT id, character_name FROM leveling_events WHERE league = ?1",
+            )?;
+            let rows = stmt.query_map(params![league], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?;
+            for row in rows {
+                let (id, name) = row?;
+                if normalize_character_key(&name).as_deref() == Some(norm_key) {
+                    matching_ids.push(id);
+                }
+            }
+        }
+
+        if matching_ids.len() != expected_row_count {
+            return Err(AppError::InvalidInput(format!(
+                "Character history changed ({} records found, expected {}). Refresh and try again.",
+                matching_ids.len(),
+                expected_row_count
+            )));
+        }
+
+        for id in &matching_ids {
+            tx.execute(
+                "DELETE FROM leveling_events WHERE id = ?1 AND league = ?2",
+                params![id, league],
+            )?;
+        }
+
+        // Write explicit manual exclusion for this league
+        let mut stored = match read_removed_characters_conn(&tx) {
+            Ok(s) => s,
+            Err(_) => StoredRemovedCharacters {
+                v: IDENTITY_SETTING_VERSION,
+                by_league: HashMap::new(),
+                display_by_league: HashMap::new(),
+            },
+        };
+        let entry = stored.by_league.entry(league.to_string()).or_default();
+        if !entry
+            .iter()
+            .any(|k| normalize_character_key(k).as_deref() == Some(norm_key))
+        {
+            entry.push(norm_key.to_string());
+        }
+        stored
+            .display_by_league
+            .entry(league.to_string())
+            .or_default()
+            .insert(norm_key.to_string(), display_name.trim().to_string());
+        let encoded = serde_json::to_string(&stored)?;
+        tx.execute(
+            "INSERT INTO app_settings (key, value, updated_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(key) DO UPDATE SET
+               value = excluded.value,
+               updated_at = excluded.updated_at",
+            params![REMOVED_CHARACTERS_SETTING_KEY, encoded, now],
+        )?;
+
+        // Repair ONLY the active mapping session label if it named the removed key
+        let active_sess: Option<(i64, String)> = tx
+            .query_row(
+                "SELECT id, character_name
+                 FROM mapping_sessions
+                 WHERE league = ?1 AND active = 1
+                 ORDER BY started_at DESC, id DESC
+                 LIMIT 1",
+                params![league],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        if let Some((sess_id, sess_char)) = active_sess {
+            if normalize_character_key(&sess_char).as_deref() == Some(norm_key) {
+                let next_name = replacement_session_char.unwrap_or("").trim();
+                tx.execute(
+                    "UPDATE mapping_sessions SET character_name = ?2 WHERE id = ?1",
+                    params![sess_id, next_name],
+                )?;
+            }
+        }
+
+        tx.commit()?;
+        Ok(matching_ids.len())
     }
 
     // -----------------------------------------------------------------------

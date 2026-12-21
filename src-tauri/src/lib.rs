@@ -67,7 +67,10 @@ use crate::trade::TradeService;
 use crate::trade_companion::TradeCompanionService;
 use crate::updater::UpdaterService;
 use crate::waystone::WaystoneService;
-use crate::win32::{exclude_window_from_capture, spawn_game_window_tracker};
+use crate::win32::{
+    apply_main_window_big_icon, exclude_window_from_capture, set_process_app_user_model_id,
+    spawn_game_window_tracker,
+};
 
 /// Performs full graceful shutdown: marks `is_quitting`, unregisters dynamic foreground hotkeys,
 /// stops live searches & watchers, checkpoints SQLite WAL, and exits the process cleanly.
@@ -246,6 +249,19 @@ pub fn run() {
         )
         .init();
 
+    let context = tauri::generate_context!();
+
+    #[cfg(windows)]
+    if matches!(
+        tauri::utils::platform::bundle_type(),
+        Some(tauri::utils::config::BundleType::Nsis | tauri::utils::config::BundleType::Msi)
+    ) {
+        let app_id = context.config().identifier.as_str();
+        if let Err(err) = set_process_app_user_model_id(app_id) {
+            warn!("Failed to set explicit Windows AppUserModelID '{app_id}': {err}");
+        }
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -375,6 +391,19 @@ pub fn run() {
 
             if let Err(err) = setup_system_tray(app) {
                 warn!("System tray initialization warning: {err}");
+            }
+
+            if let Some(main_win) = app.get_webview_window("main") {
+                if let Some(icon) = app.default_window_icon().cloned() {
+                    if let Err(err) = main_win.set_icon(icon) {
+                        warn!("Failed to apply main window small icon: {err}");
+                    }
+                } else {
+                    warn!("Default window icon unavailable; main window small icon not applied");
+                }
+                if let Err(err) = apply_main_window_big_icon(&main_win) {
+                    warn!("Failed to apply main window large taskbar icon: {err}");
+                }
             }
 
             spawn_game_window_tracker(app.handle().clone());
@@ -587,6 +616,9 @@ pub fn run() {
             commands::mapping_reset_session,
             commands::mapping_end_session,
             commands::mapping_delete_run,
+            commands::mapping_set_pinned_character,
+            commands::mapping_remove_character_history,
+            commands::mapping_allow_character_detection,
             commands::campaign_get_state,
             commands::campaign_select_route,
             commands::campaign_select_zone,
@@ -600,6 +632,7 @@ pub fn run() {
             commands::trade_companion_clear,
             commands::waystone_get_catalog,
             commands::waystone_compile_regex,
+            commands::waystone_test_regex,
             commands::waystone_list_presets,
             commands::waystone_save_preset,
             commands::waystone_rename_preset,
@@ -615,7 +648,7 @@ pub fn run() {
             commands::overlay_get_screenshot_mode,
             commands::overlay_set_screenshot_mode,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building ExileVault II")
         .run(|app_handle, event| {
             if let tauri::RunEvent::Exit = event {

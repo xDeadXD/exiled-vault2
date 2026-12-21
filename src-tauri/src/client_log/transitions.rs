@@ -16,10 +16,13 @@
 //! - A later localized display string NEVER undoes a proven `zone_kind` from `area_code`.
 //! - Unpaired scene/system-first entries wait in a bounded `0..=2s` provisional slot so an
 //!   immediately following `AreaGenerated` merges into ONE transition instead of two; if none
-//!   arrives within 2s (or on `flush_all()` / non-zone event), the provisional entry commits
+//!   arrives within 2s (or on `flush_all*()` / non-zone event), the provisional entry commits
 //!   as an unpaired fallback transition.
+//! - `PlayerAreaPresence` arriving while a provisional entry is held is buffered against that
+//!   provisional entry (bounded at 64 events) and delivered immediately AFTER the resulting
+//!   `ZoneTransition`, BEFORE any subsequent `LevelUp` or `PlayerDeath`.
 //! - File changes or log truncations call `reset_stream()` to bump `stream_epoch` and drop
-//!   stale pairing state.
+//!   stale pairing and buffered presence state.
 
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +36,8 @@ pub const PAIRING_WINDOW_BEFORE_SECS: i64 = -2;
 pub const PAIRING_WINDOW_AFTER_SECS: i64 = 20;
 /// Maximum hold window (seconds) for a scene/system-first provisional transition awaiting `AreaGenerated`.
 pub const PROVISIONAL_EXPIRY_SECS: i64 = 2;
+/// Hard bound on presence events buffered behind an uncommitted provisional zone transition.
+pub const MAX_BUFFERED_PRESENCE: usize = 64;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -99,6 +104,7 @@ pub struct ZoneTransitionReducer {
     next_sequence: u64,
     pending_gen: Option<PendingGeneration>,
     provisional: Option<ProvisionalEntry>,
+    buffered_presence: Vec<ClientLogEvent>,
     last_committed_unpaired: Option<(String, DisplayLabelSource, i64)>,
 }
 
@@ -109,6 +115,7 @@ impl Default for ZoneTransitionReducer {
             next_sequence: 1,
             pending_gen: None,
             provisional: None,
+            buffered_presence: Vec::new(),
             last_committed_unpaired: None,
         }
     }
@@ -119,12 +126,13 @@ impl ZoneTransitionReducer {
         Self::default()
     }
 
-    /// Resets pairing state on file path change, rotation, or truncation.
+    /// Resets pairing and buffered presence state on file path change, rotation, or truncation.
     pub fn reset_stream(&mut self) {
         self.stream_epoch = self.stream_epoch.saturating_add(1);
         self.next_sequence = 1;
         self.pending_gen = None;
         self.provisional = None;
+        self.buffered_presence.clear();
         self.last_committed_unpaired = None;
     }
 
@@ -166,43 +174,76 @@ impl ZoneTransitionReducer {
         }
     }
 
-    /// Commits a held provisional scene/system entry once `now_ts - prov.timestamp > 2s`.
-    pub fn flush_expired(&mut self, now_ts: i64) -> Vec<ZoneTransition> {
+    fn drain_buffered_presence_into(&mut self, out: &mut Vec<ClientLogEvent>) {
+        if !self.buffered_presence.is_empty() {
+            out.append(&mut self.buffered_presence);
+        }
+    }
+
+    /// Commits a held provisional scene/system entry once `now_ts - prov.timestamp > 2s`,
+    /// returning the transition followed immediately by any presence events buffered behind it.
+    pub fn flush_expired_events(&mut self, now_ts: i64) -> Vec<ClientLogEvent> {
         let expired = self
             .provisional
             .as_ref()
             .is_some_and(|p| now_ts - p.timestamp > PROVISIONAL_EXPIRY_SECS);
         if expired {
             if let Some(prov) = self.provisional.take() {
-                return vec![self.commit_provisional(prov)];
+                let mut out = vec![ClientLogEvent::ZoneTransition(self.commit_provisional(prov))];
+                self.drain_buffered_presence_into(&mut out);
+                return out;
             }
         }
         Vec::new()
     }
 
-    /// Forces any held provisional entry to commit (used at EOF of hydration or historical import).
-    pub fn flush_all(&mut self) -> Vec<ZoneTransition> {
+    /// Forces any held provisional entry to commit, returning the transition followed immediately
+    /// by any buffered presence events (used at EOF, LevelUp, PlayerDeath, or overflow).
+    pub fn flush_all_events(&mut self) -> Vec<ClientLogEvent> {
+        let mut out = Vec::new();
         if let Some(prov) = self.provisional.take() {
-            vec![self.commit_provisional(prov)]
-        } else {
-            Vec::new()
+            out.push(ClientLogEvent::ZoneTransition(self.commit_provisional(prov)));
         }
+        self.drain_buffered_presence_into(&mut out);
+        out
     }
 
-    /// Reduces an `AreaGenerated` log line into one immediate `ZoneTransition` (plus any expired
-    /// incompatible provisional entry flushed beforehand).
-    pub fn push_area_generated(
+    /// Legacy zone-only wrapper: commits expired provisional zone transitions.
+    pub fn flush_expired(&mut self, now_ts: i64) -> Vec<ZoneTransition> {
+        self.flush_expired_events(now_ts)
+            .into_iter()
+            .filter_map(|ev| match ev {
+                ClientLogEvent::ZoneTransition(tr) => Some(tr),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Legacy zone-only wrapper: forces any held provisional zone transition to commit.
+    pub fn flush_all(&mut self) -> Vec<ZoneTransition> {
+        self.flush_all_events()
+            .into_iter()
+            .filter_map(|ev| match ev {
+                ClientLogEvent::ZoneTransition(tr) => Some(tr),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Reduces an `AreaGenerated` log line into canonical ordered events (zone transition(s) plus
+    /// any presence events that were buffered behind a merged or flushed provisional entry).
+    pub fn push_area_generated_events(
         &mut self,
         area_level: u32,
         area_code: String,
         seed: Option<u64>,
         zone_kind: ZoneKind,
         timestamp: i64,
-    ) -> Vec<ZoneTransition> {
-        let mut out = Vec::new();
-
-        // Check if a scene/system-first provisional entry arrived 0..=2s before this generation.
+    ) -> Vec<ClientLogEvent> {
+        let mut out: Vec<ClientLogEvent> = Vec::new();
         let mut merged_label: Option<(String, DisplayLabelSource)> = None;
+        let mut presence_after_merged = false;
+
         if let Some(prov) = self.provisional.take() {
             let dt_gen_after_prov = timestamp - prov.timestamp;
             let compatible = !(zone_kind != ZoneKind::Hideout
@@ -214,12 +255,13 @@ impl ZoneTransitionReducer {
                     DisplayLabelSource::System
                 };
                 merged_label = Some((prov.zone_name, lbl_src));
+                presence_after_merged = true;
             } else {
-                out.push(self.commit_provisional(prov));
+                out.push(ClientLogEvent::ZoneTransition(self.commit_provisional(prov)));
+                self.drain_buffered_presence_into(&mut out);
             }
         }
 
-        // A new AreaGenerated always closes pending pairing for any previous generation.
         let identity = self.alloc_identity();
         let (display_label, label_source) = match merged_label {
             Some((lbl, src)) => (lbl, src),
@@ -245,7 +287,7 @@ impl ZoneTransitionReducer {
             timestamp,
         });
 
-        out.push(ZoneTransition {
+        out.push(ClientLogEvent::ZoneTransition(ZoneTransition {
             identity,
             source: TransitionSource::AreaGenerated,
             label_source,
@@ -256,25 +298,47 @@ impl ZoneTransitionReducer {
             zone_kind,
             display_label,
             timestamp,
-        });
+        }));
+
+        if presence_after_merged {
+            self.drain_buffered_presence_into(&mut out);
+        }
 
         out
     }
 
-    /// Reduces a `ZoneEntered` (`System` or `[SCENE]`) line, either enriching the matching
-    /// `PendingGeneration` within `-2..=+20s` or buffering/committing an unpaired transition.
-    pub fn push_zone_entered(
+    /// Legacy zone-only helper for `AreaGenerated`.
+    pub fn push_area_generated(
+        &mut self,
+        area_level: u32,
+        area_code: String,
+        seed: Option<u64>,
+        zone_kind: ZoneKind,
+        timestamp: i64,
+    ) -> Vec<ZoneTransition> {
+        self.push_area_generated_events(area_level, area_code, seed, zone_kind, timestamp)
+            .into_iter()
+            .filter_map(|ev| match ev {
+                ClientLogEvent::ZoneTransition(tr) => Some(tr),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Reduces a `ZoneEntered` (`System` or `[SCENE]`) line into ordered events, draining any
+    /// buffered presence behind an expired or replaced provisional zone transition.
+    pub fn push_zone_entered_events(
         &mut self,
         zone_name: String,
         from_scene_fallback: bool,
         timestamp: i64,
-    ) -> Vec<ZoneTransition> {
+    ) -> Vec<ClientLogEvent> {
         let trimmed = zone_name.trim().to_string();
         if is_ignored_scene_name(&trimmed) {
             return Vec::new();
         }
 
-        let mut out = self.flush_expired(timestamp);
+        let mut out = self.flush_expired_events(timestamp);
 
         let incoming_label_src = if from_scene_fallback {
             DisplayLabelSource::Scene
@@ -287,26 +351,18 @@ impl ZoneTransitionReducer {
             if (PAIRING_WINDOW_BEFORE_SECS..=PAIRING_WINDOW_AFTER_SECS).contains(&dt) {
                 match gen.label_source {
                     DisplayLabelSource::System => {
-                        // Already received authoritative System name for this generation.
-                        // Suppress BOTH repeated `[SCENE]` AND repeated `: You have entered ...`
-                        // echoes of the exact same zone within the pairing window so duplicate
-                        // log lines never open a phantom unpaired transition or split a map!
                         if gen.display_label.eq_ignore_ascii_case(&trimmed) {
                             return out;
                         }
-                        // Different zone name => new unrelated transition (e.g., portal to Hideout).
                         self.pending_gen = None;
                     }
                     DisplayLabelSource::Scene => {
                         if from_scene_fallback {
                             if gen.display_label.eq_ignore_ascii_case(&trimmed) {
-                                // Duplicate `[SCENE]` line for the same generation -> suppress.
                                 return out;
                             }
-                            // Different scene name => player transitioned without AreaGenerated.
                             self.pending_gen = None;
                         } else {
-                            // System label arriving after Scene label for this generation.
                             let contradicts_kind = gen.zone_kind != ZoneKind::Hideout
                                 && classify_zone_name(&trimmed, None) == ZoneKind::Hideout;
                             if contradicts_kind {
@@ -314,7 +370,7 @@ impl ZoneTransitionReducer {
                             } else {
                                 gen.label_source = DisplayLabelSource::System;
                                 gen.display_label = trimmed.clone();
-                                out.push(ZoneTransition {
+                                out.push(ClientLogEvent::ZoneTransition(ZoneTransition {
                                     identity: gen.identity,
                                     source: TransitionSource::SystemZoneEntered,
                                     label_source: DisplayLabelSource::System,
@@ -325,7 +381,7 @@ impl ZoneTransitionReducer {
                                     zone_kind: gen.zone_kind,
                                     display_label: trimmed,
                                     timestamp: gen.timestamp,
-                                });
+                                }));
                                 return out;
                             }
                         }
@@ -338,7 +394,7 @@ impl ZoneTransitionReducer {
                         } else {
                             gen.label_source = incoming_label_src;
                             gen.display_label = trimmed.clone();
-                            out.push(ZoneTransition {
+                            out.push(ClientLogEvent::ZoneTransition(ZoneTransition {
                                 identity: gen.identity,
                                 source: if from_scene_fallback {
                                     TransitionSource::SceneFallback
@@ -353,19 +409,16 @@ impl ZoneTransitionReducer {
                                 zone_kind: gen.zone_kind,
                                 display_label: trimmed,
                                 timestamp: gen.timestamp,
-                            });
+                            }));
                             return out;
                         }
                     }
                 }
             } else {
-                // Generation expired outside [-2, +20]s.
                 self.pending_gen = None;
             }
         }
 
-        // Unpaired zone entry (e.g., portal back to existing Hideout/Map or scene-first entry).
-        // Dedupe repeated system or scene echoes of the same committed unpaired zone within window.
         if let Some((ref prev_name, _, prev_ts)) = self.last_committed_unpaired {
             if prev_name.eq_ignore_ascii_case(&trimmed)
                 && (timestamp - prev_ts).abs() <= PROVISIONAL_EXPIRY_SECS
@@ -384,9 +437,9 @@ impl ZoneTransitionReducer {
                 }
                 return out;
             }
-            // Different zone arrived while previous provisional was buffered -> commit previous first.
             let prev = self.provisional.take().expect("checked Some");
-            out.push(self.commit_provisional(prev));
+            out.push(ClientLogEvent::ZoneTransition(self.commit_provisional(prev)));
+            self.drain_buffered_presence_into(&mut out);
         }
 
         self.provisional = Some(ProvisionalEntry {
@@ -398,10 +451,25 @@ impl ZoneTransitionReducer {
         out
     }
 
+    /// Legacy zone-only helper for `ZoneEntered`.
+    pub fn push_zone_entered(
+        &mut self,
+        zone_name: String,
+        from_scene_fallback: bool,
+        timestamp: i64,
+    ) -> Vec<ZoneTransition> {
+        self.push_zone_entered_events(zone_name, from_scene_fallback, timestamp)
+            .into_iter()
+            .filter_map(|ev| match ev {
+                ClientLogEvent::ZoneTransition(tr) => Some(tr),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Feeds any parsed `ClientLogEvent` through the reducer, turning raw `AreaGenerated` and
-    /// `ZoneEntered` events into canonical `ClientLogEvent::ZoneTransition` events while passing
-    /// other events through cleanly (flushing held provisional entries on gameplay events so
-    /// deaths/level-ups always attribute to the newly entered zone).
+    /// `ZoneEntered` events into canonical `ClientLogEvent::ZoneTransition` events while keeping
+    /// exact chronological ordering for `PlayerAreaPresence`, `LevelUp`, and `PlayerDeath`.
     pub fn push_event(&mut self, event: ClientLogEvent) -> Vec<ClientLogEvent> {
         match event {
             ClientLogEvent::AreaGenerated {
@@ -410,33 +478,44 @@ impl ZoneTransitionReducer {
                 seed,
                 zone_kind,
                 timestamp,
-            } => self
-                .push_area_generated(area_level, area_code, seed, zone_kind, timestamp)
-                .into_iter()
-                .map(ClientLogEvent::ZoneTransition)
-                .collect(),
+            } => self.push_area_generated_events(area_level, area_code, seed, zone_kind, timestamp),
             ClientLogEvent::ZoneEntered {
                 zone_name,
                 from_scene_fallback,
                 timestamp,
-            } => self
-                .push_zone_entered(zone_name, from_scene_fallback, timestamp)
-                .into_iter()
-                .map(ClientLogEvent::ZoneTransition)
-                .collect(),
+            } => self.push_zone_entered_events(zone_name, from_scene_fallback, timestamp),
+            ClientLogEvent::PlayerAreaPresence {
+                player_name,
+                joined,
+                timestamp,
+            } => {
+                let mut out = self.flush_expired_events(timestamp);
+                let ev = ClientLogEvent::PlayerAreaPresence {
+                    player_name,
+                    joined,
+                    timestamp,
+                };
+                if self.provisional.is_some() {
+                    if self.buffered_presence.len() >= MAX_BUFFERED_PRESENCE {
+                        // Overflow guard: safely flush provisional + queued presence, then deliver this one
+                        out.extend(self.flush_all_events());
+                        out.push(ev);
+                    } else {
+                        self.buffered_presence.push(ev);
+                    }
+                } else {
+                    out.push(ev);
+                }
+                out
+            }
             other => {
                 let mut out: Vec<ClientLogEvent> = match &other {
-                    ClientLogEvent::PlayerDeath { .. } | ClientLogEvent::LevelUp { .. } => self
-                        .flush_all()
-                        .into_iter()
-                        .map(ClientLogEvent::ZoneTransition)
-                        .collect(),
-                    ClientLogEvent::PlayerAreaPresence { timestamp, .. }
-                    | ClientLogEvent::TradeWhisper { timestamp, .. } => self
-                        .flush_expired(*timestamp)
-                        .into_iter()
-                        .map(ClientLogEvent::ZoneTransition)
-                        .collect(),
+                    ClientLogEvent::PlayerDeath { .. } | ClientLogEvent::LevelUp { .. } => {
+                        self.flush_all_events()
+                    }
+                    ClientLogEvent::TradeWhisper { timestamp, .. } => {
+                        self.flush_expired_events(*timestamp)
+                    }
                     _ => Vec::new(),
                 };
                 out.push(other);

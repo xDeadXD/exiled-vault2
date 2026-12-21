@@ -1,0 +1,23 @@
+[
+  {
+    "id": "14fff1ce",
+    "name": "Stained Charge",
+    "provenance": "live_listing_projected",
+    "summary": "T16 Rare · Corrupted · 0 Revives · All 5 % properties · Extra Fire & Lightning",
+    "tooltip": "Item Class: Waystones\nRarity: Rare\nStained Charge\nWaystone (Tier 16)\n--------\nWaystone Tier: 16\nMonster Level: 80\nRevives Available: 0\nItem Rarity: +13% (augmented)\nPack Size: +21% (augmented)\nMonster Rarity: +23% (augmented)\nMonster Effectiveness: +16% (augmented)\nWaystone Drop Chance: +90% (augmented)\n--------\nItem Level: 80\n--------\nArea has patches of Shocked Ground\n21% more Monster Life\nMonsters deal 19% of Damage as Extra Fire\nMonsters deal 16% of Damage as Extra Lightning\nMonsters are Evasive\nMonsters gain 19% of maximum Life as Extra maximum Energy Shield\n--------\nCan be used in a Map Device, allowing you to enter a Map. Waystones can only be used once.\n--------\nCorrupted"
+  },
+  {
+    "id": "ac69f4b4",
+    "name": "Ancestral Control",
+    "provenance": "live_listing_projected",
+    "summary": "T15 Rare · Corrupted · 3 Revives · No Item Rarity (0% omitted) · Temporal Chains",
+    "tooltip": "Item Class: Waystones\nRarity: Rare\nAncestral Control\nWaystone (Tier 15)\n--------\nMonster Level: 79\nRevives Available: 3\nPack Size: +14% (augmented)\nMonster Rarity: +25% (augmented)\nWaystone Drop Chance: +55% (augmented)\n--------\nItem Level: 79\n--------\nPlayers are periodically Cursed with Temporal Chains\n15% increased Monster Damage\nMonsters are Evasive\n--------\nCorrupted"
+  },
+  {
+    "id": "b17a19fe",
+    "name": "Terror Resolve",
+    "provenance": "live_listing_projected",
+    "summary": "T15 Rare · Uncorrupted · 2 Revives · Monster Damage Penetrates Elemental Resistances",
+    "tooltip": "Item Class: Waystones\nRarity: Rare\nTerror Resolve\nWaystone (Tier 15)\n--------\nMonster Level: 79\nRevives Available: 2\nItem Rarity: +30% (augmented)\nPack Size: +8% (augmented)\nMonster Rarity: +23% (augmented)\nWaystone Drop Chance: +70% (augmented)\n--------\nItem Level: 79\n--------\nPlayers are periodically Cursed with Temporal Chains\n20% more Monster Life\nMonsters deal 18% of Damage as Extra Cold\nMonster Damage Penetrates 13% Elemental Resistances\n--------\nCan be used in a Map Device, allowing you to enter a Map. Waystones can only be used once."
+  }
+]

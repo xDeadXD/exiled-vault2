@@ -1,6 +1,24 @@
 import builtinCheatSheets from "../../data/cheatsheets_poe2.json";
+import builtinWaystoneExamples from "../../data/waystone_examples_poe2.json";
 import builtinWaystoneMods from "../../data/waystone_mods_poe2.json";
 import { isTauriRuntime } from "@/lib/tauri";
+import { createWaystoneTestWorker } from "@/lib/waystoneWorkerClient";
+import {
+  compileIntRangeRegex,
+  compileWaystoneRegexLocal,
+  createEmptyWaystoneSelection,
+  effectiveMaxChars,
+  evaluateRawStashQueryAgainstNormalizedTs,
+  evaluateWaystoneTooltipLocal,
+  groupIfTopLevelAlt,
+  normalizeWaystoneSelection,
+  normalizeWaystoneTooltipTs,
+  parseWaystoneBoundInput,
+  selectionToBoundDrafts,
+  splitCustomFragmentsTs,
+  tokenizeStashSearchQuery,
+  validateSafeRegexFragmentTs,
+} from "@/lib/waystoneRegex";
 import type {
   CheatSheetsData,
   CheatSheetsPayload,
@@ -11,14 +29,38 @@ import type {
   UpsertWaystoneRegexPreset,
   WaystoneCatalog,
   WaystoneDangerReport,
+  WaystoneExampleItem,
   WaystoneModDangerMatch,
   WaystoneModDefinition,
   WaystoneRegexPresetRecord,
-  WaystoneRegexSelection,
+  WaystoneRegexSelectionInput,
+  WaystoneTestResult,
 } from "@/types/app";
+
+export {
+  compileIntRangeRegex,
+  compileWaystoneRegexLocal,
+  createEmptyWaystoneSelection,
+  effectiveMaxChars,
+  evaluateRawStashQueryAgainstNormalizedTs,
+  evaluateWaystoneTooltipLocal,
+  groupIfTopLevelAlt,
+  normalizeWaystoneSelection,
+  normalizeWaystoneTooltipTs,
+  parseWaystoneBoundInput,
+  selectionToBoundDrafts,
+  splitCustomFragmentsTs,
+  tokenizeStashSearchQuery,
+  validateSafeRegexFragmentTs,
+};
 
 const DEV_PRESETS_KEY = "exilevault2.waystone_presets.v1";
 const DEV_OBS_PW_KEY = "exilevault2.obs_has_password.v1";
+const BROWSER_WORKER_TIMEOUT_MS = 250;
+
+export function getBuiltinWaystoneExamples(): WaystoneExampleItem[] {
+  return builtinWaystoneExamples as WaystoneExampleItem[];
+}
 
 async function tauriInvoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core");
@@ -26,205 +68,135 @@ async function tauriInvoke<T>(command: string, args?: Record<string, unknown>): 
 }
 
 // ---------------------------------------------------------------------------
-// Waystone Catalog, Compiler & Danger Detector (Tauri + Dev Preview Parity)
+// Waystone Catalog, Compiler, Live Tester & Danger Detector (Tauri + Browser Parity)
 // ---------------------------------------------------------------------------
 
 export async function getWaystoneCatalog(): Promise<WaystoneCatalog> {
   if (isTauriRuntime()) {
     return tauriInvoke<WaystoneCatalog>("waystone_get_catalog");
   }
-  return builtinWaystoneMods as WaystoneCatalog;
+  const cat = builtinWaystoneMods as WaystoneCatalog;
+  return { ...cat, maxChars: effectiveMaxChars(cat.maxChars) };
 }
 
 export async function compileWaystoneRegex(
-  selection: WaystoneRegexSelection,
-): Promise<CompiledWaystoneRegex> {
-  if (isTauriRuntime()) {
-    return tauriInvoke<CompiledWaystoneRegex>("waystone_compile_regex", { selection });
-  }
-  return compileWaystoneRegexLocal(builtinWaystoneMods as WaystoneCatalog, selection);
-}
-
-export function compileWaystoneRegexLocal(
-  catalog: WaystoneCatalog,
-  selection: WaystoneRegexSelection,
+  selection: WaystoneRegexSelectionInput,
   gameLanguage?: string | null,
-): CompiledWaystoneRegex {
-  const byId = new Map<string, WaystoneModDefinition>();
-  for (const m of catalog.mods) byId.set(m.id, m);
-
-  const avoid = compactTokensTs(selection.avoidModIds, byId, selection.customExclude);
-  const want = compactTokensTs(selection.wantModIds, byId, selection.customInclude);
-
-  const clauses: string[] = [];
-  let avoidClause: string | null = null;
-  if (avoid.tokens.length > 0) {
-    const joined = avoid.tokens.join("|");
-    avoidClause = /[ |()]/.test(joined) ? `!"${joined}"` : `!${joined}`;
-    clauses.push(avoidClause);
+): Promise<CompiledWaystoneRegex> {
+  const normalized = normalizeWaystoneSelection(selection);
+  if (isTauriRuntime()) {
+    return tauriInvoke<CompiledWaystoneRegex>("waystone_compile_regex", {
+      selection: normalized,
+    });
   }
-
-  let wantClause: string | null = null;
-  if (want.tokens.length > 0) {
-    const joined = want.tokens.join("|");
-    wantClause = /[ |()]/.test(joined) ? `"${joined}"` : joined;
-    clauses.push(wantClause);
-  }
-
-  const numericClauses: string[] = [];
-  if (selection.minIir && selection.minIir > 0) {
-    const c = `"item rarity: \\+${compileMinIntRegexTs(selection.minIir)}%"`;
-    clauses.push(c);
-    numericClauses.push(c);
-  }
-  if (selection.minPackSize && selection.minPackSize > 0) {
-    const c = `"(?:^|\\n|ster )pack size: \\+${compileMinIntRegexTs(selection.minPackSize)}%"`;
-    clauses.push(c);
-    numericClauses.push(c);
-  }
-  if (selection.minWaystoneChance && selection.minWaystoneChance > 0) {
-    const c = `"drop chance: \\+${compileMinIntRegexTs(selection.minWaystoneChance)}%"`;
-    clauses.push(c);
-    numericClauses.push(c);
-  }
-
-  const regex = clauses.join(" ");
-  const charCount = regex.length;
-  const maxChars = catalog.maxChars || 250;
-  const exceedsLimit = charCount > maxChars;
-  const overageChars = Math.max(0, charCount - maxChars);
-  const lang = (gameLanguage ?? "").trim();
-  const nonEnglish = Boolean(lang && lang.toLowerCase() !== "auto" && lang.toLowerCase() !== "en");
-
-  return {
-    regex,
-    charCount,
-    maxChars,
-    exceedsLimit,
-    overageChars,
-    savedChars: avoid.saved + want.saved,
-    avoidClause,
-    wantClause,
-    numericClauses,
-    warning: exceedsLimit
-      ? `Exceeds PoE 2's ${maxChars}-character stash search limit by ${overageChars} chars — remove a few mods or shorten custom tokens.`
-      : nonEnglish && regex.length > 0
-        ? `Stash regex tokens are currently in English and will not match localized tooltips when PoE 2 runs in '${lang}'.`
-        : null,
-  };
+  return compileWaystoneRegexLocal(
+    builtinWaystoneMods as WaystoneCatalog,
+    normalized,
+    gameLanguage,
+  );
 }
 
-function compactTokensTs(
-  ids: string[],
-  byId: Map<string, WaystoneModDefinition>,
-  customRaw: string,
-): { tokens: string[]; saved: number } {
-  const seenIds = new Set<string>();
-  const ungrouped: string[] = [];
-  const groups = new Map<
-    string,
-    { prefix: string; suffix: string; items: { part: string; raw: string }[] }
-  >();
+export interface BrowserWorkerFactory {
+  (): Pick<Worker, "postMessage" | "terminate" | "onmessage" | "onerror">;
+}
 
-  for (const id of ids) {
-    if (seenIds.has(id)) continue;
-    seenIds.add(id);
-    const def = byId.get(id);
-    if (!def) continue;
-    const raw = def.regexToken.replace(/["\r\n]/g, "").trim();
-    if (!raw) continue;
-    if (def.compactGroup && def.compactPart) {
-      const bucket = groups.get(def.compactGroup) ?? {
-        prefix: def.compactPrefix ?? "",
-        suffix: def.compactSuffix ?? "",
-        items: [],
-      };
-      bucket.items.push({ part: def.compactPart, raw });
-      groups.set(def.compactGroup, bucket);
-    } else {
-      ungrouped.push(raw);
+let testWorkerReqId = 1;
+
+/**
+ * Evaluates a Waystone selection against a pasted tooltip.
+ * - In Tauri desktop: delegates to size-limited native Rust `waystone_test_regex`.
+ * - In browser preview: runs inside a terminable Web Worker with a strict time budget
+ *   so arbitrary custom patterns can NEVER freeze the UI thread.
+ */
+export async function testWaystoneRegex(
+  selection: WaystoneRegexSelectionInput,
+  tooltip: string,
+  options?: {
+    catalog?: WaystoneCatalog;
+    gameLanguage?: string | null;
+    timeoutMs?: number;
+    workerFactory?: BrowserWorkerFactory;
+  },
+): Promise<WaystoneTestResult> {
+  const normalized = normalizeWaystoneSelection(selection);
+  if (isTauriRuntime()) {
+    return tauriInvoke<WaystoneTestResult>("waystone_test_regex", {
+      selection: normalized,
+      tooltip,
+    });
+  }
+
+  const catalog = options?.catalog ?? (builtinWaystoneMods as WaystoneCatalog);
+  const timeoutMs = options?.timeoutMs ?? BROWSER_WORKER_TIMEOUT_MS;
+  const canUseWorker =
+    typeof options?.workerFactory === "function" || typeof Worker !== "undefined";
+
+  if (!canUseWorker) {
+    return evaluateWaystoneTooltipLocal(catalog, normalized, tooltip, options?.gameLanguage);
+  }
+
+  return new Promise<WaystoneTestResult>((resolve) => {
+    let settled = false;
+    let worker: Pick<Worker, "postMessage" | "terminate" | "onmessage" | "onerror">;
+    try {
+      worker = options?.workerFactory
+        ? options.workerFactory()
+        : createWaystoneTestWorker();
+    } catch {
+      resolve(evaluateWaystoneTooltipLocal(catalog, normalized, tooltip, options?.gameLanguage));
+      return;
     }
-  }
 
-  for (const piece of customRaw.split(/[|,\n\r]/)) {
-    const tok = piece.replace(/["\r\n]/g, "").trim();
-    if (tok) ungrouped.push(tok);
-  }
-
-  let saved = 0;
-  const tokens: string[] = [];
-  for (const [, bucket] of [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
-    if (bucket.items.length >= 2) {
-      const rawLen =
-        bucket.items.reduce((acc, it) => acc + it.raw.length, 0) + (bucket.items.length - 1);
-      const compacted = `${bucket.prefix}(${bucket.items.map((it) => it.part).join("|")})${bucket.suffix}`;
-      if (compacted.length < rawLen) {
-        saved += rawLen - compacted.length;
-        tokens.push(compacted);
-      } else {
-        for (const it of bucket.items) tokens.push(it.raw);
+    const reqId = testWorkerReqId++;
+    const finish = (result: WaystoneTestResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        worker.terminate();
+      } catch {
+        // ignore termination errors
       }
-    } else if (bucket.items[0]) {
-      tokens.push(bucket.items[0].raw);
-    }
-  }
+      resolve(result);
+    };
 
-  tokens.push(...ungrouped);
+    const timer = setTimeout(() => {
+      finish({
+        status: "invalid",
+        query: "",
+        summary: "Search test timed out — simplify complex custom patterns.",
+        error: "Search test timed out — simplify complex custom patterns.",
+        firstFailure: null,
+        failures: [],
+        clauses: [],
+      });
+    }, timeoutMs);
 
-  const deduped: string[] = [];
-  const seen = new Set<string>();
-  for (const t of tokens) {
-    const k = t.toLowerCase();
-    if (!seen.has(k)) {
-      seen.add(k);
-      deduped.push(t);
-    }
-  }
+    worker.onmessage = (ev: MessageEvent<{ id: number; result: WaystoneTestResult }>) => {
+      if (ev.data && ev.data.id === reqId && ev.data.result) {
+        finish(ev.data.result);
+      }
+    };
+    worker.onerror = () => {
+      finish({
+        status: "invalid",
+        query: "",
+        summary: "Search test worker encountered an error.",
+        error: "Search test worker encountered an error.",
+        firstFailure: null,
+        failures: [],
+        clauses: [],
+      });
+    };
 
-  const isRegexMeta = (s: string) => /[()|[\]\\.*+?]/.test(s);
-  const plain = deduped.filter((t) => !isRegexMeta(t)).map((t) => t.toLowerCase());
-  const out: string[] = [];
-  for (const t of deduped) {
-    const low = t.toLowerCase();
-    const subsumed = !isRegexMeta(t) && plain.some((p) => p.length < low.length && low.includes(p));
-    if (subsumed) {
-      saved += t.length + 1;
-    } else {
-      out.push(t);
-    }
-  }
-  return { tokens: out, saved };
-}
-
-function compileMinIntRegexTs(minVal: number): string {
-  const n = Math.floor(minVal);
-  if (n <= 1) return "[1-9]\\d*";
-  const s = String(n);
-  const len = s.length;
-  const branches: string[] = [];
-  let allTrailingZero = true;
-  const digitRange = (lo: number, hi: number) =>
-    lo === hi ? String(lo) : lo === 0 && hi === 9 ? "\\d" : `[${lo}-${hi}]`;
-  const rep = (k: number) => (k === 0 ? "" : k === 1 ? "\\d" : k === 2 ? "\\d\\d" : `\\d{${k}}`);
-
-  for (let i = len - 1; i >= 0; i--) {
-    const d = Number(s[i]);
-    const prefix = s.slice(0, i);
-    const tail = len - 1 - i;
-    if (i === len - 1) {
-      if (d === 0) continue;
-      allTrailingZero = false;
-      branches.push(`${prefix}${digitRange(d, 9)}`);
-    } else if (allTrailingZero) {
-      if (d === 0) continue;
-      allTrailingZero = false;
-      branches.push(`${prefix}${digitRange(d, 9)}${rep(tail)}`);
-    } else if (d < 9) {
-      branches.push(`${prefix}${digitRange(d + 1, 9)}${rep(tail)}`);
-    }
-  }
-  branches.push(`[1-9]\\d{${len},}`);
-  return branches.length === 1 ? branches[0] : `(${branches.join("|")})`;
+    worker.postMessage({
+      id: reqId,
+      catalog,
+      selection: normalized,
+      tooltip,
+      gameLanguage: options?.gameLanguage ?? null,
+    });
+  });
 }
 
 export function detectDangerousWaystoneModsLocal(
@@ -321,71 +293,129 @@ export function detectDangerousWaystoneModsLocal(
 // Saved Waystone Presets CRUD
 // ---------------------------------------------------------------------------
 
-export async function listWaystonePresets(): Promise<WaystoneRegexPresetRecord[]> {
+function hydrateDevPresetRecord(
+  raw: Record<string, unknown>,
+  catalog: WaystoneCatalog,
+  gameLanguage?: string | null,
+): WaystoneRegexPresetRecord {
+  const futureVersion =
+    typeof raw.extraSchemaVersion === "number" && raw.extraSchemaVersion > 1;
+  const normalizedSel = normalizeWaystoneSelection(raw);
+  const compiled = compileWaystoneRegexLocal(catalog, normalizedSel, gameLanguage);
+  const hasErrors = compiled.errors.length > 0;
+  const needsReview = Boolean(raw.needsReview) || futureVersion || hasErrors;
+  return {
+    id: typeof raw.id === "number" ? raw.id : Date.now(),
+    name: typeof raw.name === "string" ? raw.name : "Untitled Preset",
+    ...normalizedSel,
+    generatedRegex: needsReview ? "" : compiled.regex,
+    charCount: needsReview ? 0 : compiled.charCount,
+    createdAt: typeof raw.createdAt === "number" ? raw.createdAt : Math.floor(Date.now() / 1000),
+    updatedAt: typeof raw.updatedAt === "number" ? raw.updatedAt : Math.floor(Date.now() / 1000),
+    needsReview,
+    sidecarWarning: futureVersion
+      ? "Preset extra settings use a newer format version and need review before copying or overwriting."
+      : typeof raw.sidecarWarning === "string"
+        ? raw.sidecarWarning
+        : hasErrors
+          ? compiled.errors[0].message
+          : null,
+  };
+}
+
+export async function listWaystonePresets(
+  gameLanguage?: string | null,
+): Promise<WaystoneRegexPresetRecord[]> {
   if (isTauriRuntime()) {
     return tauriInvoke<WaystoneRegexPresetRecord[]>("waystone_list_presets");
   }
-  return loadDevPresets();
+  const catalog = builtinWaystoneMods as WaystoneCatalog;
+  return loadDevPresetsRaw().map((raw) => hydrateDevPresetRecord(raw, catalog, gameLanguage));
 }
 
 export async function saveWaystonePreset(
   preset: UpsertWaystoneRegexPreset,
+  gameLanguage?: string | null,
 ): Promise<WaystoneRegexPresetRecord> {
+  const normalizedSel = normalizeWaystoneSelection(preset);
+  const payload: UpsertWaystoneRegexPreset = {
+    id: preset.id,
+    name: preset.name.trim(),
+    ...normalizedSel,
+    generatedRegex: "",
+    charCount: 0,
+  };
   if (isTauriRuntime()) {
-    return tauriInvoke<WaystoneRegexPresetRecord>("waystone_save_preset", { preset });
+    return tauriInvoke<WaystoneRegexPresetRecord>("waystone_save_preset", { preset: payload });
   }
-  const compiled = compileWaystoneRegexLocal(builtinWaystoneMods as WaystoneCatalog, {
-    avoidModIds: preset.avoidModIds,
-    wantModIds: preset.wantModIds,
-    customInclude: preset.customInclude,
-    customExclude: preset.customExclude,
-    minIir: preset.minIir,
-    minPackSize: preset.minPackSize,
-    minWaystoneChance: preset.minWaystoneChance,
-  });
+  if (!payload.name) throw new Error("Preset name cannot be empty.");
+
+  const catalog = builtinWaystoneMods as WaystoneCatalog;
+  const compiled = compileWaystoneRegexLocal(catalog, normalizedSel, gameLanguage);
+  if (compiled.errors.length > 0) {
+    throw new Error(compiled.errors[0].message);
+  }
+  if (compiled.exceedsLimit || compiled.exceedsUtf16Limit) {
+    throw new Error(
+      compiled.warning ?? `Search exceeds PoE 2's ${compiled.maxChars} character limit.`,
+    );
+  }
+
   const now = Math.floor(Date.now() / 1000);
-  const existing = loadDevPresets();
-  if (preset.id !== null) {
-    const idx = existing.findIndex((p) => p.id === preset.id);
+  const existing = loadDevPresetsRaw();
+  if (payload.id !== null) {
+    const idx = existing.findIndex((p) => p.id === payload.id);
     if (idx >= 0) {
+      if (existing[idx].needsReview) {
+        throw new Error(
+          "This preset needs review and cannot be silently overwritten. Save as a new preset instead.",
+        );
+      }
       const updated: WaystoneRegexPresetRecord = {
-        ...existing[idx],
-        ...preset,
-        id: preset.id,
+        ...payload,
+        id: payload.id,
         generatedRegex: compiled.regex,
         charCount: compiled.charCount,
+        createdAt: typeof existing[idx].createdAt === "number" ? (existing[idx].createdAt as number) : now,
         updatedAt: now,
+        needsReview: false,
+        sidecarWarning: null,
       };
-      existing[idx] = updated;
-      saveDevPresets(existing);
+      existing[idx] = updated as unknown as Record<string, unknown>;
+      saveDevPresetsRaw(existing);
       return updated;
     }
   }
   const created: WaystoneRegexPresetRecord = {
-    ...preset,
-    id: Date.now(),
+    ...payload,
+    id: Date.now() + Math.floor(Math.random() * 1000),
     generatedRegex: compiled.regex,
     charCount: compiled.charCount,
     createdAt: now,
     updatedAt: now,
+    needsReview: false,
+    sidecarWarning: null,
   };
-  saveDevPresets([created, ...existing]);
+  saveDevPresetsRaw([created as unknown as Record<string, unknown>, ...existing]);
   return created;
 }
 
 export async function renameWaystonePreset(
   id: number,
   newName: string,
+  gameLanguage?: string | null,
 ): Promise<WaystoneRegexPresetRecord> {
   if (isTauriRuntime()) {
     return tauriInvoke<WaystoneRegexPresetRecord>("waystone_rename_preset", { id, newName });
   }
-  const list = loadDevPresets();
+  const trimmed = newName.trim();
+  if (!trimmed) throw new Error("Preset name cannot be empty.");
+  const list = loadDevPresetsRaw();
   const idx = list.findIndex((p) => p.id === id);
   if (idx < 0) throw new Error("Preset not found");
-  list[idx] = { ...list[idx], name: newName.trim(), updatedAt: Math.floor(Date.now() / 1000) };
-  saveDevPresets(list);
-  return list[idx];
+  list[idx] = { ...list[idx], name: trimmed, updatedAt: Math.floor(Date.now() / 1000) };
+  saveDevPresetsRaw(list);
+  return hydrateDevPresetRecord(list[idx], builtinWaystoneMods as WaystoneCatalog, gameLanguage);
 }
 
 export async function deleteWaystonePreset(id: number): Promise<void> {
@@ -393,21 +423,21 @@ export async function deleteWaystonePreset(id: number): Promise<void> {
     await tauriInvoke("waystone_delete_preset", { id });
     return;
   }
-  saveDevPresets(loadDevPresets().filter((p) => p.id !== id));
+  saveDevPresetsRaw(loadDevPresetsRaw().filter((p) => p.id !== id));
 }
 
-function loadDevPresets(): WaystoneRegexPresetRecord[] {
+function loadDevPresetsRaw(): Record<string, unknown>[] {
   try {
     const raw = window.localStorage.getItem(DEV_PRESETS_KEY);
     if (!raw) return [];
-    const parsed = JSON.parse(raw) as WaystoneRegexPresetRecord[];
-    return Array.isArray(parsed) ? parsed : [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as Record<string, unknown>[]) : [];
   } catch {
     return [];
   }
 }
 
-function saveDevPresets(list: WaystoneRegexPresetRecord[]) {
+function saveDevPresetsRaw(list: Record<string, unknown>[]) {
   try {
     window.localStorage.setItem(DEV_PRESETS_KEY, JSON.stringify(list));
   } catch {

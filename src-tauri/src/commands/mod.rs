@@ -111,6 +111,17 @@ pub fn save_settings(
         }
     }
 
+    let league_changed = previous.league != saved.league;
+    let log_path_changed = previous.client_txt_path.trim() != saved.client_txt_path.trim();
+    if league_changed || log_path_changed {
+        if let Some(mapping) = app.try_state::<crate::mapping::MappingService>() {
+            mapping.on_league_or_log_path_changed(&db, &saved.league, log_path_changed);
+            if let Ok(dash) = mapping.get_dashboard(&db, &saved.league, None) {
+                let _ = app.emit("mapping-state-updated", &dash);
+            }
+        }
+    }
+
     let _ = app.emit("settings-updated", &saved);
     Ok(saved)
 }

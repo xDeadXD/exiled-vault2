@@ -614,6 +614,7 @@ fn trade_url_and_regex_parity() {
             min_waystone_chance: Some(80),
             custom_exclude: String::new(),
             custom_include: String::new(),
+            ..Default::default()
         },
         None,
     );

@@ -245,7 +245,7 @@ pub fn is_localized_ui_scene_sentinel(raw: &str) -> bool {
     registry().ui_scene_sentinels_lower.contains(&low)
 }
 
-fn is_valid_actor_name(raw: &str) -> bool {
+pub(crate) fn is_valid_actor_name(raw: &str) -> bool {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.chars().count() > 64 {
         return false;

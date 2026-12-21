@@ -333,7 +333,9 @@ mod platform {
         CandidateWindowIdentity, ForegroundGameBinding, GameRect, GameWindowState,
     };
     use windows::core::{PCWSTR, PWSTR};
-    use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, POINT, RECT};
+    use windows::Win32::Foundation::{
+        CloseHandle, BOOL, HINSTANCE, HWND, LPARAM, POINT, RECT, WPARAM,
+    };
     use windows::Win32::Graphics::Gdi::ClientToScreen;
     use windows::Win32::System::Threading::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
@@ -341,13 +343,14 @@ mod platform {
     };
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
-    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::Shell::{SetCurrentProcessExplicitAppUserModelID, ShellExecuteW};
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetAncestor, GetClassNameW, GetClientRect, GetCursorPos, GetForegroundWindow,
-        GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
-        SetForegroundWindow, SetWindowDisplayAffinity, SetWindowPos, GA_ROOT, GA_ROOTOWNER,
-        HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SW_SHOWNORMAL, WDA_EXCLUDEFROMCAPTURE,
-        WDA_NONE,
+        GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
+        IsWindowVisible, LoadImageW, SendMessageW, SetForegroundWindow, SetWindowDisplayAffinity,
+        SetWindowPos, GA_ROOT, GA_ROOTOWNER, GWLP_HINSTANCE, HWND_TOPMOST, ICON_BIG, IMAGE_ICON,
+        LR_DEFAULTSIZE, LR_SHARED, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SW_SHOWNORMAL,
+        WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_SETICON,
     };
 
     struct FoundCandidate {
@@ -787,6 +790,65 @@ mod platform {
             Ok(())
         }
     }
+
+    /// Sets the Windows process AppUserModelID before any UI window is created so direct
+    /// launches group cleanly with installed Start/Desktop shortcuts (`com.exilevault.poe2`).
+    pub fn set_process_app_user_model_id(app_id: &str) -> Result<(), String> {
+        let trimmed = app_id.trim();
+        if trimmed.is_empty() {
+            return Err("AppUserModelID cannot be empty".to_string());
+        }
+        let wide: Vec<u16> = trimmed.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe { SetCurrentProcessExplicitAppUserModelID(PCWSTR(wide.as_ptr())) }
+            .map_err(|e| format!("SetCurrentProcessExplicitAppUserModelID failed: {e}"))
+    }
+
+    /// Loads the embedded executable icon resource (`WINDOWS_APP_ICON_RESOURCE_ID = 32512`)
+    /// from the window's own non-null `HINSTANCE` with `LR_DEFAULTSIZE | LR_SHARED` and
+    /// applies it as `WM_SETICON(ICON_BIG)` on our own main HWND. Shared handles are owned
+    /// by Windows and must NEVER be destroyed.
+    pub fn apply_hwnd_big_icon_from_resource(
+        raw_hwnd: *mut c_void,
+        resource_id: u16,
+    ) -> Result<(), String> {
+        if raw_hwnd.is_null() {
+            return Err("Main window HWND is null".to_string());
+        }
+        let hwnd = HWND(raw_hwnd);
+        let mut pid = 0u32;
+        let thread = unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        if thread == 0 || pid != std::process::id() {
+            return Err("Refusing to set icon on non-owned window HWND".to_string());
+        }
+        let hinst_raw = unsafe { GetWindowLongPtrW(hwnd, GWLP_HINSTANCE) };
+        if hinst_raw == 0 {
+            return Err("GetWindowLongPtrW(GWLP_HINSTANCE) returned null instance".to_string());
+        }
+        let hinst = HINSTANCE(hinst_raw as *mut c_void);
+        let handle = unsafe {
+            LoadImageW(
+                hinst,
+                PCWSTR(usize::from(resource_id) as *const u16),
+                IMAGE_ICON,
+                0,
+                0,
+                LR_DEFAULTSIZE | LR_SHARED,
+            )
+        }
+        .map_err(|e| format!("LoadImageW(resource={resource_id}) failed: {e}"))?;
+        if handle.is_invalid() || handle.0.is_null() {
+            return Err(format!("LoadImageW(resource={resource_id}) returned invalid handle"));
+        }
+        let _prev = unsafe {
+            SendMessageW(
+                hwnd,
+                WM_SETICON,
+                WPARAM(ICON_BIG as usize),
+                LPARAM(handle.0 as isize),
+            )
+        };
+        Ok(())
+    }
 }
 
 #[cfg(not(windows))]
@@ -838,13 +900,50 @@ mod platform {
     pub fn open_url_with_shell(_url: &str) -> Result<(), String> {
         Ok(())
     }
+
+    pub fn set_process_app_user_model_id(_app_id: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    pub fn apply_hwnd_big_icon_from_resource(
+        _raw_hwnd: *mut c_void,
+        _resource_id: u16,
+    ) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 pub use platform::{
     focus_bound_game_window, focus_game_window, get_cursor_physical_pos,
     is_current_process_foreground, open_url_with_shell, query_game_window_state,
-    verify_foreground_game_binding,
+    set_process_app_user_model_id, verify_foreground_game_binding,
 };
+
+/// Applies `WM_SETICON(ICON_BIG)` strictly to ExileVault II's `"main"` webview window using the
+/// executable's embedded `WINDOWS_APP_ICON_RESOURCE_ID` (32512). Never touches `"hud"` or game HWNDs.
+pub fn apply_main_window_big_icon(window: &tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err(format!(
+            "Refusing to apply taskbar ICON_BIG to non-main window '{}'",
+            window.label()
+        ));
+    }
+    #[cfg(windows)]
+    {
+        let hwnd = window
+            .hwnd()
+            .map_err(|e| format!("Failed to obtain main window HWND: {e}"))?;
+        platform::apply_hwnd_big_icon_from_resource(
+            hwnd.0,
+            tauri::utils::platform::WINDOWS_APP_ICON_RESOURCE_ID,
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        Ok(())
+    }
+}
 
 pub fn is_hud_window_foreground(app: &AppHandle) -> bool {
     #[cfg(windows)]

@@ -144,6 +144,10 @@ export function App() {
     const unsubSettings = subscribeSettingsChanges((next, prev) => {
       if (next.gameLanguage !== prev.gameLanguage) {
         usePriceCheckStore.getState().onGameLanguageChanged(next.league);
+        void useSlice6Store.getState().recompileForLocale(next.gameLanguage);
+      }
+      if (next.league !== prev.league) {
+        void useMappingStore.getState().hydrate(next.league, null);
       }
     });
 
@@ -232,7 +236,9 @@ export function App() {
           .catch(() => {});
       }),
       listenTauriEvent<MappingDashboardPayload>("mapping-state-updated", (dash) => {
-        useMappingStore.getState().setDashboardDirect(dash);
+        useMappingStore
+          .getState()
+          .setDashboardDirect(dash, useAppStore.getState().settings.league);
       }),
       listenTauriEvent<CampaignStatePayload>("campaign-state-updated", (camp) => {
         useCampaignStore.getState().setStateDirect(camp);

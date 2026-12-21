@@ -174,6 +174,78 @@ pub fn mapping_delete_run(
     Ok(dash)
 }
 
+#[tauri::command]
+pub fn mapping_set_pinned_character(
+    app: AppHandle,
+    db: State<'_, Database>,
+    mapping: State<'_, MappingService>,
+    league: String,
+    character_name: Option<String>,
+    session_id: Option<i64>,
+    identity_revision: Option<u64>,
+) -> AppResult<MappingDashboardPayload> {
+    let dash = mapping.set_pinned_character(
+        &db,
+        &league,
+        character_name.as_deref(),
+        session_id,
+        identity_revision,
+    )?;
+    if let Ok(default_dash) = mapping.get_dashboard(&db, &league, None) {
+        let _ = app.emit("mapping-state-updated", &default_dash);
+    }
+    Ok(dash)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub fn mapping_remove_character_history(
+    app: AppHandle,
+    db: State<'_, Database>,
+    mapping: State<'_, MappingService>,
+    league: String,
+    character_name: String,
+    expected_row_count: usize,
+    session_id: Option<i64>,
+    identity_revision: Option<u64>,
+) -> AppResult<MappingDashboardPayload> {
+    let dash = mapping.remove_character_history(
+        &db,
+        &league,
+        &character_name,
+        expected_row_count,
+        session_id,
+        identity_revision,
+    )?;
+    if let Ok(default_dash) = mapping.get_dashboard(&db, &league, None) {
+        let _ = app.emit("mapping-state-updated", &default_dash);
+    }
+    Ok(dash)
+}
+
+#[tauri::command]
+pub fn mapping_allow_character_detection(
+    app: AppHandle,
+    db: State<'_, Database>,
+    mapping: State<'_, MappingService>,
+    league: String,
+    character_name: String,
+    session_id: Option<i64>,
+    identity_revision: Option<u64>,
+) -> AppResult<MappingDashboardPayload> {
+    let dash = mapping.allow_character_detection(
+        &db,
+        &league,
+        &character_name,
+        session_id,
+        identity_revision,
+    )?;
+    if let Ok(default_dash) = mapping.get_dashboard(&db, &league, None) {
+        let _ = app.emit("mapping-state-updated", &default_dash);
+    }
+    Ok(dash)
+}
+
 // ---------------------------------------------------------------------------
 // Auto-Advancing Campaign Guide & Act Tracker HUD Commands
 // ---------------------------------------------------------------------------

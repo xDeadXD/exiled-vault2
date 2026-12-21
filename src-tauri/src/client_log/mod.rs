@@ -18,8 +18,9 @@ use tokio::sync::broadcast;
 use tracing::{debug, info};
 
 use crate::client_log::parser::{
-    compile_custom_whisper_regexes, extract_log_date_prefix, hydrate_state_from_tail_bytes,
-    parse_client_log_line, parse_ui_scene_overlay_transition, ClientLogEvent, HydratedLogState,
+    compile_custom_whisper_regexes, extract_log_date_prefix,
+    hydrate_state_from_tail_bytes_with_regexes, parse_client_log_line,
+    parse_ui_scene_overlay_transition, ClientLogEvent, HydratedLogState,
 };
 use crate::client_log::transitions::ZoneTransitionReducer;
 use crate::db::{unix_timestamp, Database};
@@ -259,44 +260,47 @@ impl ClientLogService {
                     }
                 };
 
-                // On first attach or path change: silently hydrate current zone / GamePhase from tail
-                // (128 KB initial, widening up to 1 MB if chat spam pushed zone lines further back)
-                // then seek to EOF so historical whispers/deaths never fire live alerts!
+                // On first attach or path change: silently hydrate current zone / GamePhase /
+                // party evidence from tail using ONE coherent EOF cutoff for both scan and live
+                // tail offset, then seek to that exact EOF so historical events never fire live alerts!
                 if tracked_path.as_ref() != Some(&path) {
-                    offset = meta_len;
                     pending_line_bytes.clear();
                     reducer.reset_stream();
                     tracked_path = Some(path.clone());
 
                     let path_for_hydrate = path.clone();
-                    let hydrated = tokio::task::spawn_blocking(move || {
-                        hydrate_state_from_file(&path_for_hydrate).unwrap_or_default()
+                    let regexes_for_hydrate = compiled_regexes.clone();
+                    let (mut hydrated, scanned_eof) = tokio::task::spawn_blocking(move || {
+                        hydrate_state_from_file_with_regexes(&path_for_hydrate, &regexes_for_hydrate)
+                            .unwrap_or_else(|_| (HydratedLogState::default(), meta_len))
                     })
                     .await
-                    .unwrap_or_default();
+                    .unwrap_or_else(|_| (HydratedLogState::default(), meta_len));
+                    offset = scanned_eof;
+                    hydrated.stream_reset = true;
+
                     if let Ok(mut st) = svc.status.lock() {
                         st.configured_path = raw_path.clone();
                         st.file_exists = true;
                         st.file_size_bytes = offset;
                         st.watching = true;
-                        if let Some(ref z) = hydrated.current_zone_name {
-                            st.last_zone_name = Some(z.clone());
-                        }
+                        st.last_zone_name = hydrated.current_zone_name.clone();
                         if let Some(ts) = hydrated.last_event_timestamp {
                             st.last_event_at = Some(ts);
                         }
                     }
 
-                    if hydrated.has_zone() || hydrated.detected_level.is_some() {
-                        info!(
-                            "ClientLogService silent startup hydration resolved zone={:?} code={:?} lvl={:?} kind={:?}",
-                            hydrated.current_zone_name,
-                            hydrated.current_area_code,
-                            hydrated.current_area_level,
-                            hydrated.zone_kind
-                        );
-                        let _ = svc.tx.send(ClientLogEvent::Hydrated(hydrated));
-                    }
+                    info!(
+                        "ClientLogService silent startup hydration resolved zone={:?} code={:?} lvl={:?} kind={:?} evidence_count={}",
+                        hydrated.current_zone_name,
+                        hydrated.current_area_code,
+                        hydrated.current_area_level,
+                        hydrated.zone_kind,
+                        hydrated.evidence.len()
+                    );
+                    // Always notify subscribers on attach/path-switch (including presence-only,
+                    // whisper-only, or empty stream reset!)
+                    let _ = svc.tx.send(ClientLogEvent::Hydrated(hydrated));
 
                     info!(
                         "Unified ClientLogService attached at EOF offset {} ({:?})",
@@ -317,10 +321,15 @@ impl ClientLogService {
                 if truncated {
                     reducer.reset_stream();
                     pending_line_bytes.clear();
+                    let reset_state = HydratedLogState {
+                        stream_reset: true,
+                        ..Default::default()
+                    };
+                    let _ = svc.tx.send(ClientLogEvent::Hydrated(reset_state));
                 } else {
-                    // Flush any expired 2s provisional zone transition even when no new bytes arrived.
-                    for tr in reducer.flush_expired(unix_timestamp()) {
-                        dispatch_live_event(&app, &svc, ClientLogEvent::ZoneTransition(tr));
+                    // Flush any expired 2s provisional zone transition + buffered presence even when idle.
+                    for ev in reducer.flush_expired_events(unix_timestamp()) {
+                        dispatch_live_event(&app, &svc, ev);
                     }
                 }
 
@@ -433,9 +442,7 @@ impl ClientLogService {
                 events.extend(reducer.push_event(ev));
             }
         }
-        for tr in reducer.flush_all() {
-            events.push(ClientLogEvent::ZoneTransition(tr));
-        }
+        events.extend(reducer.flush_all_events());
 
         Ok((today_prefix, lines_scanned, events, truncated_by_cap))
     }
@@ -487,15 +494,17 @@ pub fn redacted_event_summary(event: &ClientLogEvent) -> String {
     }
 }
 
-/// Silently reads the last 128 KB of `Client.txt` to hydrate the current zone & `GamePhase`
-/// without triggering whispers, chimes, stash syncs, or OBS clips. If heavy chat spam pushed
-/// the latest zone entry past 128 KB, progressively widens the backward window up to 1 MB,
-/// stopping as soon as a zone or area generation line is resolved.
-pub fn hydrate_state_from_file(path: &Path) -> std::io::Result<HydratedLogState> {
+/// Silently reads the last 128 KB of `Client.txt` (widening up to 1 MB if heavy chat spam pushed
+/// the latest zone line further back) and returns both the hydrated state and the exact EOF
+/// byte cutoff scanned so live tailing attaches at that same boundary without race gaps.
+pub fn hydrate_state_from_file_with_regexes(
+    path: &Path,
+    custom_regexes: &[regex::Regex],
+) -> std::io::Result<(HydratedLogState, u64)> {
     let mut file = File::open(path)?;
     let file_len = file.metadata()?.len();
     if file_len == 0 {
-        return Ok(HydratedLogState::default());
+        return Ok((HydratedLogState::default(), 0));
     }
 
     let windows: [usize; 3] = [
@@ -512,7 +521,8 @@ pub fn hydrate_state_from_file(path: &Path) -> std::io::Result<HydratedLogState>
         let mut buf = vec![0u8; to_read];
         file.read_exact(&mut buf)?;
 
-        let state = hydrate_state_from_tail_bytes(&buf, start_offset > 0);
+        let state =
+            hydrate_state_from_tail_bytes_with_regexes(&buf, start_offset > 0, custom_regexes);
         let found_zone = state.has_zone();
         last_state = state;
         if found_zone || start_offset == 0 {
@@ -520,7 +530,12 @@ pub fn hydrate_state_from_file(path: &Path) -> std::io::Result<HydratedLogState>
         }
     }
 
-    Ok(last_state)
+    Ok((last_state, file_len))
+}
+
+/// Legacy compatibility helper: hydrates state from file with default whisper templates.
+pub fn hydrate_state_from_file(path: &Path) -> std::io::Result<HydratedLogState> {
+    hydrate_state_from_file_with_regexes(path, &[]).map(|(st, _)| st)
 }
 
 /// Reads newly appended bytes from `path`, handling file truncation/rotation (`len < offset`)

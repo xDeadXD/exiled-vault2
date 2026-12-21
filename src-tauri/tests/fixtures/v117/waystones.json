@@ -1,0 +1,1135 @@
+{
+  "version": "1.1.7",
+  "provenanceNote": "Reconciled PoE 2 1.0 Waystone mod corpus (ordinary + desecrated + Delirium + legacy compatibility) with independent line labels, negative corpus, and direct collision regressions. References v116/clipboard.json live_listing_projected tooltips by ID.",
+  "builtInExampleIds": [
+    "14fff1ce",
+    "ac69f4b4",
+    "b17a19fe"
+  ],
+  "nonSearchableRows": [
+    {
+      "id": "of_union_rare_packs",
+      "pool": "desecrated_suffix",
+      "reason": "Grants hidden Waystone property multipliers (drop chance / rare pack scaling) with no distinct printed mod text line to target in stash search."
+    },
+    {
+      "id": "of_union_pack_size",
+      "pool": "desecrated_suffix",
+      "reason": "Grants hidden Waystone property multipliers (pack size / drop scaling) with no distinct printed mod text line to target in stash search."
+    }
+  ],
+  "directCollisionRegressions": [
+    {
+      "modId": "monster_damage",
+      "mustMatch": "17% increased Monster Damage",
+      "mustNotMatch": "Monster Damage Penetrates 13% Elemental Resistances",
+      "formerBrokenToken": "monster dam"
+    },
+    {
+      "modId": "elemental_ailment_application",
+      "mustMatch": "Monster have 107% increased Elemental Ailment Application",
+      "mustNotMatch": "Monsters have 50% increased Ailment Threshold",
+      "formerBrokenToken": "inflict elemental ailments"
+    },
+    {
+      "modId": "overrun_abyssal",
+      "mustMatch": "Area is overrun by the Abyssal",
+      "mustNotMatch": "Abyssal Monsters grant 40% increased Experience",
+      "formerBrokenToken": "abyssal"
+    },
+    {
+      "modId": "rare_monsters",
+      "mustMatch": "Map has 40% increased number of Rare Monsters",
+      "mustNotMatch": "Natural Rare Monsters in Area Eat the Souls of slain Monsters in their Presence",
+      "formerBrokenToken": "rare monsters"
+    }
+  ],
+  "negativeCorpus": [
+    "Item Class: Waystones",
+    "Rarity: Normal",
+    "Rarity: Magic",
+    "Rarity: Rare",
+    "Waystone (Tier 1)",
+    "Waystone (Tier 15)",
+    "Waystone (Tier 16)",
+    "Waystone Tier: 1",
+    "Waystone Tier: 15",
+    "Waystone Tier: 16",
+    "Monster Level: 79",
+    "Monster Level: 80",
+    "Revives Available: 0",
+    "Revives Available: 2",
+    "Revives Available: 3",
+    "Item Rarity: +92% (augmented)",
+    "Pack Size: +21% (augmented)",
+    "Monster Pack Size: +28% (augmented)",
+    "Monster Magic Pack Size: +20% (augmented)",
+    "Monster Rarity: +23% (augmented)",
+    "Monster Effectiveness: +16% (augmented)",
+    "Waystone Drop Chance: +90% (augmented)",
+    "Item Level: 80",
+    "Can be used in a Map Device, allowing you to enter a Map. Waystones can only be used once.",
+    "Corrupted",
+    "Unidentified",
+    "Players in Area are 40% Delirious (enchant)",
+    "Players in Map are 20% Delirious (enchant)",
+    "Players have 20% more Cooldown Recovery Rate",
+    "Stained Charge",
+    "Breeding Stone",
+    "Godless Panorama",
+    "Barren Stone",
+    "Ancestral Control",
+    "Dire Carving",
+    "Anguish Bind",
+    "Terror Resolve",
+    "Cyclopean Charge",
+    "Haunted Bearings",
+    "Blighted Horizon",
+    "Doomed Path",
+    "Scorched Path",
+    "Foul Reach",
+    "Forsaken Bearings",
+    "Barren Resolve",
+    "Barren Frontier",
+    "Shattered Abyss",
+    "Cataclysm Wastes",
+    "Tempest Spire",
+    "Mirage Equinox",
+    "Venomous Crown",
+    "Vengeance Chasm",
+    "Frenzy Vault",
+    "Chaos Bastion",
+    "Gloom Mire",
+    "Plague Keep",
+    "Wrath Sanctum",
+    "Dread Tomb",
+    "Shadow Crypt",
+    "Storm Peak",
+    "Frost Glacier",
+    "Flame Caldera",
+    "Bane Ruins",
+    "Ruin Fields",
+    "Fate Halls",
+    "Blood Caverns",
+    "Death Tunnels",
+    "Soul Quarry",
+    "Bone Tundra",
+    "Ashen Gorge",
+    "Ember Ridge",
+    "Cinder Summit",
+    "Spark Thicket",
+    "Gale Grove",
+    "Tide Swamp",
+    "Crag Canyon",
+    "Vale Shore",
+    "Marsh Lagoon",
+    "Mire Island",
+    "Searing Furnace",
+    "Crackling Rift",
+    "Mortal Crucible",
+    "Fatal Verge",
+    "Eldritch Archive",
+    "Arcane Obelisk",
+    "Prismatic Atrium",
+    "Crimson Citadel",
+    "Obsidian Fortress",
+    "Stygian Necropolis",
+    "Infernal Cavern",
+    "Hallowed Refuge",
+    "Anointed Sepulchre",
+    "Consecrated Catacomb",
+    "Defiled Mausoleum",
+    "Desecrated Reliquary",
+    "Torment Dungeon",
+    "Agony Badlands",
+    "Sorrow Wasteland",
+    "Despair Steppe",
+    "Pestilence Marsh",
+    "Miasma Bog",
+    "Malice Rampart",
+    "Avarice Treasury",
+    "Dominion Palace",
+    "Sovereign Pavilion",
+    "Imperial Causeway",
+    "Regal Courtyard",
+    "Exalted Ziggurat",
+    "Sacred Monolith",
+    "Umbral Corridor",
+    "Ebon Passage",
+    "Smouldering Crater",
+    "Blazing Desert",
+    "Frigid Dunes",
+    "Drowned Harbour",
+    "Sunken Estuary",
+    "Buried Oasis",
+    "Forgotten Ravine",
+    "Shrouded Plateau",
+    "Twisted Viaduct",
+    "Fractured Meadow",
+    "Splintered Highlands",
+    "Crumbling Oasis",
+    "Dusk Summit",
+    "Eclipse Ridge",
+    "Vortex Maelstrom",
+    "Cyclone Whirlwind",
+    "Hurricane Squall",
+    "Blizzard Avalanche",
+    "Inferno Pyre",
+    "Spectral Wraith",
+    "Phantom Ghoul",
+    "Revenant Construct",
+    "Effigy Totem",
+    "Relic Artifact",
+    "Heirloom Trophy",
+    "Coffer Vault",
+    "Slaughter Haven",
+    "Runic Crest",
+    "Fissure Crevasse",
+    "Bramble Thistle",
+    "Nettle Mildew",
+    "Beacon Lantern",
+    "Conduit Aqueduct",
+    "Covenant Requiem",
+    "Cipher Sigil",
+    "Shackle Fetter",
+    "Abyssal Trove",
+    "Delirious Fog",
+    "Faridun Gates",
+    "Dark Paths",
+    "Glacial Depths",
+    "Accursed Vault",
+    "Aftermath Ruins",
+    "Subtle Mirage",
+    "Cold Snare",
+    "Greed Coffer",
+    "Death Knell",
+    "Flesh Pit",
+    "Haste Trail",
+    "Blighted Atoll",
+    "Colony Spire",
+    "Piercing Crag",
+    "Cleaving Gorge",
+    "Vile Estuary",
+    "{ Prefix Modifier \"Shocking\" }",
+    "{ Prefix Modifier \"Fecund\" }",
+    "{ Prefix Modifier \"Burning\" }",
+    "{ Prefix Modifier \"Brutal\" }",
+    "{ Prefix Modifier \"Savage\" }",
+    "{ Prefix Modifier \"Chilling\" }",
+    "{ Prefix Modifier \"Freezing\" }",
+    "{ Prefix Modifier \"Fleet\" }",
+    "{ Prefix Modifier \"Profane\" }",
+    "{ Prefix Modifier \"Resilient\" }",
+    "{ Prefix Modifier \"Destructive\" (Tier: 1) }",
+    "{ Suffix Modifier \"of Evasion\" }",
+    "{ Suffix Modifier \"of Insulation\" }",
+    "{ Suffix Modifier \"of Enfeeblement\" }",
+    "{ Suffix Modifier \"of Ailments\" }",
+    "{ Suffix Modifier \"of Smothering\" }",
+    "{ Suffix Modifier \"of Warding\" }",
+    "{ Suffix Modifier \"of Drought\" }",
+    "{ Suffix Modifier \"of Stasis\" }",
+    "{ Suffix Modifier \"of Temporal Chains\" }",
+    "{ Suffix Modifier \"of Exposure\" }",
+    "{ Suffix Modifier \"of Armour\" }",
+    "{ Suffix Modifier \"of Bleeding\" }",
+    "{ Suffix Modifier \"of Venom\" }",
+    "{ Suffix Modifier \"of Penetration\" }",
+    "{ Suffix Modifier \"of Shattering\" }",
+    "Gegenstandsklasse: Wegsteine",
+    "Seltenheit: Selten",
+    "Monster-Schaden",
+    "Seltene Monster"
+  ],
+  "families": [
+    {
+      "id": "ele_pen",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_1898978455",
+        "desecrated.stat_1898978455",
+        "fractured.stat_1898978455"
+      ],
+      "positiveVariants": [
+        "Monster Damage Penetrates 13% Elemental Resistances",
+        "Monster Damage Penetrates 20% Elemental Resistances"
+      ]
+    },
+    {
+      "id": "minus_max_res",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_3376488707",
+        "desecrated.stat_3376488707",
+        "fractured.stat_3376488707"
+      ],
+      "positiveVariants": [
+        "-7% maximum Player Resistances",
+        "-12% maximum Player Resistances"
+      ]
+    },
+    {
+      "id": "less_recovery",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_4181072906",
+        "desecrated.stat_4181072906",
+        "fractured.stat_4181072906"
+      ],
+      "positiveVariants": [
+        "Players have 38% less Recovery Rate of Life and Energy Shield"
+      ]
+    },
+    {
+      "id": "extra_chaos",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_2200661314",
+        "desecrated.stat_2200661314",
+        "fractured.stat_2200661314"
+      ],
+      "positiveVariants": [
+        "Monsters deal 18% of Damage as Extra Chaos"
+      ]
+    },
+    {
+      "id": "monster_crit_chance",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_2753083623",
+        "desecrated.stat_2753083623",
+        "fractured.stat_2753083623"
+      ],
+      "positiveVariants": [
+        "Monsters have 214% increased Critical Hit Chance",
+        "Monsters have 29% increased Critical Hit Chance"
+      ]
+    },
+    {
+      "id": "monster_crit_bonus",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_57326096",
+        "desecrated.stat_57326096",
+        "fractured.stat_57326096"
+      ],
+      "positiveVariants": [
+        "Monsters have +22% Critical Damage Bonus",
+        "Monsters have 25% Critical Damage Bonus"
+      ]
+    },
+    {
+      "id": "additional_projectiles",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_1309819744",
+        "desecrated.stat_1309819744"
+      ],
+      "positiveVariants": [
+        "Monsters fire 2 additional Projectiles"
+      ]
+    },
+    {
+      "id": "temporal_chains",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_1629357380",
+        "desecrated.stat_1629357380",
+        "fractured.stat_1629357380",
+        "explicit.stat_2326202293"
+      ],
+      "positiveVariants": [
+        "Players are periodically Cursed with Temporal Chains",
+        "Players are Cursed with Temporal Chains"
+      ]
+    },
+    {
+      "id": "ele_weakness",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_554690751",
+        "desecrated.stat_554690751",
+        "fractured.stat_554690751",
+        "explicit.stat_558910024"
+      ],
+      "positiveVariants": [
+        "Players are periodically Cursed with Elemental Weakness",
+        "Players are Cursed with Elemental Weakness"
+      ]
+    },
+    {
+      "id": "less_defences",
+      "pool": "legacy",
+      "availability": "legacy",
+      "statIds": [
+        "explicit.stat_1803659985"
+      ],
+      "positiveVariants": [
+        "30% less Armour, Evasion and Energy Shield"
+      ]
+    },
+    {
+      "id": "break_armour",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_1879340377",
+        "desecrated.stat_1879340377",
+        "fractured.stat_1879340377"
+      ],
+      "positiveVariants": [
+        "Monsters Break Armour equal to 29% of Physical Damage dealt"
+      ]
+    },
+    {
+      "id": "monster_speed_all",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_3909654181",
+        "desecrated.stat_3909654181",
+        "fractured.stat_3909654181",
+        "explicit.stat_1913583994",
+        "explicit.stat_2306522833",
+        "explicit.stat_2488361432"
+      ],
+      "positiveVariants": [
+        "Monsters have 10% increased Attack, Cast and Movement Speed"
+      ]
+    },
+    {
+      "id": "marked_for_death",
+      "pool": "desecrated_suffix",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_436406826",
+        "desecrated.stat_436406826"
+      ],
+      "positiveVariants": [
+        "Players are Marked for Death for 10 seconds\nafter killing a Rare or Unique monster",
+        "Players are Marked for Death for 10 seconds after killing a Rare or Unique monster"
+      ]
+    },
+    {
+      "id": "deal_no_damage",
+      "pool": "desecrated_suffix",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_2408625104",
+        "desecrated.stat_2408625104"
+      ],
+      "positiveVariants": [
+        "Players and their Minions deal no damage for 3 out of every 10 seconds"
+      ]
+    },
+    {
+      "id": "extra_fire",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_92381065",
+        "desecrated.stat_92381065",
+        "fractured.stat_92381065"
+      ],
+      "positiveVariants": [
+        "Monsters deal 19% of Damage as Extra Fire"
+      ]
+    },
+    {
+      "id": "extra_cold",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_211727",
+        "desecrated.stat_211727",
+        "fractured.stat_211727"
+      ],
+      "positiveVariants": [
+        "Monsters deal 17% of Damage as Extra Cold"
+      ]
+    },
+    {
+      "id": "extra_lightning",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_512071314",
+        "desecrated.stat_512071314",
+        "fractured.stat_512071314"
+      ],
+      "positiveVariants": [
+        "Monsters deal 16% of Damage as Extra Lightning"
+      ]
+    },
+    {
+      "id": "ignited_ground",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_133340941",
+        "desecrated.stat_133340941",
+        "fractured.stat_133340941"
+      ],
+      "positiveVariants": [
+        "Area has patches of Ignited Ground"
+      ]
+    },
+    {
+      "id": "shocked_ground",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_3477720557",
+        "desecrated.stat_3477720557",
+        "fractured.stat_3477720557"
+      ],
+      "positiveVariants": [
+        "Area has patches of Shocked Ground"
+      ]
+    },
+    {
+      "id": "chilled_ground",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_349586058",
+        "desecrated.stat_349586058",
+        "fractured.stat_349586058"
+      ],
+      "positiveVariants": [
+        "Area has patches of Chilled Ground"
+      ]
+    },
+    {
+      "id": "mana_siphoning_ground",
+      "pool": "desecrated_suffix",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_3190283174",
+        "desecrated.stat_3190283174"
+      ],
+      "positiveVariants": [
+        "Area has patches of Mana Siphoning Ground"
+      ]
+    },
+    {
+      "id": "enfeeble",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_2029171424",
+        "desecrated.stat_2029171424",
+        "fractured.stat_2029171424",
+        "explicit.stat_4103440490"
+      ],
+      "positiveVariants": [
+        "Players are periodically Cursed with Enfeeble",
+        "Players are Cursed with Enfeeble"
+      ]
+    },
+    {
+      "id": "monster_damage",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_1890519597",
+        "desecrated.stat_1890519597",
+        "fractured.stat_1890519597",
+        "implicit.stat_1890519597"
+      ],
+      "positiveVariants": [
+        "17% increased Monster Damage",
+        "15% increased Monster Damage"
+      ]
+    },
+    {
+      "id": "monster_bleed",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_2506820610",
+        "desecrated.stat_2506820610",
+        "fractured.stat_2506820610"
+      ],
+      "positiveVariants": [
+        "Monsters have 17% chance to inflict Bleeding on Hit"
+      ]
+    },
+    {
+      "id": "monster_poison",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_95221307",
+        "desecrated.stat_95221307",
+        "fractured.stat_95221307"
+      ],
+      "positiveVariants": [
+        "Monsters have 29% chance to Poison on Hit"
+      ]
+    },
+    {
+      "id": "stun_buildup",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_115425161",
+        "desecrated.stat_115425161",
+        "fractured.stat_115425161"
+      ],
+      "positiveVariants": [
+        "Monsters have 80% increased Stun Buildup"
+      ]
+    },
+    {
+      "id": "freeze_buildup",
+      "pool": "legacy",
+      "availability": "legacy",
+      "statIds": [
+        "explicit.stat_3998863698"
+      ],
+      "positiveVariants": [
+        "Monsters have 80% increased Freeze Buildup"
+      ]
+    },
+    {
+      "id": "shock_chance",
+      "pool": "legacy",
+      "availability": "legacy",
+      "statIds": [
+        "explicit.stat_1984618452"
+      ],
+      "positiveVariants": [
+        "Monsters have 80% increased Shock Chance"
+      ]
+    },
+    {
+      "id": "grasping_vines",
+      "pool": "desecrated_suffix",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_1751584857",
+        "desecrated.stat_1751584857"
+      ],
+      "positiveVariants": [
+        "Monsters inflict 1 Grasping Vine on Hit",
+        "Monsters inflict 2 Grasping Vines on Hit"
+      ]
+    },
+    {
+      "id": "monster_aoe",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_1708461270"
+      ],
+      "positiveVariants": [
+        "Monsters have 40% increased Area of Effect"
+      ]
+    },
+    {
+      "id": "monster_extra_es",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_2887760183",
+        "desecrated.stat_2887760183",
+        "fractured.stat_2887760183"
+      ],
+      "positiveVariants": [
+        "Monsters gain 19% of maximum Life as Extra maximum Energy Shield"
+      ]
+    },
+    {
+      "id": "more_monster_life",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_95249895",
+        "desecrated.stat_95249895",
+        "fractured.stat_95249895"
+      ],
+      "positiveVariants": [
+        "21% more Monster Life"
+      ]
+    },
+    {
+      "id": "reduced_crit_taken",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_337935900",
+        "desecrated.stat_337935900",
+        "fractured.stat_337935900"
+      ],
+      "positiveVariants": [
+        "Monsters take 30% reduced Extra Damage from Critical Hits"
+      ]
+    },
+    {
+      "id": "less_curse_effect",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_3796523155",
+        "desecrated.stat_3796523155",
+        "fractured.stat_3796523155"
+      ],
+      "positiveVariants": [
+        "44% less effect of Curses on Monsters"
+      ]
+    },
+    {
+      "id": "ailment_threshold",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_1994551050",
+        "desecrated.stat_1994551050",
+        "fractured.stat_1994551050"
+      ],
+      "positiveVariants": [
+        "Monsters have 50% increased Ailment Threshold"
+      ]
+    },
+    {
+      "id": "reduced_flask_charges",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_2549889921",
+        "desecrated.stat_2549889921",
+        "fractured.stat_2549889921"
+      ],
+      "positiveVariants": [
+        "Players gain 31% reduced Flask Charges"
+      ]
+    },
+    {
+      "id": "dodge_roll_slow",
+      "pool": "legacy",
+      "availability": "legacy",
+      "statIds": [
+        "explicit.stat_3156445245"
+      ],
+      "positiveVariants": [
+        "10% less Movement and Skill Speed per Dodge Roll in the past 20 seconds"
+      ]
+    },
+    {
+      "id": "steal_charges",
+      "pool": "legacy",
+      "availability": "legacy",
+      "statIds": [
+        "explicit.stat_3222482040"
+      ],
+      "positiveVariants": [
+        "Monsters have 25% chance to steal Power, Frenzy and Endurance Charges on Hit"
+      ]
+    },
+    {
+      "id": "monster_evasive",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_2570249991",
+        "desecrated.stat_2570249991",
+        "fractured.stat_2570249991"
+      ],
+      "positiveVariants": [
+        "Monsters are Evasive"
+      ]
+    },
+    {
+      "id": "monster_armoured",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_2539290279",
+        "desecrated.stat_2539290279",
+        "fractured.stat_2539290279"
+      ],
+      "positiveVariants": [
+        "Monsters are Armoured"
+      ]
+    },
+    {
+      "id": "elemental_ailment_application",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_3877264671",
+        "desecrated.stat_3877264671",
+        "fractured.stat_3877264671"
+      ],
+      "positiveVariants": [
+        "Monster have 107% increased Elemental Ailment Application",
+        "Monsters have 90% increased Elemental Ailment Application"
+      ]
+    },
+    {
+      "id": "less_cooldown_recovery",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_941368244",
+        "desecrated.stat_941368244",
+        "fractured.stat_941368244"
+      ],
+      "positiveVariants": [
+        "Players have 25% less Cooldown Recovery Rate"
+      ]
+    },
+    {
+      "id": "overrun_abyssal",
+      "pool": "desecrated_prefix",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_2741291867",
+        "desecrated.stat_2741291867"
+      ],
+      "positiveVariants": [
+        "Area is overrun by the Abyssal",
+        "Map is overrun by the Abyssal"
+      ]
+    },
+    {
+      "id": "additional_abyss",
+      "pool": "desecrated_prefix",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_3490187949",
+        "desecrated.stat_3490187949",
+        "explicit.stat_1070816711"
+      ],
+      "positiveVariants": [
+        "Area contains 1 additional Abyss",
+        "Area contains 2 additional Abysses",
+        "Map contains 1 additional Abyss",
+        "Map contains 2 additional Abysses"
+      ]
+    },
+    {
+      "id": "rare_monsters",
+      "pool": "legacy",
+      "availability": "legacy",
+      "statIds": [
+        "explicit.stat_3793155082"
+      ],
+      "positiveVariants": [
+        "Map has 40% increased number of Rare Monsters",
+        "Area has 40% increased number of Rare Monsters"
+      ]
+    },
+    {
+      "id": "magic_monsters",
+      "pool": "legacy",
+      "availability": "legacy",
+      "statIds": [
+        "explicit.stat_3873704640"
+      ],
+      "positiveVariants": [
+        "Map has 35% increased Magic Monsters",
+        "Area has 35% increased Magic Monsters"
+      ]
+    },
+    {
+      "id": "rare_additional_mod",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_2550456553",
+        "desecrated.stat_2550456553",
+        "fractured.stat_2550456553",
+        "explicit.stat_3732878551"
+      ],
+      "positiveVariants": [
+        "Rare Monsters have 1 additional Modifier",
+        "Rare Monsters have an additional Modifier"
+      ]
+    },
+    {
+      "id": "additional_strongbox",
+      "pool": "legacy",
+      "availability": "legacy",
+      "statIds": [
+        "explicit.stat_3240183538",
+        "explicit.stat_3040603554"
+      ],
+      "positiveVariants": [
+        "Area contains an additional Strongbox",
+        "Map contains 1 additional Strongbox"
+      ]
+    },
+    {
+      "id": "additional_shrine",
+      "pool": "legacy",
+      "availability": "legacy",
+      "statIds": [
+        "explicit.stat_1468737867",
+        "explicit.stat_3042527515"
+      ],
+      "positiveVariants": [
+        "Area contains an additional Shrine",
+        "Map contains 1 additional Shrine"
+      ]
+    },
+    {
+      "id": "additional_essence",
+      "pool": "legacy",
+      "availability": "legacy",
+      "statIds": [
+        "explicit.stat_395808938",
+        "explicit.stat_2162684861"
+      ],
+      "positiveVariants": [
+        "Area contains an additional Essence",
+        "Map contains 1 additional Essence"
+      ]
+    },
+    {
+      "id": "azmeri_spirit",
+      "pool": "legacy",
+      "availability": "legacy",
+      "statIds": [
+        "explicit.stat_358129101",
+        "explicit.stat_775597083"
+      ],
+      "positiveVariants": [
+        "Area contains an additional Azmeri Spirit",
+        "Map contains 1 additional Azmeri Spirit"
+      ]
+    },
+    {
+      "id": "rogue_exile",
+      "pool": "legacy",
+      "availability": "legacy",
+      "statIds": [
+        "explicit.stat_3550168289",
+        "explicit.stat_1352729973"
+      ],
+      "positiveVariants": [
+        "Map is inhabited by an additional Rogue Exile",
+        "Area is inhabited by an additional Rogue Exile"
+      ]
+    },
+    {
+      "id": "monster_accuracy",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_1588049749",
+        "desecrated.stat_1588049749",
+        "fractured.stat_1588049749"
+      ],
+      "positiveVariants": [
+        "Monsters have 35% increased Accuracy Rating"
+      ]
+    },
+    {
+      "id": "monster_ele_res",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_1054098949",
+        "desecrated.stat_1054098949",
+        "fractured.stat_1054098949"
+      ],
+      "positiveVariants": [
+        "+30% Monster Elemental Resistances"
+      ]
+    },
+    {
+      "id": "stun_threshold",
+      "pool": "ordinary",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_4101943684",
+        "desecrated.stat_4101943684",
+        "fractured.stat_4101943684"
+      ],
+      "positiveVariants": [
+        "Monsters have 50% increased Stun Threshold"
+      ]
+    },
+    {
+      "id": "abyssal_xp",
+      "pool": "desecrated_prefix",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_2975078312",
+        "desecrated.stat_2975078312"
+      ],
+      "positiveVariants": [
+        "Abyssal Monsters grant 40% increased Experience"
+      ]
+    },
+    {
+      "id": "abyss_spawn_count",
+      "pool": "desecrated_prefix",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_944630113",
+        "desecrated.stat_944630113"
+      ],
+      "positiveVariants": [
+        "Abysses spawn 35% increased Monsters",
+        "Abysses in Map spawn 35% increased Monsters"
+      ]
+    },
+    {
+      "id": "abyss_spawned_rares",
+      "pool": "desecrated_prefix",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_243380454",
+        "desecrated.stat_243380454"
+      ],
+      "positiveVariants": [
+        "2 additional Rare Monsters are spawned from Abysses",
+        "1 additional Rare Monster is spawned from Abysses in Map"
+      ]
+    },
+    {
+      "id": "abyssal_boss",
+      "pool": "desecrated_prefix",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_2399592398",
+        "desecrated.stat_2399592398"
+      ],
+      "positiveVariants": [
+        "Abysses lead to an Abyssal Boss"
+      ]
+    },
+    {
+      "id": "abyss_incubator_queen",
+      "pool": "desecrated_prefix",
+      "availability": "current",
+      "statIds": [],
+      "positiveVariants": [
+        "Area contains 1 additional Incubator Queen",
+        "Area contains 1 additional Incubator Queens"
+      ]
+    },
+    {
+      "id": "abyss_pits_magic",
+      "pool": "desecrated_prefix",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_4157613372",
+        "desecrated.stat_4157613372",
+        "explicit.stat_1388221282",
+        "desecrated.stat_1388221282"
+      ],
+      "positiveVariants": [
+        "Abyss Pits have 35% chance to spawn all Monsters as at least Magic",
+        "Abyss Cracks have 35% chance to spawn all Monsters as at least Magic"
+      ]
+    },
+    {
+      "id": "abyssal_depths",
+      "pool": "desecrated_prefix",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_2278777540",
+        "desecrated.stat_2278777540"
+      ],
+      "positiveVariants": [
+        "Abysses lead to an Abyssal Depths"
+      ]
+    },
+    {
+      "id": "abyss_pit_difficulty",
+      "pool": "desecrated_prefix",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_360553763",
+        "desecrated.stat_360553763"
+      ],
+      "positiveVariants": [
+        "Abyssal Monsters have increased Difficulty and Reward for each closed Pit",
+        "Abyssal Monsters in Map have increased Difficulty and Reward for each closed Pit"
+      ]
+    },
+    {
+      "id": "abyss_pit_rewards",
+      "pool": "desecrated_prefix",
+      "availability": "current",
+      "statIds": [],
+      "positiveVariants": [
+        "Abyss Pits in Area always have Rewards",
+        "Abyssal Pits in Area always have Rewards"
+      ]
+    },
+    {
+      "id": "abyss_extra_mod",
+      "pool": "desecrated_prefix",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_1168851547",
+        "desecrated.stat_1168851547"
+      ],
+      "positiveVariants": [
+        "Natural Rare Monsters in Area have 1 extra Abyssal Modifier"
+      ]
+    },
+    {
+      "id": "soul_eater_rares",
+      "pool": "desecrated_suffix",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_1266185101",
+        "desecrated.stat_1266185101",
+        "explicit.stat_1365079333",
+        "desecrated.stat_1365079333"
+      ],
+      "positiveVariants": [
+        "Natural Rare Monsters in Area Eat the Souls of slain Monsters in their Presence",
+        "Players steal the Eaten Souls of Slain Rare Monsters in Area"
+      ]
+    },
+    {
+      "id": "deceleration_skills",
+      "pool": "desecrated_suffix",
+      "availability": "legacy",
+      "statIds": [],
+      "positiveVariants": [
+        "Players have 3% less Movement and Skill Speed for each time they've used a Skill Recently"
+      ]
+    },
+    {
+      "id": "delirium_fog",
+      "pool": "delirium",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_1769611692"
+      ],
+      "positiveVariants": [
+        "Delirium Fog in Area applies 25% increased Deliriousness to Players",
+        "Delirium Fog in Map applies 25% increased Deliriousness to Players"
+      ]
+    },
+    {
+      "id": "delirium_reward_progress",
+      "pool": "delirium",
+      "availability": "current",
+      "statIds": [
+        "explicit.stat_3428124128"
+      ],
+      "positiveVariants": [
+        "Delirious Monsters Killed in Area provide 20% increased Reward Progress",
+        "Delirious Monsters Killed in Map provide 20% increased Reward Progress"
+      ]
+    }
+  ]
+}
