@@ -48,6 +48,7 @@ export async function compileWaystoneRegex(
 export function compileWaystoneRegexLocal(
   catalog: WaystoneCatalog,
   selection: WaystoneRegexSelection,
+  gameLanguage?: string | null,
 ): CompiledWaystoneRegex {
   const byId = new Map<string, WaystoneModDefinition>();
   for (const m of catalog.mods) byId.set(m.id, m);
@@ -72,12 +73,12 @@ export function compileWaystoneRegexLocal(
 
   const numericClauses: string[] = [];
   if (selection.minIir && selection.minIir > 0) {
-    const c = `"rarity: \\+${compileMinIntRegexTs(selection.minIir)}%"`;
+    const c = `"item rarity: \\+${compileMinIntRegexTs(selection.minIir)}%"`;
     clauses.push(c);
     numericClauses.push(c);
   }
   if (selection.minPackSize && selection.minPackSize > 0) {
-    const c = `"pack size: \\+${compileMinIntRegexTs(selection.minPackSize)}%"`;
+    const c = `"(?:^|\\n|ster )pack size: \\+${compileMinIntRegexTs(selection.minPackSize)}%"`;
     clauses.push(c);
     numericClauses.push(c);
   }
@@ -92,6 +93,8 @@ export function compileWaystoneRegexLocal(
   const maxChars = catalog.maxChars || 250;
   const exceedsLimit = charCount > maxChars;
   const overageChars = Math.max(0, charCount - maxChars);
+  const lang = (gameLanguage ?? "").trim();
+  const nonEnglish = Boolean(lang && lang.toLowerCase() !== "auto" && lang.toLowerCase() !== "en");
 
   return {
     regex,
@@ -105,7 +108,9 @@ export function compileWaystoneRegexLocal(
     numericClauses,
     warning: exceedsLimit
       ? `Exceeds PoE 2's ${maxChars}-character stash search limit by ${overageChars} chars — remove a few mods or shorten custom tokens.`
-      : null,
+      : nonEnglish && regex.length > 0
+        ? `Stash regex tokens are currently in English and will not match localized tooltips when PoE 2 runs in '${lang}'.`
+        : null,
   };
 }
 
@@ -238,21 +243,54 @@ export function detectDangerousWaystoneModsLocal(
   let annoyingCount = 0;
   let bonusCount = 0;
 
+  const isPositiveCooldownInverse = (
+    d: WaystoneModDefinition,
+    m: ParsedPoe2Item["mods"][number],
+  ) => {
+    if (d.id !== "less_cooldown_recovery") return false;
+    const low = m.text.toLowerCase();
+    if (low.includes("less ") || low.includes("reduced ")) return false;
+    return !m.negated && m.primaryValue !== null && m.primaryValue > 0;
+  };
+
   item.mods.forEach((m, idx) => {
     const low = m.text.toLowerCase();
-    const def = catalog.mods.find((d) => {
-      if (m.statId && d.statIds.includes(m.statId)) return true;
-      return d.matchPatterns.some((pat) => {
-        if (pat.includes(".*")) {
-          try {
-            return new RegExp(pat, "i").test(low);
-          } catch {
-            return false;
-          }
-        }
-        return low.includes(pat.toLowerCase());
-      });
-    });
+
+    // Pass 1: Exact full stat ID across entire catalog
+    let def: WaystoneModDefinition | undefined = m.statId
+      ? catalog.mods.find(
+          (d) => d.statIds.includes(m.statId!) && !isPositiveCooldownInverse(d, m),
+        )
+      : undefined;
+
+    // Pass 2: Verified group-equivalence match (`stat_<hash>` suffix) across entire catalog
+    if (!def && m.statId && m.statId.includes(".")) {
+      const suffix = m.statId.slice(m.statId.indexOf(".") + 1);
+      def = catalog.mods.find(
+        (d) =>
+          !isPositiveCooldownInverse(d, m) &&
+          d.statIds.some((sid) => sid.includes(".") && sid.slice(sid.indexOf(".") + 1) === suffix),
+      );
+    }
+
+    // Pass 3: Narrow pattern fallback
+    if (!def) {
+      def = catalog.mods.find(
+        (d) =>
+          !isPositiveCooldownInverse(d, m) &&
+          d.matchPatterns.some((pat) => {
+            if (pat.includes(".*")) {
+              try {
+                return new RegExp(pat, "i").test(low);
+              } catch {
+                return false;
+              }
+            }
+            return low.includes(pat.toLowerCase());
+          }),
+      );
+    }
+
     if (def) {
       if (def.severity === "Deadly") deadlyCount += 1;
       else if (def.severity === "Caution") cautionCount += 1;

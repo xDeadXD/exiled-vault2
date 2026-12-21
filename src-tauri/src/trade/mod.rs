@@ -6,8 +6,9 @@ pub mod query_builder;
 pub mod search;
 pub mod stat_matcher;
 pub mod static_data;
+pub mod unique_icons;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -17,35 +18,32 @@ use tracing::warn;
 
 use crate::auth::AuthService;
 use crate::clipboard::{
-    parse_full_poe2_item, pick_more_specific_trade_category, relax_filter_max, relax_filter_min,
-    ParsedPoe2Item,
+    detect_clipboard_locale, get_locale_profile, global_trade2_search_origin_for_locale,
+    is_approved_trade2_host, pick_more_specific_trade_category,
+    relax_filter_max, relax_filter_min, unsupported_search_message, ClientLocale,
+    GameLanguageSetting, LocaleDetectionResult, ParsedPoe2Item,
 };
 use crate::db::{Database, NewPriceCheckHistory};
-use crate::economy::normalize::resolve_icon_url;
-use crate::economy::types::{CurrencyRates, NinjaExchangeOverview, NinjaStashItemOverview};
+use crate::economy::types::{CurrencyRates, NinjaStashItemOverview};
 use crate::economy::EconomyService;
 use crate::error::{AppError, AppResult};
 use crate::net::ggg_client::GggHttpClient;
 use crate::net::rate_limiter::GggRateLimiter;
-use crate::stash::poe2scout::{
-    normalize_scout_icon_url, Poe2ScoutClient, UniquePriceEntry, POE2SCOUT_TTL_SECS,
-};
+use crate::stash::poe2scout::{Poe2ScoutClient, UniquePriceEntry};
 use crate::stash::valuation::{normalize_item_lookup_key, StashPriceIndex};
 use crate::trade::mod_levels::annotate_item_mod_levels;
 use crate::trade::mod_scorer::{
     apply_could_value_to_filters, score_and_select_item_with_known_stats, CouldValueSignal,
 };
-use crate::trade::query_builder::{
-    run_complex_trade2_search, ComplexQuerySearchRequest, ComplexQuerySearchResponse,
-};
+use crate::trade::query_builder::{ComplexQuerySearchRequest, ComplexQuerySearchResponse};
 use crate::waystone::{detect_dangerous_waystone_mods, WaystoneDangerReport, WaystoneService};
 use crate::trade::search::{
-    run_live_trade2_search_with_misc_schema, MiscFilterSchemaKeys, PriceCheckFilterState,
-    PriceCheckModFilter, PriceCheckSearchRequest, PriceCheckSearchResponse,
+    MiscFilterSchemaKeys, PriceCheckFilterState, PriceCheckModFilter, PriceCheckSearchRequest,
+    PriceCheckSearchResponse,
 };
 use crate::trade::static_data::{
-    load_compiled_from_db_only, sync_and_compile_static_data, CompiledTradeStaticData,
-    TradeCatalogPayload, TradeStaticStatus, UnidentifiedUniqueCandidate,
+    load_compiled_from_db_only_for_locale, sync_and_compile_static_data_for_locale,
+    CompiledTradeStaticData, TradeCatalogPayload, TradeStaticStatus, UnidentifiedUniqueCandidate,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -95,14 +93,79 @@ pub struct QuickPriceCheckResult {
     pub icon_url: String,
     #[serde(default)]
     pub unidentified_unique_candidates: Vec<UnidentifiedUniqueCandidate>,
+    #[serde(default)]
+    pub source_locale: ClientLocale,
+    #[serde(default = "default_global_market")]
+    pub market: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locale_warning: Option<String>,
+    #[serde(default)]
+    pub request_id: String,
 }
 
-type ScoutCategoryCacheMap = HashMap<(String, String), (i64, Vec<UniquePriceEntry>)>;
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PriceCheckCandidatesUpdatedPayload {
+    pub request_id: String,
+    pub league: String,
+    pub source_locale: ClientLocale,
+    pub revision: u64,
+    pub candidates: Vec<UnidentifiedUniqueCandidate>,
+}
+
+fn default_global_market() -> String {
+    "global".to_string()
+}
+
+/// Bounded per-locale static catalog LRU: retains `ClientLocale::En` plus at most 2 recent
+/// non-English catalogs so switching game languages never bloats memory or overwrites English.
+#[derive(Default)]
+struct LocaleStaticLru {
+    english: Option<Arc<CompiledTradeStaticData>>,
+    recent_other: Vec<(ClientLocale, Arc<CompiledTradeStaticData>)>,
+}
+
+impl LocaleStaticLru {
+    fn get(&self, locale: ClientLocale) -> Option<Arc<CompiledTradeStaticData>> {
+        if locale == ClientLocale::En {
+            return self.english.as_ref().map(Arc::clone);
+        }
+        self.recent_other
+            .iter()
+            .find(|(loc, _)| *loc == locale)
+            .map(|(_, data)| Arc::clone(data))
+    }
+
+    fn put(&mut self, locale: ClientLocale, data: Arc<CompiledTradeStaticData>) {
+        if locale == ClientLocale::En {
+            self.english = Some(data);
+            return;
+        }
+        if let Some(pos) = self.recent_other.iter().position(|(loc, _)| *loc == locale) {
+            self.recent_other.remove(pos);
+        }
+        self.recent_other.push((locale, data));
+        while self.recent_other.len() > 2 {
+            self.recent_other.remove(0);
+        }
+    }
+}
+
+type StaticFlightOutcome = Result<Arc<CompiledTradeStaticData>, String>;
+
+struct ActiveStaticFlight {
+    generation: u64,
+    rx: tokio::sync::watch::Receiver<Option<StaticFlightOutcome>>,
+}
 
 #[derive(Default)]
 pub struct TradeService {
-    compiled: RwLock<Option<Arc<CompiledTradeStaticData>>>,
-    scout_category_cache: RwLock<ScoutCategoryCacheMap>,
+    compiled_by_locale: RwLock<LocaleStaticLru>,
+    static_in_flight: Mutex<HashMap<ClientLocale, ActiveStaticFlight>>,
+    static_generation_seq: AtomicU64,
+    league_warm_in_flight: Mutex<HashMap<String, tokio::sync::watch::Receiver<bool>>>,
+    parse_request_seq: AtomicU64,
+    candidates_revision_seq: AtomicU64,
     search_seq: AtomicU64,
     active_search: Mutex<Option<(u64, tokio::sync::oneshot::Sender<()>)>>,
 }
@@ -143,17 +206,26 @@ impl TradeService {
         (ActiveSearchGuard { service: self, seq }, rx)
     }
 
-    /// Returns current static trade2 cache status (in-memory or SQLite).
+    /// Returns current static trade2 cache status for English (in-memory or SQLite).
     pub fn get_static_status(&self, db: &Database) -> AppResult<TradeStaticStatus> {
-        if let Ok(guard) = self.compiled.read() {
-            if let Some(ref c) = *guard {
+        self.get_static_status_for_locale(db, ClientLocale::En)
+    }
+
+    /// Returns current static trade2 cache status for a concrete locale (in-memory or SQLite).
+    pub fn get_static_status_for_locale(
+        &self,
+        db: &Database,
+        locale: ClientLocale,
+    ) -> AppResult<TradeStaticStatus> {
+        if let Ok(guard) = self.compiled_by_locale.read() {
+            if let Some(c) = guard.get(locale) {
                 return Ok(c.status());
             }
         }
-        if let Some(loaded) = load_compiled_from_db_only(db)? {
+        if let Some(loaded) = load_compiled_from_db_only_for_locale(db, locale)? {
             let status = loaded.status();
-            if let Ok(mut guard) = self.compiled.write() {
-                *guard = Some(Arc::new(loaded));
+            if let Ok(mut guard) = self.compiled_by_locale.write() {
+                guard.put(locale, Arc::new(loaded));
             }
             return Ok(status);
         }
@@ -168,10 +240,11 @@ impl TradeService {
             stats_fetched_at: None,
             items_fetched_at: None,
             filters_fetched_at: None,
+            locale,
         })
     }
 
-    /// Loads compiled `trade2/data/stats`, `items`, and `filters` from memory, SQLite cache, or live GGG sync.
+    /// Loads compiled `trade2/data/stats`, `items`, and `filters` for English.
     pub async fn ensure_static_data(
         &self,
         db: &Database,
@@ -179,28 +252,143 @@ impl TradeService {
         limiter: &GggRateLimiter,
         force_refresh: bool,
     ) -> AppResult<Arc<CompiledTradeStaticData>> {
+        self.ensure_static_data_for_locale(db, ggg_client, limiter, ClientLocale::En, force_refresh)
+            .await
+    }
+
+    /// Lock-free-across-await singleflight per-locale loader for compiled
+    /// `trade2/data/{stats,items,filters}`. Concurrent callers — including overlapping forced
+    /// refreshes — share ONE in-flight result per locale, release all locks before awaiting,
+    /// clear failed flights immediately, and discard late generations.
+    pub async fn ensure_static_data_for_locale(
+        &self,
+        db: &Database,
+        ggg_client: &GggHttpClient,
+        limiter: &GggRateLimiter,
+        locale: ClientLocale,
+        force_refresh: bool,
+    ) -> AppResult<Arc<CompiledTradeStaticData>> {
         if !force_refresh {
             let now = crate::db::unix_timestamp();
-            if let Ok(guard) = self.compiled.read() {
-                if let Some(ref existing) = *guard {
+            if let Ok(guard) = self.compiled_by_locale.read() {
+                if let Some(existing) = guard.get(locale) {
                     if existing.is_fresh(now) {
-                        return Ok(Arc::clone(existing));
+                        return Ok(existing);
                     }
                 }
             }
         }
 
-        let compiled = Arc::new(
-            sync_and_compile_static_data(db, ggg_client, limiter, force_refresh).await?,
-        );
-        if let Ok(mut guard) = self.compiled.write() {
-            *guard = Some(Arc::clone(&compiled));
+        enum FlightRole {
+            Join(tokio::sync::watch::Receiver<Option<StaticFlightOutcome>>),
+            Owner {
+                generation: u64,
+                tx: tokio::sync::watch::Sender<Option<StaticFlightOutcome>>,
+            },
         }
-        Ok(compiled)
+
+        let role = {
+            let mut map = self
+                .static_in_flight
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(existing) = map.get(&locale) {
+                FlightRole::Join(existing.rx.clone())
+            } else {
+                let generation = self.static_generation_seq.fetch_add(1, Ordering::SeqCst) + 1;
+                let (tx, rx) = tokio::sync::watch::channel(None);
+                map.insert(locale, ActiveStaticFlight { generation, rx });
+                FlightRole::Owner { generation, tx }
+            }
+        };
+
+        match role {
+            FlightRole::Join(mut rx) => {
+                loop {
+                    if let Some(outcome) = rx.borrow().clone() {
+                        return outcome.map_err(AppError::Network);
+                    }
+                    if rx.changed().await.is_err() {
+                        return Err(AppError::Network(format!(
+                            "Static trade data sync for '{}' was interrupted.",
+                            locale.as_str()
+                        )));
+                    }
+                }
+            }
+            FlightRole::Owner { generation, tx } => {
+                struct FlightCleanupGuard<'a> {
+                    service: &'a TradeService,
+                    locale: ClientLocale,
+                    generation: u64,
+                    tx: Option<tokio::sync::watch::Sender<Option<StaticFlightOutcome>>>,
+                }
+                impl Drop for FlightCleanupGuard<'_> {
+                    fn drop(&mut self) {
+                        if let Ok(mut map) = self.service.static_in_flight.lock() {
+                            if map.get(&self.locale).map(|f| f.generation) == Some(self.generation) {
+                                map.remove(&self.locale);
+                            }
+                        }
+                        if let Some(tx) = self.tx.take() {
+                            let _ = tx.send(Some(Err(
+                                "Static trade data sync was cancelled.".to_string()
+                            )));
+                        }
+                    }
+                }
+
+                let mut guard = FlightCleanupGuard {
+                    service: self,
+                    locale,
+                    generation,
+                    tx: Some(tx),
+                };
+
+                let result = sync_and_compile_static_data_for_locale(
+                    db,
+                    ggg_client,
+                    limiter,
+                    locale,
+                    force_refresh,
+                )
+                .await
+                .map(Arc::new);
+
+                // Remove in-flight entry BEFORE broadcasting outcome so subsequent retries start fresh.
+                if let Ok(mut map) = self.static_in_flight.lock() {
+                    if map.get(&locale).map(|f| f.generation) == Some(generation) {
+                        map.remove(&locale);
+                    }
+                }
+
+                match result {
+                    Ok(compiled) => {
+                        let latest_gen = self.static_generation_seq.load(Ordering::SeqCst);
+                        if generation >= latest_gen {
+                            if let Ok(mut cache) = self.compiled_by_locale.write() {
+                                cache.put(locale, Arc::clone(&compiled));
+                            }
+                        }
+                        if let Some(tx) = guard.tx.take() {
+                            let _ = tx.send(Some(Ok(Arc::clone(&compiled))));
+                        }
+                        Ok(compiled)
+                    }
+                    Err(err) => {
+                        let msg = err.to_string();
+                        if let Some(tx) = guard.tx.take() {
+                            let _ = tx.send(Some(Err(msg)));
+                        }
+                        Err(err)
+                    }
+                }
+            }
+        }
     }
 
     /// Returns the full searchable PoE 2 Trade catalog (`filters`, `stats`, `items`) for the
-    /// Complex Query Builder, backed by 24h SQLite cache (`trade_static_cache`).
+    /// Complex Query Builder (defaults to English global market).
     pub async fn get_catalog(
         &self,
         db: &Database,
@@ -208,10 +396,44 @@ impl TradeService {
         limiter: &GggRateLimiter,
         force_refresh: bool,
     ) -> AppResult<TradeCatalogPayload> {
+        self.get_catalog_for_locale(db, ggg_client, limiter, ClientLocale::En, force_refresh)
+            .await
+    }
+
+    pub async fn get_catalog_for_locale(
+        &self,
+        db: &Database,
+        ggg_client: &GggHttpClient,
+        limiter: &GggRateLimiter,
+        locale: ClientLocale,
+        force_refresh: bool,
+    ) -> AppResult<TradeCatalogPayload> {
         let compiled = self
-            .ensure_static_data(db, ggg_client, limiter, force_refresh)
+            .ensure_static_data_for_locale(db, ggg_client, limiter, locale, force_refresh)
             .await?;
         Ok(compiled.to_catalog_payload())
+    }
+
+    /// Returns an already-compiled static dataset for `locale` from memory or SQLite without
+    /// triggering any outbound HTTP requests.
+    pub fn cached_compiled_for_locale(
+        &self,
+        db: &Database,
+        locale: ClientLocale,
+    ) -> Option<Arc<CompiledTradeStaticData>> {
+        if let Ok(cache) = self.compiled_by_locale.read() {
+            if let Some(hit) = cache.get(locale) {
+                return Some(hit);
+            }
+        }
+        if let Ok(Some(compiled)) = load_compiled_from_db_only_for_locale(db, locale) {
+            let arc = Arc::new(compiled);
+            if let Ok(mut cache) = self.compiled_by_locale.write() {
+                cache.put(locale, Arc::clone(&arc));
+            }
+            return Some(arc);
+        }
+        None
     }
 
     /// Executes a Complex Query against live PoE 2 Trade2 (with DPAPI session when connected),
@@ -232,15 +454,30 @@ impl TradeService {
             .map(|(_, secrets)| secrets.to_cookie_header());
 
         let (rates, extra_exalt_map) = load_rates_and_currency_map(db, economy, &req.league).await;
-        let resp = run_complex_trade2_search(
+        let locale = req.source_locale;
+        let compiled = self.cached_compiled_for_locale(db, locale);
+        let matcher = compiled.as_ref().map(|c| &c.stat_matcher);
+        let dec_comma = get_locale_profile(locale).clipboard.decimal_comma;
+        let (resp, harvested_icons) = crate::trade::query_builder::run_complex_trade2_search_with_harvest(
             ggg_client,
             limiter,
             cookie_header.as_deref(),
             &req,
             &rates,
             &extra_exalt_map,
+            matcher,
+            dec_comma,
         )
         .await?;
+        if !harvested_icons.is_empty() {
+            unique_icons::persist_unique_icon_observations(
+                db,
+                "poe2",
+                locale,
+                &harvested_icons,
+                "trade2_complex_query",
+            );
+        }
 
         if let Some(saved_id) = req.saved_query_id {
             let _ = db.touch_saved_query_last_run(saved_id);
@@ -264,59 +501,93 @@ impl TradeService {
         league: &str,
         raw_text: &str,
     ) -> AppResult<QuickPriceCheckResult> {
-        // Prefer instant memory/SQLite static data when version-stamped & within 24h TTL;
-        // otherwise pull fresh PoE 2 Trade2 definitions (falling back to stale DB cache if offline).
-        let now = crate::db::unix_timestamp();
-        let cached = self.get_cached_in_mem_or_db(db);
-        let static_data = match cached {
-            Some(c) if c.is_fresh(now) => Some(c),
-            stale => match self.ensure_static_data(db, ggg_client, limiter, false).await {
-                Ok(c) => Some(c),
-                Err(err) => {
-                    warn!("Static trade2 sync unavailable during quick parse: {err}");
-                    stale
-                }
-            },
+        // 1. Detect clipboard item language BEFORE touching any static cache or network!
+        let settings = db.get_settings().unwrap_or_default();
+        let lang_setting = GameLanguageSetting::from_setting_str(&settings.game_language);
+        let source_locale = match detect_clipboard_locale(raw_text, lang_setting) {
+            LocaleDetectionResult::Resolved { locale, .. } => locale,
+            LocaleDetectionResult::OverrideMismatch { message, .. } => {
+                return Err(AppError::InvalidInput(message));
+            }
+            LocaleDetectionResult::AmbiguousOrMixed { message } => {
+                return Err(AppError::InvalidInput(message));
+            }
+            LocaleDetectionResult::NotAnItem => {
+                // Direct friendly InvalidInput BEFORE any cache or network I/O (never unwrap_err!).
+                return Err(AppError::InvalidInput(
+                    "Clipboard text does not appear to be a Path of Exile 2 item (missing Item Class / Rarity)."
+                        .to_string(),
+                ));
+            }
+        };
+
+        let locale_profile = get_locale_profile(source_locale);
+        let market = locale_profile.market.as_str().to_string();
+        let locale_warning = unsupported_search_message(source_locale);
+        let can_search_global = global_trade2_search_origin_for_locale(source_locale).is_some();
+
+        // 2. Load per-locale static catalog ONLY when supported on the global market (never burn
+        // network requests for Turkish DNS failures or mismatched Chinese markets).
+        let static_data = if can_search_global {
+            let now = crate::db::unix_timestamp();
+            let cached = self.get_cached_in_mem_or_db_for_locale(db, source_locale);
+            match cached {
+                Some(c) if c.is_fresh(now) => Some(c),
+                stale => match self
+                    .ensure_static_data_for_locale(db, ggg_client, limiter, source_locale, false)
+                    .await
+                {
+                    Ok(c) => Some(c),
+                    Err(err) => {
+                        warn!(
+                            "Static trade2 sync unavailable for '{}' during quick parse: {err}",
+                            source_locale.as_str()
+                        );
+                        stale
+                    }
+                },
+            }
+        } else {
+            None
         };
 
         let resolver = static_data
             .as_ref()
             .map(|c| &c.items_index as &dyn crate::clipboard::ItemBaseResolver);
-        let mut parsed = parse_full_poe2_item(raw_text, resolver)?;
+        let mut parsed =
+            crate::clipboard::parse_full_poe2_item_with_locale(raw_text, resolver, source_locale)?;
 
         // Sub-10ms local SQLite valuation index (used for currency rates, fast valuation & candidate prices)
         let (mut price_index, _) = StashPriceIndex::build_from_cached_db(db, league);
+
+        let request_id = format!(
+            "pc-{}",
+            self.parse_request_seq.fetch_add(1, Ordering::SeqCst) + 1
+        );
 
         let mut unidentified_unique_candidates: Vec<UnidentifiedUniqueCandidate> = Vec::new();
         if let Some(ref c) = static_data {
             if parsed.rarity.eq_ignore_ascii_case("Unique") {
                 if parsed.unidentified && parsed.name.trim().is_empty() {
-                    let mut candidates = c.items_index.uniques_for_base_type(&parsed.base_type);
+                    let mut candidates = c
+                        .items_index
+                        .uniques_for_base_type_in_league(&parsed.base_type, league);
                     if !candidates.is_empty() {
-                        let extra_scout = if candidates.len() > 1 {
-                            let scout_cat = infer_poe2scout_unique_category(
-                                parsed
-                                    .trade_category
-                                    .as_deref()
-                                    .or_else(|| candidates.first().map(|u| u.trade_category.as_str())),
-                                &parsed.item_class,
-                            );
-                            self.load_cold_start_scout_category(db, league, scout_cat)
-                                .await
-                        } else {
-                            Vec::new()
-                        };
-                        hydrate_unidentified_unique_candidates(
+                        // Instant non-blocking first-paint hydration from persistent sharded SQLite,
+                        // audited URL-only manifest, fresh Scout cache, ninja snapshots, & history.
+                        hydrate_unidentified_unique_candidates_for_locale(
                             db,
                             league,
+                            source_locale,
                             &price_index,
-                            &extra_scout,
+                            &[],
                             &mut candidates,
                         );
                     }
                     if candidates.len() == 1 {
                         let only = &candidates[0];
                         parsed.name = only.name.clone();
+                        parsed.disc = only.disc.clone();
                         if parsed.trade_category.is_none() && !only.trade_category.is_empty() {
                             parsed.trade_category = Some(only.trade_category.clone());
                         }
@@ -335,17 +606,23 @@ impl TradeService {
                     );
                 }
             }
-            c.stat_matcher.annotate_item(&mut parsed);
+            c.stat_matcher
+                .annotate_item_with_locale(&mut parsed, source_locale);
         }
 
         // Annotate PoE 2 Tier, Max Tier, Mod Level (Req iLvl), Affix Name, Roll Ranges & Percentile
         annotate_item_mod_levels(&mut parsed);
 
-        let mut quick_val = lookup_fast_valuation(db, league, &price_index, &parsed);
+        // Keep valuation blank for non-English localized item names unless verified English match
+        let mut quick_val = if source_locale == ClientLocale::En {
+            lookup_fast_valuation(db, league, &price_index, &parsed)
+        } else {
+            None
+        };
 
-        // If item is exchangeable and its category isn't cached in SQLite yet (fresh install),
+        // If item is exchangeable (English) and its category isn't cached in SQLite yet (fresh install),
         // fetch ONLY the inferred poe.ninja category (never hitting /api/trade2/search!)
-        if quick_val.is_none() {
+        if source_locale == ClientLocale::En && quick_val.is_none() {
             if let Some(cat_slug) = infer_exchange_ninja_category(&parsed) {
                 // Exchange categories hydrate Currency first, including when its rate has expired.
                 let _ = economy.get_category(db, league, cat_slug, false).await;
@@ -380,10 +657,7 @@ impl TradeService {
             })
             .unwrap_or_default();
 
-        let auto_select_enabled = db
-            .get_settings()
-            .map(|s| s.price_check_auto_select)
-            .unwrap_or(true);
+        let auto_select_enabled = settings.price_check_auto_select;
 
         let mut suggested_filters = build_suggested_filters(&parsed);
         let known_stat_ids = static_data
@@ -419,15 +693,19 @@ impl TradeService {
         };
 
         // Policy:
-        // - Exchangeable items (all 14 poe.ninja categories) NEVER auto-query /api/trade2/search.
+        // - Unsupported locales / separate regional markets NEVER auto-query Trade2.
+        // - Exchangeable items (all 16 poe.ninja categories) NEVER auto-query /api/trade2/search.
         // - Unidentified Uniques with 2+ base-type candidates pause on the "Select Item" picker first.
         let awaiting_unique_disambiguation = parsed.rarity.eq_ignore_ascii_case("Unique")
             && parsed.unidentified
             && parsed.name.trim().is_empty()
             && unidentified_unique_candidates.len() > 1;
-        let exchange_unavailable =
-            quick_val.is_none() && infer_exchange_ninja_category(&parsed).is_some();
-        let should_auto_search = !exchange_unavailable
+        let exchange_unavailable = source_locale == ClientLocale::En
+            && quick_val.is_none()
+            && infer_exchange_ninja_category(&parsed).is_some();
+        let should_auto_search = can_search_global
+            && static_data.is_some()
+            && !exchange_unavailable
             && !awaiting_unique_disambiguation
             && !quick_val
                 .as_ref()
@@ -448,6 +726,10 @@ impl TradeService {
             static_data_ready: static_data.is_some(),
             icon_url,
             unidentified_unique_candidates,
+            source_locale,
+            market,
+            locale_warning,
+            request_id,
         })
     }
 
@@ -464,14 +746,28 @@ impl TradeService {
         economy: &EconomyService,
         req: PriceCheckSearchRequest,
     ) -> AppResult<PriceCheckSearchResponse> {
+        // Short-circuit unsupported locales / separate regional markets BEFORE loading rates or
+        // burning any network/rate-limit budget.
+        let Some(search_origin) = global_trade2_search_origin_for_locale(req.source_locale) else {
+            return Err(AppError::InvalidInput(
+                unsupported_search_message(req.source_locale).unwrap_or_else(|| {
+                    "Price Check cannot search this game language on the global league.".to_string()
+                }),
+            ));
+        };
+
         let (active, mut cancel_rx) = self.begin_search();
         let seq = active.seq;
 
-        // Optional session cookie (public trade2 works unauthenticated too, but sends session if present)
-        let cookie_header = auth
-            .load_decrypted_session(db)
-            .ok()
-            .map(|(_, secrets)| secrets.to_cookie_header());
+        // Exact-origin credential isolation: ONLY load the `www.pathofexile.com` session cookie
+        // when the target search origin is strictly `https://www.pathofexile.com`.
+        let cookie_header = if crate::net::ggg_client::is_www_session_origin(search_origin) {
+            auth.load_decrypted_session(db)
+                .ok()
+                .map(|(_, secrets)| secrets.to_cookie_header())
+        } else {
+            None
+        };
 
         let (rates, extra_exalt_map) = tokio::select! {
             biased;
@@ -479,14 +775,16 @@ impl TradeService {
             rates = load_rates_and_currency_map(db, economy, &req.league) => rates,
         };
 
-        let (fractured_filter_key, identified_filter_key, unidentified_tier_key): (
+        let (fractured_filter_key, identified_filter_key, unidentified_tier_key, supported_map_filters): (
             Option<String>,
             Option<String>,
             Option<String>,
+            Option<HashSet<String>>,
         ) = self
-            .get_cached_in_mem_or_db(db)
-            .and_then(|c| {
-                c.filters_schema
+            .get_cached_in_mem_or_db_for_locale(db, req.source_locale)
+            .map(|c| {
+                let (frac, ident, unid_tier) = c
+                    .filters_schema
                     .iter()
                     .find(|g| g.id == "misc_filters")
                     .map(|g| {
@@ -507,12 +805,27 @@ impl TradeService {
                             .map(|f| f.id.clone());
                         (frac, ident, unid_tier)
                     })
+                    .unwrap_or_else(|| {
+                        (
+                            None,
+                            Some("identified".to_string()),
+                            Some("unidentified_tier".to_string()),
+                        )
+                    });
+                let map_set = c
+                    .filters_schema
+                    .iter()
+                    .find(|g| g.id == "map_filters")
+                    .map(|g| g.filters.iter().map(|f| f.id.clone()).collect::<HashSet<_>>())
+                    .filter(|s| !s.is_empty());
+                (frac, ident, unid_tier, map_set)
             })
             .unwrap_or_else(|| {
                 (
                     None,
                     Some("identified".to_string()),
                     Some("unidentified_tier".to_string()),
+                    None,
                 )
             });
 
@@ -520,12 +833,13 @@ impl TradeService {
             fractured: fractured_filter_key.as_deref(),
             identified: identified_filter_key.as_deref(),
             unidentified_tier: unidentified_tier_key.as_deref(),
+            supported_map_filters: supported_map_filters.as_ref(),
         };
 
-        let resp = tokio::select! {
+        let (resp, harvested_icons) = tokio::select! {
             biased;
             _ = cancel_rx => return Err(AppError::Cancelled),
-            res = run_live_trade2_search_with_misc_schema(
+            res = crate::trade::search::run_live_trade2_search_with_misc_schema_and_harvest(
                 ggg_client,
                 limiter,
                 cookie_header.as_deref(),
@@ -535,6 +849,15 @@ impl TradeService {
                 misc_schema_keys,
             ) => res?,
         };
+        if !harvested_icons.is_empty() {
+            unique_icons::persist_unique_icon_observations(
+                db,
+                "poe2",
+                req.source_locale,
+                &harvested_icons,
+                "trade2_search",
+            );
+        }
 
         // Never write stale history if a newer search or explicit cancel superseded this call,
         // or if the search fast-failed due to rate limiting.
@@ -549,7 +872,12 @@ impl TradeService {
             // Store full ParsedPoe2Item inside parsed_item_json? Wait: `PoEItemTooltip` expects
             // `RichItemMetadata` fields at the top level! So store `RichItemMetadata` merged with
             // `rawText` so BOTH `PoEItemTooltip` AND "Reopen Check" work seamlessly!
-            let enriched_json = build_history_item_json(item, &parsed_item_json);
+            let enriched_json = build_history_item_json(
+                item,
+                &parsed_item_json,
+                req.source_locale,
+                get_locale_profile(req.source_locale).market.as_str(),
+            );
 
             let history_name = if !item.name.trim().is_empty() {
                 item.name.clone()
@@ -583,67 +911,179 @@ impl TradeService {
         Ok(resp)
     }
 
-    fn get_cached_in_mem_or_db(&self, db: &Database) -> Option<Arc<CompiledTradeStaticData>> {
-        if let Ok(guard) = self.compiled.read() {
-            if let Some(ref c) = *guard {
-                return Some(Arc::clone(c));
+    fn get_cached_in_mem_or_db_for_locale(
+        &self,
+        db: &Database,
+        locale: ClientLocale,
+    ) -> Option<Arc<CompiledTradeStaticData>> {
+        if let Ok(guard) = self.compiled_by_locale.read() {
+            if let Some(c) = guard.get(locale) {
+                return Some(c);
             }
         }
-        if let Ok(Some(loaded)) = load_compiled_from_db_only(db) {
+        if let Ok(Some(loaded)) = load_compiled_from_db_only_for_locale(db, locale) {
             let arc = Arc::new(loaded);
-            if let Ok(mut guard) = self.compiled.write() {
-                *guard = Some(Arc::clone(&arc));
+            if let Ok(mut guard) = self.compiled_by_locale.write() {
+                guard.put(locale, Arc::clone(&arc));
             }
             return Some(arc);
         }
         None
     }
 
-    /// Guardrailed (`<= 2s` timeout) cold-start single-category `poe2scout` fetch.
-    /// Skips immediately if SQLite `poe2scout_unique_cache` already has rows for `league`,
-    /// or if this `(league, category)` was already warmed in-memory within 60 minutes.
-    async fn load_cold_start_scout_category(
+    /// Coalesced non-blocking background warm for `poe2scout` Unique artwork & prices.
+    /// Fetches ALL pages across ALL categories (prioritizing an active picker category first),
+    /// persists validated icon URLs into sharded SQLite `unique-icons:v1:...` (and full priced
+    /// snapshots into `poe2scout_unique_cache` when complete), and optionally emits an idempotent
+    /// `"price-check-candidates-updated"` event scoped strictly to `target_window_label`.
+    pub fn spawn_league_unique_icon_warm(
         &self,
-        db: &Database,
-        league: &str,
-        scout_category: Option<&str>,
-    ) -> Vec<UniquePriceEntry> {
-        let Some(cat) = scout_category else {
-            return Vec::new();
+        app: AppHandle,
+        league: String,
+        priority_category: Option<&'static str>,
+        picker_context: Option<(String, String, ClientLocale, Vec<UnidentifiedUniqueCandidate>)>,
+    ) {
+        let league_clean = league.trim().to_string();
+        if league_clean.is_empty() {
+            return;
+        }
+        let key = league_clean.to_ascii_lowercase();
+        enum WarmRole {
+            Owner(tokio::sync::watch::Sender<bool>),
+            Subscriber(tokio::sync::watch::Receiver<bool>),
+        }
+        let role = {
+            let mut map = self
+                .league_warm_in_flight
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(existing_rx) = map.get(&key) {
+                WarmRole::Subscriber(existing_rx.clone())
+            } else {
+                let (tx, rx) = tokio::sync::watch::channel(false);
+                map.insert(key.clone(), rx);
+                WarmRole::Owner(tx)
+            }
         };
-        if let Ok(Some(cached)) = db.get_poe2scout_unique_cache(league) {
-            if let Ok(entries) = serde_json::from_str::<Vec<UniquePriceEntry>>(&cached.payload_json)
+
+        tauri::async_runtime::spawn(async move {
+            use tauri::Manager;
+            match role {
+                WarmRole::Owner(tx) => {
+                    struct WarmCleanupGuard {
+                        app: AppHandle,
+                        key: String,
+                        tx: Option<tokio::sync::watch::Sender<bool>>,
+                    }
+                    impl Drop for WarmCleanupGuard {
+                        fn drop(&mut self) {
+                            if let Some(trade) = self.app.try_state::<TradeService>() {
+                                let mut map = trade
+                                    .league_warm_in_flight
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner());
+                                map.remove(&self.key);
+                            }
+                            if let Some(sender) = self.tx.take() {
+                                let _ = sender.send(true);
+                            }
+                        }
+                    }
+                    let _guard = WarmCleanupGuard {
+                        app: app.clone(),
+                        key: key.clone(),
+                        tx: Some(tx),
+                    };
+
+                    if let Ok(scout) = Poe2ScoutClient::new() {
+                        match scout
+                            .fetch_categories_paginated(
+                                &league_clean,
+                                crate::stash::poe2scout::UNIQUE_CATEGORIES,
+                                priority_category,
+                            )
+                            .await
+                        {
+                            Ok(outcome) if !outcome.entries.is_empty() => {
+                                let db = app.state::<Database>();
+                                let harvested = unique_icons::harvested_icons_from_scout_entries(
+                                    &outcome.entries,
+                                );
+                                unique_icons::persist_unique_icon_observations(
+                                    &db,
+                                    "poe2",
+                                    ClientLocale::En,
+                                    &harvested,
+                                    "poe2scout",
+                                );
+                                if outcome.is_complete {
+                                    let priced: Vec<UniquePriceEntry> = outcome
+                                        .entries
+                                        .iter()
+                                        .filter(|e| e.price_exalt.is_finite() && e.price_exalt > 0.0)
+                                        .cloned()
+                                        .collect();
+                                    if !priced.is_empty() {
+                                        if let Ok(payload_json) = serde_json::to_string(&priced) {
+                                            let _ = db.upsert_poe2scout_unique_cache(
+                                                &crate::db::CachedPoe2ScoutUniques {
+                                                    league: league_clean.clone(),
+                                                    fetched_at: crate::db::unix_timestamp(),
+                                                    payload_json,
+                                                },
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                            Ok(_) => {}
+                            Err(err) => {
+                                warn!("Background poe2scout warm skipped for '{league_clean}': {err}");
+                            }
+                        }
+                    }
+                }
+                WarmRole::Subscriber(mut rx) => {
+                    // Wait for the in-flight warm owner to finish before hydrating so late-opening
+                    // pickers receive fresh art and prices instead of racing an empty cache!
+                    while !*rx.borrow() {
+                        if rx.changed().await.is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if let Some((window_label, request_id, source_locale, mut candidates)) = picker_context
             {
-                if !entries.is_empty() {
-                    return Vec::new();
-                }
+                let db = app.state::<Database>();
+                let (price_index, _) = StashPriceIndex::build_from_cached_db(&db, &league_clean);
+                hydrate_unidentified_unique_candidates_for_locale(
+                    &db,
+                    &league_clean,
+                    source_locale,
+                    &price_index,
+                    &[],
+                    &mut candidates,
+                );
+                let revision = app
+                    .try_state::<TradeService>()
+                    .map(|t| t.candidates_revision_seq.fetch_add(1, Ordering::SeqCst) + 1)
+                    .unwrap_or(1);
+                let payload = PriceCheckCandidatesUpdatedPayload {
+                    request_id,
+                    league: league_clean,
+                    source_locale,
+                    revision,
+                    candidates,
+                };
+                let _ = app.emit_to(&window_label, "price-check-candidates-updated", &payload);
             }
-        }
-        let now = crate::db::unix_timestamp();
-        let cache_key = (league.to_ascii_lowercase(), cat.to_string());
-        if let Ok(guard) = self.scout_category_cache.read() {
-            if let Some((fetched_at, entries)) = guard.get(&cache_key) {
-                if now.saturating_sub(*fetched_at) < POE2SCOUT_TTL_SECS {
-                    return entries.clone();
-                }
-            }
-        }
-        match Poe2ScoutClient::fetch_category_uniques_fast(league, cat).await {
-            Ok(entries) => {
-                if let Ok(mut guard) = self.scout_category_cache.write() {
-                    guard.insert(cache_key, (now, entries.clone()));
-                }
-                entries
-            }
-            Err(err) => {
-                warn!("Cold-start poe2scout icon hydration skipped for {league}/{cat}: {err}");
-                Vec::new()
-            }
-        }
+        });
     }
 }
 
-fn infer_poe2scout_unique_category(
+pub(crate) fn infer_poe2scout_unique_category(
     trade_category: Option<&str>,
     item_class: &str,
 ) -> Option<&'static str> {
@@ -702,30 +1142,37 @@ fn infer_poe2scout_unique_category(
     None
 }
 
-/// Verified remote `cdn.poe2db.tw` artwork fallbacks (all HTTP 200 WebP, zero local art files)
-/// for multi-unique bases omitted by `poe2scout`.
-fn fallback_poe2db_unique_icon(name: &str) -> Option<&'static str> {
-    match normalize_item_lookup_key(name).as_str() {
-        "controlled metamorphosis" => {
-            Some("https://cdn.poe2db.tw/image/Art/2DItems/Jewels/BreachJewel.webp")
-        }
-        "pale sovereign's demand" => {
-            Some("https://cdn.poe2db.tw/image/Art/2DItems/Jewels/Uniques/ConquerorsDemand.webp")
-        }
-        "hinekora's will" => {
-            Some("https://cdn.poe2db.tw/image/Art/2DItems/Amulets/Uniques/HinekorasFarsight.webp")
-        }
-        _ => None,
-    }
-}
+/// Hydrates ordered remote `icon_urls` (plus backward-compatible `icon_url`) AND independent
+/// league-specific `price_exalt` / `price_divine` on unidentified Unique candidates using the
+/// canonical `unique_icons` pipeline:
+/// - Artwork layers: Variant pins -> persistent sharded `unique-icons:v1:...` -> Scout (exact pair /
+///   reviewed art-only base alias / unambiguous name) -> audited URL-only `data/unique_icon_urls_poe2.json`
+///   -> compatible ninja snapshots / exact history.
+/// - Price layers: strictly exact-pair (or unambiguous non-aliased single-variant) league prices;
+///   art-only base aliases NEVER transfer prices!
+const SCOUT_FRESHNESS_TTL_SECS: i64 = 3600;
 
-/// Hydrates remote `icon_url` and optional cached `price_exalt` / `price_divine` on unidentified
-/// Unique candidates from SQLite `poe2scout_unique_cache` (+ cold-start single-category cache),
-/// SQLite `economy_snapshots` (`poe.ninja` stash/exchange), SQLite `price_check_history`, and
-/// verified `cdn.poe2db.tw` remote fallbacks.
 pub fn hydrate_unidentified_unique_candidates(
     db: &Database,
     league: &str,
+    price_index: &StashPriceIndex,
+    extra_scout_entries: &[UniquePriceEntry],
+    candidates: &mut [UnidentifiedUniqueCandidate],
+) {
+    hydrate_unidentified_unique_candidates_for_locale(
+        db,
+        league,
+        ClientLocale::En,
+        price_index,
+        extra_scout_entries,
+        candidates,
+    );
+}
+
+pub fn hydrate_unidentified_unique_candidates_for_locale(
+    db: &Database,
+    league: &str,
+    source_locale: ClientLocale,
     price_index: &StashPriceIndex,
     extra_scout_entries: &[UniquePriceEntry],
     candidates: &mut [UnidentifiedUniqueCandidate],
@@ -734,146 +1181,224 @@ pub fn hydrate_unidentified_unique_candidates(
         return;
     }
 
-    #[derive(Default, Clone)]
-    struct HydratedMeta {
-        icon_url: String,
-        price_exalt: Option<f64>,
-        price_divine: Option<f64>,
-    }
+    let d2e = price_index
+        .rates
+        .divine_to_exalt
+        .filter(|r| r.is_finite() && *r > 0.0);
 
-    let d2e = price_index.rates.divine_to_exalt.filter(|r| r.is_finite() && *r > 0.0);
-    let mut by_pair: HashMap<(String, String), HydratedMeta> = HashMap::new();
-    let mut by_name: HashMap<String, HydratedMeta> = HashMap::new();
+    // Load persisted icon observations for the exact requested locale (never silently cross locales).
+    let persisted = unique_icons::load_all_persisted_icons(db, "poe2", source_locale);
 
-    let mut merge_meta = |name: &str,
-                          base: &str,
-                          icon: String,
-                          ex_opt: Option<f64>,
-                          div_opt: Option<f64>| {
-        let n_key = normalize_item_lookup_key(name);
-        if n_key.is_empty() {
+    let mut scout_icon_by_pair: HashMap<(String, String), String> = HashMap::new();
+    let mut scout_icon_sets_by_name: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut price_by_pair: HashMap<(String, String), (Option<f64>, Option<f64>)> = HashMap::new();
+
+    let mut record_price = |nk: &str, bk: &str, ex_opt: Option<f64>, div_opt: Option<f64>| {
+        if bk.is_empty() {
             return;
         }
-        let b_key = normalize_item_lookup_key(base);
-        let apply = |slot: &mut HydratedMeta| {
-            if slot.icon_url.is_empty() && !icon.is_empty() {
-                slot.icon_url = icon.clone();
-            }
-            if slot.price_exalt.is_none() {
-                if let Some(ex) = ex_opt.filter(|v| v.is_finite() && *v > 0.0) {
-                    slot.price_exalt = Some(ex);
-                }
-            }
-            if slot.price_divine.is_none() {
-                if let Some(div) = div_opt.filter(|v| v.is_finite() && *v > 0.0) {
-                    slot.price_divine = Some(div);
-                } else if let (Some(ex), Some(rate)) = (slot.price_exalt, d2e) {
-                    slot.price_divine = Some(ex / rate);
-                }
-            }
-        };
-        if !b_key.is_empty() {
-            apply(by_pair.entry((n_key.clone(), b_key)).or_default());
+        let ex = ex_opt.filter(|v| v.is_finite() && *v > 0.0);
+        let div = div_opt
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .or_else(|| ex.and_then(|e| d2e.map(|r| e / r)));
+        if ex.is_none() && div.is_none() {
+            return;
         }
-        apply(by_name.entry(n_key).or_default());
+        let slot = price_by_pair
+            .entry((nk.to_string(), bk.to_string()))
+            .or_insert((None, None));
+        if slot.0.is_none() {
+            slot.0 = ex;
+        }
+        if slot.1.is_none() {
+            slot.1 = div;
+        }
     };
 
-    // 1. SQLite `poe2scout_unique_cache` (web.poecdn.com artwork + Exalt prices)
+    let mut ingest_scout = |u: &UniquePriceEntry, accept_price: bool| {
+        let nk = unique_icons::normalize_unique_lookup_key(&u.name);
+        let bk = unique_icons::normalize_unique_lookup_key(&u.base_type);
+        if nk.is_empty() {
+            return;
+        }
+        if let Some(valid_url) = unique_icons::validate_unique_icon_url(&u.icon_url) {
+            if !unique_icons::is_inconsistent_upstream_icon(&nk, &bk, &valid_url) {
+                if !bk.is_empty() {
+                    scout_icon_by_pair
+                        .entry((nk.clone(), bk.clone()))
+                        .or_insert_with(|| valid_url.clone());
+                }
+                scout_icon_sets_by_name
+                    .entry(nk.clone())
+                    .or_default()
+                    .insert(valid_url);
+            }
+        }
+        if accept_price {
+            let ex = (u.price_exalt.is_finite() && u.price_exalt > 0.0).then_some(u.price_exalt);
+            record_price(&nk, &bk, ex, None);
+        }
+    };
+
+    // 1. SQLite `poe2scout_unique_cache` — require fresh snapshot (<= 1h) for prices!
+    let now_ts = crate::db::unix_timestamp();
     if let Ok(Some(cached)) = db.get_poe2scout_unique_cache(league) {
+        let is_fresh = now_ts.saturating_sub(cached.fetched_at) <= SCOUT_FRESHNESS_TTL_SECS;
         if let Ok(entries) = serde_json::from_str::<Vec<UniquePriceEntry>>(&cached.payload_json) {
-            for u in entries {
-                let icon = normalize_scout_icon_url(&u.icon_url);
-                let ex = (u.price_exalt.is_finite() && u.price_exalt > 0.0).then_some(u.price_exalt);
-                let div = ex.and_then(|e| d2e.map(|r| e / r));
-                merge_meta(&u.name, &u.base_type, icon, ex, div);
+            for u in &entries {
+                ingest_scout(u, is_fresh);
+            }
+        }
+    }
+    // 1B. Optional caller-provided fresh Scout entries
+    for u in extra_scout_entries {
+        ingest_scout(u, true);
+    }
+
+    let mut scout_unambiguous_by_name: HashMap<String, String> = HashMap::new();
+    for (nk, set) in scout_icon_sets_by_name {
+        if set.len() == 1 {
+            if let Some(only) = set.into_iter().next() {
+                scout_unambiguous_by_name.insert(nk, only);
             }
         }
     }
 
-    // 1B. Optional bounded cold-start single-category `poe2scout` entries
-    for u in extra_scout_entries {
-        let icon = normalize_scout_icon_url(&u.icon_url);
-        let ex = (u.price_exalt.is_finite() && u.price_exalt > 0.0).then_some(u.price_exalt);
-        let div = ex.and_then(|e| d2e.map(|r| e / r));
-        merge_meta(&u.name, &u.base_type, icon, ex, div);
-    }
+    // 2. SQLite `economy_snapshots` (compatible ninja snapshots) + `price_check_history`
+    let mut extra_icon_by_pair: HashMap<(String, String), String> = HashMap::new();
+    let mut extra_icon_sets_by_name: HashMap<String, HashSet<String>> = HashMap::new();
 
-    // 2. SQLite `economy_snapshots` (`poe.ninja` Unique stash & exchange snapshots -> assets.poe.ninja / web.poecdn.com)
     if let Ok(snaps) = db.list_economy_snapshots_for_league(league) {
         for snap in snaps {
             if snap.category.starts_with("stash:") {
-                if let Ok(stash_ov) = serde_json::from_str::<NinjaStashItemOverview>(&snap.payload_json) {
+                if let Ok(stash_ov) =
+                    serde_json::from_str::<NinjaStashItemOverview>(&snap.payload_json)
+                {
                     for line in stash_ov.lines {
-                        let icon = resolve_icon_url(&line.icon);
+                        let nk = unique_icons::normalize_unique_lookup_key(&line.name);
+                        let bk = unique_icons::normalize_unique_lookup_key(
+                            line.base_type.as_deref().unwrap_or(""),
+                        );
+                        if nk.is_empty() {
+                            continue;
+                        }
+                        if let Some(valid_url) = unique_icons::validate_unique_icon_url(&line.icon)
+                        {
+                            if !unique_icons::is_inconsistent_upstream_icon(&nk, &bk, &valid_url) {
+                                if !bk.is_empty() {
+                                    extra_icon_by_pair
+                                        .entry((nk.clone(), bk.clone()))
+                                        .or_insert_with(|| valid_url.clone());
+                                }
+                                extra_icon_sets_by_name
+                                    .entry(nk.clone())
+                                    .or_default()
+                                    .insert(valid_url);
+                            }
+                        }
                         let div = line.divine_value.filter(|v| v.is_finite() && *v > 0.0);
                         let ex = line
                             .exalted_value
                             .filter(|v| v.is_finite() && *v > 0.0)
                             .or_else(|| div.and_then(|d| d2e.map(|r| d * r)));
-                        let base = line.base_type.as_deref().unwrap_or("");
-                        merge_meta(&line.name, base, icon, ex, div);
-                    }
-                }
-            } else if snap.category.starts_with("exchange:") {
-                if let Ok(ex_ov) = serde_json::from_str::<NinjaExchangeOverview>(&snap.payload_json) {
-                    for item in ex_ov.items {
-                        let icon = resolve_icon_url(&item.image);
-                        if !icon.is_empty() {
-                            merge_meta(&item.name, "", icon, None, None);
-                        }
+                        record_price(&nk, &bk, ex, div);
                     }
                 }
             }
         }
     }
 
-    // 3. SQLite `price_check_history` (previously resolved Trade2 Unique icons)
     if let Ok(history) = db.list_price_check_history(None, None, 200) {
         for row in history {
             if row.rarity.eq_ignore_ascii_case("Unique") && !row.icon_url.trim().is_empty() {
-                merge_meta(
-                    &row.item_name,
-                    &row.base_type,
-                    resolve_icon_url(&row.icon_url),
-                    None,
-                    None,
-                );
+                let nk = unique_icons::normalize_unique_lookup_key(&row.item_name);
+                let bk = unique_icons::normalize_unique_lookup_key(&row.base_type);
+                if nk.is_empty() || bk.is_empty() {
+                    continue;
+                }
+                if let Some(valid_url) = unique_icons::validate_unique_icon_url(&row.icon_url) {
+                    if !unique_icons::is_inconsistent_upstream_icon(&nk, &bk, &valid_url) {
+                        extra_icon_by_pair
+                            .entry((nk.clone(), bk))
+                            .or_insert_with(|| valid_url.clone());
+                        extra_icon_sets_by_name
+                            .entry(nk)
+                            .or_default()
+                            .insert(valid_url);
+                    }
+                }
             }
         }
     }
 
-    // Apply hydrated metadata + verified `cdn.poe2db.tw` remote fallbacks onto candidates
-    for cand in candidates.iter_mut() {
-        let n_key = normalize_item_lookup_key(&cand.name);
-        let b_key = normalize_item_lookup_key(&cand.base_type);
-        let hit = by_pair
-            .get(&(n_key.clone(), b_key))
-            .or_else(|| by_name.get(&n_key));
-        if let Some(meta) = hit {
-            if cand.icon_url.is_empty() && !meta.icon_url.is_empty() {
-                cand.icon_url = meta.icon_url.clone();
-            }
-            if cand.price_exalt.is_none() {
-                cand.price_exalt = meta.price_exalt;
-            }
-            if cand.price_divine.is_none() {
-                cand.price_divine = meta.price_divine;
+    let mut extra_unambiguous_by_name: HashMap<String, String> = HashMap::new();
+    for (nk, set) in extra_icon_sets_by_name {
+        if set.len() == 1 {
+            if let Some(only) = set.into_iter().next() {
+                extra_unambiguous_by_name.insert(nk, only);
             }
         }
-        if cand.icon_url.is_empty() {
-            if let Some(url) = fallback_poe2db_unique_icon(&cand.name) {
-                cand.icon_url = url.to_string();
+    }
+
+    // Apply ordered icon_urls + independent exact-pair prices onto each candidate
+    for cand in candidates.iter_mut() {
+        let nk = unique_icons::normalize_unique_lookup_key(&cand.name);
+        let bk = unique_icons::normalize_unique_lookup_key(&cand.base_type);
+
+        let ordered_urls = unique_icons::resolve_ordered_unique_icon_urls(
+            &cand.name,
+            &cand.base_type,
+            cand.disc.as_deref(),
+            &persisted,
+            &scout_icon_by_pair,
+            &scout_unambiguous_by_name,
+            &extra_icon_by_pair,
+            &extra_unambiguous_by_name,
+        );
+        if !ordered_urls.is_empty() {
+            cand.icon_url = ordered_urls[0].clone();
+            cand.icon_urls = ordered_urls;
+        }
+
+        // Strict fresh exact `(name, base)` pair pricing ONLY — NEVER borrow a price from another
+        // base (e.g. Grand Spectrum Ruby must NEVER lend its price to Sapphire), art alias, or
+        // non-default discriminator variant. Unknown prices stay blank (`None`).
+        let is_legacy_or_disc = cand
+            .disc
+            .as_deref()
+            .is_some_and(|d| !d.trim().is_empty());
+        let exact_price = if is_legacy_or_disc {
+            None
+        } else {
+            price_by_pair.get(&(nk.clone(), bk.clone())).copied()
+        };
+        if let Some((ex_opt, div_opt)) = exact_price {
+            if cand.price_exalt.is_none() {
+                cand.price_exalt = ex_opt;
+            }
+            if cand.price_divine.is_none() {
+                cand.price_divine = div_opt;
             }
         }
     }
 }
 
-fn build_history_item_json(item: &ParsedPoe2Item, fallback_rich_json: &str) -> String {
+fn build_history_item_json(
+    item: &ParsedPoe2Item,
+    fallback_rich_json: &str,
+    source_locale: ClientLocale,
+    market: &str,
+) -> String {
     let mut val = serde_json::to_value(&item.rich_meta).unwrap_or_else(|_| {
         serde_json::from_str(fallback_rich_json).unwrap_or_else(|_| serde_json::json!({}))
     });
     if let Some(obj) = val.as_object_mut() {
         obj.insert("rawText".to_string(), serde_json::json!(item.raw_text));
+        obj.insert(
+            "sourceLocale".to_string(),
+            serde_json::json!(source_locale.as_str()),
+        );
+        obj.insert("market".to_string(), serde_json::json!(market));
     }
     serde_json::to_string(&val).unwrap_or_else(|_| fallback_rich_json.to_string())
 }
@@ -1345,14 +1870,43 @@ pub fn build_suggested_filters(item: &ParsedPoe2Item) -> PriceCheckFilterState {
     }
 
     // Primary mod filters (1:1 with mod_scorer filter indices; fractured mods default to their
-    // Explicit equivalent for normal pricing, while a dedicated Fractured twin is appended below).
+    // Explicit equivalent for normal pricing, while dedicated Fractured twins and unresolved
+    // ambiguous rows are appended below so filter indices stay 1:1).
     let mut fractured_twins: Vec<PriceCheckModFilter> = Vec::new();
+    let mut ambiguous_rows: Vec<PriceCheckModFilter> = Vec::new();
     for (mod_idx, m) in item.mods.iter().enumerate() {
         let Some(ref stat_id) = m.stat_id else {
+            if !m.ambiguous_matches.is_empty() {
+                ambiguous_rows.push(PriceCheckModFilter {
+                    stat_id: String::new(),
+                    explicit_stat_id: None,
+                    use_explicit_stat: false,
+                    enabled: false,
+                    min: None,
+                    max: None,
+                    option: None,
+                    value_capability: crate::clipboard::StatValueCapability::PresenceOnly,
+                    ambiguous_matches: m.ambiguous_matches.clone(),
+                    stat_options: Vec::new(),
+                    source_mod_index: Some(mod_idx),
+                    is_fractured_twin: false,
+                });
+            }
             continue;
         };
-        let is_key_unique_variant = is_unique && stat_id.contains('|');
-        let (min_val, max_val) = relaxed_bounds_for_mod(m.primary_value, m.negated, false, 0.10);
+        let is_key_unique_variant = is_unique
+            && (stat_id.contains('|')
+                || crate::trade::stat_matcher::is_headhunter_stealing_enchant_id(stat_id));
+        let numeric_allowed = matches!(
+            m.value_capability,
+            crate::clipboard::StatValueCapability::Numeric
+                | crate::clipboard::StatValueCapability::NumericAndOption
+        );
+        let (min_val, max_val) = if numeric_allowed {
+            relaxed_bounds_for_mod(m.primary_value, m.negated, false, 0.10)
+        } else {
+            (None, None)
+        };
         let has_explicit_eq = m.explicit_stat_id.is_some();
 
         f.mods.push(PriceCheckModFilter {
@@ -1363,6 +1917,10 @@ pub fn build_suggested_filters(item: &ParsedPoe2Item) -> PriceCheckFilterState {
             enabled: is_key_unique_variant,
             min: min_val,
             max: max_val,
+            option: m.matched_option_id.clone(),
+            value_capability: m.value_capability,
+            ambiguous_matches: Vec::new(),
+            stat_options: m.stat_options.clone(),
             source_mod_index: Some(mod_idx),
             is_fractured_twin: false,
         });
@@ -1375,12 +1933,17 @@ pub fn build_suggested_filters(item: &ParsedPoe2Item) -> PriceCheckFilterState {
                 enabled: false,
                 min: min_val,
                 max: max_val,
+                option: m.matched_option_id.clone(),
+                value_capability: m.value_capability,
+                ambiguous_matches: Vec::new(),
+                stat_options: m.stat_options.clone(),
                 source_mod_index: Some(mod_idx),
                 is_fractured_twin: true,
             });
         }
     }
     f.mods.extend(fractured_twins);
+    f.mods.extend(ambiguous_rows);
 
     f
 }
@@ -1398,9 +1961,10 @@ pub fn validate_trade2_browser_url(url: &str) -> AppResult<url::Url> {
     }
     let parsed = url::Url::parse(trimmed)
         .map_err(|e| AppError::InvalidInput(format!("Invalid trade2 URL: {e}")))?;
-    if parsed.scheme() != "https" || parsed.host_str() != Some("www.pathofexile.com") {
+    let host_ok = parsed.host_str().is_some_and(is_approved_trade2_host);
+    if parsed.scheme() != "https" || !host_ok {
         return Err(AppError::InvalidInput(
-            "Only official https://www.pathofexile.com/trade2/ URLs may be opened.".to_string(),
+            "Only official PoE 2 Trade2 HTTPS URLs may be opened.".to_string(),
         ));
     }
     if parsed.port().is_some() || !parsed.username().is_empty() || parsed.password().is_some() {
@@ -1441,6 +2005,7 @@ pub fn open_trade2_url_in_browser(url: &str) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clipboard::parse_full_poe2_item;
     use crate::stash::valuation::PricedUnit;
 
     #[test]
@@ -1568,9 +2133,10 @@ mod tests {
             price_exalt: 120.0,
             quantity: 18,
         }];
+        let fresh_ts = crate::db::unix_timestamp();
         db.upsert_poe2scout_unique_cache(&CachedPoe2ScoutUniques {
             league: league.to_string(),
-            fetched_at: 1_760_000_000,
+            fetched_at: fresh_ts,
             payload_json: serde_json::to_string(&scout_entries).unwrap(),
         })
         .unwrap();
@@ -1589,7 +2155,7 @@ mod tests {
         db.upsert_economy_snapshot(&CachedEconomySnapshot {
             league: league.to_string(),
             category: "stash:UniqueJewel".to_string(),
-            fetched_at: 1_760_000_000,
+            fetched_at: fresh_ts,
             primary_currency: "divine".to_string(),
             secondary_currency: "chaos".to_string(),
             divine_to_exalt: Some(100.0),
@@ -1613,7 +2179,9 @@ mod tests {
                 name: "Controlled Metamorphosis".to_string(),
                 base_type: "Diamond".to_string(),
                 trade_category: "jewel".to_string(),
+                disc: None,
                 icon_url: String::new(),
+                icon_urls: Vec::new(),
                 price_exalt: None,
                 price_divine: None,
             },
@@ -1621,7 +2189,9 @@ mod tests {
                 name: "From Nothing".to_string(),
                 base_type: "Diamond".to_string(),
                 trade_category: "jewel".to_string(),
+                disc: None,
                 icon_url: String::new(),
+                icon_urls: Vec::new(),
                 price_exalt: None,
                 price_divine: None,
             },
@@ -1629,7 +2199,9 @@ mod tests {
                 name: "The Adorned".to_string(),
                 base_type: "Diamond".to_string(),
                 trade_category: "jewel".to_string(),
+                disc: None,
                 icon_url: String::new(),
+                icon_urls: Vec::new(),
                 price_exalt: None,
                 price_divine: None,
             },
@@ -1637,22 +2209,29 @@ mod tests {
 
         hydrate_unidentified_unique_candidates(&db, league, &price_index, &[], &mut candidates);
 
-        // Controlled Metamorphosis -> cdn.poe2db.tw remote fallback
-        assert_eq!(
-            candidates[0].icon_url,
-            "https://cdn.poe2db.tw/image/Art/2DItems/Jewels/BreachJewel.webp"
+        // Controlled Metamorphosis -> audited URL-only manifest (zero hardcoded 3-entry list)
+        assert!(
+            candidates[0].icon_url.starts_with("https://web.poecdn.com/")
+                || candidates[0].icon_url.starts_with("https://cdn.poe2db.tw/"),
+            "expected validated manifest URL for Controlled Metamorphosis, got: {}",
+            candidates[0].icon_url
         );
-        // From Nothing -> poe2scout normalized web.poecdn.com + price
+        assert!(!candidates[0].icon_urls.is_empty());
+        // From Nothing -> poe2scout normalized web.poecdn.com + price (with manifest fallback in icon_urls)
         assert_eq!(
             candidates[1].icon_url,
             "https://web.poecdn.com/gen/image/from_nothing.png"
         );
         assert_eq!(candidates[1].price_exalt, Some(120.0));
         assert_eq!(candidates[1].price_divine, Some(1.2));
-        // The Adorned -> poe.ninja stash assets.poe.ninja + price
-        assert_eq!(
-            candidates[2].icon_url,
-            "https://assets.poe.ninja/poe2/items/jewels/theadorned.webp"
+        // The Adorned -> manifest + poe.ninja stash assets.poe.ninja in ordered icon_urls + exact price
+        assert!(
+            candidates[2]
+                .icon_urls
+                .iter()
+                .any(|u| u == "https://assets.poe.ninja/poe2/items/jewels/theadorned.webp"),
+            "expected poe.ninja fallback in icon_urls, got: {:?}",
+            candidates[2].icon_urls
         );
         assert_eq!(candidates[2].price_divine, Some(12.5));
         assert_eq!(candidates[2].price_exalt, Some(1250.0));

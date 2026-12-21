@@ -1,0 +1,6955 @@
+{
+  "result": [
+    {
+      "id": "accessory",
+      "label": "Accessories",
+      "entries": [
+        {
+          "type": "Stellar Amulet"
+        },
+        {
+          "type": "Utility Belt"
+        },
+        {
+          "type": "Heavy Belt"
+        },
+        {
+          "type": "Gold Ring"
+        },
+        {
+          "type": "Sapphire Ring"
+        },
+        {
+          "type": "Ring"
+        },
+        {
+          "type": "Gold Ring",
+          "text": "Andvarius Gold Ring",
+          "name": "Andvarius",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Stellar Amulet",
+          "text": "Astramentis Stellar Amulet",
+          "name": "Astramentis",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Solar Amulet",
+          "text": "Beacon of Azis Solar Amulet",
+          "name": "Beacon of Azis",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Loaded Belt",
+          "text": "Belmund's Bandolier Loaded Belt",
+          "name": "Belmund's Bandolier",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Two-Stone Ring",
+          "text": "Berek's Grip Two-Stone Ring",
+          "name": "Berek's Grip",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Two-Stone Ring",
+          "text": "Berek's Pass Two-Stone Ring",
+          "name": "Berek's Pass",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Two-Stone Ring",
+          "text": "Berek's Respite Two-Stone Ring",
+          "name": "Berek's Respite",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Double Belt",
+          "text": "Bijouborne Double Belt",
+          "name": "Bijouborne",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Wide Belt",
+          "text": "Birthright Buckle Wide Belt",
+          "name": "Birthright Buckle",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Amethyst Ring",
+          "text": "Blackflame Amethyst Ring",
+          "name": "Blackflame",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Iron Ring",
+          "text": "Blackheart Iron Ring",
+          "name": "Blackheart",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ruby Ring",
+          "text": "Blistering Bond Ruby Ring",
+          "name": "Blistering Bond",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Gold Amulet",
+          "text": "Bonemeld Gold Amulet",
+          "name": "Bonemeld",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Wide Belt",
+          "text": "Byrnabas Wide Belt",
+          "name": "Byrnabas",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Unset Ring",
+          "text": "Bursting Decay Unset Ring",
+          "name": "Bursting Decay",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Topaz Ring",
+          "text": "Call of the Brotherhood Topaz Ring",
+          "name": "Call of the Brotherhood",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Amber Amulet",
+          "text": "Carnage Heart Amber Amulet",
+          "name": "Carnage Heart",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Utility Belt",
+          "text": "Cat O' Nine Tails Utility Belt",
+          "name": "Cat O' Nine Tails",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Jade Amulet",
+          "text": "Choir of the Storm Jade Amulet",
+          "name": "Choir of the Storm",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Mail Belt",
+          "text": "Coward's Legacy Mail Belt",
+          "name": "Coward's Legacy",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ruby Ring",
+          "text": "Cracklecreep Ruby Ring",
+          "name": "Cracklecreep",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Fine Belt",
+          "text": "Darkness Enthroned Fine Belt",
+          "name": "Darkness Enthroned",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Emerald Ring",
+          "text": "Death Rush Emerald Ring",
+          "name": "Death Rush",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Jade Amulet",
+          "text": "Defiance of Destiny Jade Amulet",
+          "name": "Defiance of Destiny",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Lazuli Ring",
+          "text": "Doedre's Damning Lazuli Ring",
+          "name": "Doedre's Damning",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Bloodstone Amulet",
+          "text": "Dreadroar Bloodstone Amulet",
+          "name": "Dreadroar",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Sapphire Ring",
+          "text": "Dream Fragments Sapphire Ring",
+          "name": "Dream Fragments",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Veridical Chain",
+          "text": "Eventide Petals Veridical Chain",
+          "name": "Eventide Petals",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Veridical Chain",
+          "text": "Eventide Petals Runemastered Veridical Chain",
+          "name": "Eventide Petals",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Pearl Ring",
+          "text": "Evergrasping Ring Pearl Ring",
+          "name": "Evergrasping Ring",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Gold Amulet",
+          "text": "Eye of Chayula Gold Amulet",
+          "name": "Eye of Chayula",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Stellar Amulet",
+          "text": "Fellflight Stellar Amulet",
+          "name": "Fellflight",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Solar Amulet",
+          "text": "Fireflower Solar Amulet",
+          "name": "Fireflower",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Stellar Amulet",
+          "text": "Fixation of Yix Stellar Amulet",
+          "name": "Fixation of Yix",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Prismatic Ring",
+          "text": "Gifts from Above Prismatic Ring",
+          "name": "Gifts from Above",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Lazuli Ring",
+          "text": "Glowswarm Lazuli Ring",
+          "name": "Glowswarm",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Plate Belt",
+          "text": "Goregirdle Plate Belt",
+          "name": "Goregirdle",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Abyssal Signet",
+          "text": "Grip of Kulemak Abyssal Signet",
+          "name": "Grip of Kulemak",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Heavy Belt",
+          "text": "Headhunter Heavy Belt",
+          "name": "Headhunter",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Pearl Ring",
+          "text": "Heartbound Loop Pearl Ring",
+          "name": "Heartbound Loop",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Stellar Amulet",
+          "text": "Hinekora's Sight Stellar Amulet",
+          "name": "Hinekora's Sight",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Stellar Amulet",
+          "text": "Hinekora's Will Stellar Amulet",
+          "name": "Hinekora's Will",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Iron Ring",
+          "text": "Icefang Orbit Iron Ring",
+          "name": "Icefang Orbit",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Crimson Amulet",
+          "text": "Idol of Uldurn Crimson Amulet",
+          "name": "Idol of Uldurn",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Crimson Amulet",
+          "text": "Igniferis Crimson Amulet",
+          "name": "Igniferis",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Solar Amulet",
+          "text": "Immaculate Adherence Solar Amulet",
+          "name": "Immaculate Adherence",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Plate Belt",
+          "text": "Molten Tenet Plate Belt",
+          "name": "Molten Tenet",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Utility Belt",
+          "text": "Ingenuity Utility Belt",
+          "name": "Ingenuity",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ring",
+          "text": "Kalandra's Touch Ring",
+          "name": "Kalandra's Touch",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Linen Belt",
+          "text": "Keelhaul Linen Belt",
+          "name": "Keelhaul",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Topaz Ring",
+          "text": "Levinstone Topaz Ring",
+          "name": "Levinstone",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Lapis Amulet",
+          "text": "Ligurium Talisman Lapis Amulet",
+          "name": "Ligurium Talisman",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Utility Belt",
+          "text": "Mageblood Utility Belt",
+          "name": "Mageblood",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Rawhide Belt",
+          "text": "Meginord's Girdle Rawhide Belt",
+          "name": "Meginord's Girdle",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Linen Belt",
+          "text": "Midnight Braid Linen Belt",
+          "name": "Midnight Braid",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Rawhide Belt",
+          "text": "Midnight Braid Rawhide Belt (Legacy)",
+          "name": "Midnight Braid",
+          "disc": "legacy",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Amethyst Ring",
+          "text": "Ming's Heart Amethyst Ring",
+          "name": "Ming's Heart",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Lunar Amulet",
+          "text": "Nighthowl Lunar Amulet",
+          "name": "Nighthowl",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Amethyst Ring",
+          "text": "Original Sin Amethyst Ring",
+          "name": "Original Sin",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Gold Ring",
+          "text": "Perandus Seal Gold Ring",
+          "name": "Perandus Seal",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Sapphire Ring",
+          "text": "Polcirkeln Sapphire Ring",
+          "name": "Polcirkeln",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Iron Ring",
+          "text": "Prized Pain Iron Ring",
+          "name": "Prized Pain",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Scarlet Pendant",
+          "text": "Reins of the Lord Scarlet Pendant",
+          "name": "Reins of the Lord",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Amber Amulet",
+          "text": "Revered Resin Amber Amulet",
+          "name": "Revered Resin",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Lunar Amulet",
+          "text": "Rondel of Fragility Lunar Amulet",
+          "name": "Rondel of Fragility",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ornate Belt",
+          "text": "Ryslatha's Coil Ornate Belt",
+          "name": "Ryslatha's Coil",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Lazuli Ring",
+          "text": "Seed of Cataclysm Lazuli Ring",
+          "name": "Seed of Cataclysm",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ring",
+          "text": "Eshtera's Path Ring",
+          "name": "Eshtera's Path",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ring",
+          "text": "Safrin's Resolve Ring",
+          "name": "Safrin's Resolve",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ring",
+          "text": "Zaida's Longevity Ring",
+          "name": "Zaida's Longevity",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Gold Amulet",
+          "text": "Serpent's Egg Gold Amulet",
+          "name": "Serpent's Egg",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Fine Belt",
+          "text": "Shavronne's Satchel Fine Belt",
+          "name": "Shavronne's Satchel",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ornate Belt",
+          "text": "Siegebreaker Ornate Belt",
+          "name": "Siegebreaker",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Pearl Ring",
+          "text": "Snakepit Pearl Ring",
+          "name": "Snakepit",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Plate Belt",
+          "text": "Solerai's Radiance Plate Belt",
+          "name": "Solerai's Radiance",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Long Belt",
+          "text": "Soul Tether Long Belt",
+          "name": "Soul Tether",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Lapis Amulet",
+          "text": "Stone of Lazhwar Lapis Amulet",
+          "name": "Stone of Lazhwar",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Stellar Amulet",
+          "text": "Strugglescream Stellar Amulet",
+          "name": "Strugglescream",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Jade Amulet",
+          "text": "Surefooted Sigil Jade Amulet",
+          "name": "Surefooted Sigil",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Bloodstone Amulet",
+          "text": "The Anvil Bloodstone Amulet",
+          "name": "The Anvil",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Topaz Ring",
+          "text": "The Burrower Topaz Ring",
+          "name": "The Burrower",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Azure Amulet",
+          "text": "The Everlasting Gaze Azure Amulet",
+          "name": "The Everlasting Gaze",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Wide Belt",
+          "text": "The Gnashing Sash Wide Belt",
+          "name": "The Gnashing Sash",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Lapis Amulet",
+          "text": "The Pandemonius Lapis Amulet",
+          "name": "The Pandemonius",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Prismatic Ring",
+          "text": "The Taming Prismatic Ring",
+          "name": "The Taming",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Emerald Ring",
+          "text": "Thief's Torment Emerald Ring",
+          "name": "Thief's Torment",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Rawhide Belt",
+          "text": "Umbilicus Immortalis Rawhide Belt",
+          "name": "Umbilicus Immortalis",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Linen Belt",
+          "text": "Umbilicus Immortalis Linen Belt (Legacy)",
+          "name": "Umbilicus Immortalis",
+          "disc": "legacy",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Azure Amulet",
+          "text": "Ungil's Harmony Azure Amulet",
+          "name": "Ungil's Harmony",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Amethyst Ring",
+          "text": "Veilpiercer Amethyst Ring",
+          "name": "Veilpiercer",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Iron Ring",
+          "text": "Venopuncture Iron Ring",
+          "name": "Venopuncture",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Gold Ring",
+          "text": "Ventor's Gamble Gold Ring",
+          "name": "Ventor's Gamble",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Emerald Ring",
+          "text": "Vigilant View Emerald Ring",
+          "name": "Vigilant View",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Lapis Amulet",
+          "text": "Vile Communion Lapis Amulet",
+          "name": "Vile Communion",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Heavy Belt",
+          "text": "Waistgate Heavy Belt",
+          "name": "Waistgate",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Heavy Belt",
+          "text": "Waistgate Runemastered Heavy Belt",
+          "name": "Waistgate",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Sapphire Ring",
+          "text": "Whisper of the Brotherhood Sapphire Ring",
+          "name": "Whisper of the Brotherhood",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Amber Amulet",
+          "text": "Xoph's Blood Amber Amulet",
+          "name": "Xoph's Blood",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Bloodstone Amulet",
+          "text": "Yoke of Suffering Bloodstone Amulet",
+          "name": "Yoke of Suffering",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Heavy Belt",
+          "text": "Zerphi's Genesis Heavy Belt",
+          "name": "Zerphi's Genesis",
+          "flags": {
+            "unique": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "armour",
+      "label": "Armour",
+      "entries": [
+        {
+          "type": "Vagabond Armour"
+        },
+        {
+          "type": "Knight Armour"
+        },
+        {
+          "type": "Grand Regalia"
+        },
+        {
+          "type": "Threaded Shoes"
+        },
+        {
+          "type": "Velour Shoes"
+        },
+        {
+          "type": "Chain Tiara"
+        },
+        {
+          "type": "Spiritbone Crown"
+        },
+        {
+          "type": "Grand Cuisses",
+          "text": "Ab Aeterno Grand Cuisses",
+          "name": "Ab Aeterno",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Grand Cuisses",
+          "text": "Ab Aeterno Runemastered Grand Cuisses",
+          "name": "Ab Aeterno",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Goliath Greathelm",
+          "text": "Abyssus Goliath Greathelm",
+          "name": "Abyssus",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Deified Crest Shield",
+          "text": "Aegis Aurora Deified Crest Shield",
+          "name": "Aegis Aurora",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Burnished Gauntlets",
+          "text": "Pledge of Absolution Burnished Gauntlets",
+          "name": "Pledge of Absolution",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Burnished Gauntlets",
+          "text": "Pledge of Absolution Runemastered Burnished Gauntlets",
+          "name": "Pledge of Absolution",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Blazon Crest Shield",
+          "text": "Alkem Eira Blazon Crest Shield",
+          "name": "Alkem Eira",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Blazon Crest Shield",
+          "text": "Alkem Eira Runemastered Blazon Crest Shield",
+          "name": "Alkem Eira",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Plumed Cap",
+          "text": "Alpha's Howl Plumed Cap",
+          "name": "Alpha's Howl",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Plumed Cap",
+          "text": "Alpha's Howl Runemastered Plumed Cap",
+          "name": "Alpha's Howl",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Voodoo Focus",
+          "text": "Apep's Supremacy Voodoo Focus",
+          "name": "Apep's Supremacy",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Voodoo Focus",
+          "text": "Apep's Supremacy Runemastered Voodoo Focus",
+          "name": "Apep's Supremacy",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Hermit Garb",
+          "text": "Apron of Emiran Hermit Garb",
+          "name": "Apron of Emiran",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Hermit Garb",
+          "text": "Apron of Emiran Runemastered Hermit Garb",
+          "name": "Apron of Emiran",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Hardwood Targe",
+          "text": "Arvil's Wheel Hardwood Targe",
+          "name": "Arvil's Wheel",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Hardwood Targe",
+          "text": "Arvil's Wheel Runemastered Hardwood Targe",
+          "name": "Arvil's Wheel",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Pathfinder Coat",
+          "text": "Ashrend Pathfinder Coat",
+          "name": "Ashrend",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Pathfinder Coat",
+          "text": "Ashrend Runemastered Pathfinder Coat",
+          "name": "Ashrend",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Broadhead Quiver",
+          "text": "Asphyxia's Wrath Broadhead Quiver",
+          "name": "Asphyxia's Wrath",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Closed Helm",
+          "text": "Assailum Closed Helm",
+          "name": "Assailum",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Veiled Mask",
+          "text": "Atsak's Sight Veiled Mask",
+          "name": "Atsak's Sight",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Veiled Mask",
+          "text": "Atsak's Sight Runemastered Veiled Mask",
+          "name": "Atsak's Sight",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Moulded Mitts",
+          "text": "Atziri's Acuity Moulded Mitts",
+          "name": "Atziri's Acuity",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Moulded Mitts",
+          "text": "Atziri's Acuity Runemastered Moulded Mitts",
+          "name": "Atziri's Acuity",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Gold Circlet",
+          "text": "Atziri's Disdain Gold Circlet",
+          "name": "Atziri's Disdain",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Gold Circlet",
+          "text": "Atziri's Disdain Runemastered Gold Circlet",
+          "name": "Atziri's Disdain",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Sacrificial Regalia",
+          "text": "Atziri's Splendour Sacrificial Regalia",
+          "name": "Atziri's Splendour",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Sacrificial Regalia",
+          "text": "Atziri's Splendour Runemastered Sacrificial Regalia",
+          "name": "Atziri's Splendour",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Cinched Boots",
+          "text": "Atziri's Step Cinched Boots",
+          "name": "Atziri's Step",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Cinched Boots",
+          "text": "Atziri's Step Runemastered Cinched Boots",
+          "name": "Atziri's Step",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Layered Gauntlets",
+          "text": "Aurseize Layered Gauntlets",
+          "name": "Aurseize",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Layered Gauntlets",
+          "text": "Aurseize Runemastered Layered Gauntlets",
+          "name": "Aurseize",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Threaded Shoes",
+          "text": "Beetlebite Threaded Shoes",
+          "name": "Beetlebite",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Threaded Shoes",
+          "text": "Beetlebite Runemastered Threaded Shoes",
+          "name": "Beetlebite",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Velour Shoes",
+          "text": "Beetlebite Velour Shoes (Legacy)",
+          "name": "Beetlebite",
+          "disc": "legacy",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Velour Shoes",
+          "text": "Beetlebite Runemastered Velour Shoes (Legacy)",
+          "name": "Beetlebite",
+          "disc": "legacy",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Explorer Armour",
+          "text": "Belly of the Beast Explorer Armour",
+          "name": "Belly of the Beast",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Explorer Armour",
+          "text": "Belly of the Beast Runemastered Explorer Armour",
+          "name": "Belly of the Beast",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Visceral Quiver",
+          "text": "Beyond Reach Visceral Quiver",
+          "name": "Beyond Reach",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Stone Greaves",
+          "text": "Birth of Fury Stone Greaves",
+          "name": "Birth of Fury",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Stone Greaves",
+          "text": "Birth of Fury Runemastered Stone Greaves",
+          "name": "Birth of Fury",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Feathered Robe",
+          "text": "Bitterbloom Feathered Robe",
+          "name": "Bitterbloom",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Feathered Robe",
+          "text": "Bitterbloom Runemastered Feathered Robe",
+          "name": "Bitterbloom",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Fur Plate",
+          "text": "Blackbraid Fur Plate",
+          "name": "Blackbraid",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Fur Plate",
+          "text": "Blackbraid Runeforged Fur Plate",
+          "name": "Blackbraid",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Fire Quiver",
+          "text": "Blackgleam Fire Quiver",
+          "name": "Blackgleam",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Wrapped Greathelm",
+          "text": "Black Sun Crest Wrapped Greathelm",
+          "name": "Black Sun Crest",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Wrapped Greathelm",
+          "text": "Black Sun Crest Runemastered Wrapped Greathelm",
+          "name": "Black Sun Crest",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Linen Wraps",
+          "text": "Blessed Bonds Linen Wraps",
+          "name": "Blessed Bonds",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Iron Buckler",
+          "text": "Bloodbarrier Iron Buckler",
+          "name": "Bloodbarrier",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Iron Buckler",
+          "text": "Bloodbarrier Runemastered Iron Buckler",
+          "name": "Bloodbarrier",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Fierce Greathelm",
+          "text": "Blood Price Fierce Greathelm",
+          "name": "Blood Price",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Fierce Greathelm",
+          "text": "Blood Price Runemastered Fierce Greathelm",
+          "name": "Blood Price",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Goldcast Cuffs",
+          "text": "Blueflame Bracers Goldcast Cuffs",
+          "name": "Blueflame Bracers",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Goldcast Cuffs",
+          "text": "Blueflame Bracers Runemastered Goldcast Cuffs",
+          "name": "Blueflame Bracers",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Lattice Sandals",
+          "text": "Bones of Ullr Lattice Sandals",
+          "name": "Bones of Ullr",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Lattice Sandals",
+          "text": "Bones of Ullr Runemastered Lattice Sandals",
+          "name": "Bones of Ullr",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Rusted Cuirass",
+          "text": "Bramblejack Rusted Cuirass",
+          "name": "Bramblejack",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Rusted Cuirass",
+          "text": "Bramblejack Runemastered Rusted Cuirass",
+          "name": "Bramblejack",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Laced Boots",
+          "text": "Briarpatch Laced Boots",
+          "name": "Briarpatch",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Laced Boots",
+          "text": "Briarpatch Runemastered Laced Boots",
+          "name": "Briarpatch",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Rhoahide Coat",
+          "text": "Briskwrap Rhoahide Coat",
+          "name": "Briskwrap",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Rhoahide Coat",
+          "text": "Briskwrap Runemastered Rhoahide Coat",
+          "name": "Briskwrap",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Leather Vest",
+          "text": "Bristleboar Leather Vest",
+          "name": "Bristleboar",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Leather Vest",
+          "text": "Bristleboar Runemastered Leather Vest",
+          "name": "Bristleboar",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Horned Crown",
+          "text": "Bronzebeard Horned Crown",
+          "name": "Bronzebeard",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Horned Crown",
+          "text": "Bronzebeard Runemastered Horned Crown",
+          "name": "Bronzebeard",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Lizardscale Boots",
+          "text": "Bushwhack Lizardscale Boots",
+          "name": "Bushwhack",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Lizardscale Boots",
+          "text": "Bushwhack Runemastered Lizardscale Boots",
+          "name": "Bushwhack",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Primed Quiver",
+          "text": "Cadiro's Gambit Primed Quiver",
+          "name": "Cadiro's Gambit",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Titan Mitts",
+          "text": "Caged Mammoth Titan Mitts",
+          "name": "Caged Mammoth",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ornate Buckler",
+          "text": "Calgyra's Arc Ornate Buckler",
+          "name": "Calgyra's Arc",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Ornate Buckler",
+          "text": "Calgyra's Arc Runemastered Ornate Buckler",
+          "name": "Calgyra's Arc",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Sombre Gloves",
+          "text": "Candlemaker Sombre Gloves",
+          "name": "Candlemaker",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Sombre Gloves",
+          "text": "Candlemaker Runemastered Sombre Gloves",
+          "name": "Candlemaker",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Engraved Focus",
+          "text": "Carrion Call Engraved Focus",
+          "name": "Carrion Call",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Engraved Focus",
+          "text": "Carrion Call Runemastered Engraved Focus",
+          "name": "Carrion Call",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Blacksteel Tower Shield",
+          "text": "Chernobog's Pillar Blacksteel Tower Shield",
+          "name": "Chernobog's Pillar",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Blacksteel Tower Shield",
+          "text": "Chernobog's Pillar Runemastered Blacksteel Tower Shield",
+          "name": "Chernobog's Pillar",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Havoc Raiment",
+          "text": "Cloak of Defiance Havoc Raiment",
+          "name": "Cloak of Defiance",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Havoc Raiment",
+          "text": "Cloak of Defiance Runemastered Havoc Raiment",
+          "name": "Cloak of Defiance",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Silk Robe",
+          "text": "Cloak of Flame Silk Robe",
+          "name": "Cloak of Flame",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Silk Robe",
+          "text": "Cloak of Flame Runemastered Silk Robe",
+          "name": "Cloak of Flame",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Chain Mail",
+          "text": "Coat of Red Chain Mail",
+          "name": "Coat of Red",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Chain Mail",
+          "text": "Coat of Red Runemastered Chain Mail",
+          "name": "Coat of Red",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Viper Cap",
+          "text": "Constricting Command Viper Cap",
+          "name": "Constricting Command",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Viper Cap",
+          "text": "Constricting Command Runemastered Viper Cap",
+          "name": "Constricting Command",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Heavy Crown",
+          "text": "Cornathaum Heavy Crown",
+          "name": "Cornathaum",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Heavy Crown",
+          "text": "Cornathaum Runemastered Heavy Crown",
+          "name": "Cornathaum",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Warrior Greathelm",
+          "text": "Corona of the Red Sun Warrior Greathelm",
+          "name": "Corona of the Red Sun",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Warrior Greathelm",
+          "text": "Corona of the Red Sun Runemastered Warrior Greathelm",
+          "name": "Corona of the Red Sun",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Iron Greaves",
+          "text": "Corpsewade Iron Greaves",
+          "name": "Corpsewade",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Iron Greaves",
+          "text": "Corpsewade Runemastered Iron Greaves",
+          "name": "Corpsewade",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Assassin Garb",
+          "text": "Cospri's Will Assassin Garb",
+          "name": "Cospri's Will",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Assassin Garb",
+          "text": "Cospri's Will Runemastered Assassin Garb",
+          "name": "Cospri's Will",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Gilded Vestments",
+          "text": "Couture of Crimson Gilded Vestments",
+          "name": "Couture of Crimson",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Gilded Vestments",
+          "text": "Couture of Crimson Runemastered Gilded Vestments",
+          "name": "Couture of Crimson",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Jingling Crest Shield",
+          "text": "Crest of Ardura Jingling Crest Shield",
+          "name": "Crest of Ardura",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Jingling Crest Shield",
+          "text": "Crest of Ardura Runemastered Jingling Crest Shield",
+          "name": "Crest of Ardura",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Vermeil Circlet",
+          "text": "Crown of Eyes Vermeil Circlet",
+          "name": "Crown of Eyes",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Vermeil Circlet",
+          "text": "Crown of Eyes Runemastered Vermeil Circlet",
+          "name": "Crown of Eyes",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Cultist Crown",
+          "text": "Crown of the Pale King Cultist Crown",
+          "name": "Crown of the Pale King",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Cultist Crown",
+          "text": "Crown of the Pale King Runemastered Cultist Crown",
+          "name": "Crown of the Pale King",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Iron Crown",
+          "text": "Crown of the Victor Iron Crown",
+          "name": "Crown of the Victor",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Iron Crown",
+          "text": "Crown of the Victor Runemastered Iron Crown",
+          "name": "Crown of the Victor",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Twig Circlet",
+          "text": "Crown of Thorns Twig Circlet",
+          "name": "Crown of Thorns",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Twig Circlet",
+          "text": "Crown of Thorns Runemastered Twig Circlet",
+          "name": "Crown of Thorns",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Gladiator Armour",
+          "text": "Daresso's Defiance Gladiator Armour",
+          "name": "Daresso's Defiance",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Braced Sabatons",
+          "text": "Darkray Vectors Braced Sabatons",
+          "name": "Darkray Vectors",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Braced Sabatons",
+          "text": "Darkray Vectors Runemastered Braced Sabatons",
+          "name": "Darkray Vectors",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ornate Gauntlets",
+          "text": "Death Articulated Ornate Gauntlets",
+          "name": "Death Articulated",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Doubled Gauntlets",
+          "text": "Deathblow Doubled Gauntlets",
+          "name": "Deathblow",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Doubled Gauntlets",
+          "text": "Deathblow Runemastered Doubled Gauntlets",
+          "name": "Deathblow",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Twig Focus",
+          "text": "Deathrattle Twig Focus",
+          "name": "Deathrattle",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Twig Focus",
+          "text": "Deathrattle Runemastered Twig Focus",
+          "name": "Deathrattle",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ancient Visor",
+          "text": "Decree of Acuity Ancient Visor",
+          "name": "Decree of Acuity",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Ancient Visor",
+          "text": "Decree of Acuity Runemastered Ancient Visor",
+          "name": "Decree of Acuity",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ancient Leggings",
+          "text": "Decree of Flight Ancient Leggings",
+          "name": "Decree of Flight",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Ancient Leggings",
+          "text": "Decree of Flight Runemastered Ancient Leggings",
+          "name": "Decree of Flight",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ancient Mail",
+          "text": "Decree of Loyalty Ancient Mail",
+          "name": "Decree of Loyalty",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Ancient Mail",
+          "text": "Decree of Loyalty Runemastered Ancient Mail",
+          "name": "Decree of Loyalty",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Elite Greathelm",
+          "text": "Deidbell Elite Greathelm",
+          "name": "Deidbell",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Elite Greathelm",
+          "text": "Deidbell Runemastered Elite Greathelm",
+          "name": "Deidbell",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Golden Visage",
+          "text": "Demigod's Virtue Golden Visage",
+          "name": "Demigod's Virtue",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Intricate Gloves",
+          "text": "Demon Stitcher Intricate Gloves",
+          "name": "Demon Stitcher",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Intricate Gloves",
+          "text": "Demon Stitcher Runemastered Intricate Gloves",
+          "name": "Demon Stitcher",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Splintered Tower Shield",
+          "text": "Dionadair Splintered Tower Shield",
+          "name": "Dionadair",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Splintered Tower Shield",
+          "text": "Dionadair Runemastered Splintered Tower Shield",
+          "name": "Dionadair",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Stitched Gloves",
+          "text": "Doedre's Tenure Stitched Gloves",
+          "name": "Doedre's Tenure",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Stitched Gloves",
+          "text": "Doedre's Tenure Runemastered Stitched Gloves",
+          "name": "Doedre's Tenure",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Braced Tower Shield",
+          "text": "Doomgate Braced Tower Shield",
+          "name": "Doomgate",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Braced Tower Shield",
+          "text": "Doomgate Runemastered Braced Tower Shield",
+          "name": "Doomgate",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Scale Mail",
+          "text": "Doryani's Prototype Scale Mail",
+          "name": "Doryani's Prototype",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Scale Mail",
+          "text": "Doryani's Prototype Runemastered Scale Mail",
+          "name": "Doryani's Prototype",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Bolstered Mitts",
+          "text": "Dreadfist Bolstered Mitts",
+          "name": "Dreadfist",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Bolstered Mitts",
+          "text": "Dreadfist Runemastered Bolstered Mitts",
+          "name": "Dreadfist",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Spiral Wraps",
+          "text": "Dreamer's Benediction Spiral Wraps",
+          "name": "Dreamer's Benediction",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Penetrating Quiver",
+          "text": "Drillneck Penetrating Quiver",
+          "name": "Drillneck",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Leather Buckler",
+          "text": "Dunkelhalt Leather Buckler",
+          "name": "Dunkelhalt",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Leather Buckler",
+          "text": "Dunkelhalt Runemastered Leather Buckler",
+          "name": "Dunkelhalt",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Bold Sabatons",
+          "text": "Duskblight Bold Sabatons",
+          "name": "Duskblight",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Studded Vest",
+          "text": "Dustbloom Studded Vest",
+          "name": "Dustbloom",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Studded Vest",
+          "text": "Dustbloom Runemastered Studded Vest",
+          "name": "Dustbloom",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Iron Cuirass",
+          "text": "Edyrn's Tusks Iron Cuirass",
+          "name": "Edyrn's Tusks",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Iron Cuirass",
+          "text": "Edyrn's Tusks Runemastered Iron Cuirass",
+          "name": "Edyrn's Tusks",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Antler Focus",
+          "text": "Effigy of Cruelty Antler Focus",
+          "name": "Effigy of Cruelty",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Antler Focus",
+          "text": "Effigy of Cruelty Runemastered Antler Focus",
+          "name": "Effigy of Cruelty",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Hunter Hood",
+          "text": "Elevore Hunter Hood",
+          "name": "Elevore",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Hunter Hood",
+          "text": "Elevore Runemastered Hunter Hood",
+          "name": "Elevore",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Titan Mitts",
+          "text": "Empire's Grasp Titan Mitts",
+          "name": "Empire's Grasp",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Titan Mitts",
+          "text": "Empire's Grasp Runemastered Titan Mitts",
+          "name": "Empire's Grasp",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Pilgrim Vestments",
+          "text": "Enfolding Dawn Pilgrim Vestments",
+          "name": "Enfolding Dawn",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Pilgrim Vestments",
+          "text": "Enfolding Dawn Runemastered Pilgrim Vestments",
+          "name": "Enfolding Dawn",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Guarded Helm",
+          "text": "Erian's Cobble Guarded Helm",
+          "name": "Erian's Cobble",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Guarded Helm",
+          "text": "Erian's Cobble Runemastered Guarded Helm",
+          "name": "Erian's Cobble",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Furtive Wraps",
+          "text": "Essentia Sanguis Furtive Wraps",
+          "name": "Essentia Sanguis",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Furtive Wraps",
+          "text": "Essentia Sanguis Runemastered Furtive Wraps",
+          "name": "Essentia Sanguis",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Venerable Defender",
+          "text": "Eyes of the Runefather Venerable Defender",
+          "name": "Eyes of the Runefather",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Venerable Defender",
+          "text": "Eyes of the Runefather Runemastered Venerable Defender",
+          "name": "Eyes of the Runefather",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Soldier Greathelm",
+          "text": "Ezomyte Peak Soldier Greathelm",
+          "name": "Ezomyte Peak",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Soldier Greathelm",
+          "text": "Ezomyte Peak Runemastered Soldier Greathelm",
+          "name": "Ezomyte Peak",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Stocky Mitts",
+          "text": "Facebreaker Stocky Mitts",
+          "name": "Facebreaker",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Stocky Mitts",
+          "text": "Facebreaker Runemastered Stocky Mitts",
+          "name": "Facebreaker",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Crescent Targe",
+          "text": "Feathered Fortress Crescent Targe",
+          "name": "Feathered Fortress",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Crescent Targe",
+          "text": "Feathered Fortress Runemastered Crescent Targe",
+          "name": "Feathered Fortress",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Shaded Mask",
+          "text": "Fidelio Shaded Mask",
+          "name": "Fidelio",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Chain Tiara",
+          "text": "Forbidden Gaze Chain Tiara",
+          "name": "Forbidden Gaze",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Primal Markings",
+          "text": "Forgotten Warden Primal Markings",
+          "name": "Forgotten Warden",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Primal Markings",
+          "text": "Forgotten Warden Runemastered Primal Markings",
+          "name": "Forgotten Warden",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Quilted Vest",
+          "text": "Foxshade Quilted Vest",
+          "name": "Foxshade",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Quilted Vest",
+          "text": "Foxshade Runemastered Quilted Vest",
+          "name": "Foxshade",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Embossed Boots",
+          "text": "Gamblesprint Embossed Boots",
+          "name": "Gamblesprint",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Embossed Boots",
+          "text": "Gamblesprint Runemastered Embossed Boots",
+          "name": "Gamblesprint",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Revered Vestments",
+          "text": "Geofri's Sanctuary Revered Vestments",
+          "name": "Geofri's Sanctuary",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Threaded Shoes",
+          "text": "Ghostmarch Threaded Shoes",
+          "name": "Ghostmarch",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Threaded Shoes",
+          "text": "Ghostmarch Runemastered Threaded Shoes",
+          "name": "Ghostmarch",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Tattered Robe",
+          "text": "Ghostwrithe Tattered Robe",
+          "name": "Ghostwrithe",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Tattered Robe",
+          "text": "Ghostwrithe Runemastered Tattered Robe",
+          "name": "Ghostwrithe",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Tribal Mask",
+          "text": "Glimpse of Chaos Tribal Mask",
+          "name": "Glimpse of Chaos",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Tribal Mask",
+          "text": "Glimpse of Chaos Runemastered Tribal Mask",
+          "name": "Glimpse of Chaos",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Elementalist Robe",
+          "text": "Gloamgown Elementalist Robe",
+          "name": "Gloamgown",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Elementalist Robe",
+          "text": "Gloamgown Runemastered Elementalist Robe",
+          "name": "Gloamgown",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Waxed Jacket",
+          "text": "Gloomform Waxed Jacket",
+          "name": "Gloomform",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Waxed Jacket",
+          "text": "Gloomform Runemastered Waxed Jacket",
+          "name": "Gloomform",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Felt Cap",
+          "text": "Goldrim Felt Cap",
+          "name": "Goldrim",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Felt Cap",
+          "text": "Goldrim Runemastered Felt Cap",
+          "name": "Goldrim",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Rope Cuffs",
+          "text": "Gravebind Rope Cuffs",
+          "name": "Gravebind",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Rope Cuffs",
+          "text": "Gravebind Runemastered Rope Cuffs",
+          "name": "Gravebind",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Vaal Cuirass",
+          "text": "Greed's Embrace Vaal Cuirass",
+          "name": "Greed's Embrace",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Vaal Cuirass",
+          "text": "Greed's Embrace Runemastered Vaal Cuirass",
+          "name": "Greed's Embrace",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Brimmed Helm",
+          "text": "Greymake Brimmed Helm",
+          "name": "Greymake",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Brimmed Helm",
+          "text": "Greymake Runemastered Brimmed Helm",
+          "name": "Greymake",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Firm Bracers",
+          "text": "Grip of Winter Firm Bracers",
+          "name": "Grip of Winter",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Firm Bracers",
+          "text": "Grip of Winter Runemastered Firm Bracers",
+          "name": "Grip of Winter",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Spiral Wraps",
+          "text": "Hand of Wisdom and Action Spiral Wraps",
+          "name": "Hand of Wisdom and Action",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Spiral Wraps",
+          "text": "Hand of Wisdom and Action Runemastered Spiral Wraps",
+          "name": "Hand of Wisdom and Action",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Furtive Wraps",
+          "text": "Hand of Wisdom and Action Furtive Wraps (Legacy)",
+          "name": "Hand of Wisdom and Action",
+          "disc": "legacy",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Moulded Mitts",
+          "text": "Hateforge Moulded Mitts",
+          "name": "Hateforge",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Moulded Mitts",
+          "text": "Hateforge Runemastered Moulded Mitts",
+          "name": "Hateforge",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Velvet Cap",
+          "text": "Heatshiver Velvet Cap",
+          "name": "Heatshiver",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Velvet Cap",
+          "text": "Heatshiver Runemastered Velvet Cap",
+          "name": "Heatshiver",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Rusted Greathelm",
+          "text": "Horns of Brynden Rusted Greathelm",
+          "name": "Horns of Brynden",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Rusted Greathelm",
+          "text": "Horns of Brynden Runemastered Rusted Greathelm",
+          "name": "Horns of Brynden",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Engraved Bracers",
+          "text": "Horror's Flight Engraved Bracers",
+          "name": "Horror's Flight",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Shaman Mantle",
+          "text": "Reverie Shaman Mantle",
+          "name": "Reverie",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Shaman Mantle",
+          "text": "Reverie Runemastered Shaman Mantle",
+          "name": "Reverie",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Adorned Coat",
+          "text": "Hyrri's Ire Adorned Coat",
+          "name": "Hyrri's Ire",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Adorned Coat",
+          "text": "Hyrri's Ire Runemastered Adorned Coat",
+          "name": "Hyrri's Ire",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Mail Vestments",
+          "text": "Icetomb Mail Vestments",
+          "name": "Icetomb",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Mail Vestments",
+          "text": "Icetomb Runemastered Mail Vestments",
+          "name": "Icetomb",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Sectioned Bracers",
+          "text": "Idle Hands Sectioned Bracers",
+          "name": "Idle Hands",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Sectioned Bracers",
+          "text": "Idle Hands Runemastered Sectioned Bracers",
+          "name": "Idle Hands",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Magus Tiara",
+          "text": "Indigon Magus Tiara",
+          "name": "Indigon",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Magus Tiara",
+          "text": "Indigon Runemastered Magus Tiara",
+          "name": "Indigon",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Shabby Hood",
+          "text": "Innsmouth Shabby Hood",
+          "name": "Innsmouth",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Shabby Hood",
+          "text": "Innsmouth Runemastered Shabby Hood",
+          "name": "Innsmouth",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Knight Armour",
+          "text": "Irongrasp Knight Armour",
+          "name": "Irongrasp",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Knight Armour",
+          "text": "Irongrasp Runemastered Knight Armour",
+          "name": "Irongrasp",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Vagabond Armour",
+          "text": "Irongrasp Vagabond Armour (Legacy)",
+          "name": "Irongrasp",
+          "disc": "legacy",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Vagabond Armour",
+          "text": "Irongrasp Runemastered Vagabond Armour (Legacy)",
+          "name": "Irongrasp",
+          "disc": "legacy",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Visored Helm",
+          "text": "Ironride Visored Helm",
+          "name": "Ironride",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Visored Helm",
+          "text": "Ironride Runemastered Visored Helm",
+          "name": "Ironride",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ringmail Gauntlets",
+          "text": "Jarngreipr Ringmail Gauntlets",
+          "name": "Jarngreipr",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Ringmail Gauntlets",
+          "text": "Jarngreipr Runemastered Ringmail Gauntlets",
+          "name": "Jarngreipr",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ridged Buckler",
+          "text": "Kaltenhalt Ridged Buckler",
+          "name": "Kaltenhalt",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Ridged Buckler",
+          "text": "Kaltenhalt Runemastered Ridged Buckler",
+          "name": "Kaltenhalt",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Conqueror Plate",
+          "text": "Kaom's Heart Conqueror Plate",
+          "name": "Kaom's Heart",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Conqueror Plate",
+          "text": "Kaom's Heart Runeforged Conqueror Plate",
+          "name": "Kaom's Heart",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Monument Greaves",
+          "text": "Kaom's Roots Monument Greaves",
+          "name": "Kaom's Roots",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Spiritbone Crown",
+          "text": "Keeper of the Arc Spiritbone Crown",
+          "name": "Keeper of the Arc",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Spiritbone Crown",
+          "text": "Keeper of the Arc Runemastered Spiritbone Crown",
+          "name": "Keeper of the Arc",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Buckled Wraps",
+          "text": "Killjoy Buckled Wraps",
+          "name": "Killjoy",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Buckled Wraps",
+          "text": "Killjoy Runemastered Buckled Wraps",
+          "name": "Killjoy",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Linen Wraps",
+          "text": "Killjoy Linen Wraps (Legacy)",
+          "name": "Killjoy",
+          "disc": "legacy",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Linen Wraps",
+          "text": "Killjoy Runemastered Linen Wraps (Legacy)",
+          "name": "Killjoy",
+          "disc": "legacy",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Full Plate",
+          "text": "The Biting Gale Full Plate",
+          "name": "The Biting Gale",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Full Plate",
+          "text": "The Biting Gale Runemastered Full Plate",
+          "name": "The Biting Gale",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Jewelled Gloves",
+          "text": "Kitoko's Current Jewelled Gloves",
+          "name": "Kitoko's Current",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Jewelled Gloves",
+          "text": "Kitoko's Current Runemastered Jewelled Gloves",
+          "name": "Kitoko's Current",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Hooded Mask",
+          "text": "Leer Cast Hooded Mask",
+          "name": "Leer Cast",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Hooded Mask",
+          "text": "Leer Cast Runemastered Hooded Mask",
+          "name": "Leer Cast",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Rough Greaves",
+          "text": "Legionstride Rough Greaves",
+          "name": "Legionstride",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Rough Greaves",
+          "text": "Legionstride Runemastered Rough Greaves",
+          "name": "Legionstride",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Embroidered Gloves",
+          "text": "Leopold's Applause Embroidered Gloves",
+          "name": "Leopold's Applause",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Embroidered Gloves",
+          "text": "Leopold's Applause Runemastered Embroidered Gloves",
+          "name": "Leopold's Applause",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ancestral Mail",
+          "text": "Lightning Coil Ancestral Mail",
+          "name": "Lightning Coil",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Ancestral Mail",
+          "text": "Lightning Coil Runemastered Ancestral Mail",
+          "name": "Lightning Coil",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Tempered Mitts",
+          "text": "Lochtonial Caress Tempered Mitts",
+          "name": "Lochtonial Caress",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Tempered Mitts",
+          "text": "Lochtonial Caress Runemastered Tempered Mitts",
+          "name": "Lochtonial Caress",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ornate Ringmail",
+          "text": "Loreweave Ornate Ringmail",
+          "name": "Loreweave",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Ornate Ringmail",
+          "text": "Loreweave Runemastered Ornate Ringmail",
+          "name": "Loreweave",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Straw Sandals",
+          "text": "Luminous Pace Straw Sandals",
+          "name": "Luminous Pace",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Straw Sandals",
+          "text": "Luminous Pace Runemastered Straw Sandals",
+          "name": "Luminous Pace",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Rampart Tower Shield",
+          "text": "Lycosidae Rampart Tower Shield",
+          "name": "Lycosidae",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Rampart Tower Shield",
+          "text": "Lycosidae Runemastered Rampart Tower Shield",
+          "name": "Lycosidae",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Omen Crest Shield",
+          "text": "Mahuxotl's Machination Omen Crest Shield",
+          "name": "Mahuxotl's Machination",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Fine Bracers",
+          "text": "Maligaro's Virtuosity Fine Bracers",
+          "name": "Maligaro's Virtuosity",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Fine Bracers",
+          "text": "Maligaro's Virtuosity Runemastered Fine Bracers",
+          "name": "Maligaro's Virtuosity",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Face Mask",
+          "text": "Mask of the Sanguimancer Face Mask",
+          "name": "Mask of the Sanguimancer",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Face Mask",
+          "text": "Mask of the Sanguimancer Runemastered Face Mask",
+          "name": "Mask of the Sanguimancer",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Feathered Tiara",
+          "text": "Mask of the Stitched Demon Feathered Tiara",
+          "name": "Mask of the Stitched Demon",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Feathered Tiara",
+          "text": "Mask of the Stitched Demon Runemastered Feathered Tiara",
+          "name": "Mask of the Stitched Demon",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Pelage Targe",
+          "text": "Merit of Service Pelage Targe",
+          "name": "Merit of Service",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Death Mask",
+          "text": "Mind of the Council Death Mask",
+          "name": "Mind of the Council",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Death Mask",
+          "text": "Mind of the Council Runemastered Death Mask",
+          "name": "Mind of the Council",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Grand Regalia",
+          "text": "Morior Invictus Grand Regalia",
+          "name": "Morior Invictus",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Grand Regalia",
+          "text": "Morior Invictus Runemastered Grand Regalia",
+          "name": "Morior Invictus",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Toxic Quiver",
+          "text": "Murkshaft Toxic Quiver",
+          "name": "Murkshaft",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Covert Hood",
+          "text": "Myris Uxor Covert Hood",
+          "name": "Myris Uxor",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Covert Hood",
+          "text": "Myris Uxor Runemastered Covert Hood",
+          "name": "Myris Uxor",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Bone Raiment",
+          "text": "Necromantle Bone Raiment",
+          "name": "Necromantle",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Bone Raiment",
+          "text": "Necromantle Runemastered Bone Raiment",
+          "name": "Necromantle",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Glacial Fortress",
+          "text": "Nightfall Glacial Fortress",
+          "name": "Nightfall",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Glacial Fortress",
+          "text": "Nightfall Runemastered Glacial Fortress",
+          "name": "Nightfall",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Pauascale Gloves",
+          "text": "Nightscale Pauascale Gloves",
+          "name": "Nightscale",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Pauascale Gloves",
+          "text": "Nightscale Runemastered Pauascale Gloves",
+          "name": "Nightscale",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Frayed Shoes",
+          "text": "Nightwalker Frayed Shoes",
+          "name": "Nightwalker",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Wooden Buckler",
+          "text": "Nocturne Wooden Buckler",
+          "name": "Nocturne",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Wooden Buckler",
+          "text": "Nocturne Runemastered Wooden Buckler",
+          "name": "Nocturne",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Suede Bracers",
+          "text": "Northpaw Suede Bracers",
+          "name": "Northpaw",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Suede Bracers",
+          "text": "Northpaw Runemastered Suede Bracers",
+          "name": "Northpaw",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Sigil Crest Shield",
+          "text": "Oaksworn Sigil Crest Shield",
+          "name": "Oaksworn",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Sigil Crest Shield",
+          "text": "Oaksworn Runemastered Sigil Crest Shield",
+          "name": "Oaksworn",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Stacked Sabatons",
+          "text": "Obern's Bastion Stacked Sabatons",
+          "name": "Obern's Bastion",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Stacked Sabatons",
+          "text": "Obern's Bastion Runemastered Stacked Sabatons",
+          "name": "Obern's Bastion",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Torn Gloves",
+          "text": "Painter's Servant Torn Gloves",
+          "name": "Painter's Servant",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Torn Gloves",
+          "text": "Painter's Servant Runemastered Torn Gloves",
+          "name": "Painter's Servant",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Cloaked Mail",
+          "text": "Pariah's Embrace Cloaked Mail",
+          "name": "Pariah's Embrace",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Cloaked Mail",
+          "text": "Pariah's Embrace Runemastered Cloaked Mail",
+          "name": "Pariah's Embrace",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Knight Armour",
+          "text": "Perfidy Knight Armour",
+          "name": "Perfidy",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Knight Armour",
+          "text": "Perfidy Runemastered Knight Armour",
+          "name": "Perfidy",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Gauze Wraps",
+          "text": "Plaguefinger Gauze Wraps",
+          "name": "Plaguefinger",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Gauze Wraps",
+          "text": "Plaguefinger Runemastered Gauze Wraps",
+          "name": "Plaguefinger",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Hunting Shoes",
+          "text": "Powertread Hunting Shoes",
+          "name": "Powertread",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Hunting Shoes",
+          "text": "Powertread Runemastered Hunting Shoes",
+          "name": "Powertread",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Maji Platemail",
+          "text": "Pragmatism Maji Platemail",
+          "name": "Pragmatism",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Explorer Armour",
+          "text": "Pragmatism Runemastered Explorer Armour",
+          "name": "Pragmatism",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Explorer Armour",
+          "text": "Pragmatism Explorer Armour (Legacy)",
+          "name": "Pragmatism",
+          "disc": "legacy",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Keth Raiment",
+          "text": "Prayers for Rain Keth Raiment",
+          "name": "Prayers for Rain",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Keth Raiment",
+          "text": "Prayers for Rain Runemastered Keth Raiment",
+          "name": "Prayers for Rain",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Intricate Crest Shield",
+          "text": "Prism Guardian Intricate Crest Shield",
+          "name": "Prism Guardian",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Intricate Crest Shield",
+          "text": "Prism Guardian Runemastered Intricate Crest Shield",
+          "name": "Prism Guardian",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Serpentscale Coat",
+          "text": "Quatl's Molt Serpentscale Coat",
+          "name": "Quatl's Molt",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Serpentscale Coat",
+          "text": "Quatl's Molt Runemastered Serpentscale Coat",
+          "name": "Quatl's Molt",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Smuggler Coat",
+          "text": "Queen of the Forest Smuggler Coat",
+          "name": "Queen of the Forest",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Smuggler Coat",
+          "text": "Queen of the Forest Runemastered Smuggler Coat",
+          "name": "Queen of the Forest",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Lace Hood",
+          "text": "Radiant Grief Lace Hood",
+          "name": "Radiant Grief",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Lace Hood",
+          "text": "Radiant Grief Runemastered Lace Hood",
+          "name": "Radiant Grief",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Sacred Focus",
+          "text": "Rathpith Globe Sacred Focus",
+          "name": "Rathpith Globe",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Plumed Focus",
+          "text": "Rathpith Globe Runemastered Plumed Focus",
+          "name": "Rathpith Globe",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Blunt Quiver",
+          "text": "Rearguard Blunt Quiver",
+          "name": "Rearguard",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Heraldric Tower Shield",
+          "text": "Redblade Banner Heraldric Tower Shield",
+          "name": "Redblade Banner",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Heraldric Tower Shield",
+          "text": "Redblade Banner Runemastered Heraldric Tower Shield",
+          "name": "Redblade Banner",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Anchorite Garb",
+          "text": "Redflare Conduit Anchorite Garb",
+          "name": "Redflare Conduit",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Anchorite Garb",
+          "text": "Redflare Conduit Runemastered Anchorite Garb",
+          "name": "Redflare Conduit",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Omen Crest Shield",
+          "text": "Rise of the Phoenix Omen Crest Shield",
+          "name": "Rise of the Phoenix",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Omen Crest Shield",
+          "text": "Rise of the Phoenix Runemastered Omen Crest Shield",
+          "name": "Rise of the Phoenix",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Plated Buckler",
+          "text": "Rondel de Ezo Plated Buckler",
+          "name": "Rondel de Ezo",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Plated Buckler",
+          "text": "Rondel de Ezo Runemastered Plated Buckler",
+          "name": "Rondel de Ezo",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Corvus Mantle",
+          "text": "Sacrosanctum Corvus Mantle",
+          "name": "Sacrosanctum",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Corvus Mantle",
+          "text": "Sacrosanctum Runemastered Corvus Mantle",
+          "name": "Sacrosanctum",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Emblem Crest Shield",
+          "text": "Saffell's Frame Emblem Crest Shield",
+          "name": "Saffell's Frame",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Emblem Crest Shield",
+          "text": "Saffell's Frame Runemastered Emblem Crest Shield",
+          "name": "Saffell's Frame",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Shrouded Vest",
+          "text": "Sands of Silk Shrouded Vest",
+          "name": "Sands of Silk",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Shrouded Vest",
+          "text": "Sands of Silk Runemastered Shrouded Vest",
+          "name": "Sands of Silk",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Chain Tiara",
+          "text": "Sandstorm Visage Chain Tiara",
+          "name": "Sandstorm Visage",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Chain Tiara",
+          "text": "Sandstorm Visage Runemastered Chain Tiara",
+          "name": "Sandstorm Visage",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Jade Tiara",
+          "text": "Scold's Bridle Jade Tiara",
+          "name": "Scold's Bridle",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Jade Tiara",
+          "text": "Scold's Bridle Runemastered Jade Tiara",
+          "name": "Scold's Bridle",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Tonal Focus",
+          "text": "Serpent's Lesson Tonal Focus",
+          "name": "Serpent's Lesson",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Tonal Focus",
+          "text": "Serpent's Lesson Runemastered Tonal Focus",
+          "name": "Serpent's Lesson",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Featherweight Boots",
+          "text": "Seven-League Step Featherweight Boots",
+          "name": "Seven-League Step",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Aged Cuffs",
+          "text": "Shackles of the Wretched Aged Cuffs",
+          "name": "Shackles of the Wretched",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Aged Cuffs",
+          "text": "Shackles of the Wretched Runemastered Aged Cuffs",
+          "name": "Shackles of the Wretched",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Covered Sabatons",
+          "text": "Shankgonne Covered Sabatons",
+          "name": "Shankgonne",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Covered Sabatons",
+          "text": "Shankgonne Runemastered Covered Sabatons",
+          "name": "Shankgonne",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Marabout Garb",
+          "text": "Sierran Inheritance Marabout Garb",
+          "name": "Sierran Inheritance",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Marabout Garb",
+          "text": "Sierran Inheritance Runemastered Marabout Garb",
+          "name": "Sierran Inheritance",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Arcane Raiment",
+          "text": "Silks of Veneration Arcane Raiment",
+          "name": "Silks of Veneration",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Arcane Raiment",
+          "text": "Silks of Veneration Runemastered Arcane Raiment",
+          "name": "Silks of Veneration",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Spiked Buckler",
+          "text": "Silverthorne Spiked Buckler",
+          "name": "Silverthorne",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Spiked Buckler",
+          "text": "Silverthorne Runemastered Spiked Buckler",
+          "name": "Silverthorne",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Grand Manchettes",
+          "text": "Sine Aequo Grand Manchettes",
+          "name": "Sine Aequo",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Grand Manchettes",
+          "text": "Sine Aequo Runemastered Grand Manchettes",
+          "name": "Sine Aequo",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Garment",
+          "text": "Skin of the Loyal Garment",
+          "name": "Skin of the Loyal",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Garment",
+          "text": "Skin of the Loyal Runeforged Garment",
+          "name": "Skin of the Loyal",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Spined Bracers",
+          "text": "Snakebite Spined Bracers",
+          "name": "Snakebite",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Spined Bracers",
+          "text": "Snakebite Runemastered Spined Bracers",
+          "name": "Snakebite",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Grand Visage",
+          "text": "Solus Ipse Grand Visage",
+          "name": "Solus Ipse",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Grand Visage",
+          "text": "Solus Ipse Runemastered Grand Visage",
+          "name": "Solus Ipse",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ascetic Garb",
+          "text": "Sorrowshroud Ascetic Garb",
+          "name": "Sorrowshroud",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Sacrificial Mantle",
+          "text": "Soul Mantle Sacrificial Mantle",
+          "name": "Soul Mantle",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Sacrificial Mantle",
+          "text": "Soul Mantle Runemastered Sacrificial Mantle",
+          "name": "Soul Mantle",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Penetrating Quiver",
+          "text": "Spinehail Penetrating Quiver",
+          "name": "Spinehail",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Laminate Buckler",
+          "text": "Stalwart Ode Laminate Buckler",
+          "name": "Stalwart Ode",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Leatherbound Hood",
+          "text": "Starkonja's Head Leatherbound Hood",
+          "name": "Starkonja's Head",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Leatherbound Hood",
+          "text": "Starkonja's Head Runemastered Leatherbound Hood",
+          "name": "Starkonja's Head",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Array Buckler",
+          "text": "Sunsplinter Array Buckler",
+          "name": "Sunsplinter",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Array Buckler",
+          "text": "Sunsplinter Runemastered Array Buckler",
+          "name": "Sunsplinter",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Crucible Tower Shield",
+          "text": "Svalinn Crucible Tower Shield",
+          "name": "Svalinn",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Crucible Tower Shield",
+          "text": "Svalinn Runemastered Crucible Tower Shield",
+          "name": "Svalinn",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Garment",
+          "text": "Tabula Rasa Garment",
+          "name": "Tabula Rasa",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Garment",
+          "text": "Tabula Rasa Runeforged Garment",
+          "name": "Tabula Rasa",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Silk Robe",
+          "text": "Temporalis Silk Robe",
+          "name": "Temporalis",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Silk Robe",
+          "text": "Temporalis Runemastered Silk Robe",
+          "name": "Temporalis",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Votive Raiment",
+          "text": "Tetzlapokal's Desire Votive Raiment",
+          "name": "Tetzlapokal's Desire",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Votive Raiment",
+          "text": "Tetzlapokal's Desire Runemastered Votive Raiment",
+          "name": "Tetzlapokal's Desire",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Exquisite Vest",
+          "text": "The Auspex Exquisite Vest",
+          "name": "The Auspex",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Exquisite Vest",
+          "text": "The Auspex Runemastered Exquisite Vest",
+          "name": "The Auspex",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Rogue Armour",
+          "text": "The Barrow Dweller Rogue Armour",
+          "name": "The Barrow Dweller",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Rogue Armour",
+          "text": "The Barrow Dweller Runemastered Rogue Armour",
+          "name": "The Barrow Dweller",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Hexer's Robe",
+          "text": "The Black Doubt Hexer's Robe",
+          "name": "The Black Doubt",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Hexer's Robe",
+          "text": "The Black Doubt Runemastered Hexer's Robe",
+          "name": "The Black Doubt",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Corsair Cap",
+          "text": "The Black Insignia Corsair Cap",
+          "name": "The Black Insignia",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Corsair Cap",
+          "text": "The Black Insignia Runemastered Corsair Cap",
+          "name": "The Black Insignia",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Champion Cuirass",
+          "text": "The Brass Dome Champion Cuirass",
+          "name": "The Brass Dome",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Champion Cuirass",
+          "text": "The Brass Dome Runeforged Champion Cuirass",
+          "name": "The Brass Dome",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Decorated Helm",
+          "text": "The Bringer of Rain Decorated Helm",
+          "name": "The Bringer of Rain",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Decorated Helm",
+          "text": "The Bringer of Rain Runemastered Decorated Helm",
+          "name": "The Bringer of Rain",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Destroyer Mitts",
+          "text": "The Celestial Brace Destroyer Mitts",
+          "name": "The Celestial Brace",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Heroic Armour",
+          "text": "The Coming Calamity Heroic Armour",
+          "name": "The Coming Calamity",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Heroic Armour",
+          "text": "The Coming Calamity Runemastered Heroic Armour",
+          "name": "The Coming Calamity",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Altar Robe",
+          "text": "The Covenant Altar Robe",
+          "name": "The Covenant",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Altar Robe",
+          "text": "The Covenant Runemastered Altar Robe",
+          "name": "The Covenant",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Wayfarer Jacket",
+          "text": "Vow of Naoma Wayfarer Jacket",
+          "name": "Vow of Naoma",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Wayfarer Jacket",
+          "text": "Vow of Naoma Runemastered Wayfarer Jacket",
+          "name": "Vow of Naoma",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Spiritbone Crown",
+          "text": "The Deepest Tower Spiritbone Crown",
+          "name": "The Deepest Tower",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Wicker Tiara",
+          "text": "The Devouring Diadem Wicker Tiara",
+          "name": "The Devouring Diadem",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Wicker Tiara",
+          "text": "The Devouring Diadem Runemastered Wicker Tiara",
+          "name": "The Devouring Diadem",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Crystal Focus",
+          "text": "The Eternal Spark Crystal Focus",
+          "name": "The Eternal Spark",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Crystal Focus",
+          "text": "The Eternal Spark Runemastered Crystal Focus",
+          "name": "The Eternal Spark",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Lamellar Mail",
+          "text": "The Fallen Formation Lamellar Mail",
+          "name": "The Fallen Formation",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Lavish Crown",
+          "text": "The Hallowed Monarch Lavish Crown",
+          "name": "The Hallowed Monarch",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Hewn Mask",
+          "text": "The Hollow Mask Hewn Mask",
+          "name": "The Hollow Mask",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Hewn Mask",
+          "text": "The Hollow Mask Runemastered Hewn Mask",
+          "name": "The Hollow Mask",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Closed Helm",
+          "text": "The Honoured Dead Closed Helm",
+          "name": "The Honoured Dead",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Raider Plate",
+          "text": "The Road Warrior Raider Plate",
+          "name": "The Road Warrior",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Bronze Greaves",
+          "text": "The Infinite Pursuit Bronze Greaves",
+          "name": "The Infinite Pursuit",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Bronze Greaves",
+          "text": "The Infinite Pursuit Runemastered Bronze Greaves",
+          "name": "The Infinite Pursuit",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Mail Sabatons",
+          "text": "The Knight-errant Mail Sabatons",
+          "name": "The Knight-errant",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Mail Sabatons",
+          "text": "The Knight-errant Runemastered Mail Sabatons",
+          "name": "The Knight-errant",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Sacral Quiver",
+          "text": "The Lethal Draw Sacral Quiver",
+          "name": "The Lethal Draw",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Chieftain Cuirass",
+          "text": "The Leviathan Chieftain Cuirass",
+          "name": "The Leviathan",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Tethering Bands",
+          "text": "The Master's Reach Tethering Bands",
+          "name": "The Master's Reach",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Cleric Vestments",
+          "text": "The Mutable Star Cleric Vestments",
+          "name": "The Mutable Star",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Cleric Vestments",
+          "text": "The Mutable Star Runemastered Cleric Vestments",
+          "name": "The Mutable Star",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Kalguuran Cuffs",
+          "text": "The Prisoner's Manacles Kalguuran Cuffs",
+          "name": "The Prisoner's Manacles",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Verisium Cuffs",
+          "text": "The Prisoner's Manacles Runemastered Verisium Cuffs",
+          "name": "The Prisoner's Manacles",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Scout's Vest",
+          "text": "The Rat Cage Scout's Vest",
+          "name": "The Rat Cage",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Scout's Vest",
+          "text": "The Rat Cage Runemastered Scout's Vest",
+          "name": "The Rat Cage",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Cowled Helm",
+          "text": "The Smiling Knight Cowled Helm",
+          "name": "The Smiling Knight",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Cowled Helm",
+          "text": "The Smiling Knight Runemastered Cowled Helm",
+          "name": "The Smiling Knight",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Knight Armour",
+          "text": "The Sunken Vessel Knight Armour",
+          "name": "The Sunken Vessel",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Knight Armour",
+          "text": "The Sunken Vessel Runemastered Knight Armour",
+          "name": "The Sunken Vessel",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Vaal Tower Shield",
+          "text": "The Surrender Vaal Tower Shield",
+          "name": "The Surrender",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Vaal Tower Shield",
+          "text": "The Surrender Runemastered Vaal Tower Shield",
+          "name": "The Surrender",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Stone Tower Shield",
+          "text": "The Surrender Stone Tower Shield (Legacy)",
+          "name": "The Surrender",
+          "disc": "legacy",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Volant Quiver",
+          "text": "The Thaumic Draw Volant Quiver",
+          "name": "The Thaumic Draw",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Solid Mask",
+          "text": "The Three Dragons Solid Mask",
+          "name": "The Three Dragons",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Solid Mask",
+          "text": "The Three Dragons Runemastered Solid Mask",
+          "name": "The Three Dragons",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Revered Vestments",
+          "text": "The Unleashed Revered Vestments",
+          "name": "The Unleashed",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Revered Vestments",
+          "text": "The Unleashed Runemastered Revered Vestments",
+          "name": "The Unleashed",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Tribal Mask",
+          "text": "The Vertex Tribal Mask",
+          "name": "The Vertex",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Tribal Mask",
+          "text": "The Vertex Runemastered Tribal Mask",
+          "name": "The Vertex",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Shielded Helm",
+          "text": "The Vile Knight Shielded Helm",
+          "name": "The Vile Knight",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Shielded Helm",
+          "text": "The Vile Knight Runemastered Shielded Helm",
+          "name": "The Vile Knight",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Effigial Tower Shield",
+          "text": "The Wailing Wall Effigial Tower Shield",
+          "name": "The Wailing Wall",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Leather Vest",
+          "text": "The Wanderer Leather Vest",
+          "name": "The Wanderer",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Woven Focus",
+          "text": "Threaded Light Woven Focus",
+          "name": "Threaded Light",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Woven Focus",
+          "text": "Threaded Light Runemastered Woven Focus",
+          "name": "Threaded Light",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Spired Greathelm",
+          "text": "Thrillsteel Spired Greathelm",
+          "name": "Thrillsteel",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Spired Greathelm",
+          "text": "Thrillsteel Runemastered Spired Greathelm",
+          "name": "Thrillsteel",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Utility Wraps",
+          "text": "Thunderfist Utility Wraps",
+          "name": "Thunderfist",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Utility Wraps",
+          "text": "Thunderfist Runemastered Utility Wraps",
+          "name": "Thunderfist",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Studded Boots",
+          "text": "Thunderstep Studded Boots",
+          "name": "Thunderstep",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Studded Boots",
+          "text": "Thunderstep Runemastered Studded Boots",
+          "name": "Thunderstep",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Maraketh Cuirass",
+          "text": "Titanrot Cataphract Maraketh Cuirass",
+          "name": "Titanrot Cataphract",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Maraketh Cuirass",
+          "text": "Titanrot Cataphract Runemastered Maraketh Cuirass",
+          "name": "Titanrot Cataphract",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Reefsteel Greaves",
+          "text": "Torchoak Step Reefsteel Greaves",
+          "name": "Torchoak Step",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Trimmed Greaves",
+          "text": "Trampletoe Trimmed Greaves",
+          "name": "Trampletoe",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Trimmed Greaves",
+          "text": "Trampletoe Runemastered Trimmed Greaves",
+          "name": "Trampletoe",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Riveted Mitts",
+          "text": "Treefingers Riveted Mitts",
+          "name": "Treefingers",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Riveted Mitts",
+          "text": "Treefingers Runemastered Riveted Mitts",
+          "name": "Treefingers",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Plate Gauntlets",
+          "text": "Valako's Vice Plate Gauntlets",
+          "name": "Valako's Vice",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Plate Gauntlets",
+          "text": "Valako's Vice Runemastered Plate Gauntlets",
+          "name": "Valako's Vice",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Martyr Crown",
+          "text": "Veil of the Night Martyr Crown",
+          "name": "Veil of the Night",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Martyr Crown",
+          "text": "Veil of the Night Runemastered Martyr Crown",
+          "name": "Veil of the Night",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Tenebrous Crown",
+          "text": "Vestige of Darkness Tenebrous Crown",
+          "name": "Vestige of Darkness",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Tenebrous Crown",
+          "text": "Vestige of Darkness Runemastered Tenebrous Crown",
+          "name": "Vestige of Darkness",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Beaded Circlet",
+          "text": "Visage of Ayah Beaded Circlet",
+          "name": "Visage of Ayah",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Beaded Circlet",
+          "text": "Visage of Ayah Runemastered Beaded Circlet",
+          "name": "Visage of Ayah",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Scholar's Raiment",
+          "text": "Vis Mortis Scholar's Raiment",
+          "name": "Vis Mortis",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Scholar's Raiment",
+          "text": "Vis Mortis Runemastered Scholar's Raiment",
+          "name": "Vis Mortis",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Plated Vestments",
+          "text": "Voll's Protector Plated Vestments",
+          "name": "Voll's Protector",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Ironclad Vestments",
+          "text": "Voll's Protector Runemastered Ironclad Vestments",
+          "name": "Voll's Protector",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ironclad Vestments",
+          "text": "Voll's Protector Ironclad Vestments (Legacy)",
+          "name": "Voll's Protector",
+          "disc": "legacy",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Secured Leggings",
+          "text": "Wake of Destruction Secured Leggings",
+          "name": "Wake of Destruction",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Secured Leggings",
+          "text": "Wake of Destruction Runemastered Secured Leggings",
+          "name": "Wake of Destruction",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Steel Plate",
+          "text": "Wandering Reliquary Steel Plate",
+          "name": "Wandering Reliquary",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Steel Plate",
+          "text": "Wandering Reliquary Runemastered Steel Plate",
+          "name": "Wandering Reliquary",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Wrapped Sandals",
+          "text": "Wanderlust Wrapped Sandals",
+          "name": "Wanderlust",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Wrapped Sandals",
+          "text": "Wanderlust Runemastered Wrapped Sandals",
+          "name": "Wanderlust",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Tideseer Mantle",
+          "text": "Waveshaper Tideseer Mantle",
+          "name": "Waveshaper",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Tideseer Mantle",
+          "text": "Waveshaper Runemastered Tideseer Mantle",
+          "name": "Waveshaper",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Knight Armour",
+          "text": "Widow's Reign Knight Armour",
+          "name": "Widow's Reign",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Knight Armour",
+          "text": "Widow's Reign Runemastered Knight Armour",
+          "name": "Widow's Reign",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Barricade Tower Shield",
+          "text": "Window to Paradise Barricade Tower Shield",
+          "name": "Window to Paradise",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Barricade Tower Shield",
+          "text": "Window to Paradise Runemastered Barricade Tower Shield",
+          "name": "Window to Paradise",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Feathered Sandals",
+          "text": "Windscream Feathered Sandals",
+          "name": "Windscream",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Feathered Sandals",
+          "text": "Windscream Runemastered Feathered Sandals",
+          "name": "Windscream",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Rusted Greathelm",
+          "text": "Wings of Caelyn Rusted Greathelm",
+          "name": "Wings of Caelyn",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Rusted Greathelm",
+          "text": "Wings of Caelyn Runemastered Rusted Greathelm",
+          "name": "Wings of Caelyn",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Silk Slippers",
+          "text": "Wondertrap Silk Slippers",
+          "name": "Wondertrap",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Silk Slippers",
+          "text": "Wondertrap Runemastered Silk Slippers",
+          "name": "Wondertrap",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Painted Tower Shield",
+          "text": "Wulfsbane Painted Tower Shield",
+          "name": "Wulfsbane",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Painted Tower Shield",
+          "text": "Wulfsbane Runemastered Painted Tower Shield",
+          "name": "Wulfsbane",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Strider Vest",
+          "text": "Yriel's Fostering Strider Vest",
+          "name": "Yriel's Fostering",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Strider Vest",
+          "text": "Yriel's Fostering Runemastered Strider Vest",
+          "name": "Yriel's Fostering",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Reckoner Jacket",
+          "text": "Zerphi's Serape Reckoner Jacket",
+          "name": "Zerphi's Serape",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Torment Jacket",
+          "text": "Zerphi's Serape Runemastered Torment Jacket",
+          "name": "Zerphi's Serape",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Scalper's Jacket",
+          "text": "Zerphi's Serape Scalper's Jacket (Legacy)",
+          "name": "Zerphi's Serape",
+          "disc": "legacy",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Scalper's Jacket",
+          "text": "Zerphi's Serape Runemastered Scalper's Jacket (Legacy)",
+          "name": "Zerphi's Serape",
+          "disc": "legacy",
+          "flags": {
+            "unique": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "flask",
+      "label": "Flasks",
+      "entries": [
+        {
+          "type": "Antidote Charm",
+          "text": "Arakaali's Gift Antidote Charm",
+          "name": "Arakaali's Gift",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Dousing Charm",
+          "text": "Beira's Anguish Dousing Charm",
+          "name": "Beira's Anguish",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Gargantuan Life Flask",
+          "text": "Blood of the Warrior Gargantuan Life Flask",
+          "name": "Blood of the Warrior",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Sapphire Charm",
+          "text": "Breath of the Mountains Sapphire Charm",
+          "name": "Breath of the Mountains",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Anemic Flask",
+          "text": "Cradle of Blood Anemic Flask",
+          "name": "Cradle of Blood",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Amethyst Charm",
+          "text": "Forsaken Bangle Amethyst Charm",
+          "name": "Forsaken Bangle",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Stone Charm",
+          "text": "For Utopia Stone Charm",
+          "name": "For Utopia",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Gargantuan Mana Flask",
+          "text": "Lavianga's Spirits Gargantuan Mana Flask",
+          "name": "Lavianga's Spirits",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ultimate Mana Flask",
+          "text": "Melting Maelstrom Ultimate Mana Flask",
+          "name": "Melting Maelstrom",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Thawing Charm",
+          "text": "Nascent Hope Thawing Charm",
+          "name": "Nascent Hope",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ruby Charm",
+          "text": "Ngamahu's Chosen Ruby Charm",
+          "name": "Ngamahu's Chosen",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ultimate Life Flask",
+          "text": "Olroth's Resolve Ultimate Life Flask",
+          "name": "Olroth's Resolve",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ultimate Life Flask",
+          "text": "Opportunity Ultimate Life Flask",
+          "name": "Opportunity",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Golden Charm",
+          "text": "Rite of Passage Golden Charm",
+          "name": "Rite of Passage",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Staunching Charm",
+          "text": "Sanguis Heroum Staunching Charm",
+          "name": "Sanguis Heroum",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Grounding Charm",
+          "text": "The Black Cat Grounding Charm",
+          "name": "The Black Cat",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Silver Charm",
+          "text": "The Fall of the Axe Silver Charm",
+          "name": "The Fall of the Axe",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Transcendent Mana Flask",
+          "text": "Uhtred's Chalice Transcendent Mana Flask",
+          "name": "Uhtred's Chalice",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Topaz Charm",
+          "text": "Valako's Roar Topaz Charm",
+          "name": "Valako's Roar",
+          "flags": {
+            "unique": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "jewel",
+      "label": "Jewels",
+      "entries": [
+        {
+          "type": "Emerald"
+        },
+        {
+          "type": "Diamond"
+        },
+        {
+          "type": "Sapphire"
+        },
+        {
+          "type": "Time-Lost Diamond"
+        },
+        {
+          "type": "Ruby"
+        },
+        {
+          "type": "Time-Lost Diamond",
+          "text": "Against the Darkness Time-Lost Diamond",
+          "name": "Against the Darkness",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Diamond",
+          "text": "Controlled Metamorphosis Diamond",
+          "name": "Controlled Metamorphosis",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Diamond",
+          "text": "Flesh Crucible Diamond",
+          "name": "Flesh Crucible",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Diamond",
+          "text": "From Nothing Diamond",
+          "name": "From Nothing",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ruby",
+          "text": "Grand Spectrum Ruby",
+          "name": "Grand Spectrum",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Emerald",
+          "text": "Grand Spectrum Emerald",
+          "name": "Grand Spectrum",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Sapphire",
+          "text": "Grand Spectrum Sapphire",
+          "name": "Grand Spectrum",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Diamond",
+          "text": "Heart of the Well Diamond",
+          "name": "Heart of the Well",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Timeless Jewel",
+          "text": "Heroic Tragedy Timeless Jewel",
+          "name": "Heroic Tragedy",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Diamond",
+          "text": "Megalomaniac Diamond",
+          "name": "Megalomaniac",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Diamond",
+          "text": "Pale Sovereign's Demand Diamond",
+          "name": "Pale Sovereign's Demand",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Diamond",
+          "text": "Prism of Belief Diamond",
+          "name": "Prism of Belief",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ruby",
+          "text": "Split Personality Ruby",
+          "name": "Split Personality",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Diamond",
+          "text": "The Adorned Diamond",
+          "name": "The Adorned",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Timeless Jewel",
+          "text": "Undying Hate Timeless Jewel",
+          "name": "Undying Hate",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Sapphire",
+          "text": "Voices Sapphire",
+          "name": "Voices",
+          "flags": {
+            "unique": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "map",
+      "label": "Maps",
+      "entries": [
+        {
+          "type": "Waystone (Tier 1)"
+        },
+        {
+          "type": "Waystone (Tier 10)"
+        },
+        {
+          "type": "Waystone (Tier 11)"
+        },
+        {
+          "type": "Waystone (Tier 12)"
+        },
+        {
+          "type": "Waystone (Tier 13)"
+        },
+        {
+          "type": "Waystone (Tier 14)"
+        },
+        {
+          "type": "Waystone (Tier 15)"
+        },
+        {
+          "type": "Waystone (Tier 16)"
+        },
+        {
+          "type": "Waystone (Tier 2)"
+        },
+        {
+          "type": "Waystone (Tier 3)"
+        },
+        {
+          "type": "Waystone (Tier 4)"
+        },
+        {
+          "type": "Waystone (Tier 5)"
+        },
+        {
+          "type": "Waystone (Tier 6)"
+        },
+        {
+          "type": "Waystone (Tier 7)"
+        },
+        {
+          "type": "Waystone (Tier 8)"
+        },
+        {
+          "type": "Waystone (Tier 9)"
+        },
+        {
+          "type": "Delirium Tablet",
+          "text": "Clear Skies Delirium Tablet",
+          "name": "Clear Skies",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Overseer Tablet",
+          "text": "Cruel Hegemony Overseer Tablet",
+          "name": "Cruel Hegemony",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Expedition Tablet",
+          "text": "Forgotten By Time Expedition Tablet",
+          "name": "Forgotten By Time",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ritual Tablet",
+          "text": "Freedom of Faith Ritual Tablet",
+          "name": "Freedom of Faith",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Irradiated Tablet",
+          "text": "Mastered Domain Irradiated Tablet",
+          "name": "Mastered Domain",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Overseer Tablet",
+          "text": "Season of the Hunt Overseer Tablet",
+          "name": "Season of the Hunt",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Irradiated Tablet",
+          "text": "The Grand Project Irradiated Tablet",
+          "name": "The Grand Project",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Abyss Tablet",
+          "text": "Unforeseen Consequences Abyss Tablet",
+          "name": "Unforeseen Consequences",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Irradiated Tablet",
+          "text": "Visions of Paradise Irradiated Tablet",
+          "name": "Visions of Paradise",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Breach Tablet",
+          "text": "Wraeclast Besieged Breach Tablet",
+          "name": "Wraeclast Besieged",
+          "flags": {
+            "unique": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "weapon",
+      "label": "Weapons",
+      "entries": [
+        {
+          "type": "Forked Spear"
+        },
+        {
+          "type": "Shortsword"
+        },
+        {
+          "type": "Shrine Sceptre"
+        },
+        {
+          "type": "Crude Bow"
+        },
+        {
+          "type": "Long Quarterstaff"
+        },
+        {
+          "type": "Leaden Greathammer"
+        },
+        {
+          "type": "Arced Blade"
+        },
+        {
+          "type": "Siphoning Wand",
+          "text": "Adonia's Ego Siphoning Wand",
+          "name": "Adonia's Ego",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Vampiric Longsword",
+          "text": "Agnar Vampiric Longsword",
+          "name": "Agnar",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Vampiric Longsword",
+          "text": "Agnar Runemastered Vampiric Longsword",
+          "name": "Agnar",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Barrier Quarterstaff",
+          "text": "Ako's Answer Barrier Quarterstaff",
+          "name": "Ako's Answer",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Changeling Talisman",
+          "text": "Amor Mandragora Changeling Talisman",
+          "name": "Amor Mandragora",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Changeling Talisman",
+          "text": "Amor Mandragora Runeforged Changeling Talisman",
+          "name": "Amor Mandragora",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Piercing Crossbow",
+          "text": "Ancestral Arbalest Piercing Crossbow",
+          "name": "Ancestral Arbalest",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Searing Wand",
+          "text": "Ashcaller Searing Wand",
+          "name": "Ashcaller",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Pronged Spear",
+          "text": "Atziri's Contempt Pronged Spear",
+          "name": "Atziri's Contempt",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Reflecting Staff",
+          "text": "Atziri's Rule Reflecting Staff",
+          "name": "Atziri's Rule",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Winged Dagger",
+          "text": "Belmund's Bane Winged Dagger",
+          "name": "Belmund's Bane",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Commander Sword",
+          "text": "Benevolence Commander Sword",
+          "name": "Benevolence",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Shortsword",
+          "text": "Bluetongue Shortsword",
+          "name": "Bluetongue",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Studded Greatclub",
+          "text": "Brain Rattler Studded Greatclub",
+          "name": "Brain Rattler",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Studded Greatclub",
+          "text": "Brain Rattler Runemastered Studded Greatclub",
+          "name": "Brain Rattler",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Studded Greatclub",
+          "text": "Brain Rattler Runeforged Studded Greatclub",
+          "name": "Brain Rattler",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Morning Star",
+          "text": "Brutus' Lead Sprinkler Morning Star",
+          "name": "Brutus' Lead Sprinkler",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Morning Star",
+          "text": "Brutus' Lead Sprinkler Runeforged Morning Star",
+          "name": "Brutus' Lead Sprinkler",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Wooden Club",
+          "text": "Brynhand's Mark Wooden Club",
+          "name": "Brynhand's Mark",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Wooden Club",
+          "text": "Brynhand's Mark Runeforged Wooden Club",
+          "name": "Brynhand's Mark",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Wooden Club",
+          "text": "Brynhand's Mark Runemastered Wooden Club",
+          "name": "Brynhand's Mark",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Hunting Spear",
+          "text": "Chainsting Hunting Spear",
+          "name": "Chainsting",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Hunting Spear",
+          "text": "Chainsting Runeforged Hunting Spear",
+          "name": "Chainsting",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Leaden Greathammer",
+          "text": "Chober Chaber Leaden Greathammer",
+          "name": "Chober Chaber",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Leaden Greathammer",
+          "text": "Chober Chaber Runeforged Leaden Greathammer",
+          "name": "Chober Chaber",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Aeonic Quarterstaff",
+          "text": "Collapsing Horizon Aeonic Quarterstaff",
+          "name": "Collapsing Horizon",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Acrid Wand",
+          "text": "Cursecarver Acrid Wand",
+          "name": "Cursecarver",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "War Spear",
+          "text": "Daevata's Wind War Spear",
+          "name": "Daevata's Wind",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged War Spear",
+          "text": "Daevata's Wind Runeforged War Spear",
+          "name": "Daevata's Wind",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Clasped Sceptre",
+          "text": "Death's Hand Clasped Sceptre",
+          "name": "Death's Hand",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Dualstring Bow",
+          "text": "Death's Harp Dualstring Bow",
+          "name": "Death's Harp",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Dualstring Bow",
+          "text": "Death's Harp Runeforged Dualstring Bow",
+          "name": "Death's Harp",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Composite Bow",
+          "text": "Doomfletch Composite Bow",
+          "name": "Doomfletch",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Composite Bow",
+          "text": "Doomfletch Runeforged Composite Bow",
+          "name": "Doomfletch",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Dyad Crossbow",
+          "text": "Double Vision Dyad Crossbow",
+          "name": "Double Vision",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Dyad Crossbow",
+          "text": "Double Vision Runemastered Dyad Crossbow",
+          "name": "Double Vision",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Dyad Crossbow",
+          "text": "Double Vision Runeforged Dyad Crossbow",
+          "name": "Double Vision",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Warding Quarterstaff",
+          "text": "Duality Warding Quarterstaff",
+          "name": "Duality",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Warding Quarterstaff",
+          "text": "Duality Runemastered Warding Quarterstaff",
+          "name": "Duality",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ashen Staff",
+          "text": "Dusk Vigil Ashen Staff",
+          "name": "Dusk Vigil",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Voltaic Staff",
+          "text": "Earthbound Voltaic Staff",
+          "name": "Earthbound",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Arced Blade",
+          "text": "Edge of Confluence Arced Blade",
+          "name": "Edge of Confluence",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Sickle Sword",
+          "text": "Elysium Sickle Sword",
+          "name": "Elysium",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Volatile Wand",
+          "text": "Enezun's Charge Volatile Wand",
+          "name": "Enezun's Charge",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Druidic Staff",
+          "text": "Ervig's Cane Druidic Staff",
+          "name": "Ervig's Cane",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Artillery Bow",
+          "text": "Fairgraves' Curse Artillery Bow",
+          "name": "Fairgraves' Curse",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Omen Sceptre",
+          "text": "Font of Power Omen Sceptre",
+          "name": "Font of Power",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Slim Mace",
+          "text": "Frostbreath Slim Mace",
+          "name": "Frostbreath",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Slim Mace",
+          "text": "Frostbreath Runeforged Slim Mace",
+          "name": "Frostbreath",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ashbark Talisman",
+          "text": "Fury of the King Ashbark Talisman",
+          "name": "Fury of the King",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Galvanic Wand",
+          "text": "Grasp of Undeath Galvanic Wand",
+          "name": "Grasp of Undeath",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Sanctuary Sword",
+          "text": "Greentusk Sanctuary Sword",
+          "name": "Greentusk",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Shrine Sceptre",
+          "text": "Guiding Palm Shrine Sceptre (Legacy)",
+          "name": "Guiding Palm",
+          "disc": "legacy",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Shrine Sceptre",
+          "text": "Guiding Palm of the Eye Shrine Sceptre",
+          "name": "Guiding Palm of the Eye",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Shrine Sceptre",
+          "text": "Guiding Palm of the Heart Shrine Sceptre",
+          "name": "Guiding Palm of the Heart",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Shrine Sceptre",
+          "text": "Guiding Palm of the Mind Shrine Sceptre",
+          "name": "Guiding Palm of the Mind",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Rattling Sceptre",
+          "text": "Hand of Weeping Black Rattling Sceptre",
+          "name": "Hand of Weeping Black",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Arced Blade",
+          "text": "Hiltless Arced Blade",
+          "name": "Hiltless",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Arced Blade",
+          "text": "Hiltless Runeforged Arced Blade",
+          "name": "Hiltless",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Felled Greatclub",
+          "text": "Hoghunt Felled Greatclub",
+          "name": "Hoghunt",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Felled Greatclub",
+          "text": "Hoghunt Runemastered Felled Greatclub",
+          "name": "Hoghunt",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Felled Greatclub",
+          "text": "Hoghunt Runeforged Felled Greatclub",
+          "name": "Hoghunt",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Oak Greathammer",
+          "text": "Hrimnor's Hymn Oak Greathammer",
+          "name": "Hrimnor's Hymn",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Oak Greathammer",
+          "text": "Hrimnor's Hymn Runemastered Oak Greathammer",
+          "name": "Hrimnor's Hymn",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Oak Greathammer",
+          "text": "Hrimnor's Hymn Runeforged Oak Greathammer",
+          "name": "Hrimnor's Hymn",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Familial Talisman",
+          "text": "Hysseg's Claw Familial Talisman",
+          "name": "Hysseg's Claw",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Familial Talisman",
+          "text": "Hysseg's Claw Runeforged Familial Talisman",
+          "name": "Hysseg's Claw",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Familial Talisman",
+          "text": "Hysseg's Claw Runemastered Familial Talisman",
+          "name": "Hysseg's Claw",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Charred Shortsword",
+          "text": "INCOMPLETE Charred Shortsword",
+          "name": "INCOMPLETE",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Dull Hatchet",
+          "text": "INCOMPLETE Dull Hatchet",
+          "name": "INCOMPLETE",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Skinning Knife",
+          "text": "INCOMPLETE Skinning Knife",
+          "name": "INCOMPLETE",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Light Halberd",
+          "text": "INCOMPLETE Light Halberd",
+          "name": "INCOMPLETE",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Rippled Longsword",
+          "text": "INCOMPLETE Rippled Longsword",
+          "name": "INCOMPLETE",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Chain Flail",
+          "text": "INCOMPLETE Chain Flail",
+          "name": "INCOMPLETE",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Hook Axe",
+          "text": "INCOMPLETE Hook Axe",
+          "name": "INCOMPLETE",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Corroded Longsword",
+          "text": "INCOMPLETE Corroded Longsword",
+          "name": "INCOMPLETE",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ritual Sword",
+          "text": "INCOMPLETE Ritual Sword",
+          "name": "INCOMPLETE",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Simple Dagger",
+          "text": "INCOMPLETE Simple Dagger",
+          "name": "INCOMPLETE",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Bearded Axe",
+          "text": "INCOMPLETE Bearded Axe",
+          "name": "INCOMPLETE",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Broadsword",
+          "text": "INCOMPLETE Broadsword",
+          "name": "INCOMPLETE",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Bastard Sword",
+          "text": "INCOMPLETE Bastard Sword",
+          "name": "INCOMPLETE",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Arched Greataxe",
+          "text": "INCOMPLETE Arched Greataxe",
+          "name": "INCOMPLETE",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Splintered Flail",
+          "text": "INCOMPLETE Splintered Flail",
+          "name": "INCOMPLETE",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Moon Dagger",
+          "text": "INCOMPLETE Moon Dagger",
+          "name": "INCOMPLETE",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Holy Flail",
+          "text": "INCOMPLETE Holy Flail",
+          "name": "INCOMPLETE",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Splitting Greataxe",
+          "text": "INCOMPLETE Splitting Greataxe",
+          "name": "INCOMPLETE",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Executioner Greataxe",
+          "text": "INCOMPLETE Executioner Greataxe",
+          "name": "INCOMPLETE",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Hunting Spear",
+          "text": "INCOMPLETE Hunting Spear",
+          "name": "INCOMPLETE",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "War Spear",
+          "text": "INCOMPLETE War Spear",
+          "name": "INCOMPLETE",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Vampiric Longsword",
+          "text": "INCOMPLETE Vampiric Longsword",
+          "name": "INCOMPLETE",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Twin Flail",
+          "text": "INCOMPLETE Twin Flail",
+          "name": "INCOMPLETE",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Bandit Hatchet",
+          "text": "INCOMPLETE Bandit Hatchet",
+          "name": "INCOMPLETE",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Sanctuary Sword",
+          "text": "INCOMPLETE Sanctuary Sword",
+          "name": "INCOMPLETE",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Elegant Glaive",
+          "text": "INCOMPLETE Elegant Glaive",
+          "name": "INCOMPLETE",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Extended Cleaver",
+          "text": "INCOMPLETE Extended Cleaver",
+          "name": "INCOMPLETE",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Crone Knife",
+          "text": "INCOMPLETE Crone Knife (Legacy)",
+          "name": "INCOMPLETE",
+          "disc": "legacy",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ironhead Spear",
+          "text": "INCOMPLETE Ironhead Spear (Legacy)",
+          "name": "INCOMPLETE",
+          "disc": "legacy",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Warden Bow",
+          "text": "Ironbound Warden Bow",
+          "name": "Ironbound",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Warden Bow",
+          "text": "Ironbound Runeforged Warden Bow",
+          "name": "Ironbound",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Attuned Wand",
+          "text": "Lifesprig Attuned Wand",
+          "name": "Lifesprig",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Twisted Wand",
+          "text": "Liminal Coil Twisted Wand",
+          "name": "Liminal Coil",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Heavy Bow",
+          "text": "Lioneye's Glare Heavy Bow",
+          "name": "Lioneye's Glare",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Cursed Blade",
+          "text": "Makoto Cursed Blade",
+          "name": "Makoto",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Totemic Greatclub",
+          "text": "Marohi Erqi Totemic Greatclub",
+          "name": "Marohi Erqi",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Crescent Quarterstaff",
+          "text": "Matsya Crescent Quarterstaff",
+          "name": "Matsya",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Crescent Quarterstaff",
+          "text": "Matsya Runeforged Crescent Quarterstaff",
+          "name": "Matsya",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Makeshift Crossbow",
+          "text": "Mist Whisper Makeshift Crossbow",
+          "name": "Mist Whisper",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Makeshift Crossbow",
+          "text": "Mist Whisper Runeforged Makeshift Crossbow",
+          "name": "Mist Whisper",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Torment Club",
+          "text": "Mjölner Torment Club",
+          "name": "Mjölner",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Torment Club",
+          "text": "Mjölner Runemastered Torment Club",
+          "name": "Mjölner",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Steelpoint Quarterstaff",
+          "text": "Nazir's Judgement Steelpoint Quarterstaff",
+          "name": "Nazir's Judgement",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Steelpoint Quarterstaff",
+          "text": "Nazir's Judgement Runeforged Steelpoint Quarterstaff",
+          "name": "Nazir's Judgement",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Execratus Hammer",
+          "text": "Nebuloch Execratus Hammer",
+          "name": "Nebuloch",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Torment Club",
+          "text": "Olrovasara Torment Club",
+          "name": "Olrovasara",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Torment Club",
+          "text": "Olrovasara Runemastered Torment Club",
+          "name": "Olrovasara",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Twilight Longsword",
+          "text": "Oro's Sacrifice Twilight Longsword",
+          "name": "Oro's Sacrifice",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Shrine Sceptre",
+          "text": "Palm of the Dreamer Shrine Sceptre",
+          "name": "Palm of the Dreamer",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Conscripted Instrument",
+          "text": "Penance Conscripted Instrument",
+          "name": "Penance",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Heartwood Shortbow",
+          "text": "Periphery Heartwood Shortbow",
+          "name": "Periphery",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Long Quarterstaff",
+          "text": "Pillar of the Caged God Long Quarterstaff",
+          "name": "Pillar of the Caged God",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Long Quarterstaff",
+          "text": "Pillar of the Caged God Runemastered Long Quarterstaff",
+          "name": "Pillar of the Caged God",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Long Quarterstaff",
+          "text": "Pillar of the Caged God Runeforged Long Quarterstaff",
+          "name": "Pillar of the Caged God",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Crumbling Maul",
+          "text": "Quecholli Crumbling Maul",
+          "name": "Quecholli",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Crumbling Maul",
+          "text": "Quecholli Runeforged Crumbling Maul",
+          "name": "Quecholli",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Shortbow",
+          "text": "Quill Rain Shortbow",
+          "name": "Quill Rain",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Shortbow",
+          "text": "Quill Rain Runeforged Shortbow",
+          "name": "Quill Rain",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Tense Crossbow",
+          "text": "Rampart Raptor Tense Crossbow",
+          "name": "Rampart Raptor",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Tense Crossbow",
+          "text": "Rampart Raptor Runemastered Tense Crossbow",
+          "name": "Rampart Raptor",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Tense Crossbow",
+          "text": "Rampart Raptor Runeforged Tense Crossbow",
+          "name": "Rampart Raptor",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Shortsword",
+          "text": "Redbeak Shortsword",
+          "name": "Redbeak",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Trarthan Cannon",
+          "text": "Redemption Trarthan Cannon",
+          "name": "Redemption",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Seaglass Spear",
+          "text": "Riptide Seaglass Spear",
+          "name": "Riptide",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runic Fork",
+          "text": "Runeseeker's Call Runic Fork",
+          "name": "Runeseeker's Call",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Runic Fork",
+          "text": "Runeseeker's Call Runemastered Runic Fork",
+          "name": "Runeseeker's Call",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Covetous Blade",
+          "text": "Sable Edge Covetous Blade",
+          "name": "Sable Edge",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Shrine Sceptre",
+          "text": "Sacred Flame Shrine Sceptre",
+          "name": "Sacred Flame",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Flanged Mace",
+          "text": "Sadist's Mercy Flanged Mace",
+          "name": "Sadist's Mercy",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Barbed Spear",
+          "text": "Saitha's Spear Barbed Spear",
+          "name": "Saitha's Spear",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Barbed Spear",
+          "text": "Saitha's Spear Runeforged Barbed Spear",
+          "name": "Saitha's Spear",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Bone Wand",
+          "text": "Sanguine Diviner Bone Wand",
+          "name": "Sanguine Diviner",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Roaring Staff",
+          "text": "Screamcatcher Roaring Staff",
+          "name": "Screamcatcher",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Warpick",
+          "text": "Sculpted Suffering Warpick",
+          "name": "Sculpted Suffering",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Warpick",
+          "text": "Sculpted Suffering Runeforged Warpick",
+          "name": "Sculpted Suffering",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Marching Mace",
+          "text": "Seeing Stars Marching Mace",
+          "name": "Seeing Stars",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Marching Mace",
+          "text": "Seeing Stars Runeforged Marching Mace",
+          "name": "Seeing Stars",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Plated Mace",
+          "text": "Seeing Stars Plated Mace (Legacy)",
+          "name": "Seeing Stars",
+          "disc": "legacy",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Kalguuran Forgehammer",
+          "text": "Serle's Grit Kalguuran Forgehammer",
+          "name": "Serle's Grit",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Kalguuran Forgehammer",
+          "text": "Serle's Grit Runeforged Kalguuran Forgehammer",
+          "name": "Serle's Grit",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Crone Knife",
+          "text": "Seske's Spoon Crone Knife",
+          "name": "Seske's Spoon",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Frigid Wand",
+          "text": "Shattered Moon Frigid Wand",
+          "name": "Shattered Moon",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Bastard Sword",
+          "text": "Shiversting Bastard Sword",
+          "name": "Shiversting",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Bastard Sword",
+          "text": "Shiversting Runeforged Bastard Sword",
+          "name": "Shiversting",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Temple Maul",
+          "text": "Shyaba Temple Maul",
+          "name": "Shyaba",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Temple Maul",
+          "text": "Shyaba Runeforged Temple Maul",
+          "name": "Shyaba",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Chiming Staff",
+          "text": "Sire of Shards Chiming Staff",
+          "name": "Sire of Shards",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Winged Spear",
+          "text": "Skysliver Winged Spear",
+          "name": "Skysliver",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Winged Spear",
+          "text": "Skysliver Runeforged Winged Spear",
+          "name": "Skysliver",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Zealot Bow",
+          "text": "Slivertongue Zealot Bow",
+          "name": "Slivertongue",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Zealot Bow",
+          "text": "Slivertongue Runeforged Zealot Bow",
+          "name": "Slivertongue",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Helix Spear",
+          "text": "Spire of Ire Helix Spear",
+          "name": "Spire of Ire",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Nettle Talisman",
+          "text": "Spiteful Floret Nettle Talisman",
+          "name": "Spiteful Floret",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Nettle Talisman",
+          "text": "Spiteful Floret Runeforged Nettle Talisman",
+          "name": "Spiteful Floret",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Nettle Talisman",
+          "text": "Spiteful Floret Runemastered Nettle Talisman",
+          "name": "Spiteful Floret",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Recurve Bow",
+          "text": "Splinterheart Recurve Bow",
+          "name": "Splinterheart",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Recurve Bow",
+          "text": "Splinterheart Runeforged Recurve Bow",
+          "name": "Splinterheart",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Hardwood Spear",
+          "text": "Splinter of Lorrata Hardwood Spear",
+          "name": "Splinter of Lorrata",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Hardwood Spear",
+          "text": "Splinter of Lorrata Runeforged Hardwood Spear",
+          "name": "Splinter of Lorrata",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Lumbering Talisman",
+          "text": "Surge of the Tide Lumbering Talisman",
+          "name": "Surge of the Tide",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Stoic Sceptre",
+          "text": "Sylvan's Effigy Stoic Sceptre",
+          "name": "Sylvan's Effigy",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Forked Spear",
+          "text": "Tangletongue Forked Spear",
+          "name": "Tangletongue",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Forked Spear",
+          "text": "Tangletongue Runeforged Forked Spear",
+          "name": "Tangletongue",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Gelid Staff",
+          "text": "Taryn's Shiver Gelid Staff",
+          "name": "Taryn's Shiver",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Wrapped Quarterstaff",
+          "text": "The Blood Thorn Wrapped Quarterstaff",
+          "name": "The Blood Thorn",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Wrapped Quarterstaff",
+          "text": "The Blood Thorn Runeforged Wrapped Quarterstaff",
+          "name": "The Blood Thorn",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Chiming Staff",
+          "text": "The Burden of Shadows Chiming Staff",
+          "name": "The Burden of Shadows",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Scimitar",
+          "text": "The Dancing Dervish Scimitar",
+          "name": "The Dancing Dervish",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Rattling Sceptre",
+          "text": "The Dark Defiler Rattling Sceptre",
+          "name": "The Dark Defiler",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Cultist Greathammer",
+          "text": "The Empty Roar Cultist Greathammer",
+          "name": "The Empty Roar",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Cultist Greathammer",
+          "text": "The Empty Roar Runeforged Cultist Greathammer",
+          "name": "The Empty Roar",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Tribal Bow",
+          "text": "The Flame of Hope Tribal Bow",
+          "name": "The Flame of Hope",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Vicious Talisman",
+          "text": "The Flesh Poppet Vicious Talisman",
+          "name": "The Flesh Poppet",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Vicious Talisman",
+          "text": "The Flesh Poppet Runeforged Vicious Talisman",
+          "name": "The Flesh Poppet",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Giant Maul",
+          "text": "The Hammer of Faith Giant Maul",
+          "name": "The Hammer of Faith",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Desolate Crossbow",
+          "text": "The Last Lament Desolate Crossbow",
+          "name": "The Last Lament",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Grand Spear",
+          "text": "The Ordained Grand Spear",
+          "name": "The Ordained",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Perching Staff",
+          "text": "The Raven's Flock Perching Staff",
+          "name": "The Raven's Flock",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Chronal Sceptre",
+          "text": "The Sands of Time Chronal Sceptre",
+          "name": "The Sands of Time",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Pyrophyte Staff",
+          "text": "The Searing Touch Pyrophyte Staff",
+          "name": "The Searing Touch",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Gothic Quarterstaff",
+          "text": "The Sentry Gothic Quarterstaff",
+          "name": "The Sentry",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Gothic Quarterstaff",
+          "text": "The Sentry Runeforged Gothic Quarterstaff",
+          "name": "The Sentry",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Gothic Quarterstaff",
+          "text": "The Sentry Runemastered Gothic Quarterstaff",
+          "name": "The Sentry",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ravenous Staff",
+          "text": "The Unborn Lich Ravenous Staff",
+          "name": "The Unborn Lich",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Rotwood Oar",
+          "text": "The Watcher in the Dark Rotwood Oar",
+          "name": "The Watcher in the Dark",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Permafrost Staff",
+          "text": "The Whispering Ice Permafrost Staff",
+          "name": "The Whispering Ice",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Withered Wand",
+          "text": "The Wicked Quill Withered Wand",
+          "name": "The Wicked Quill",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Pointed Maul",
+          "text": "Tidebreaker Pointed Maul",
+          "name": "Tidebreaker",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Pointed Maul",
+          "text": "Tidebreaker Runeforged Pointed Maul",
+          "name": "Tidebreaker",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Spiked Club",
+          "text": "Trenchtimbre Spiked Club",
+          "name": "Trenchtimbre",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Spiked Club",
+          "text": "Trenchtimbre Runeforged Spiked Club",
+          "name": "Trenchtimbre",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Forge Maul",
+          "text": "Trephina Forge Maul",
+          "name": "Trephina",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Forge Maul",
+          "text": "Trephina Runeforged Forge Maul",
+          "name": "Trephina",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Aberrant Sledge",
+          "text": "Twisted Empyrean Aberrant Sledge",
+          "name": "Twisted Empyrean",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Aberrant Sledge",
+          "text": "Twisted Empyrean Runemastered Aberrant Sledge",
+          "name": "Twisted Empyrean",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Ironhead Spear",
+          "text": "Tyranny's Grip Ironhead Spear",
+          "name": "Tyranny's Grip",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Ironhead Spear",
+          "text": "Tyranny's Grip Runemastered Ironhead Spear",
+          "name": "Tyranny's Grip",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Ironhead Spear",
+          "text": "Tyranny's Grip Runeforged Ironhead Spear",
+          "name": "Tyranny's Grip",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Bloodletting Dagger",
+          "text": "Viper's Pledge Bloodletting Dagger",
+          "name": "Viper's Pledge",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Fanatic Bow",
+          "text": "Voltaxic Rift Fanatic Bow",
+          "name": "Voltaxic Rift",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Crude Bow",
+          "text": "Widowhail Crude Bow",
+          "name": "Widowhail",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Crude Bow",
+          "text": "Widowhail Runeforged Crude Bow",
+          "name": "Widowhail",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Greatbow",
+          "text": "Windripper Greatbow",
+          "name": "Windripper",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Glass Shank",
+          "text": "Winter's Bite Glass Shank",
+          "name": "Winter's Bite",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Smithing Hammer",
+          "text": "Wylund's Stake Smithing Hammer",
+          "name": "Wylund's Stake",
+          "flags": {
+            "unique": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sanctum",
+      "label": "Sanctum",
+      "entries": [
+        {
+          "type": "Tapestry Relic",
+          "text": "The Burden of Leadership Tapestry Relic",
+          "name": "The Burden of Leadership",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Seal Relic",
+          "text": "The Changing Seasons Seal Relic",
+          "name": "The Changing Seasons",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Vase Relic",
+          "text": "The Desperate Alliance Vase Relic",
+          "name": "The Desperate Alliance",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Incense Relic",
+          "text": "The Last Flame Incense Relic",
+          "name": "The Last Flame",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Amphora Relic",
+          "text": "The Peacemaker's Draught Amphora Relic",
+          "name": "The Peacemaker's Draught",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Coffer Relic",
+          "text": "The Remembered Tales Coffer Relic",
+          "name": "The Remembered Tales",
+          "flags": {
+            "unique": true
+          }
+        }
+      ]
+    }
+  ]
+}

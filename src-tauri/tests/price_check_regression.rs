@@ -90,6 +90,7 @@ fn parse_and_prepare(
         parsed_item: parsed.clone(),
         filters: filters.clone(),
         save_history: false,
+        source_locale: exile_vault_2_lib::clipboard::ClientLocale::En,
     };
     let payload = build_trade2_search_payload_with_schema(
         &req,
@@ -98,6 +99,7 @@ fn parse_and_prepare(
             fractured: Some("fractured_item"),
             identified: Some("identified"),
             unidentified_tier: Some("unidentified_tier"),
+            ..MiscFilterSchemaKeys::default()
         },
     );
     (parsed, filters, payload)
@@ -514,6 +516,7 @@ fn exact_and_broad_presets_preserve_exceptional_bounds_and_separate_socket_types
                     parsed_item: parsed.clone(),
                     filters,
                     save_history: false,
+                    source_locale: exile_vault_2_lib::clipboard::ClientLocale::En,
                 },
                 false,
                 MiscFilterSchemaKeys::default(),
@@ -547,6 +550,7 @@ fn anonymous_count_enforces_edited_and_relaxed_member_bounds() {
         parsed_item,
         filters,
         save_history: false,
+        source_locale: exile_vault_2_lib::clipboard::ClientLocale::En,
     };
     for cf in &mut req.filters.combined_mods {
         cf.enabled = false;
@@ -616,10 +620,12 @@ fn negated_polarity_mods_emit_max_bound_not_min_in_trade2_payload() {
                 max: max_b,
                 source_mod_index: Some(0),
                 is_fractured_twin: false,
+                ..Default::default()
             }],
             ..Default::default()
         },
         save_history: false,
+        source_locale: exile_vault_2_lib::clipboard::ClientLocale::En,
     };
     let payload =
         build_trade2_search_payload_with_schema(&req, false, MiscFilterSchemaKeys::default());

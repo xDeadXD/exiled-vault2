@@ -1,3 +1,4 @@
+import { normalizeGameLanguageSetting } from "@/lib/clipboardLocales";
 import type {
   AppSettings,
   HudWidgetLayout,
@@ -46,6 +47,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   chatMacrosEnabled: true,
   dndMessage: "",
   minimizeToTrayOnClose: true,
+  gameLanguage: "auto",
   developerMode: false,
 };
 
@@ -117,7 +119,16 @@ export async function windowClose(): Promise<void> {
 
 export async function loadSettings(): Promise<AppSettings> {
   if (isTauriRuntime()) {
-    return tauriInvoke<AppSettings>("get_settings");
+    const raw = await tauriInvoke<AppSettings>("get_settings");
+    return {
+      ...DEFAULT_SETTINGS,
+      ...raw,
+      gameLanguage: normalizeGameLanguageSetting(raw?.gameLanguage),
+      hotkeys: {
+        ...DEFAULT_SETTINGS.hotkeys,
+        ...(raw?.hotkeys ?? {}),
+      },
+    };
   }
   try {
     const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
@@ -126,6 +137,7 @@ export async function loadSettings(): Promise<AppSettings> {
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
+      gameLanguage: normalizeGameLanguageSetting(parsed.gameLanguage),
       hotkeys: {
         ...DEFAULT_SETTINGS.hotkeys,
         ...(parsed.hotkeys ?? {}),
@@ -139,6 +151,7 @@ export async function loadSettings(): Promise<AppSettings> {
 export async function persistSettings(settings: AppSettings): Promise<AppSettings> {
   const normalized: AppSettings = {
     ...settings,
+    gameLanguage: normalizeGameLanguageSetting(settings.gameLanguage),
     hudOpacity: Math.min(100, Math.max(30, Math.round(settings.hudOpacity))),
   };
   if (isTauriRuntime()) {

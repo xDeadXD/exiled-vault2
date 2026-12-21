@@ -4,7 +4,7 @@ use tokio::sync::broadcast;
 use tracing::debug;
 
 use crate::client_log::parser::ClientLogEvent;
-use crate::clipboard::write_clipboard_text;
+use crate::clipboard::{write_clipboard_text, ClipboardOwner};
 use crate::db::{Database, NewTradeWhisper, TradeWhisperFilter, TradeWhisperRecord};
 use crate::error::{AppError, AppResult};
 
@@ -186,6 +186,7 @@ impl TradeCompanionService {
     pub fn copy_single_action(
         &self,
         db: &Database,
+        owner: ClipboardOwner,
         whisper_id: i64,
         action: TradeWhisperAction,
     ) -> AppResult<TradeActionCopyResult> {
@@ -193,7 +194,7 @@ impl TradeCompanionService {
             .get_trade_whisper_by_id(whisper_id)?
             .ok_or_else(|| AppError::InvalidInput(format!("Trade whisper #{whisper_id} not found")))?;
         let (copied_text, action_label) = format_single_action_command(&whisper, action)?;
-        write_clipboard_text(&copied_text)?;
+        write_clipboard_text(owner, &copied_text)?;
         Ok(TradeActionCopyResult {
             copied_text,
             action_label: action_label.to_string(),

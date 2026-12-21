@@ -191,11 +191,28 @@ fn current_jitter_seed(query_id: i64, attempt: u32) -> u64 {
 }
 
 /// Builds a RFC 6455 WebSocket upgrade request preserving `Host` & `Sec-WebSocket-*` headers
-/// via `IntoClientRequest::into_client_request()`, then appending `Cookie`, `User-Agent`, and `Origin`.
+/// via `IntoClientRequest::into_client_request()`, enforcing exact-origin `wss://www.pathofexile.com`
+/// binding before attaching `Cookie`, `User-Agent`, and `Origin`.
 pub fn build_live_ws_request(
     ws_url: &str,
     cookie_header: &str,
 ) -> AppResult<tokio_tungstenite::tungstenite::http::Request<()>> {
+    let parsed = url::Url::parse(ws_url)
+        .map_err(|e| AppError::InvalidInput(format!("Invalid WebSocket URL '{ws_url}': {e}")))?;
+    let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+    if parsed.scheme() != "wss"
+        || host != "www.pathofexile.com"
+        || parsed.port().is_some()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || !parsed.path().starts_with("/api/trade2/live/poe2/")
+        || parsed.path().contains("..")
+    {
+        return Err(AppError::InvalidInput(format!(
+            "Blocked unapproved WebSocket Live Search URL '{ws_url}'."
+        )));
+    }
+
     let mut req = ws_url
         .into_client_request()
         .map_err(|e| AppError::InvalidInput(format!("Invalid WebSocket URL '{ws_url}': {e}")))?;
@@ -302,8 +319,22 @@ impl LiveSearchManager {
         app: AppHandle,
         saved_query: SavedQueryRecord,
     ) -> AppResult<LiveSearchSubscriptionState> {
-        // Validate query JSON up front before allocating a slot.
-        let doc = ComplexQueryDocument::from_trade2_json(&saved_query.query_json)?;
+        // Validate query JSON & origin envelope up front before allocating a slot.
+        // Live WebSocket streams are only verified on exact `https://www.pathofexile.com` (`en`).
+        let (doc, origin_meta) =
+            crate::trade::query_builder::unwrap_local_query_envelope(&saved_query.query_json)?;
+        let origin = crate::clipboard::locales::global_trade2_search_origin_for_locale(
+            origin_meta.source_locale,
+        );
+        if origin_meta.source_locale != crate::clipboard::ClientLocale::En
+            || !origin.is_some_and(crate::net::ggg_client::is_www_session_origin)
+        {
+            return Err(AppError::InvalidInput(
+                "Live Search is currently available for English global trade queries only."
+                    .to_string(),
+            ));
+        }
+        crate::trade::query_builder::validate_complex_query_document(&doc, None)?;
         let query_id = saved_query.id;
 
         // Prune finished handles and stop existing task for this query_id if already running.
@@ -1050,6 +1081,10 @@ async fn fetch_and_emit_live_ids(
     let ggg_client = app.state::<GggHttpClient>();
     let limiter = app.state::<GggRateLimiter>();
     let economy = app.state::<EconomyService>();
+    let compiled_static = app
+        .try_state::<crate::trade::TradeService>()
+        .and_then(|trade| trade.cached_compiled_for_locale(&db, crate::clipboard::ClientLocale::En));
+    let matcher = compiled_static.as_ref().map(|c| &c.stat_matcher);
 
     let (rates, extra_map) = load_rates_and_currency_map(&db, &economy, &saved_query.league).await;
     let mut newly_emitted = 0u64;
@@ -1096,14 +1131,20 @@ async fn fetch_and_emit_live_ids(
             }
         };
 
+        let mut harvested_icons = Vec::new();
         for entry_opt in parsed.result {
             let Some(entry) = entry_opt else {
                 continue;
             };
+            if let Some(h) =
+                crate::trade::unique_icons::extract_identified_unique_icon_from_trade_entry(&entry)
+            {
+                harvested_icons.push(h);
+            }
             let Some(row) = parse_trade2_listing_row(&entry, &rates, &extra_map) else {
                 continue;
             };
-            let weighted_score = compute_listing_weighted_score(&entry, doc);
+            let weighted_score = compute_listing_weighted_score(&entry, doc, matcher, false);
             let alert_input = NewLiveSearchAlert {
                 query_id: Some(saved_query.id),
                 query_name: saved_query.name.clone(),
@@ -1137,6 +1178,15 @@ async fn fetch_and_emit_live_ids(
                     warn!("Failed persisting live search alert: {err}");
                 }
             }
+        }
+        if !harvested_icons.is_empty() {
+            crate::trade::unique_icons::persist_unique_icon_observations(
+                &db,
+                "poe2",
+                crate::clipboard::ClientLocale::En,
+                &harvested_icons,
+                "trade2_live_search",
+            );
         }
     }
 

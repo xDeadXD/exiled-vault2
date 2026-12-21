@@ -6,6 +6,7 @@ import {
   relaxFilterMin,
   relaxedBoundsForMod,
 } from "@/lib/clipboardParser";
+import { unsupportedSearchMessage } from "@/lib/clipboardLocales";
 import { sanitizeUserError } from "@/lib/errors";
 import {
   cancelPriceCheckSearch,
@@ -17,9 +18,11 @@ import {
 } from "@/lib/priceCheck";
 import { loadSavedSaleMode, normalizeSaleMode, saveSaleMode } from "@/lib/tradePrefs";
 import type {
+  ClientLocale,
   CombinedModFilter,
   CouldValueSignal,
   ParsedPoe2Item,
+  PriceCheckCandidatesUpdatedPayload,
   PriceCheckFilterState,
   PriceCheckHistoryRecord,
   PriceCheckModFilter,
@@ -48,7 +51,12 @@ export const RANGE_AUTO_SEARCH_DEBOUNCE_MS = 750;
 
 interface PriceCheckStoreState {
   activeLeague: string;
+  requestId: string | null;
+  candidatesRevision: number;
   rawText: string;
+  sourceLocale: ClientLocale;
+  market: string;
+  localeWarning: string | null;
   parsedItem: ParsedPoe2Item | null;
   couldValue: CouldValueSignal | null;
   waystoneDanger: WaystoneDangerReport | null;
@@ -69,6 +77,11 @@ interface PriceCheckStoreState {
   searchStartedAtMs: number | null;
   rateLimitUntilMs: number | null;
   result: PriceCheckSearchResponse | null;
+  resultLocale: ClientLocale | null;
+  lastAttemptedQueryJson: string | null;
+  lastAttemptedTradeUrl: string | null;
+  lastAttemptedLeague: string | null;
+  lastAttemptedLocale: ClientLocale | null;
   error: string | null;
 
   history: PriceCheckHistoryRecord[];
@@ -76,12 +89,13 @@ interface PriceCheckStoreState {
   historyError: string | null;
 
   resetSession: () => void;
+  onGameLanguageChanged: (league: string) => void;
   cancelSearch: () => void;
   clearRateLimit: () => void;
   syncPreferredSaleMode: (mode: PriceCheckSaleMode) => void;
   parseAndCheck: (
     league: string,
-    rawText?: string | null,
+    rawText: string,
     allowAutoSearch?: boolean,
   ) => Promise<void>;
   updateFilters: (
@@ -114,6 +128,7 @@ interface PriceCheckStoreState {
   ) => Promise<void>;
   searchAnyUnidentifiedUnique: (league: string) => Promise<void>;
   reopenUnidentifiedPicker: () => void;
+  applyCandidatesUpdate: (payload: PriceCheckCandidatesUpdatedPayload) => void;
   runSearch: (league: string) => Promise<void>;
 
   loadHistory: (league?: string, search?: string) => Promise<void>;
@@ -253,10 +268,20 @@ function clearNumericProperties(f: PriceCheckFilterState): PriceCheckFilterState
     maxSpirit: null,
     minSockets: null,
     maxSockets: null,
+    minWaystoneTier: null,
+    maxWaystoneTier: null,
+    minWaystoneRevives: null,
+    maxWaystoneRevives: null,
     minWaystoneIir: null,
     maxWaystoneIir: null,
     minWaystonePackSize: null,
     maxWaystonePackSize: null,
+    minWaystoneMonsterRarity: null,
+    maxWaystoneMonsterRarity: null,
+    minWaystoneMonsterEffectiveness: null,
+    maxWaystoneMonsterEffectiveness: null,
+    minWaystoneDropChance: null,
+    maxWaystoneDropChance: null,
     minUnidentifiedTier: null,
     maxUnidentifiedTier: null,
     fractured: "any",
@@ -379,7 +404,12 @@ function applyScoredSelections(
 
 export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
   activeLeague: "",
+  requestId: null,
+  candidatesRevision: 0,
   rawText: "",
+  sourceLocale: "en",
+  market: "global",
+  localeWarning: null,
   parsedItem: null,
   couldValue: null,
   waystoneDanger: null,
@@ -400,6 +430,11 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
   searchStartedAtMs: null,
   rateLimitUntilMs: null,
   result: null,
+  resultLocale: null,
+  lastAttemptedQueryJson: null,
+  lastAttemptedTradeUrl: null,
+  lastAttemptedLeague: null,
+  lastAttemptedLocale: null,
   error: null,
 
   history: [],
@@ -412,7 +447,12 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
     activeSearchSeq += 1;
     void cancelPriceCheckSearch();
     set({
+      requestId: null,
+      candidatesRevision: 0,
       rawText: "",
+      sourceLocale: "en",
+      market: "global",
+      localeWarning: null,
       parsedItem: null,
       couldValue: null,
       waystoneDanger: null,
@@ -432,8 +472,23 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
       searchStartedAtMs: null,
       rateLimitUntilMs: null,
       result: null,
+      resultLocale: null,
+      lastAttemptedQueryJson: null,
+      lastAttemptedTradeUrl: null,
+      lastAttemptedLeague: null,
+      lastAttemptedLocale: null,
       error: null,
     });
+  },
+
+  onGameLanguageChanged: (league) => {
+    const existingRaw = get().rawText.trim();
+    const targetLeague = league || get().activeLeague;
+    get().resetSession();
+    // Reparse ONLY already-supplied item text (never triggers a background game copy).
+    if (existingRaw && targetLeague) {
+      void get().parseAndCheck(targetLeague, existingRaw, false);
+    }
   },
 
   cancelSearch: () => {
@@ -496,11 +551,20 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
   },
 
   parseAndCheck: async (league, rawText, allowAutoSearch = true) => {
+    const trimmed = rawText?.trim() ?? "";
     get().resetSession();
+    if (!trimmed) {
+      set({
+        activeLeague: league,
+        parsing: false,
+        error: null,
+      });
+      return;
+    }
     const parseSeq = activeParseSeq;
-    set({ activeLeague: league, parsing: true });
+    set({ activeLeague: league, rawText: trimmed, parsing: true });
     try {
-      const quick = await parsePriceCheckItem(league, rawText);
+      const quick = await parsePriceCheckItem(league, trimmed);
       if (parseSeq !== activeParseSeq) return;
       const savedMode = get().preferredSaleMode;
       const suggested = cloneFilters(quick.suggestedFilters);
@@ -522,8 +586,16 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
         suggested.minGemSockets = null;
       }
       const candidates = quick.unidentifiedUniqueCandidates ?? [];
+      const resolvedLocale: ClientLocale = quick.sourceLocale ?? "en";
+      const resolvedMarket = quick.market ?? "global";
+      const resolvedLocaleWarning = quick.localeWarning ?? unsupportedSearchMessage(resolvedLocale);
       set({
+        requestId: quick.requestId ?? null,
+        candidatesRevision: 0,
         rawText: quick.parsedItem.rawText,
+        sourceLocale: resolvedLocale,
+        market: resolvedMarket,
+        localeWarning: resolvedLocaleWarning,
         parsedItem: quick.parsedItem,
         couldValue: { ...quick.couldValue, combinedMods: quick.couldValue.combinedMods?.map(normalize) },
         canUseWeightedSum: quick.canUseWeightedSum,
@@ -539,10 +611,15 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
         activePreset: quick.autoSelectEnabled ? "broad_10" : null,
         dirtyFilters: false,
         parsing: false,
-        error: null,
+        error: resolvedLocaleWarning,
       });
 
-      if (allowAutoSearch && quick.shouldAutoSearch && parseSeq === activeParseSeq) {
+      if (
+        allowAutoSearch &&
+        quick.shouldAutoSearch &&
+        !resolvedLocaleWarning &&
+        parseSeq === activeParseSeq
+      ) {
         await get().runSearch(league);
       }
     } catch (err) {
@@ -727,7 +804,9 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
       if (!s.filters) return s;
       const f = s.filters;
       const relaxOpt = (v?: number | null) =>
-        v !== null && v !== undefined ? relaxFilterMin(v, pct) : null;
+        v !== null && v !== undefined ? (v === 0 ? 0 : relaxFilterMin(v, pct)) : null;
+      const relaxInt = (v?: number | null) =>
+        v !== null && v !== undefined ? (v === 0 ? 0 : Math.floor(relaxFilterMin(v, pct))) : null;
       return {
         filters: {
           ...f,
@@ -742,8 +821,11 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
           minRunicWard: relaxOpt(f.minRunicWard),
           minBlock: relaxOpt(f.minBlock),
           minSpirit: relaxOpt(f.minSpirit),
-          minWaystoneIir: relaxOpt(f.minWaystoneIir),
-          minWaystonePackSize: relaxOpt(f.minWaystonePackSize),
+          minWaystoneIir: relaxInt(f.minWaystoneIir),
+          minWaystonePackSize: relaxInt(f.minWaystonePackSize),
+          minWaystoneMonsterRarity: relaxInt(f.minWaystoneMonsterRarity),
+          minWaystoneMonsterEffectiveness: relaxInt(f.minWaystoneMonsterEffectiveness),
+          minWaystoneDropChance: relaxInt(f.minWaystoneDropChance),
           mods: f.mods.map((m) =>
             m.enabled
               ? {
@@ -832,7 +914,11 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
             m.rollRanges.some((r) => Math.abs(r.max - r.min) > 1e-6) ||
             Boolean(m.statId?.includes("|"));
           if (isVariable) {
-            const bounds = relaxedBoundsForMod(m.primaryValue, Boolean(m.negated), true, 0);
+            const cap = m.valueCapability ?? clean.mods[fIdx].valueCapability;
+            const numericAllowed = cap !== "presenceOnly" && cap !== "optionOnly";
+            const bounds = numericAllowed
+              ? relaxedBoundsForMod(m.primaryValue, Boolean(m.negated), true, 0)
+              : { min: null, max: null };
             clean.mods[fIdx] = {
               ...clean.mods[fIdx],
               enabled: true,
@@ -846,6 +932,48 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
         const next = couldValue
           ? applyScoredSelections(parsedItem, couldValue, clean, 0, false)
           : clean;
+        // Exact Match on Waystones sets BOTH min & max on every currently enabled Waystone field
+        // (preserving explicit 0 such as Revives Available: 0!).
+        if (parsedItem.tradeCategory === "map.waystone" && parsedItem.waystoneStats) {
+          const w = parsedItem.waystoneStats;
+          if (w.tier !== null) {
+            next.minWaystoneTier = w.tier;
+            next.maxWaystoneTier = w.tier;
+          }
+          const copyExactIfEnabled = (
+            minKey: keyof PriceCheckFilterState,
+            maxKey: keyof PriceCheckFilterState,
+            observed?: number | null,
+          ) => {
+            const wasEnabled =
+              filters[minKey] !== null &&
+              filters[minKey] !== undefined ||
+              (filters[maxKey] !== null && filters[maxKey] !== undefined) ||
+              (next[minKey] !== null && next[minKey] !== undefined);
+            if (wasEnabled && observed !== null && observed !== undefined) {
+              (next as unknown as Record<string, unknown>)[minKey] = observed;
+              (next as unknown as Record<string, unknown>)[maxKey] = observed;
+            }
+          };
+          copyExactIfEnabled("minWaystoneRevives", "maxWaystoneRevives", w.revives);
+          copyExactIfEnabled("minWaystoneIir", "maxWaystoneIir", w.itemRarity);
+          copyExactIfEnabled("minWaystonePackSize", "maxWaystonePackSize", w.packSize);
+          copyExactIfEnabled(
+            "minWaystoneMonsterRarity",
+            "maxWaystoneMonsterRarity",
+            w.monsterRarity,
+          );
+          copyExactIfEnabled(
+            "minWaystoneMonsterEffectiveness",
+            "maxWaystoneMonsterEffectiveness",
+            w.monsterEffectiveness,
+          );
+          copyExactIfEnabled(
+            "minWaystoneDropChance",
+            "maxWaystoneDropChance",
+            w.waystoneDropChance,
+          );
+        }
         preserveBaseBounds(next);
         set({ activePreset: "exact_match", dirtyFilters: true, filters: next });
       }
@@ -979,6 +1107,8 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
     const nextItem: ParsedPoe2Item = {
       ...parsedItem,
       name: candidate.name,
+      baseType: candidate.baseType || parsedItem.baseType,
+      disc: candidate.disc ?? null,
       tradeCategory: candidate.tradeCategory || parsedItem.tradeCategory,
       richMeta: {
         ...parsedItem.richMeta,
@@ -1015,7 +1145,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
       quickValuation: nextQuickVal,
       filters: nextFilters,
       initialSuggestedFilters: cloneFilters(nextFilters),
-      selectedUnidentifiedUnique: candidate.name,
+      selectedUnidentifiedUnique: `${candidate.name.trim().toLowerCase()}::${candidate.baseType.trim().toLowerCase()}::${(candidate.disc ?? "").trim().toLowerCase()}`,
       unidentifiedSearchAny: false,
       activePreset: null,
       dirtyFilters: false,
@@ -1034,6 +1164,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
     const nextItem: ParsedPoe2Item = {
       ...parsedItem,
       name: "",
+      disc: null,
       richMeta: {
         ...parsedItem.richMeta,
         name: "",
@@ -1074,6 +1205,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
         parsedItem: {
           ...s.parsedItem,
           name: "",
+          disc: null,
           richMeta: {
             ...s.parsedItem.richMeta,
             name: "",
@@ -1091,10 +1223,83 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
     });
   },
 
+  applyCandidatesUpdate: (payload) => {
+    set((s) => {
+      if (!payload || !payload.requestId || !s.requestId || payload.requestId !== s.requestId) {
+        return s;
+      }
+      if (!s.parsedItem || s.unidentifiedCandidates.length === 0) return s;
+      if (payload.league !== s.activeLeague || payload.sourceLocale !== s.sourceLocale) {
+        return s;
+      }
+      if (payload.revision <= s.candidatesRevision) return s;
+
+      const byKey = new Map<string, UnidentifiedUniqueCandidate>();
+      for (const upd of payload.candidates ?? []) {
+        const key = `${upd.name.trim().toLowerCase()}::${upd.baseType.trim().toLowerCase()}::${(upd.disc ?? "").trim().toLowerCase()}`;
+        byKey.set(key, upd);
+      }
+
+      let changed = false;
+      // Preserve row order & selection strictly; only merge updated art URLs & missing prices
+      const merged = s.unidentifiedCandidates.map((existing) => {
+        const key = `${existing.name.trim().toLowerCase()}::${existing.baseType.trim().toLowerCase()}::${(existing.disc ?? "").trim().toLowerCase()}`;
+        const upd = byKey.get(key);
+        if (!upd) return existing;
+
+        const nextUrls =
+          upd.iconUrls && upd.iconUrls.length > 0 ? upd.iconUrls : existing.iconUrls;
+        const nextIconUrl = upd.iconUrl || existing.iconUrl;
+        const nextPriceExalt =
+          upd.priceExalt !== undefined && upd.priceExalt !== null
+            ? upd.priceExalt
+            : existing.priceExalt;
+        const nextPriceDivine =
+          upd.priceDivine !== undefined && upd.priceDivine !== null
+            ? upd.priceDivine
+            : existing.priceDivine;
+
+        if (
+          nextIconUrl !== existing.iconUrl ||
+          nextPriceExalt !== existing.priceExalt ||
+          nextPriceDivine !== existing.priceDivine ||
+          (nextUrls?.join("|") ?? "") !== (existing.iconUrls?.join("|") ?? "")
+        ) {
+          changed = true;
+          return {
+            ...existing,
+            iconUrl: nextIconUrl,
+            iconUrls: nextUrls,
+            priceExalt: nextPriceExalt,
+            priceDivine: nextPriceDivine,
+          };
+        }
+        return existing;
+      });
+
+      if (!changed) {
+        return { candidatesRevision: payload.revision };
+      }
+      return {
+        candidatesRevision: payload.revision,
+        unidentifiedCandidates: merged,
+      };
+    });
+  },
+
   runSearch: async (league) => {
     clearDebouncedSearchTimer();
-    const { parsedItem, filters } = get();
+    const { parsedItem, filters, sourceLocale, localeWarning } = get();
     if (!parsedItem || !filters) return;
+    const blockedMsg = localeWarning ?? unsupportedSearchMessage(sourceLocale);
+    if (blockedMsg) {
+      set({
+        searching: false,
+        searchStartedAtMs: null,
+        error: blockedMsg,
+      });
+      return;
+    }
     const seq = ++activeSearchSeq;
     set({
       activeLeague: league,
@@ -1108,6 +1313,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
         parsedItem,
         filters,
         saveHistory: true,
+        sourceLocale,
       });
       if (seq !== activeSearchSeq) return;
 
@@ -1116,6 +1322,11 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
         set((s) => ({
           rateLimitUntilMs: Date.now() + retrySecs * 1000,
           result: resp.listings.length > 0 ? resp : s.result,
+          resultLocale: resp.listings.length > 0 ? sourceLocale : s.resultLocale,
+          lastAttemptedQueryJson: resp.queryJson || s.lastAttemptedQueryJson,
+          lastAttemptedTradeUrl: resp.tradeUrl || s.lastAttemptedTradeUrl,
+          lastAttemptedLeague: league,
+          lastAttemptedLocale: sourceLocale,
           dirtyFilters: true,
           error: null,
         }));
@@ -1124,6 +1335,11 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
 
       set((s) => ({
         result: resp,
+        resultLocale: sourceLocale,
+        lastAttemptedQueryJson: resp.queryJson,
+        lastAttemptedTradeUrl: resp.tradeUrl,
+        lastAttemptedLeague: league,
+        lastAttemptedLocale: sourceLocale,
         rateLimitUntilMs: null,
         dirtyFilters: false,
         iconUrl: resp.resolvedIconUrl || s.iconUrl,

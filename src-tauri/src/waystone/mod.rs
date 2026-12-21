@@ -163,6 +163,17 @@ pub fn compile_waystone_regex(
     catalog: &WaystoneCatalog,
     selection: &WaystoneRegexSelection,
 ) -> CompiledWaystoneRegex {
+    compile_waystone_regex_for_locale(catalog, selection, None)
+}
+
+/// Compiles a PoE 2 stash/vendor search regex string adhering strictly to PoE 2's 250-char search
+/// limit, disambiguating `Item Rarity` vs `Monster Rarity` and `Pack Size` vs `Monster Magic Pack Size`,
+/// and warning cleanly when an unsupported non-English game language is active.
+pub fn compile_waystone_regex_for_locale(
+    catalog: &WaystoneCatalog,
+    selection: &WaystoneRegexSelection,
+    game_language: Option<&str>,
+) -> CompiledWaystoneRegex {
     let by_id: HashMap<&str, &WaystoneModDefinition> = catalog
         .mods
         .iter()
@@ -210,13 +221,15 @@ pub fn compile_waystone_regex(
     let mut numeric_clauses = Vec::new();
     if let Some(min_iir) = selection.min_iir.filter(|&v| v > 0) {
         let num_re = compile_min_int_regex(min_iir as u32);
-        let clause = format!("\"rarity: \\+{num_re}%\"");
+        // Disambiguate `Item Rarity: +X%` strictly from `Monster Rarity: +X%`!
+        let clause = format!("\"item rarity: \\+{num_re}%\"");
         clauses.push(clause.clone());
         numeric_clauses.push(clause);
     }
     if let Some(min_pack) = selection.min_pack_size.filter(|&v| v > 0) {
         let num_re = compile_min_int_regex(min_pack as u32);
-        let clause = format!("\"pack size: \\+{num_re}%\"");
+        // Match `Pack Size: +X%` and `Monster Pack Size: +X%`, rejecting `Monster Magic Pack Size: +X%`!
+        let clause = format!("\"(?:^|\\n|ster )pack size: \\+{num_re}%\"");
         clauses.push(clause.clone());
         numeric_clauses.push(clause);
     }
@@ -232,10 +245,21 @@ pub fn compile_waystone_regex(
     let max_chars = catalog.max_chars.max(1);
     let exceeds_limit = char_count > max_chars;
     let overage_chars = char_count.saturating_sub(max_chars);
+    let non_english_locale = game_language
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.eq_ignore_ascii_case("auto") && !l.eq_ignore_ascii_case("en"));
     let warning = if exceeds_limit {
         Some(format!(
             "Exceeds PoE 2's {max_chars}-character stash search limit by {overage_chars} chars — remove a few mods or shorten custom tokens."
         ))
+    } else if let Some(lang) = non_english_locale {
+        if !regex.is_empty() {
+            Some(format!(
+                "Stash regex tokens are currently in English and will not match localized tooltips when PoE 2 runs in '{lang}'."
+            ))
+        } else {
+            None
+        }
     } else {
         None
     };
@@ -255,7 +279,10 @@ pub fn compile_waystone_regex(
 }
 
 /// Detects dangerous (and notable bonus) Waystone modifiers directly on a parsed PoE 2 Waystone
-/// item so `PriceCheckPopup` can render crisp crimson/amber callouts inline.
+/// item using 3 ordered passes across the entire catalog:
+/// 1. Exact full `stat_id` match across all catalog entries
+/// 2. Verified group-equivalence match (`desecrated.`/`fractured.`/`implicit.`/`enchant.` sharing the same `stat_<hash>` suffix)
+/// 3. Narrow text pattern fallback (guarded against inverse-sign false positives on cooldown recovery)
 pub fn detect_dangerous_waystone_mods(
     item: &ParsedPoe2Item,
     catalog: &WaystoneCatalog,
@@ -282,28 +309,56 @@ pub fn detect_dangerous_waystone_mods(
     let mut annoying_count = 0usize;
     let mut bonus_count = 0usize;
 
+    let is_positive_cooldown_inverse = |def: &WaystoneModDefinition, m: &crate::clipboard::ParsedItemMod| -> bool {
+        if def.id != "less_cooldown_recovery" {
+            return false;
+        }
+        let low = m.text.to_ascii_lowercase();
+        if low.contains("less ") || low.contains("reduced ") {
+            return false;
+        }
+        !m.negated && m.primary_value.is_some_and(|v| v > 0.0)
+    };
+
     for (idx, m) in item.mods.iter().enumerate() {
         let low_text = m.text.to_ascii_lowercase();
-        let matched_def = catalog.mods.iter().find(|def| {
-            // 1. Exact official `trade2/data/stats` ID match
-            if let Some(ref sid) = m.stat_id {
-                if def.stat_ids.iter().any(|s| s == sid) {
-                    return true;
-                }
-            }
-            // 2. Fallback regex/substring pattern match
-            def.match_patterns.iter().any(|pat| {
-                if pat.contains(".*") {
-                    RegexBuilder::new(pat)
-                        .case_insensitive(true)
-                        .build()
-                        .map(|re| re.is_match(&low_text))
-                        .unwrap_or(false)
-                } else {
-                    low_text.contains(&pat.to_ascii_lowercase())
-                }
-            })
+
+        // Pass 1: Exact full `stat_id` match across the ENTIRE catalog first
+        let mut matched_def = m.stat_id.as_deref().and_then(|sid| {
+            catalog
+                .mods
+                .iter()
+                .find(|def| def.stat_ids.iter().any(|s| s == sid) && !is_positive_cooldown_inverse(def, m))
         });
+
+        // Pass 2: Verified group-equivalence match (`stat_<hash>` suffix across domains, e.g. desecrated Overrun)
+        if matched_def.is_none() {
+            if let Some((_, suffix)) = m.stat_id.as_deref().and_then(|sid| sid.split_once('.')) {
+                matched_def = catalog.mods.iter().find(|def| {
+                    def.stat_ids.iter().any(|s| {
+                        s.split_once('.').map(|(_, ds)| ds == suffix).unwrap_or(false)
+                    }) && !is_positive_cooldown_inverse(def, m)
+                });
+            }
+        }
+
+        // Pass 3: Narrow locale-appropriate pattern match across the catalog
+        if matched_def.is_none() {
+            matched_def = catalog.mods.iter().find(|def| {
+                !is_positive_cooldown_inverse(def, m)
+                    && def.match_patterns.iter().any(|pat| {
+                        if pat.contains(".*") {
+                            RegexBuilder::new(pat)
+                                .case_insensitive(true)
+                                .build()
+                                .map(|re| re.is_match(&low_text))
+                                .unwrap_or(false)
+                        } else {
+                            low_text.contains(&pat.to_ascii_lowercase())
+                        }
+                    })
+            });
+        }
 
         if let Some(def) = matched_def {
             match def.severity.as_str() {

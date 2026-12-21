@@ -13,6 +13,9 @@ use crate::client_log::parser::{
     classify_zone_name, humanize_area_code, is_confirmed_campaign_area_code, is_endgame_town,
     is_ignored_scene_name, ClientLogEvent, ZoneKind,
 };
+use crate::client_log::transitions::{
+    TransitionIdentity, TransitionSource, ZoneTransition, ZoneTransitionReducer,
+};
 use crate::client_log::PlayerDiedEvent;
 use crate::db::{
     unix_timestamp, Database, DetectedCharacterProfile, MapRunRecord, MapRunUpdate,
@@ -44,18 +47,10 @@ const MAX_SINGLE_TICK_DELTA_SECS: i64 = 15;
 const MIN_VALID_RUN_DURATION_SECS: i64 = 2;
 
 #[derive(Debug, Clone)]
-struct PendingAreaGenerated {
-    area_level: u32,
-    area_code: String,
-    seed: Option<u64>,
-    zone_kind: ZoneKind,
-    timestamp: i64,
-}
-
-#[derive(Debug, Clone)]
 struct ActiveRunState {
     run_id: i64,
     session_id: i64,
+    transition_identity: Option<TransitionIdentity>,
     map_name: String,
     area_code: String,
     area_level: u32,
@@ -154,7 +149,8 @@ pub fn classify_game_phase(
 
 #[derive(Debug)]
 struct LiveMappingRuntime {
-    pending_area: Option<PendingAreaGenerated>,
+    transition_reducer: ZoneTransitionReducer,
+    last_transition_identity: Option<TransitionIdentity>,
     location_kind: Option<ZoneKind>,
     game_phase: GamePhase,
     current_zone_name: Option<String>,
@@ -207,7 +203,8 @@ impl LiveMappingRuntime {
 impl Default for LiveMappingRuntime {
     fn default() -> Self {
         Self {
-            pending_area: None,
+            transition_reducer: ZoneTransitionReducer::new(),
+            last_transition_identity: None,
             location_kind: None,
             game_phase: GamePhase::Unknown,
             current_zone_name: None,
@@ -562,6 +559,25 @@ impl MappingService {
             }
             if outcome.inserted_leveling_event {
                 stats.leveling_events_imported += 1;
+            }
+        }
+
+        // Flush any trailing provisional zone transition from raw-event replay callers.
+        let trailing = {
+            let mut rt = self
+                .runtime
+                .lock()
+                .map_err(|e| AppError::StateLock(e.to_string()))?;
+            rt.transition_reducer.flush_all()
+        };
+        for tr in trailing {
+            last_event_ts = Some(tr.timestamp);
+            let outcome = self.handle_event(db, league, &ClientLogEvent::ZoneTransition(tr), true)?;
+            if outcome.inserted_map_run {
+                stats.map_runs_imported += 1;
+            }
+            if outcome.inserted_campaign_run {
+                stats.campaign_splits_imported += 1;
             }
         }
 
@@ -1027,6 +1043,10 @@ impl MappingService {
                 })
             }
 
+            ClientLogEvent::ZoneTransition(tr) => {
+                self.apply_zone_transition_locked(db, league, &mut rt, tr, is_historical_replay)
+            }
+
             ClientLogEvent::AreaGenerated {
                 area_level,
                 area_code,
@@ -1037,32 +1057,25 @@ impl MappingService {
                 if !is_historical_replay {
                     self.ui_scene_overlay_active.store(false, Ordering::SeqCst);
                 }
-                rt.pending_area = Some(PendingAreaGenerated {
-                    area_level: *area_level,
-                    area_code: area_code.clone(),
-                    seed: *seed,
-                    zone_kind: *zone_kind,
-                    timestamp: *timestamp,
-                });
-                let next_phase = classify_game_phase(
-                    rt.game_phase,
-                    Some(*zone_kind),
-                    Some(*area_level),
-                    None,
-                    Some(area_code.as_str()),
-                    rt.detected_level,
+                let transitions = rt.transition_reducer.push_area_generated(
+                    *area_level,
+                    area_code.clone(),
+                    *seed,
+                    *zone_kind,
+                    *timestamp,
                 );
-                let phase_or_kind_changed =
-                    next_phase != rt.game_phase || rt.location_kind != Some(*zone_kind);
-                rt.location_kind = Some(*zone_kind);
-                rt.current_area_code = Some(area_code.clone());
-                rt.current_area_level = Some(*area_level);
-                rt.check_campaign_transition(false);
-                rt.game_phase = next_phase;
-                Ok(HandleEventOutcome {
-                    state_changed: phase_or_kind_changed,
-                    ..Default::default()
-                })
+                let mut combined = HandleEventOutcome::default();
+                for tr in &transitions {
+                    let part = self.apply_zone_transition_locked(
+                        db,
+                        league,
+                        &mut rt,
+                        tr,
+                        is_historical_replay,
+                    )?;
+                    combined.merge(part);
+                }
+                Ok(combined)
             }
 
             ClientLogEvent::ZoneEntered {
@@ -1070,359 +1083,29 @@ impl MappingService {
                 from_scene_fallback,
                 timestamp,
             } => {
-                // Strictly ignore sentinel/UI scene names (`(null)`, `(unknown)`, `Atlas`, `Act 1..6`, etc.)
-                // BEFORE touching `rt.pending_area` so the real map name that follows 15ms later claims it!
                 if is_ignored_scene_name(zone_name) {
                     return Ok(HandleEventOutcome::default());
                 }
                 if !is_historical_replay {
                     self.ui_scene_overlay_active.store(false, Ordering::SeqCst);
                 }
-
-                // Consume fresh AreaGenerated if it occurred within 20s before ZoneEntered
-                let fresh_area = rt.pending_area.take().filter(|p| {
-                    let dt = *timestamp - p.timestamp;
-                    (-2..=20).contains(&dt)
-                });
-
-                // Skip duplicate `[SCENE]` fallback for the exact zone we are already standing in
-                // (e.g. closing Atlas Map Device / World Map UI in Hideout or inside a Map)
-                if *from_scene_fallback {
-                    if let Some(ref cur) = rt.current_zone_name {
-                        let same_zone = cur.eq_ignore_ascii_case(zone_name);
-                        let recent_dup = rt
-                            .zone_entered_at
-                            .is_some_and(|prev_ts| (*timestamp - prev_ts).abs() <= 5);
-                        if same_zone && (fresh_area.is_none() || recent_dup) {
-                            return Ok(HandleEventOutcome::default());
-                        }
-                    }
-                }
-
-                // ---------------------------------------------------------------
-                // SAFEGUARD 1: Portal Re-Entry & PoE 2 1.0 Checkpoint Respawn
-                // (A) Returning from Hideout into an already-open map portal
-                //     (same seed or no-seed within 15 min) resumes the paused run.
-                // (B) Dying & respawning at a checkpoint inside the same map instance
-                //     re-logs `Generating level ... with seed <SAME_SEED>` without
-                //     visiting Hideout; keep the single map run continuous!
-                // ---------------------------------------------------------------
-                if let Some(ref mut active) = rt.active_run {
-                    if matches!(active.zone_kind, ZoneKind::Map | ZoneKind::Pinnacle) {
-                        let same_name = active.map_name.eq_ignore_ascii_case(zone_name);
-                        let same_seed = match (&fresh_area, active.seed) {
-                            (Some(a), Some(prev_seed)) => {
-                                a.seed == Some(prev_seed)
-                                    && (same_name
-                                        || (!active.area_code.is_empty()
-                                            && active.area_code.eq_ignore_ascii_case(&a.area_code)))
-                            }
-                            _ => false,
-                        };
-
-                        if let Some(paused_ts) = active.paused_in_hideout_at {
-                            let no_seed_portal_reentry = fresh_area.is_none()
-                                && same_name
-                                && (*timestamp - paused_ts) >= 0
-                                && (*timestamp - paused_ts) <= NO_SEED_PORTAL_REENTRY_WINDOW_SECS;
-
-                            if same_seed || no_seed_portal_reentry {
-                                if active.paused_offline_at.take().is_none() {
-                                    let interim_ho =
-                                        (*timestamp - paused_ts).clamp(0, MAX_SINGLE_HIDEOUT_GAP_SECS);
-                                    active.accumulated_hideout_secs += interim_ho;
-                                }
-                                active.paused_in_hideout_at = None;
-                                active.last_resumed_at = *timestamp;
-
-                                let run_id = active.run_id;
-                                let dur = active.accumulated_map_secs;
-                                let ho = active.accumulated_hideout_secs;
-                                let deaths = active.deaths;
-                                let kind = active.zone_kind;
-                                let name = active.map_name.clone();
-                                let code = active.area_code.clone();
-                                let lvl = active.area_level;
-
-                                db.update_map_run(
-                                    run_id,
-                                    &MapRunUpdate {
-                                        ended_at: None,
-                                        duration_secs: dur,
-                                        hideout_secs: ho,
-                                        deaths,
-                                        net_currency_exalt: None,
-                                        net_currency_divine: None,
-                                        stash_end_snapshot_id: None,
-                                    },
-                                )?;
-
-                                rt.location_kind = Some(kind);
-                                rt.current_zone_name = Some(name);
-                                rt.current_area_code = Some(code);
-                                rt.current_area_level = Some(lvl);
-                                rt.zone_entered_at = Some(*timestamp);
-                                rt.game_phase = classify_game_phase(
-                                    rt.game_phase,
-                                    rt.location_kind,
-                                    rt.current_area_level,
-                                    rt.current_zone_name.as_deref(),
-                                    rt.current_area_code.as_deref(),
-                                    rt.detected_level,
-                                );
-
-                                return Ok(HandleEventOutcome {
-                                    state_changed: true,
-                                    ..Default::default()
-                                });
-                            }
-                        } else if same_seed {
-                            // Same-seed checkpoint respawn inside the same map instance:
-                            // preserve single run continuity without splitting or resetting duration!
-                            if active.paused_offline_at.take().is_some() {
-                                active.last_resumed_at = *timestamp;
-                            }
-                            let dur = active.accumulated_map_secs
-                                + (*timestamp - active.last_resumed_at).max(0);
-                            active.accumulated_map_secs = dur;
-                            active.last_resumed_at = *timestamp;
-                            let run_id = active.run_id;
-                            let ho = active.accumulated_hideout_secs;
-                            let deaths = active.deaths;
-                            db.update_map_run(
-                                run_id,
-                                &MapRunUpdate {
-                                    ended_at: None,
-                                    duration_secs: dur,
-                                    hideout_secs: ho,
-                                    deaths,
-                                    net_currency_exalt: None,
-                                    net_currency_divine: None,
-                                    stash_end_snapshot_id: None,
-                                },
-                            )?;
-                            rt.zone_entered_at = Some(*timestamp);
-                            return Ok(HandleEventOutcome {
-                                state_changed: true,
-                                ..Default::default()
-                            });
-                        }
-                    }
-                }
-
-                // Resolve zone kind & metadata
-                let (zone_kind, area_code, area_level, seed) = if let Some(a) = fresh_area {
-                    let name_kind = classify_zone_name(zone_name, Some(a.area_level));
-                    let resolved_kind = match name_kind {
-                        ZoneKind::Hideout | ZoneKind::Town => name_kind,
-                        _ => a.zone_kind,
-                    };
-                    (resolved_kind, a.area_code, a.area_level, a.seed)
-                } else {
-                    let mut k = classify_zone_name(zone_name, None);
-                    // Unpaired `[SCENE]` transitions without `AreaGenerated` have no area_level/code:
-                    // for a Lv 65+ / Endgame character, never misclassify an endgame map scene as Campaign.
-                    if k == ZoneKind::Campaign
-                        && (rt.game_phase == GamePhase::Endgame
-                            || rt.detected_level.is_some_and(|lvl| lvl >= 65))
-                    {
-                        k = ZoneKind::Map;
-                    }
-                    (k, String::new(), 0, None)
-                };
-
-                let resolved_zone_name = if !is_ignored_scene_name(zone_name) {
-                    zone_name.trim().to_string()
-                } else if !area_code.is_empty() {
-                    humanize_area_code(&area_code)
-                } else {
-                    return Ok(HandleEventOutcome::default());
-                };
-                if resolved_zone_name.is_empty() {
-                    return Ok(HandleEventOutcome::default());
-                }
-
-                // Entering Hideout or Town
-                if matches!(zone_kind, ZoneKind::Hideout | ZoneKind::Town) {
-                    if let Some(ref mut active) = rt.active_run {
-                        if matches!(active.zone_kind, ZoneKind::Map | ZoneKind::Pinnacle) {
-                            // Pause active map run while player visits Hideout/Town
-                            if active.paused_in_hideout_at.is_none() {
-                                if active.paused_offline_at.is_none() {
-                                    active.accumulated_map_secs +=
-                                        (*timestamp - active.last_resumed_at).max(0);
-                                }
-                                active.paused_in_hideout_at = Some(*timestamp);
-                                db.update_map_run(
-                                    active.run_id,
-                                    &MapRunUpdate {
-                                        ended_at: None,
-                                        duration_secs: active.accumulated_map_secs,
-                                        hideout_secs: active.accumulated_hideout_secs,
-                                        deaths: active.deaths,
-                                        net_currency_exalt: None,
-                                        net_currency_divine: None,
-                                        stash_end_snapshot_id: None,
-                                    },
-                                )?;
-                            }
-                        } else {
-                            // Entering Town closes any active Campaign zone split cleanly
-                            let open = rt.active_run.take().unwrap();
-                            close_active_run_in_db(db, &open, *timestamp, is_historical_replay)?;
-                        }
-                    }
-
-                    rt.location_kind = Some(zone_kind);
-                    rt.current_zone_name = Some(resolved_zone_name);
-                    rt.current_area_code = if area_code.is_empty() {
-                        None
-                    } else {
-                        Some(area_code)
-                    };
-                    rt.current_area_level = if area_level > 0 { Some(area_level) } else { None };
-                    rt.zone_entered_at = Some(*timestamp);
-                    rt.game_phase = classify_game_phase(
-                        rt.game_phase,
-                        rt.location_kind,
-                        rt.current_area_level,
-                        rt.current_zone_name.as_deref(),
-                        rt.current_area_code.as_deref(),
-                        rt.detected_level,
-                    );
-
-                    return Ok(HandleEventOutcome {
-                        state_changed: true,
-                        ..Default::default()
-                    });
-                }
-
-                // Entering a NEW Map, Pinnacle, or Campaign combat zone:
-                // Close any previously active run first.
-                if let Some(prev) = rt.active_run.take() {
-                    close_active_run_in_db(db, &prev, *timestamp, is_historical_replay)?;
-                }
-
-                let latest_snap_id = if is_historical_replay {
-                    None
-                } else {
-                    db.list_stash_snapshots(league, 1)?.first().map(|s| s.id)
-                };
-
-                let char_name = rt.detected_character_name.clone().unwrap_or_default();
-                let session = db.get_or_create_active_mapping_session(
-                    league,
-                    &char_name,
+                let transitions = rt.transition_reducer.push_zone_entered(
+                    zone_name.clone(),
+                    *from_scene_fallback,
                     *timestamp,
-                    latest_snap_id,
-                )?;
-                if is_historical_replay {
-                    db.update_mapping_session_started_at(session.id, *timestamp)?;
-                }
-
-                let mut inserted_map_run = false;
-                let mut inserted_campaign_run = false;
-
-                let run_id = if is_historical_replay {
-                    if let Some(existing_id) =
-                        db.find_duplicate_map_run(league, &resolved_zone_name, *timestamp)?
-                    {
-                        existing_id
-                    } else {
-                        let created = db.insert_map_run(&NewMapRun {
-                            session_id: session.id,
-                            league: league.to_string(),
-                            character_name: char_name.clone(),
-                            map_name: resolved_zone_name.clone(),
-                            area_code: area_code.clone(),
-                            area_level,
-                            zone_kind: zone_kind.as_str().to_string(),
-                            started_at: *timestamp,
-                            ended_at: None,
-                            duration_secs: 0,
-                            hideout_secs: 0,
-                            deaths: 0,
-                            net_currency_exalt: None,
-                            net_currency_divine: None,
-                            stash_start_snapshot_id: None,
-                            stash_end_snapshot_id: None,
-                        })?;
-                        if zone_kind == ZoneKind::Campaign {
-                            inserted_campaign_run = true;
-                        } else {
-                            inserted_map_run = true;
-                        }
-                        created.id
-                    }
-                } else {
-                    let created = db.insert_map_run(&NewMapRun {
-                        session_id: session.id,
-                        league: league.to_string(),
-                        character_name: char_name.clone(),
-                        map_name: resolved_zone_name.clone(),
-                        area_code: area_code.clone(),
-                        area_level,
-                        zone_kind: zone_kind.as_str().to_string(),
-                        started_at: *timestamp,
-                        ended_at: None,
-                        duration_secs: 0,
-                        hideout_secs: 0,
-                        deaths: 0,
-                        net_currency_exalt: None,
-                        net_currency_divine: None,
-                        stash_start_snapshot_id: latest_snap_id,
-                        stash_end_snapshot_id: None,
-                    })?;
-                    if zone_kind == ZoneKind::Campaign {
-                        inserted_campaign_run = true;
-                    } else {
-                        inserted_map_run = true;
-                    }
-                    created.id
-                };
-
-                rt.active_run = Some(ActiveRunState {
-                    run_id,
-                    session_id: session.id,
-                    map_name: resolved_zone_name.clone(),
-                    area_code: area_code.clone(),
-                    area_level,
-                    seed,
-                    zone_kind,
-                    started_at: *timestamp,
-                    last_resumed_at: *timestamp,
-                    accumulated_map_secs: 0,
-                    accumulated_hideout_secs: 0,
-                    paused_in_hideout_at: None,
-                    paused_offline_at: None,
-                    deaths: 0,
-                    stash_start_snapshot_id: latest_snap_id,
-                });
-
-                rt.location_kind = Some(zone_kind);
-                rt.current_zone_name = Some(resolved_zone_name);
-                rt.current_area_code = if area_code.is_empty() {
-                    None
-                } else {
-                    Some(area_code)
-                };
-                rt.current_area_level = if area_level > 0 { Some(area_level) } else { None };
-                rt.zone_entered_at = Some(*timestamp);
-                rt.game_phase = classify_game_phase(
-                    rt.game_phase,
-                    rt.location_kind,
-                    rt.current_area_level,
-                    rt.current_zone_name.as_deref(),
-                    rt.current_area_code.as_deref(),
-                    rt.detected_level,
                 );
-
-                Ok(HandleEventOutcome {
-                    state_changed: true,
-                    inserted_map_run,
-                    inserted_campaign_run,
-                    ..Default::default()
-                })
+                let mut combined = HandleEventOutcome::default();
+                for tr in &transitions {
+                    let part = self.apply_zone_transition_locked(
+                        db,
+                        league,
+                        &mut rt,
+                        tr,
+                        is_historical_replay,
+                    )?;
+                    combined.merge(part);
+                }
+                Ok(combined)
             }
 
             ClientLogEvent::PlayerDeath {
@@ -1430,6 +1113,16 @@ impl MappingService {
                 timestamp,
                 ..
             } => {
+                let flushed = rt.transition_reducer.flush_all();
+                for tr in &flushed {
+                    let _ = self.apply_zone_transition_locked(
+                        db,
+                        league,
+                        &mut rt,
+                        tr,
+                        is_historical_replay,
+                    )?;
+                }
                 if !character_name.trim().is_empty() {
                     rt.detected_character_name = Some(character_name.clone());
                 }
@@ -1479,6 +1172,16 @@ impl MappingService {
                 level,
                 timestamp,
             } => {
+                let flushed = rt.transition_reducer.flush_all();
+                for tr in &flushed {
+                    let _ = self.apply_zone_transition_locked(
+                        db,
+                        league,
+                        &mut rt,
+                        tr,
+                        is_historical_replay,
+                    )?;
+                }
                 rt.awaiting_identity = false;
                 rt.detected_character_name = Some(character_name.clone());
                 if let Some(cls) = class_name {
@@ -1529,6 +1232,386 @@ impl MappingService {
             }
         }
     }
+
+    fn apply_zone_transition_locked(
+        &self,
+        db: &Database,
+        league: &str,
+        rt: &mut LiveMappingRuntime,
+        tr: &ZoneTransition,
+        is_historical_replay: bool,
+    ) -> AppResult<HandleEventOutcome> {
+        let timestamp = tr.timestamp;
+        let resolved_zone_name = if !is_ignored_scene_name(&tr.display_label) {
+            tr.display_label.trim().to_string()
+        } else if let Some(ref code) = tr.area_code {
+            humanize_area_code(code)
+        } else {
+            return Ok(HandleEventOutcome::default());
+        };
+        if resolved_zone_name.is_empty() {
+            return Ok(HandleEventOutcome::default());
+        }
+
+        if !is_historical_replay {
+            self.ui_scene_overlay_active.store(false, Ordering::SeqCst);
+        }
+
+        // Enrichment of an already-applied transition identity: update display name ONLY,
+        // never open/close another run and never undo a proven `area_code` zone_kind!
+        if tr.is_enrichment {
+            if rt.last_transition_identity != Some(tr.identity) {
+                return Ok(HandleEventOutcome::default());
+            }
+            let name_changed = rt.current_zone_name.as_deref() != Some(resolved_zone_name.as_str());
+            rt.current_zone_name = Some(resolved_zone_name.clone());
+            if let Some(ref mut active) = rt.active_run {
+                if active.transition_identity == Some(tr.identity)
+                    && active.map_name != resolved_zone_name
+                {
+                    active.map_name = resolved_zone_name.clone();
+                    let _ = db.update_map_run_name(active.run_id, &resolved_zone_name);
+                }
+            }
+            rt.game_phase = classify_game_phase(
+                rt.game_phase,
+                rt.location_kind,
+                rt.current_area_level,
+                rt.current_zone_name.as_deref(),
+                rt.current_area_code.as_deref(),
+                rt.detected_level,
+            );
+            return Ok(HandleEventOutcome {
+                state_changed: name_changed,
+                ..Default::default()
+            });
+        }
+
+        // Skip duplicate unpaired `[SCENE]` fallback for the exact zone we are already standing in
+        if tr.source == TransitionSource::SceneFallback && tr.area_code.is_none() {
+            if let Some(ref cur) = rt.current_zone_name {
+                if cur.eq_ignore_ascii_case(&resolved_zone_name) {
+                    return Ok(HandleEventOutcome::default());
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------
+        // SAFEGUARD 1: Portal Re-Entry & PoE 2 1.0 Checkpoint Respawn
+        // ---------------------------------------------------------------
+        if let Some(ref mut active) = rt.active_run {
+            if matches!(active.zone_kind, ZoneKind::Map | ZoneKind::Pinnacle) {
+                let same_name = active.map_name.eq_ignore_ascii_case(&resolved_zone_name);
+                let same_code = tr.area_code.as_deref().is_some_and(|c| {
+                    !active.area_code.is_empty() && active.area_code.eq_ignore_ascii_case(c)
+                });
+                let same_seed = match (tr.seed, active.seed) {
+                    (Some(s1), Some(s2)) => s1 == s2 && (same_name || same_code),
+                    _ => false,
+                };
+
+                if let Some(paused_ts) = active.paused_in_hideout_at {
+                    let no_seed_portal_reentry = tr.area_code.is_none()
+                        && same_name
+                        && (timestamp - paused_ts) >= 0
+                        && (timestamp - paused_ts) <= NO_SEED_PORTAL_REENTRY_WINDOW_SECS;
+
+                    if same_seed || no_seed_portal_reentry {
+                        if active.paused_offline_at.take().is_none() {
+                            let interim_ho =
+                                (timestamp - paused_ts).clamp(0, MAX_SINGLE_HIDEOUT_GAP_SECS);
+                            active.accumulated_hideout_secs += interim_ho;
+                        }
+                        active.paused_in_hideout_at = None;
+                        active.last_resumed_at = timestamp;
+                        active.transition_identity = Some(tr.identity);
+
+                        let run_id = active.run_id;
+                        let dur = active.accumulated_map_secs;
+                        let ho = active.accumulated_hideout_secs;
+                        let deaths = active.deaths;
+                        let kind = active.zone_kind;
+                        let name = active.map_name.clone();
+                        let code = active.area_code.clone();
+                        let lvl = active.area_level;
+
+                        db.update_map_run(
+                            run_id,
+                            &MapRunUpdate {
+                                ended_at: None,
+                                duration_secs: dur,
+                                hideout_secs: ho,
+                                deaths,
+                                net_currency_exalt: None,
+                                net_currency_divine: None,
+                                stash_end_snapshot_id: None,
+                            },
+                        )?;
+
+                        rt.last_transition_identity = Some(tr.identity);
+                        rt.location_kind = Some(kind);
+                        rt.current_zone_name = Some(name);
+                        rt.current_area_code = Some(code);
+                        rt.current_area_level = Some(lvl);
+                        rt.zone_entered_at = Some(timestamp);
+                        rt.game_phase = classify_game_phase(
+                            rt.game_phase,
+                            rt.location_kind,
+                            rt.current_area_level,
+                            rt.current_zone_name.as_deref(),
+                            rt.current_area_code.as_deref(),
+                            rt.detected_level,
+                        );
+
+                        return Ok(HandleEventOutcome {
+                            state_changed: true,
+                            ..Default::default()
+                        });
+                    }
+                } else if same_seed {
+                    if active.paused_offline_at.take().is_some() {
+                        active.last_resumed_at = timestamp;
+                    }
+                    let dur = active.accumulated_map_secs
+                        + (timestamp - active.last_resumed_at).max(0);
+                    active.accumulated_map_secs = dur;
+                    active.last_resumed_at = timestamp;
+                    active.transition_identity = Some(tr.identity);
+                    let run_id = active.run_id;
+                    let ho = active.accumulated_hideout_secs;
+                    let deaths = active.deaths;
+                    db.update_map_run(
+                        run_id,
+                        &MapRunUpdate {
+                            ended_at: None,
+                            duration_secs: dur,
+                            hideout_secs: ho,
+                            deaths,
+                            net_currency_exalt: None,
+                            net_currency_divine: None,
+                            stash_end_snapshot_id: None,
+                        },
+                    )?;
+                    rt.last_transition_identity = Some(tr.identity);
+                    rt.zone_entered_at = Some(timestamp);
+                    return Ok(HandleEventOutcome {
+                        state_changed: true,
+                        ..Default::default()
+                    });
+                }
+            }
+        }
+
+        // Resolve zone kind & metadata strictly code-first when `area_code` is present.
+        let (zone_kind, area_code, area_level, seed) = if let Some(ref code) = tr.area_code {
+            (
+                tr.zone_kind,
+                code.clone(),
+                tr.area_level.unwrap_or(0),
+                tr.seed,
+            )
+        } else {
+            let mut k = classify_zone_name(&resolved_zone_name, None);
+            // Unpaired unknown `[SCENE]` line cannot create a campaign run or demote Endgame!
+            if tr.source == TransitionSource::SceneFallback && k == ZoneKind::Campaign {
+                return Ok(HandleEventOutcome::default());
+            }
+            if k == ZoneKind::Campaign
+                && (rt.game_phase == GamePhase::Endgame
+                    || rt.detected_level.is_some_and(|lvl| lvl >= 65))
+            {
+                k = ZoneKind::Map;
+            }
+            (k, String::new(), 0, None)
+        };
+
+        rt.last_transition_identity = Some(tr.identity);
+
+        // Entering Hideout or Town
+        if matches!(zone_kind, ZoneKind::Hideout | ZoneKind::Town) {
+            if let Some(ref mut active) = rt.active_run {
+                if matches!(active.zone_kind, ZoneKind::Map | ZoneKind::Pinnacle) {
+                    if active.paused_in_hideout_at.is_none() {
+                        if active.paused_offline_at.is_none() {
+                            active.accumulated_map_secs +=
+                                (timestamp - active.last_resumed_at).max(0);
+                        }
+                        active.paused_in_hideout_at = Some(timestamp);
+                        db.update_map_run(
+                            active.run_id,
+                            &MapRunUpdate {
+                                ended_at: None,
+                                duration_secs: active.accumulated_map_secs,
+                                hideout_secs: active.accumulated_hideout_secs,
+                                deaths: active.deaths,
+                                net_currency_exalt: None,
+                                net_currency_divine: None,
+                                stash_end_snapshot_id: None,
+                            },
+                        )?;
+                    }
+                } else {
+                    let open = rt.active_run.take().unwrap();
+                    close_active_run_in_db(db, &open, timestamp, is_historical_replay)?;
+                }
+            }
+
+            rt.location_kind = Some(zone_kind);
+            rt.current_zone_name = Some(resolved_zone_name);
+            rt.current_area_code = if area_code.is_empty() {
+                None
+            } else {
+                Some(area_code)
+            };
+            rt.current_area_level = if area_level > 0 { Some(area_level) } else { None };
+            rt.zone_entered_at = Some(timestamp);
+            rt.game_phase = classify_game_phase(
+                rt.game_phase,
+                rt.location_kind,
+                rt.current_area_level,
+                rt.current_zone_name.as_deref(),
+                rt.current_area_code.as_deref(),
+                rt.detected_level,
+            );
+
+            return Ok(HandleEventOutcome {
+                state_changed: true,
+                ..Default::default()
+            });
+        }
+
+        // Entering a NEW Map, Pinnacle, or Campaign combat zone:
+        // Close any previously active run first.
+        if let Some(prev) = rt.active_run.take() {
+            close_active_run_in_db(db, &prev, timestamp, is_historical_replay)?;
+        }
+
+        let latest_snap_id = if is_historical_replay {
+            None
+        } else {
+            db.list_stash_snapshots(league, 1)?.first().map(|s| s.id)
+        };
+
+        let char_name = rt.detected_character_name.clone().unwrap_or_default();
+        let session = db.get_or_create_active_mapping_session(
+            league,
+            &char_name,
+            timestamp,
+            latest_snap_id,
+        )?;
+        if is_historical_replay {
+            db.update_mapping_session_started_at(session.id, timestamp)?;
+        }
+
+        let mut inserted_map_run = false;
+        let mut inserted_campaign_run = false;
+
+        let run_id = if is_historical_replay {
+            if let Some(existing_id) = db.find_duplicate_map_run_by_code_or_name(
+                league,
+                &area_code,
+                &resolved_zone_name,
+                timestamp,
+            )? {
+                existing_id
+            } else {
+                let created = db.insert_map_run(&NewMapRun {
+                    session_id: session.id,
+                    league: league.to_string(),
+                    character_name: char_name.clone(),
+                    map_name: resolved_zone_name.clone(),
+                    area_code: area_code.clone(),
+                    area_level,
+                    zone_kind: zone_kind.as_str().to_string(),
+                    started_at: timestamp,
+                    ended_at: None,
+                    duration_secs: 0,
+                    hideout_secs: 0,
+                    deaths: 0,
+                    net_currency_exalt: None,
+                    net_currency_divine: None,
+                    stash_start_snapshot_id: None,
+                    stash_end_snapshot_id: None,
+                })?;
+                if zone_kind == ZoneKind::Campaign {
+                    inserted_campaign_run = true;
+                } else {
+                    inserted_map_run = true;
+                }
+                created.id
+            }
+        } else {
+            let created = db.insert_map_run(&NewMapRun {
+                session_id: session.id,
+                league: league.to_string(),
+                character_name: char_name.clone(),
+                map_name: resolved_zone_name.clone(),
+                area_code: area_code.clone(),
+                area_level,
+                zone_kind: zone_kind.as_str().to_string(),
+                started_at: timestamp,
+                ended_at: None,
+                duration_secs: 0,
+                hideout_secs: 0,
+                deaths: 0,
+                net_currency_exalt: None,
+                net_currency_divine: None,
+                stash_start_snapshot_id: latest_snap_id,
+                stash_end_snapshot_id: None,
+            })?;
+            if zone_kind == ZoneKind::Campaign {
+                inserted_campaign_run = true;
+            } else {
+                inserted_map_run = true;
+            }
+            created.id
+        };
+
+        rt.active_run = Some(ActiveRunState {
+            run_id,
+            session_id: session.id,
+            transition_identity: Some(tr.identity),
+            map_name: resolved_zone_name.clone(),
+            area_code: area_code.clone(),
+            area_level,
+            seed,
+            zone_kind,
+            started_at: timestamp,
+            last_resumed_at: timestamp,
+            accumulated_map_secs: 0,
+            accumulated_hideout_secs: 0,
+            paused_in_hideout_at: None,
+            paused_offline_at: None,
+            deaths: 0,
+            stash_start_snapshot_id: latest_snap_id,
+        });
+
+        rt.location_kind = Some(zone_kind);
+        rt.current_zone_name = Some(resolved_zone_name);
+        rt.current_area_code = if area_code.is_empty() {
+            None
+        } else {
+            Some(area_code)
+        };
+        rt.current_area_level = if area_level > 0 { Some(area_level) } else { None };
+        rt.zone_entered_at = Some(timestamp);
+        rt.check_campaign_transition(false);
+        rt.game_phase = classify_game_phase(
+            rt.game_phase,
+            rt.location_kind,
+            rt.current_area_level,
+            rt.current_zone_name.as_deref(),
+            rt.current_area_code.as_deref(),
+            rt.detected_level,
+        );
+
+        Ok(HandleEventOutcome {
+            state_changed: true,
+            inserted_map_run,
+            inserted_campaign_run,
+            ..Default::default()
+        })
+    }
 }
 
 #[derive(Default)]
@@ -1538,6 +1621,18 @@ pub(crate) struct HandleEventOutcome {
     pub inserted_campaign_run: bool,
     pub inserted_leveling_event: bool,
     pub player_died: Option<PlayerDiedEvent>,
+}
+
+impl HandleEventOutcome {
+    fn merge(&mut self, other: Self) {
+        self.state_changed |= other.state_changed;
+        self.inserted_map_run |= other.inserted_map_run;
+        self.inserted_campaign_run |= other.inserted_campaign_run;
+        self.inserted_leveling_event |= other.inserted_leveling_event;
+        if other.player_died.is_some() {
+            self.player_died = other.player_died;
+        }
+    }
 }
 
 fn close_active_run_in_db(
@@ -1617,6 +1712,7 @@ fn compute_snapshot_pair_delta(db: &Database, start_id: i64, end_id: i64) -> Opt
 fn event_timestamp(ev: &ClientLogEvent) -> i64 {
     match ev {
         ClientLogEvent::Hydrated(st) => st.last_event_timestamp.unwrap_or_else(unix_timestamp),
+        ClientLogEvent::ZoneTransition(tr) => tr.timestamp,
         ClientLogEvent::AreaGenerated { timestamp, .. }
         | ClientLogEvent::ZoneEntered { timestamp, .. }
         | ClientLogEvent::LevelUp { timestamp, .. }
@@ -1741,7 +1837,8 @@ mod tests {
             .find(|r| r.map_name == "Exhumed Ruins")
             .expect("exhumed ruins");
         assert_eq!(exhumed.area_level, 81); // preserved!
-        assert_eq!(exhumed.duration_secs, 180); // 100s + 80s
+        // Run opens immediately on AreaGenerated (t=0..102 = 102s) and closes on next AreaGenerated (147..226 = 79s)
+        assert_eq!(exhumed.duration_secs, 181);
         assert_eq!(exhumed.hideout_secs, 45); // interim hideout accumulated!
         assert_eq!(exhumed.deaths, 1);
         assert!(exhumed.ended_at.is_some());
@@ -1923,7 +2020,7 @@ mod tests {
         assert_eq!(run.map_name, "The Patriarch Halls");
         assert_eq!(run.area_level, 79);
         assert_eq!(run.deaths, 1);
-        assert_eq!(run.duration_secs, 443); // 15:46:52 -> 15:54:15 = 7m23s
+        assert_eq!(run.duration_secs, 442); // 15:46:52 -> 15:54:14 Hideout AreaGenerated = 7m22s
     }
 
     #[test]

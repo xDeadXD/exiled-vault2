@@ -1,8 +1,22 @@
+import uniqueIconManifestRaw from "../../data/unique_icon_urls_poe2.json";
+import { isAllowedAssetUrl } from "@/lib/assets";
 import {
+  detectClipboardLocale,
+  getLocaleProfile,
+  globalTrade2SearchOriginForLocale,
+  normalizeGameLanguageSetting,
+  normalizeNumericToken,
+  unsupportedSearchMessage,
+  type ClientLocale,
+} from "@/lib/clipboardLocales";
+import {
+  computeRollPercentileTs,
   extractNumbers,
+  finalizeUniqueFlavourAfterMatching,
   hasExtraAugmentSockets,
   isValueBearingBaseType,
   parseFullPoe2ClipboardText,
+  rebuildRichMeta,
   relaxedBoundsForMod,
   type TsBaseInfo,
   type TsItemBaseResolver,
@@ -24,6 +38,9 @@ import type {
   PriceCheckStats,
   QuickPriceCheckResult,
   QuickValuation,
+  StatAlternativeMatch,
+  StatOptionEntry,
+  StatValueCapability,
   TradeListingRow,
   TradeStaticStatus,
   UnidentifiedUniqueCandidate,
@@ -40,36 +57,42 @@ async function tauriInvoke<T>(command: string, args?: Record<string, unknown>): 
 // Public API (Tauri Native + Standalone Vite Dev Preview Live Bridge)
 // ---------------------------------------------------------------------------
 
-export async function getTradeStaticStatus(): Promise<TradeStaticStatus> {
+export async function getTradeStaticStatus(locale: ClientLocale = "en"): Promise<TradeStaticStatus> {
   if (isTauriRuntime()) {
-    return tauriInvoke<TradeStaticStatus>("trade_get_static_status");
+    return tauriInvoke<TradeStaticStatus>("trade_get_static_status", { locale });
   }
-  const cache = await ensureDevStaticCache();
+  const cache = await ensureDevStaticCache(locale);
   return cache.status;
 }
 
-export async function syncTradeStaticData(force = false): Promise<TradeStaticStatus> {
+export async function syncTradeStaticData(
+  force = false,
+  locale: ClientLocale = "en",
+): Promise<TradeStaticStatus> {
   if (isTauriRuntime()) {
-    return tauriInvoke<TradeStaticStatus>("trade_sync_static_data", { force });
+    return tauriInvoke<TradeStaticStatus>("trade_sync_static_data", { force, locale });
   }
-  if (force) {
-    devStaticPromise = null;
-  }
-  const cache = await ensureDevStaticCache();
+  const cache = await ensureDevStaticCache(locale, force);
   return cache.status;
 }
 
 export async function parsePriceCheckItem(
   league: string,
-  rawText?: string | null,
+  rawText: string,
 ): Promise<QuickPriceCheckResult> {
+  const trimmed = rawText?.trim() ?? "";
+  if (!trimmed) {
+    throw new Error(
+      "No item text provided. Hover an item in Path of Exile 2 and press Ctrl+D, or paste item text below.",
+    );
+  }
   if (isTauriRuntime()) {
     return tauriInvoke<QuickPriceCheckResult>("price_check_parse_item", {
       league,
-      rawText: rawText ?? null,
+      rawText: trimmed,
     });
   }
-  return devQuickParseAndValue(league, rawText ?? "");
+  return devQuickParseAndValue(league, trimmed);
 }
 
 export async function executePriceCheckSearch(
@@ -164,15 +187,41 @@ export async function copyTextToClipboard(text: string): Promise<void> {
   }
 }
 
-export async function openTradeUrlExternal(url: string): Promise<void> {
-  if (!url.startsWith("https://www.pathofexile.com/trade2/")) {
-    throw new Error("Only official https://www.pathofexile.com/trade2/ URLs can be opened.");
+const APPROVED_TRADE2_HOSTS = new Set([
+  "www.pathofexile.com",
+  "pathofexile.com",
+  "de.pathofexile.com",
+  "fr.pathofexile.com",
+  "es.pathofexile.com",
+  "br.pathofexile.com",
+  "ru.pathofexile.com",
+  "jp.pathofexile.com",
+  "th.pathofexile.com",
+  "poe.kakaogames.com",
+]);
+
+export function validateApprovedTrade2Url(url: string): URL {
+  const parsed = new URL(url.trim());
+  if (
+    parsed.protocol !== "https:" ||
+    !APPROVED_TRADE2_HOSTS.has(parsed.hostname.toLowerCase()) ||
+    parsed.port !== "" ||
+    parsed.username !== "" ||
+    parsed.password !== "" ||
+    !parsed.pathname.startsWith("/trade2/")
+  ) {
+    throw new Error("Only official PoE 2 Trade2 HTTPS URLs can be opened.");
   }
+  return parsed;
+}
+
+export async function openTradeUrlExternal(url: string): Promise<void> {
+  const parsed = validateApprovedTrade2Url(url);
   if (isTauriRuntime()) {
-    await tauriInvoke("trade_open_url", { url });
+    await tauriInvoke("trade_open_url", { url: parsed.toString() });
     return;
   }
-  window.open(url, "_blank", "noopener,noreferrer");
+  window.open(parsed.toString(), "_blank", "noopener,noreferrer");
 }
 
 // ---------------------------------------------------------------------------
@@ -457,115 +506,602 @@ function splitSampleFile(raw: string): string[] {
 // Browser Dev Preview Live Trade2 Engine (Uses Cached /ev-dev-trade-static)
 // ---------------------------------------------------------------------------
 
-interface DevCompiledStat {
+export const HEADHUNTER_STEALING_ENCHANT_IDS = [
+  "enchant.stat_1030618737",
+  "enchant.stat_507999380",
+  "enchant.stat_4029996157",
+  "enchant.stat_1263439668",
+  "enchant.stat_3139889462",
+] as const;
+
+const HEADHUNTER_STEALING_ENCHANT_SET = new Set<string>(HEADHUNTER_STEALING_ENCHANT_IDS);
+const MAX_CATALOG_JOIN_LINES = 32;
+const MAX_CATALOG_JOIN_BYTES = 8 * 1024;
+const MAX_TEXT_CAPTURE_CHARS = 160;
+const UTF8_ENCODER = new TextEncoder();
+
+export function isHeadhunterStealingEnchantId(id: string | null | undefined): boolean {
+  return Boolean(id && HEADHUNTER_STEALING_ENCHANT_SET.has(id.trim()));
+}
+
+export function isInternalDntStatText(text: string): boolean {
+  const t = text.trim();
+  if (!t) return false;
+  return /\bDNT\b/i.test(t) || /^DNT[-_:\s]/i.test(t);
+}
+
+/**
+ * Normalizes balanced PoE 2 bracket markup (`[Key|Display]` -> `Display`, `[Display]` -> `Display`)
+ * in copied/listing text only. Returns `null` on unbalanced or malformed brackets so corrupted
+ * markup is rejected rather than silently accepted.
+ */
+export function normalizePoe2BracketMarkup(raw: string): string | null {
+  let out = "";
+  let i = 0;
+  while (i < raw.length) {
+    const ch = raw[i];
+    if (ch === "]") return null;
+    if (ch === "[") {
+      const close = raw.indexOf("]", i + 1);
+      if (close < 0) return null;
+      const inner = raw.slice(i + 1, close);
+      if (inner.includes("[")) return null;
+      const pipe = inner.lastIndexOf("|");
+      const display = (pipe >= 0 ? inner.slice(pipe + 1) : inner).trim();
+      if (!display) return null;
+      out += display;
+      i = close + 1;
+    } else {
+      out += ch;
+      i += 1;
+    }
+  }
+  return out;
+}
+
+export interface DevCompiledStat {
   id: string;
+  group: string;
   text: string;
   scope: string;
   placeholderSlots: boolean[];
   literalNumbers: [number, number][];
+  isSingleNumericRange: boolean;
+  valueCapability: StatValueCapability;
+  options: StatOptionEntry[];
+  isTextCapture: boolean;
+}
+
+export interface DevTextCaptureTemplate {
+  stat: DevCompiledStat;
+  group: string;
+  prefixLower: string;
+  suffixLower: string;
+}
+
+export interface DevStatsIndex {
+  statsByGroupSkel: Map<string, DevCompiledStat[]>;
+  statsByGroupCollapsed: Map<string, DevCompiledStat[]>;
+  statsById: Map<string, DevCompiledStat[]>;
+  textCaptureTemplates: DevTextCaptureTemplate[];
+  knownStatIds: Set<string>;
+  maxLineSpan: number;
+  statCount: number;
 }
 
 interface DevStaticCache {
   status: TradeStaticStatus;
+  locale: ClientLocale;
+  isComplete: boolean;
+  statsIndex: DevStatsIndex;
   statsByGroupSkel: Map<string, DevCompiledStat[]>;
+  statsByGroupCollapsed: Map<string, DevCompiledStat[]>;
+  knownStatIds: Set<string>;
   resolver: TsItemBaseResolver;
-  uniquesByKey: Map<string, { name: string; baseType: string; tradeCategory: string }>;
-  uniquesByBase: Map<string, { name: string; baseType: string; tradeCategory: string }[]>;
+  uniquesByKey: Map<string, { name: string; baseType: string; tradeCategory: string; disc?: string | null }>;
+  uniquesByBase: Map<string, { name: string; baseType: string; tradeCategory: string; disc?: string | null }[]>;
+  uniquesByBaseWithLegacy: Map<
+    string,
+    { name: string; baseType: string; tradeCategory: string; disc?: string | null }[]
+  >;
+  mapFilterIds: Set<string>;
+  miscFilterIds: Set<string>;
 }
 
-let devStaticPromise: Promise<DevStaticCache> | null = null;
+export function getDevCachedStatsIndex(locale: ClientLocale = "en"): DevStatsIndex | null {
+  return lastValidDevStaticCache.get(locale)?.statsIndex ?? null;
+}
 
-function ensureDevStaticCache(): Promise<DevStaticCache> {
-  if (devStaticPromise) return devStaticPromise;
-  devStaticPromise = (async () => {
-    const statsByGroupSkel = new Map<string, DevCompiledStat[]>();
+function collapseWsLowerTs(raw: string): string {
+  return raw.replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+export function compileDevStatsIndex(statsJson: {
+  result?: {
+    id: string;
+    entries: {
+      id: string;
+      text: string;
+      option?: { options?: { id: string | number; text: string }[] };
+    }[];
+  }[];
+}): DevStatsIndex {
+  const statsByGroupSkel = new Map<string, DevCompiledStat[]>();
+  const statsByGroupCollapsed = new Map<string, DevCompiledStat[]>();
+  const statsById = new Map<string, DevCompiledStat[]>();
+  const textCaptureTemplates: DevTextCaptureTemplate[] = [];
+  const knownStatIds = new Set<string>();
+  let maxLineSpan = 1;
+  let statCount = 0;
+
+  for (const grp of statsJson.result ?? []) {
+    const gId = grp.id === "augment" ? "rune" : grp.id.toLowerCase();
+    for (const e of grp.entries ?? []) {
+      const id = (e.id ?? "").trim();
+      if (id) knownStatIds.add(id);
+      const rawText = (e.text ?? "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+      const { clean, scope } = splitScope(stripUnscalableText(rawText));
+      const compiled = compileDevTemplateSkeleton(clean);
+      if (!compiled.skeleton) continue;
+
+      const lineCount = Math.max(1, Math.min(MAX_CATALOG_JOIN_LINES, clean.split("\n").length));
+      if (lineCount > maxLineSpan) maxLineSpan = lineCount;
+
+      const options: StatOptionEntry[] = (e.option?.options ?? [])
+        .filter((o) => o && (typeof o.id === "string" || typeof o.id === "number") && typeof o.text === "string")
+        .map((o) => ({ id: o.id, text: o.text }));
+      const hashCount = (clean.match(/#/g) ?? []).length;
+      const isTextCapture = isHeadhunterStealingEnchantId(id) && hashCount === 1;
+      const placeholderCount = compiled.placeholderSlots.filter(Boolean).length;
+      const valueCapability: StatValueCapability = isTextCapture
+        ? "presenceOnly"
+        : options.length > 0
+          ? placeholderCount > 1
+            ? "numericAndOption"
+            : "optionOnly"
+          : placeholderCount > 0
+            ? "numeric"
+            : "presenceOnly";
+
+      const entry: DevCompiledStat = {
+        id,
+        group: gId,
+        text: rawText,
+        scope,
+        placeholderSlots: compiled.placeholderSlots,
+        literalNumbers: compiled.literalNumbers,
+        isSingleNumericRange: compiled.isSingleNumericRange,
+        valueCapability,
+        options,
+        isTextCapture,
+      };
+      const idArr = statsById.get(id) ?? [];
+      idArr.push(entry);
+      statsById.set(id, idArr);
+
+      if (isTextCapture) {
+        const hashPos = clean.indexOf("#");
+        if (hashPos >= 0) {
+          const prefixLower = collapseWsLowerTs(clean.slice(0, hashPos));
+          const suffixLower = collapseWsLowerTs(clean.slice(hashPos + 1));
+          if (prefixLower && suffixLower) {
+            textCaptureTemplates.push({
+              stat: entry,
+              group: gId,
+              prefixLower,
+              suffixLower,
+            });
+          }
+        }
+      } else {
+        const key = `${gId}::${compiled.skeleton}`;
+        const arr = statsByGroupSkel.get(key) ?? [];
+        arr.push(entry);
+        statsByGroupSkel.set(key, arr);
+
+        const collapsedKey = `${gId}::${compiled.skeleton.replace(/\n/g, " ")}`;
+        const cArr = statsByGroupCollapsed.get(collapsedKey) ?? [];
+        cArr.push(entry);
+        statsByGroupCollapsed.set(collapsedKey, cArr);
+      }
+
+      statCount += 1;
+    }
+  }
+  return {
+    statsByGroupSkel,
+    statsByGroupCollapsed,
+    statsById,
+    textCaptureTemplates,
+    knownStatIds,
+    maxLineSpan,
+    statCount,
+  };
+}
+
+export function resolveDevPseudoById(index: DevStatsIndex, id: string): string | null {
+  const entries = index.statsById.get(id.trim());
+  if (!entries) return null;
+  const hit = entries.find((s) => s.group === "pseudo");
+  return hit ? hit.text : null;
+}
+
+export function isDevStatSupportedForWeightedScore(index: DevStatsIndex, statId: string): boolean {
+  const entries = index.statsById.get(statId.trim());
+  if (!entries) return false;
+  return entries.some((stat) => {
+    if (
+      stat.group === "pseudo" ||
+      stat.isTextCapture ||
+      stat.valueCapability === "presenceOnly" ||
+      stat.valueCapability === "optionOnly"
+    ) {
+      return false;
+    }
+    const placeholderCount = stat.placeholderSlots.filter(Boolean).length;
+    return placeholderCount === 1 || stat.isSingleNumericRange;
+  });
+}
+
+export function extractDevScalarForStatId(
+  index: DevStatsIndex,
+  statId: string,
+  modText: string,
+  decimalComma = false,
+): number | null {
+  const entries = index.statsById.get(statId.trim());
+  if (!entries || entries.length === 0) return null;
+  const unbracketed = normalizePoe2BracketMarkup(modText);
+  if (unbracketed === null) return null;
+  const cleanMod = stripUnscalableText(unbracketed);
+  const skel = canonicalModSkeleton(cleanMod, decimalComma);
+  if (!skel) return null;
+  const collapsed = skel.replace(/\n/g, " ");
+  const rawVals = extractNumbers(cleanMod, decimalComma);
+
+  for (const stat of entries) {
+    if (
+      stat.group === "pseudo" ||
+      stat.isTextCapture ||
+      stat.valueCapability === "presenceOnly" ||
+      stat.valueCapability === "optionOnly"
+    ) {
+      return null;
+    }
+    const { clean: statClean } = splitScope(stripUnscalableText(stat.text));
+    const statSkel = compileDevTemplateSkeleton(statClean).skeleton;
+    const statCollapsed = statSkel.replace(/\n/g, " ");
+
+    let matchedNegated: boolean | null = null;
+    if (statSkel === skel || statCollapsed === collapsed) {
+      matchedNegated = false;
+    } else if (
+      singularPluralVariantsTs(skel).some(
+        (v) => v === statSkel || v.replace(/\n/g, " ") === statCollapsed,
+      )
+    ) {
+      matchedNegated = false;
+    } else {
+      const flipped = flipPolarity(skel);
+      if (
+        flipped &&
+        (flipped === statSkel ||
+          flipped.replace(/\n/g, " ") === statCollapsed ||
+          singularPluralVariantsTs(flipped).some(
+            (v) => v === statSkel || v.replace(/\n/g, " ") === statCollapsed,
+          ))
+      ) {
+        matchedNegated = true;
+      }
+    }
+
+    if (matchedNegated === null) continue;
+    if (!literalNumbersMatchDev(stat, rawVals)) continue;
+    const placeholderVals: number[] = [];
+    stat.placeholderSlots.forEach((isPlaceholder, idx) => {
+      if (isPlaceholder && idx < rawVals.length) placeholderVals.push(rawVals[idx]);
+    });
+    const { primary } = finalizeMatchedValuesStrictTs(
+      placeholderVals,
+      stat.isSingleNumericRange,
+      matchedNegated,
+    );
+    return primary;
+  }
+  return null;
+}
+
+const devStaticPromises = new Map<ClientLocale, Promise<DevStaticCache>>();
+const lastValidDevStaticCache = new Map<ClientLocale, DevStaticCache>();
+
+function hasNonLatinLocaleScript(locale: ClientLocale, text: string): boolean {
+  if (locale === "ja") return /[\u3040-\u30FF\u4E00-\u9FFF]/.test(text);
+  if (locale === "ko") return /[\uAC00-\uD7AF\u1100-\u11FF]/.test(text);
+  if (locale === "ru") return /[\u0400-\u04FF]/.test(text);
+  if (locale === "th") return /[\u0E00-\u0E7F]/.test(text);
+  if (locale === "zh-TW" || locale === "zh-CN") return /[\u4E00-\u9FFF]/.test(text);
+  return true;
+}
+
+function validateDevStatsLocaleEvidence(
+  locale: ClientLocale,
+  statsJson: { result?: { id: string; entries: { id: string; text: string }[] }[] },
+): boolean {
+  const groups = new Set(
+    (statsJson.result ?? []).map((g) => {
+      const id = g.id.trim().toLowerCase();
+      return id === "augment" ? "rune" : id;
+    }),
+  );
+  if (!groups.has("explicit") || !groups.has("implicit") || !groups.has("enchant")) {
+    return false;
+  }
+  if (locale === "en") return true;
+
+  const englishCanonical = new Map<string, string>([
+    ["explicit.stat_3299347043", "+# to maximum life"],
+    ["explicit.stat_1050105434", "+# to maximum mana"],
+    ["explicit.stat_3372524247", "+#% to fire resistance"],
+    ["explicit.stat_4220027924", "+#% to cold resistance"],
+    ["explicit.stat_1671376347", "+#% to lightning resistance"],
+    ["explicit.stat_2901986750", "+#% to all elemental resistances"],
+    ["explicit.stat_2250533757", "#% increased movement speed"],
+    ["explicit.stat_3695891184", "+# to level of all skill gems"],
+    ["explicit.stat_1379411836", "+# to all attributes"],
+  ]);
+
+  let checked = 0;
+  let enHits = 0;
+  let phraseHits = 0;
+  let scriptHits = 0;
+  let total = 0;
+  for (const grp of statsJson.result ?? []) {
+    for (const e of grp.entries ?? []) {
+      total += 1;
+      const t = (e.text ?? "").trim();
+      const low = t.toLowerCase();
+      if (hasNonLatinLocaleScript(locale, t)) scriptHits += 1;
+      const expectedEn = englishCanonical.get((e.id ?? "").trim());
+      if (expectedEn) {
+        checked += 1;
+        if (low === expectedEn) enHits += 1;
+      }
+      if (
+        low.includes("increased movement speed") ||
+        low.includes("to maximum life") ||
+        low.includes("to fire resistance") ||
+        low.includes("to all elemental resistances")
+      ) {
+        phraseHits += 1;
+      }
+    }
+  }
+  if (total === 0) return false;
+  if (["ja", "ko", "ru", "th", "zh-TW", "zh-CN"].includes(locale) && scriptHits === 0) {
+    return false;
+  }
+  if ((checked > 0 && enHits * 2 >= checked) || (phraseHits >= 2 && phraseHits * 4 >= Math.min(total, 20))) {
+    return false;
+  }
+  return true;
+}
+
+function validateDevItemsLocaleEvidence(
+  locale: ClientLocale,
+  itemsJson: {
+    result?: {
+      id: string;
+      label: string;
+      entries: { type: string; name?: string; disc?: string; flags?: { unique?: boolean } }[];
+    }[];
+  },
+): boolean {
+  if ((itemsJson.result ?? []).length === 0) return false;
+  if (locale === "en") return true;
+  const enGroups = new Set([
+    "accessories",
+    "armour",
+    "weapons",
+    "flasks",
+    "jewels",
+    "maps",
+    "gems",
+    "currency",
+  ]);
+  const enBases = new Set([
+    "heavy belt",
+    "breach ring",
+    "gold ring",
+    "stellar amulet",
+    "waystone (tier 15)",
+    "divine orb",
+    "exalted orb",
+    "diamond",
+  ]);
+  let enGroupHits = 0;
+  let nonEmptyGroups = 0;
+  let enBaseHits = 0;
+  let scriptHits = 0;
+  for (const grp of itemsJson.result ?? []) {
+    const lbl = (grp.label ?? "").trim();
+    if (lbl) {
+      nonEmptyGroups += 1;
+      if (enGroups.has(lbl.toLowerCase())) enGroupHits += 1;
+      if (hasNonLatinLocaleScript(locale, lbl)) scriptHits += 1;
+    }
+    for (const e of grp.entries ?? []) {
+      const t = (e.type ?? "").trim();
+      if (enBases.has(t.toLowerCase())) enBaseHits += 1;
+      if (hasNonLatinLocaleScript(locale, t) || (e.name && hasNonLatinLocaleScript(locale, e.name))) {
+        scriptHits += 1;
+      }
+    }
+  }
+  if (["ja", "ko", "ru", "th", "zh-TW", "zh-CN"].includes(locale) && scriptHits === 0) {
+    return false;
+  }
+  if ((nonEmptyGroups >= 2 && enGroupHits * 2 >= nonEmptyGroups) || enBaseHits >= 2) {
+    return false;
+  }
+  return true;
+}
+
+function ensureDevStaticCache(locale: ClientLocale = "en", force = false): Promise<DevStaticCache> {
+  if (!force) {
+    const existing = devStaticPromises.get(locale);
+    if (existing) return existing;
+  } else {
+    devStaticPromises.delete(locale);
+  }
+  const promise = (async () => {
     const baseByLower = new Map<string, TsBaseInfo>();
     const uniquesByKey = new Map<
       string,
-      { name: string; baseType: string; tradeCategory: string }
+      { name: string; baseType: string; tradeCategory: string; disc?: string | null }
+    >();
+    const uniquesByNameAll = new Map<
+      string,
+      { name: string; baseType: string; tradeCategory: string; disc?: string | null }[]
     >();
     const uniquesByBase = new Map<
       string,
-      { name: string; baseType: string; tradeCategory: string }[]
+      { name: string; baseType: string; tradeCategory: string; disc?: string | null }[]
+    >();
+    const uniquesByBaseWithLegacy = new Map<
+      string,
+      { name: string; baseType: string; tradeCategory: string; disc?: string | null }[]
     >();
     const seenUniquePairs = new Set<string>();
-    let statCount = 0;
+    const seenUniquePairsAll = new Set<string>();
+    const mapFilterIds = new Set<string>();
+    const miscFilterIds = new Set<string>();
 
-    try {
-      const [statsResp, itemsResp] = await Promise.all([
-        fetch("/ev-dev-trade-static/stats"),
-        fetch("/ev-dev-trade-static/items"),
-      ]);
-      if (statsResp.ok) {
-        const statsJson = (await statsResp.json()) as {
-          result?: { id: string; entries: { id: string; text: string }[] }[];
-        };
-        for (const grp of statsJson.result ?? []) {
-          const gId = grp.id === "augment" ? "rune" : grp.id.toLowerCase();
-          for (const e of grp.entries ?? []) {
-            const { clean, scope } = splitScope(stripUnscalableText(e.text.replace(/\r\n/g, "\n").trim()));
-            const compiled = compileDevTemplateSkeleton(clean);
-            if (!compiled.skeleton) continue;
-            const key = `${gId}::${compiled.skeleton}`;
-            const arr = statsByGroupSkel.get(key) ?? [];
-            arr.push({
-              id: e.id,
-              text: e.text.trim(),
-              scope,
-              placeholderSlots: compiled.placeholderSlots,
-              literalNumbers: compiled.literalNumbers,
-            });
-            statsByGroupSkel.set(key, arr);
-            statCount += 1;
-          }
+    const q = `?locale=${encodeURIComponent(locale)}${force ? "&force=1" : ""}`;
+    const [statsResp, itemsResp, filtersResp] = await Promise.all([
+      fetch(`/ev-dev-trade-static/stats${q}`),
+      fetch(`/ev-dev-trade-static/items${q}`),
+      fetch(`/ev-dev-trade-static/filters${q}`),
+    ]);
+    if (!statsResp.ok || !itemsResp.ok || !filtersResp.ok) {
+      throw new Error(`Incomplete trade static catalog for '${locale}'.`);
+    }
+
+    const [statsJson, itemsJson, filtersJson] = (await Promise.all([
+      statsResp.json(),
+      itemsResp.json(),
+      filtersResp.json(),
+    ])) as [
+      { result?: { id: string; entries: { id: string; text: string }[] }[] },
+      {
+        result?: {
+          id: string;
+          label: string;
+          entries: { type: string; name?: string; disc?: string; flags?: { unique?: boolean } }[];
+        }[];
+      },
+      { result?: { id: string; filters?: { id: string; text?: string }[] }[] },
+    ];
+
+    const filterGroups = new Set((filtersJson.result ?? []).map((g) => g.id));
+    const sentinel = getLocaleProfile(locale).sentinel;
+    let sentinelMatched = !sentinel;
+    for (const grp of filtersJson.result ?? []) {
+      for (const f of grp.filters ?? []) {
+        if (grp.id === "map_filters") mapFilterIds.add(f.id);
+        if (grp.id === "misc_filters") miscFilterIds.add(f.id);
+        if (
+          sentinel &&
+          f.id === sentinel.filterId &&
+          (f.text ?? "").trim().toLowerCase() === sentinel.expectedText.trim().toLowerCase()
+        ) {
+          sentinelMatched = true;
         }
       }
-      if (itemsResp.ok) {
-        const itemsJson = (await itemsResp.json()) as {
-          result?: {
-            id: string;
-            label: string;
-            entries: { type: string; name?: string; flags?: { unique?: boolean } }[];
-          }[];
-        };
-        for (const grp of itemsJson.result ?? []) {
-          const gid = grp.id.toLowerCase();
-          for (const e of grp.entries ?? []) {
-            const base = (e.type ?? "").trim();
-            if (!base) continue;
-            const low = base.toLowerCase();
-            const tc = refineCategory(gid, base);
-            if (e.flags?.unique && e.name) {
-              const pairKey = `${e.name.toLowerCase()}::${low}`;
-              const info = {
-                name: e.name,
-                baseType: base,
-                tradeCategory: tc,
-              };
-              uniquesByKey.set(pairKey, info);
-              uniquesByKey.set(e.name.toLowerCase(), info);
-              if (!seenUniquePairs.has(pairKey)) {
-                seenUniquePairs.add(pairKey);
-                const arr = uniquesByBase.get(low) ?? [];
-                arr.push(info);
-                uniquesByBase.set(low, arr);
-              }
-            } else if (!baseByLower.has(low)) {
-              baseByLower.set(low, {
-                baseType: base,
-                itemClass: itemClassFromTradeCat(tc) || grp.label || gid,
-                tradeCategory: tc,
-                uiCategory: grp.label || "Other",
-              });
+    }
+    if (
+      !sentinelMatched ||
+      !filterGroups.has("type_filters") ||
+      !filterGroups.has("misc_filters") ||
+      !filterGroups.has("trade_filters") ||
+      !validateDevStatsLocaleEvidence(locale, statsJson) ||
+      !validateDevItemsLocaleEvidence(locale, itemsJson)
+    ) {
+      throw new Error(`Trade static catalog validation failed for '${locale}'.`);
+    }
+
+    const compiledIdx = compileDevStatsIndex(statsJson);
+    const { statsByGroupSkel, statsByGroupCollapsed, knownStatIds, statCount } = compiledIdx;
+    if (statCount === 0) {
+      throw new Error(`Trade static stats feed for '${locale}' was empty.`);
+    }
+
+    for (const grp of itemsJson.result ?? []) {
+      const gid = grp.id.toLowerCase();
+      for (const e of grp.entries ?? []) {
+        const base = (e.type ?? "").trim();
+        if (!base) continue;
+        const low = base.toLowerCase();
+        const tc = refineCategory(gid, base);
+        const disc = typeof e.disc === "string" && e.disc.trim() ? e.disc.trim() : null;
+        const isLegacy = disc?.toLowerCase() === "legacy";
+        if (e.flags?.unique && e.name) {
+          const uName = e.name.trim();
+          if (!uName || uName.toUpperCase() === "INCOMPLETE") continue;
+          const uLow = uName.toLowerCase();
+          const pairKey = `${uLow}::${low}`;
+          const pairDiscKey = `${uLow}::${low}::${(disc ?? "").toLowerCase()}`;
+          const info = {
+            name: uName,
+            baseType: base,
+            tradeCategory: tc,
+            disc,
+          };
+          const prevPair = uniquesByKey.get(pairKey);
+          if (!prevPair || (prevPair.disc?.toLowerCase() === "legacy" && !isLegacy)) {
+            uniquesByKey.set(pairKey, info);
+          }
+          if (!isLegacy) {
+            const nArr = uniquesByNameAll.get(uLow) ?? [];
+            if (!nArr.some((x) => x.baseType.toLowerCase() === low && x.disc === disc)) {
+              nArr.push(info);
+              uniquesByNameAll.set(uLow, nArr);
+            }
+            if (!seenUniquePairs.has(pairDiscKey)) {
+              seenUniquePairs.add(pairDiscKey);
+              const arr = uniquesByBase.get(low) ?? [];
+              arr.push(info);
+              uniquesByBase.set(low, arr);
             }
           }
+          if (!seenUniquePairsAll.has(pairDiscKey)) {
+            seenUniquePairsAll.add(pairDiscKey);
+            const arr = uniquesByBaseWithLegacy.get(low) ?? [];
+            arr.push(info);
+            uniquesByBaseWithLegacy.set(low, arr);
+          }
+        } else if (!baseByLower.has(low)) {
+          baseByLower.set(low, {
+            baseType: base,
+            itemClass: itemClassFromTradeCat(tc) || grp.label || gid,
+            tradeCategory: tc,
+            uiCategory: grp.label || "Other",
+          });
         }
       }
-    } catch {
-      // Fall back gracefully if offline
+    }
+    for (const [uLow, list] of uniquesByNameAll.entries()) {
+      if (list.length === 1 && !uniquesByKey.has(uLow)) {
+        uniquesByKey.set(uLow, list[0]);
+      }
+    }
+    if (baseByLower.size === 0 && uniquesByKey.size === 0) {
+      throw new Error(`Trade static items feed for '${locale}' was empty.`);
     }
 
     for (const list of uniquesByBase.values()) {
+      list.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+    }
+    for (const list of uniquesByBaseWithLegacy.values()) {
       list.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
     }
 
@@ -577,12 +1113,15 @@ function ensureDevStaticCache(): Promise<DevStaticCache> {
         const exact = baseByLower.get(low);
         if (exact) return exact;
         for (const [k, info] of sortedBases) {
-          if (k.length < 3) continue;
+          const nonSpaced = /[\u0E00-\u0E7F\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/.test(k);
+          if ((!nonSpaced && k.length < 3) || k.length < 2) continue;
           const idx = low.indexOf(k);
           if (idx >= 0) {
-            const leftOk = idx === 0 || !/[a-z0-9]/i.test(low[idx - 1]);
+            const leftCh = idx > 0 ? low[idx - 1] : "";
             const end = idx + k.length;
-            const rightOk = end === low.length || !/[a-z0-9]/i.test(low[end]);
+            const rightCh = end < low.length ? low[end] : "";
+            const leftOk = !leftCh || (nonSpaced ? !/[a-z0-9]/i.test(leftCh) : !/[\p{L}\p{N}]/u.test(leftCh));
+            const rightOk = !rightCh || (nonSpaced ? !/[a-z0-9]/i.test(rightCh) : !/[\p{L}\p{N}]/u.test(rightCh));
             if (leftOk && rightOk) return info;
           }
         }
@@ -591,7 +1130,9 @@ function ensureDevStaticCache(): Promise<DevStaticCache> {
     };
 
     const nowSec = Math.floor(Date.now() / 1000);
-    return {
+    const built: DevStaticCache = {
+      locale,
+      isComplete: true,
       status: {
         statsLoaded: statCount > 0,
         itemsLoaded: baseByLower.size > 0,
@@ -601,29 +1142,194 @@ function ensureDevStaticCache(): Promise<DevStaticCache> {
         statsFetchedAt: statCount > 0 ? nowSec : null,
         itemsFetchedAt: baseByLower.size > 0 ? nowSec : null,
       },
+      statsIndex: compiledIdx,
       statsByGroupSkel,
+      statsByGroupCollapsed,
+      knownStatIds,
       resolver,
       uniquesByKey,
       uniquesByBase,
+      uniquesByBaseWithLegacy,
+      mapFilterIds,
+      miscFilterIds,
     };
-  })();
-  return devStaticPromise;
+    lastValidDevStaticCache.set(locale, built);
+    return built;
+  })().catch((err) => {
+    // Clear failed flight immediately so partial/failed promises never persist!
+    if (devStaticPromises.get(locale) === promise) {
+      devStaticPromises.delete(locale);
+    }
+    const fallback = lastValidDevStaticCache.get(locale);
+    if (fallback) return fallback;
+    throw err;
+  });
+  devStaticPromises.set(locale, promise);
+  return promise;
 }
 
-const DEV_POE2DB_UNIQUE_ICON_FALLBACKS: Record<string, string> = {
-  "controlled metamorphosis": "https://cdn.poe2db.tw/image/Art/2DItems/Jewels/BreachJewel.webp",
-  "pale sovereign's demand": "https://cdn.poe2db.tw/image/Art/2DItems/Jewels/Uniques/ConquerorsDemand.webp",
-  "hinekora's will": "https://cdn.poe2db.tw/image/Art/2DItems/Amulets/Uniques/HinekorasFarsight.webp",
-};
+interface UniqueIconManifestEntry {
+  name: string;
+  baseType: string;
+  disc?: string | null;
+  urls: string[];
+  provenance?: string;
+}
 
-interface DevScoutUniqueRow {
+const UNIQUE_ICON_MAX_URLS_PER_PAIR = 3;
+
+export function normalizeUniqueLookupKey(raw: string): string {
+  return raw
+    .normalize("NFC")
+    .replace(/[\u2018\u2019\u02BC`]/g, "'")
+    .replace(/[\u2010-\u2015]/g, "-")
+    .replace(/[\u00A0\u202F\uFEFF\s]+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+export function reviewedBaseArtAlias(normBase: string): string | null {
+  if (normBase.startsWith("runemastered ")) return normBase.slice("runemastered ".length);
+  if (normBase.startsWith("runeforged ")) return normBase.slice("runeforged ".length);
+  if (normBase === "threaded shoes") return "velour shoes";
+  if (normBase === "knight armour") return "vagabond armour";
+  if (normBase.endsWith(" tablet") && !normBase.includes("precursor")) {
+    return `${normBase.slice(0, -" tablet".length)} precursor tablet`;
+  }
+  return null;
+}
+
+export function pinnedVariantIconUrls(normName: string, normBase: string): readonly string[] | null {
+  if (normName === "grand spectrum") {
+    if (normBase === "ruby") {
+      return ["https://cdn.poe2db.tw/image/Art/2DItems/Jewels/Uniques/GrandSpectrum_Ruby.webp"];
+    }
+    if (normBase === "sapphire") {
+      return ["https://cdn.poe2db.tw/image/Art/2DItems/Jewels/Uniques/GrandSpectrum_Sapphire.webp"];
+    }
+    if (normBase === "emerald") {
+      return ["https://cdn.poe2db.tw/image/Art/2DItems/Jewels/Uniques/GrandSpectrum_Emerald.webp"];
+    }
+  }
+  return null;
+}
+
+export function isInconsistentUpstreamIcon(normName: string, normBase: string, url: string): boolean {
+  if (normName === "grand spectrum") {
+    const low = url.toLowerCase();
+    if (normBase === "ruby" && (low.includes("emerald") || low.includes("sapphire"))) return true;
+    if (normBase === "sapphire" && (low.includes("emerald") || low.includes("ruby"))) return true;
+    if (normBase === "emerald" && (low.includes("ruby") || low.includes("sapphire"))) return true;
+  }
+  return false;
+}
+
+export function validateUniqueIconUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  let cleaned = raw.trim();
+  if (!cleaned) return null;
+  if (cleaned.startsWith("//")) cleaned = `https:${cleaned}`;
+  else if (cleaned.startsWith("/")) cleaned = `https://web.poecdn.com${cleaned}`;
+  cleaned = cleaned.replace("web.poecdn.com//gen/image/", "web.poecdn.com/gen/image/");
+  return isAllowedAssetUrl(cleaned) ? cleaned : null;
+}
+
+interface CompiledUniqueManifest {
+  byExact: Map<string, string[]>;
+  byPair: Map<string, string[]>;
+  byUnambiguousName: Map<string, string[]>;
+}
+
+let compiledManifestCache: CompiledUniqueManifest | null = null;
+
+function getUniqueIconManifest(): CompiledUniqueManifest {
+  if (compiledManifestCache) return compiledManifestCache;
+  const byExact = new Map<string, string[]>();
+  const byPair = new Map<string, string[]>();
+  const byNameSets = new Map<string, Set<string>>();
+  const byNameFirst = new Map<string, string[]>();
+
+  const entries = ((uniqueIconManifestRaw as { entries?: UniqueIconManifestEntry[] }).entries ?? []);
+  for (const entry of entries) {
+    const nk = normalizeUniqueLookupKey(entry.name);
+    const bk = normalizeUniqueLookupKey(entry.baseType);
+    const dk = entry.disc ? normalizeUniqueLookupKey(entry.disc) : "";
+    if (!nk || !bk) continue;
+    const validUrls = (entry.urls ?? [])
+      .map((u) => validateUniqueIconUrl(u))
+      .filter((u): u is string => Boolean(u) && !isInconsistentUpstreamIcon(nk, bk, u!));
+    if (validUrls.length === 0) continue;
+
+    byExact.set(`${nk}::${bk}::${dk}`, validUrls);
+    const pairKey = `${nk}::${bk}`;
+    if (!dk || !byPair.has(pairKey)) {
+      byPair.set(pairKey, validUrls);
+    }
+    const set = byNameSets.get(nk) ?? new Set<string>();
+    set.add(validUrls[0]);
+    byNameSets.set(nk, set);
+    if (!byNameFirst.has(nk)) byNameFirst.set(nk, validUrls);
+  }
+
+  const byUnambiguousName = new Map<string, string[]>();
+  for (const [nk, set] of byNameSets.entries()) {
+    if (set.size === 1) {
+      const urls = byNameFirst.get(nk);
+      if (urls) byUnambiguousName.set(nk, urls);
+    }
+  }
+
+  compiledManifestCache = { byExact, byPair, byUnambiguousName };
+  return compiledManifestCache;
+}
+
+export function lookupManifestIconUrls(
+  name: string,
+  baseType: string,
+  disc?: string | null,
+): string[] {
+  const idx = getUniqueIconManifest();
+  const nk = normalizeUniqueLookupKey(name);
+  const bk = normalizeUniqueLookupKey(baseType);
+  const dk = disc ? normalizeUniqueLookupKey(disc) : "";
+
+  const out: string[] = [];
+  const push = (u: string | null | undefined) => {
+    const valid = validateUniqueIconUrl(u);
+    if (valid && out.length < UNIQUE_ICON_MAX_URLS_PER_PAIR && !out.includes(valid)) {
+      out.push(valid);
+    }
+  };
+
+  const pinned = pinnedVariantIconUrls(nk, bk);
+  if (pinned) {
+    for (const u of pinned) push(u);
+  }
+  for (const u of idx.byExact.get(`${nk}::${bk}::${dk}`) ?? []) push(u);
+  for (const u of idx.byPair.get(`${nk}::${bk}`) ?? []) push(u);
+  if (out.length === 0) {
+    const alias = reviewedBaseArtAlias(bk);
+    if (alias) {
+      for (const u of idx.byPair.get(`${nk}::${alias}`) ?? []) push(u);
+    }
+  }
+  if (out.length === 0 && !pinned) {
+    for (const u of idx.byUnambiguousName.get(nk) ?? []) push(u);
+  }
+  return out;
+}
+
+export interface DevScoutUniqueRow {
   name: string;
   baseType: string;
   iconUrl: string;
-  priceExalt: number;
+  priceExalt: number | null;
 }
 
-const devScoutCategoryCache = new Map<string, { fetchedAt: number; items: DevScoutUniqueRow[] }>();
+const devScoutCategoryCache = new Map<
+  string,
+  { fetchedAt: number; items: DevScoutUniqueRow[]; complete: boolean }
+>();
 
 function inferDevScoutCategory(tradeCategory: string | null | undefined, itemClass: string): string | null {
   const tc = (tradeCategory ?? "").toLowerCase();
@@ -646,7 +1352,23 @@ function inferDevScoutCategory(tradeCategory: string | null | undefined, itemCla
   ) {
     return "armour";
   }
-  if (tc.startsWith("weapon") || cls.includes("bow") || cls.includes("spear") || cls.includes("wand") || cls.includes("staff") || cls.includes("sceptre")) {
+  if (
+    tc.startsWith("weapon") ||
+    cls.includes("bow") ||
+    cls.includes("spear") ||
+    cls.includes("wand") ||
+    cls.includes("staff") ||
+    cls.includes("sceptre") ||
+    cls.includes("sword") ||
+    cls.includes("dagger") ||
+    cls.includes("mace") ||
+    cls.includes("axe") ||
+    cls.includes("claw") ||
+    cls.includes("flail") ||
+    cls.includes("crossbow") ||
+    cls.includes("quarterstaff") ||
+    cls.includes("trap")
+  ) {
     return "weapon";
   }
   if (tc.startsWith("flask") || cls.includes("flask") || cls.includes("charm")) return "flask";
@@ -655,138 +1377,241 @@ function inferDevScoutCategory(tradeCategory: string | null | undefined, itemCla
   return null;
 }
 
-async function fetchDevScoutCategoryFast(
+export async function fetchDevScoutCategoryAllPages(
   league: string,
   category: string | null,
-): Promise<DevScoutUniqueRow[]> {
-  if (!category) return [];
+  fetchFn: typeof fetch = fetch,
+  deadlineMs = 10_000,
+): Promise<{ items: DevScoutUniqueRow[]; complete: boolean }> {
+  if (!category) return { items: [], complete: true };
   const cacheKey = `${league.toLowerCase()}::${category}`;
   const hit = devScoutCategoryCache.get(cacheKey);
-  if (hit && Date.now() - hit.fetchedAt < 60 * 60 * 1000) {
-    return hit.items;
+  if (hit && hit.complete && Date.now() - hit.fetchedAt < 60 * 60 * 1000 && fetchFn === fetch) {
+    return { items: hit.items, complete: true };
   }
-  const ctrl = new AbortController();
-  const timer = window.setTimeout(() => ctrl.abort(), 2000);
-  try {
-    const encLeague = encodeURIComponent(league);
-    const resp = await fetch(
-      `/ev-proxy/poe2scout/poe2/Leagues/${encLeague}/Uniques/ByCategory?category=${encodeURIComponent(category)}&page=1&perPage=100&referenceCurrency=exalted`,
-      { signal: ctrl.signal },
-    );
-    if (!resp.ok) return [];
-    const data = (await resp.json()) as {
-      Items?: {
-        Name?: string;
-        Type?: string;
-        IconUrl?: string;
-        CurrentPrice?: number | null;
-      }[];
-      items?: {
-        name?: string;
-        type?: string;
-        iconUrl?: string;
-        currentPrice?: number | null;
-      }[];
-    };
-    const rawList = data.Items ?? data.items ?? [];
-    const items: DevScoutUniqueRow[] = [];
-    for (const raw of rawList) {
-      const rec = raw as Record<string, unknown>;
-      const name = String(rec.Name ?? rec.name ?? "").trim();
-      if (!name) continue;
-      const rawType = String(rec.Type ?? rec.type ?? "").trim();
-      const rawIcon = String(rec.IconUrl ?? rec.iconUrl ?? "").trim();
-      const rawPrice = rec.CurrentPrice ?? rec.currentPrice;
-      items.push({
-        name,
-        baseType: rawType,
-        iconUrl: rawIcon.replace("web.poecdn.com//gen/image/", "web.poecdn.com/gen/image/"),
-        priceExalt:
-          typeof rawPrice === "number" && Number.isFinite(rawPrice) && rawPrice > 0 ? rawPrice : 0,
-      });
+
+  const MAX_PAGES = 50;
+  const items: DevScoutUniqueRow[] = [];
+  const seenPageFingerprints = new Set<string>();
+  let totalPages = 1;
+  let complete = true;
+  const encLeague = encodeURIComponent(league);
+
+  for (let page = 1; page <= Math.min(totalPages, MAX_PAGES); page++) {
+    const ctrl = new AbortController();
+    const timer =
+      typeof setTimeout === "function" ? setTimeout(() => ctrl.abort(), deadlineMs) : null;
+    try {
+      const resp = await fetchFn(
+        `/ev-proxy/poe2scout/poe2/Leagues/${encLeague}/Uniques/ByCategory?category=${encodeURIComponent(category)}&page=${page}&perPage=100&referenceCurrency=exalted`,
+        { signal: ctrl.signal },
+      );
+      if (!resp.ok) {
+        complete = false;
+        break;
+      }
+      const data = (await resp.json()) as {
+        Pages?: number;
+        pages?: number;
+        Items?: Record<string, unknown>[];
+        items?: Record<string, unknown>[];
+      };
+      const declaredPages = Number(data.Pages ?? data.pages ?? 1);
+      if (Number.isFinite(declaredPages) && declaredPages >= 1) {
+        totalPages = Math.min(Math.floor(declaredPages), MAX_PAGES);
+      }
+      const rawList = data.Items ?? data.items ?? [];
+      if (rawList.length === 0) break;
+
+      const fingerprint = rawList
+        .map((raw) => `${String(raw.Name ?? raw.name ?? "").trim()}::${String(raw.Type ?? raw.type ?? "").trim()}`)
+        .join("|");
+      if (seenPageFingerprints.has(fingerprint)) {
+        complete = false;
+        break;
+      }
+      seenPageFingerprints.add(fingerprint);
+
+      for (const raw of rawList) {
+        const name = String(raw.Name ?? raw.name ?? "").trim();
+        if (!name) continue;
+        const rawType = String(raw.Type ?? raw.type ?? "").trim();
+        const rawIcon = validateUniqueIconUrl(String(raw.IconUrl ?? raw.iconUrl ?? "")) ?? "";
+        const rawPrice = raw.CurrentPrice ?? raw.currentPrice;
+        const priceExalt =
+          typeof rawPrice === "number" && Number.isFinite(rawPrice) && rawPrice > 0
+            ? rawPrice
+            : null;
+        // Preserve unpriced rows so icons are NEVER dropped by price filtering
+        if (rawIcon || priceExalt !== null) {
+          items.push({ name, baseType: rawType, iconUrl: rawIcon, priceExalt });
+        }
+      }
+    } catch {
+      complete = false;
+      break;
+    } finally {
+      if (timer !== null) clearTimeout(timer);
     }
-    devScoutCategoryCache.set(cacheKey, { fetchedAt: Date.now(), items });
-    return items;
-  } catch {
-    return [];
-  } finally {
-    window.clearTimeout(timer);
   }
+
+  if (items.length > 0 && fetchFn === fetch) {
+    devScoutCategoryCache.set(cacheKey, { fetchedAt: Date.now(), items, complete });
+  }
+  return { items, complete };
 }
 
-function normalizeLookupName(raw: string): string {
-  return raw.trim().replace(/[’‘`]/g, "'").toLowerCase();
-}
-
-async function hydrateDevUnidentifiedCandidates(
+export async function hydrateDevUnidentifiedCandidates(
   league: string,
   parsed: ParsedPoe2Item,
-  rawCandidates: { name: string; baseType: string; tradeCategory: string }[],
+  rawCandidates: { name: string; baseType: string; tradeCategory: string; disc?: string | null }[],
+  fetchFn: typeof fetch = fetch,
 ): Promise<UnidentifiedUniqueCandidate[]> {
   if (rawCandidates.length === 0) return [];
   const cat = inferDevScoutCategory(
     parsed.tradeCategory || rawCandidates[0]?.tradeCategory,
     parsed.itemClass,
   );
-  const scoutRows = await fetchDevScoutCategoryFast(league, cat);
+  const { items: scoutRows } = await fetchDevScoutCategoryAllPages(league, cat, fetchFn);
   const econ = useEconomyStore.getState();
   const d2e = econ.ratesByLeague[league]?.divineToExalt ?? null;
   const validD2e = d2e && d2e > 0 ? d2e : null;
 
   const byPair = new Map<string, DevScoutUniqueRow>();
-  const byName = new Map<string, DevScoutUniqueRow>();
+  const scoutNameIcons = new Map<string, Set<string>>();
+  const scoutNameRow = new Map<string, DevScoutUniqueRow>();
   for (const row of scoutRows) {
-    const nk = normalizeLookupName(row.name);
-    const bk = normalizeLookupName(row.baseType);
+    const nk = normalizeUniqueLookupKey(row.name);
+    const bk = normalizeUniqueLookupKey(row.baseType);
     if (bk) byPair.set(`${nk}::${bk}`, row);
-    if (!byName.has(nk)) byName.set(nk, row);
+    if (row.iconUrl) {
+      const set = scoutNameIcons.get(nk) ?? new Set<string>();
+      set.add(row.iconUrl);
+      scoutNameIcons.set(nk, set);
+      if (!scoutNameRow.has(nk)) scoutNameRow.set(nk, row);
+    }
   }
 
   const history = loadDevHistory();
-  const historyIconByName = new Map<string, string>();
+  const historyIconByPair = new Map<string, string>();
   for (const h of history) {
-    if (h.rarity === "Unique" && h.iconUrl) {
-      const hk = normalizeLookupName(h.itemName);
-      if (!historyIconByName.has(hk)) historyIconByName.set(hk, h.iconUrl);
+    if (h.rarity === "Unique" && h.iconUrl && h.itemName && h.baseType) {
+      const valid = validateUniqueIconUrl(h.iconUrl);
+      if (!valid) continue;
+      const pk = `${normalizeUniqueLookupKey(h.itemName)}::${normalizeUniqueLookupKey(h.baseType)}`;
+      if (!historyIconByPair.has(pk)) historyIconByPair.set(pk, valid);
     }
   }
 
   return rawCandidates.map((c) => {
-    const nk = normalizeLookupName(c.name);
-    const bk = normalizeLookupName(c.baseType);
-    const scoutHit = byPair.get(`${nk}::${bk}`) ?? byName.get(nk);
-    const iconUrl =
-      scoutHit?.iconUrl ||
-      historyIconByName.get(nk) ||
-      DEV_POE2DB_UNIQUE_ICON_FALLBACKS[nk] ||
-      "";
-    const priceExalt = scoutHit && scoutHit.priceExalt > 0 ? scoutHit.priceExalt : null;
+    const nk = normalizeUniqueLookupKey(c.name);
+    const bk = normalizeUniqueLookupKey(c.baseType);
+    const exactScout = byPair.get(`${nk}::${bk}`) ?? null;
+    const aliasBase = reviewedBaseArtAlias(bk);
+    const aliasScout = !exactScout && aliasBase ? (byPair.get(`${nk}::${aliasBase}`) ?? null) : null;
+    const pinned = pinnedVariantIconUrls(nk, bk);
+
+    const iconUrls: string[] = [];
+    const manifestUrls = lookupManifestIconUrls(c.name, c.baseType, c.disc);
+    const preManifestCap =
+      manifestUrls.length > 0 && UNIQUE_ICON_MAX_URLS_PER_PAIR > 1
+        ? UNIQUE_ICON_MAX_URLS_PER_PAIR - 1
+        : UNIQUE_ICON_MAX_URLS_PER_PAIR;
+    const pushUrl = (u: string | null | undefined, cap = UNIQUE_ICON_MAX_URLS_PER_PAIR) => {
+      const valid = validateUniqueIconUrl(u);
+      if (
+        valid &&
+        !isInconsistentUpstreamIcon(nk, bk, valid) &&
+        iconUrls.length < cap &&
+        !iconUrls.includes(valid)
+      ) {
+        iconUrls.push(valid);
+      }
+    };
+
+    // 1. Proven variant pins (e.g. Grand Spectrum Ruby/Sapphire/Emerald)
+    if (pinned) {
+      for (const u of pinned) pushUrl(u, UNIQUE_ICON_MAX_URLS_PER_PAIR);
+    }
+    // 2. Paginated Scout exact pair -> reviewed art alias -> unambiguous name (reserves slot for manifest)
+    if (exactScout?.iconUrl) pushUrl(exactScout.iconUrl, preManifestCap);
+    if (aliasScout?.iconUrl) pushUrl(aliasScout.iconUrl, preManifestCap);
+    if (!pinned && scoutNameIcons.get(nk)?.size === 1) {
+      pushUrl(scoutNameRow.get(nk)?.iconUrl, preManifestCap);
+    }
+    // 3. Audited URL-only manifest (guaranteed fallback slot!)
+    for (const u of manifestUrls) pushUrl(u, UNIQUE_ICON_MAX_URLS_PER_PAIR);
+    // 4. Exact-pair verified Unique history icon fallback
+    pushUrl(historyIconByPair.get(`${nk}::${bk}`), UNIQUE_ICON_MAX_URLS_PER_PAIR);
+
+    // Price strictly from exact (name, baseType) match with no discriminator mismatch — NEVER
+    // transfer price across bases, art aliases, or legacy discriminators!
+    const hasDisc = Boolean(c.disc?.trim());
+    const priceExalt =
+      !hasDisc && exactScout?.priceExalt && exactScout.priceExalt > 0
+        ? exactScout.priceExalt
+        : null;
     const priceDivine = priceExalt !== null && validD2e ? priceExalt / validD2e : null;
+
     return {
       name: c.name,
       baseType: c.baseType,
       tradeCategory: c.tradeCategory,
-      iconUrl,
+      disc: c.disc ?? null,
+      iconUrl: iconUrls[0] ?? "",
+      iconUrls,
       priceExalt,
       priceDivine,
     };
   });
 }
 
+export function leagueAllowsLegacyVariantsTs(league: string): boolean {
+  const low = league.trim().toLowerCase();
+  return (
+    low === "standard" ||
+    low === "hardcore" ||
+    low === "ssf standard" ||
+    low === "ssf hardcore" ||
+    low === "standard (ssf)" ||
+    low === "hardcore (ssf)" ||
+    low === "ruthless" ||
+    low === "hardcore ruthless" ||
+    low === "ssf ruthless" ||
+    low === "ssf hardcore ruthless"
+  );
+}
+
 async function devQuickParseAndValue(
   league: string,
   rawText: string,
 ): Promise<QuickPriceCheckResult> {
-  const cache = await ensureDevStaticCache();
-  const parsed = parseFullPoe2ClipboardText(rawText, cache.resolver);
+  const langSetting = normalizeGameLanguageSetting(useAppStore.getState().settings.gameLanguage);
+  const det = detectClipboardLocale(rawText, langSetting);
+  if (det.kind === "overrideMismatch" || det.kind === "ambiguousOrMixed") {
+    throw new Error(det.message);
+  }
+  if (det.kind === "notAnItem") {
+    throw new Error("Could not detect a Path of Exile 2 item in clipboard text.");
+  }
+  const sourceLocale = det.locale;
+  const profile = getLocaleProfile(sourceLocale);
+  const market = profile.market;
+  const localeWarning = unsupportedSearchMessage(sourceLocale);
+  const canSearchGlobal = globalTrade2SearchOriginForLocale(sourceLocale) !== null;
+
+  const cache = canSearchGlobal ? await ensureDevStaticCache(sourceLocale).catch(() => null) : null;
+  const parsed = parseFullPoe2ClipboardText(rawText, cache?.resolver, sourceLocale);
   if (!parsed) {
     throw new Error("Could not detect a Path of Exile 2 item in clipboard text.");
   }
 
   let unidentifiedUniqueCandidates: UnidentifiedUniqueCandidate[] = [];
-  if (parsed.rarity === "Unique") {
+  if (cache && parsed.rarity === "Unique") {
     if (parsed.unidentified && !parsed.name.trim()) {
-      const rawCandidates = cache.uniquesByBase.get(parsed.baseType.trim().toLowerCase()) ?? [];
+      const allowLegacy = leagueAllowsLegacyVariantsTs(league);
+      const table = allowLegacy ? cache.uniquesByBaseWithLegacy : cache.uniquesByBase;
+      const rawCandidates = table.get(parsed.baseType.trim().toLowerCase()) ?? [];
       unidentifiedUniqueCandidates = await hydrateDevUnidentifiedCandidates(
         league,
         parsed,
@@ -795,22 +1620,28 @@ async function devQuickParseAndValue(
       if (unidentifiedUniqueCandidates.length === 1) {
         const only = unidentifiedUniqueCandidates[0];
         parsed.name = only.name;
+        parsed.disc = only.disc ?? null;
         if (!parsed.tradeCategory && only.tradeCategory) {
           parsed.tradeCategory = only.tradeCategory;
         }
         parsed.richMeta.name = only.name;
       }
     } else {
-      const hit =
-        cache.uniquesByKey.get(`${parsed.name.toLowerCase()}::${parsed.baseType.toLowerCase()}`) ??
-        cache.uniquesByKey.get(parsed.name.toLowerCase());
+      const exactHit = cache.uniquesByKey.get(
+        `${parsed.name.toLowerCase()}::${parsed.baseType.toLowerCase()}`,
+      );
+      // Never use name-only fallback to overwrite a conflicting supplied baseType!
+      const nameHit = !parsed.baseType.trim()
+        ? cache.uniquesByKey.get(parsed.name.toLowerCase())
+        : undefined;
+      const hit = exactHit ?? nameHit;
       if (hit) {
         parsed.name = hit.name;
         parsed.baseType = hit.baseType;
         parsed.tradeCategory = hit.tradeCategory;
       }
     }
-  } else if (parsed.rarity === "Normal") {
+  } else if (cache && parsed.rarity === "Normal") {
     const stripped = parsed.baseType.replace(/^(?:exceptional|superior)\s+/i, "").trim();
     if (stripped !== parsed.baseType) {
       parsed.baseType = stripped;
@@ -822,9 +1653,11 @@ async function devQuickParseAndValue(
     }
   }
 
-  annotateDevMods(parsed, cache.statsByGroupSkel);
+  if (cache) {
+    annotateDevMods(parsed, cache.statsIndex, sourceLocale);
+  }
 
-  const quickValuation = await resolveDevFastValuation(league, parsed);
+  const quickValuation = sourceLocale === "en" ? await resolveDevFastValuation(league, parsed) : null;
   const autoSelectEnabled = useAppStore.getState().settings.priceCheckAutoSelect;
   const baseFilters = buildDevSuggestedFilters(parsed);
   const couldValue = scoreItemDev(parsed, quickValuation);
@@ -837,11 +1670,17 @@ async function devQuickParseAndValue(
     parsed.unidentified &&
     !parsed.name.trim() &&
     unidentifiedUniqueCandidates.length > 1;
-  const exchangeUnavailable = !quickValuation && inferDevExchangeCategory(parsed) !== null;
+  const exchangeUnavailable =
+    sourceLocale === "en" && !quickValuation && inferDevExchangeCategory(parsed) !== null;
   const shouldAutoSearch =
-    !exchangeUnavailable && !awaitingUniqueDisambiguation && !(quickValuation?.isExchangeFastPath ?? false);
+    canSearchGlobal &&
+    Boolean(cache && cache.isComplete) &&
+    !exchangeUnavailable &&
+    !awaitingUniqueDisambiguation &&
+    !(quickValuation?.isExchangeFastPath ?? false);
 
   return {
+    requestId: `dev-pc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     league,
     parsedItem: parsed,
     suggestedFilters,
@@ -852,139 +1691,763 @@ async function devQuickParseAndValue(
     canUseWeightedSum: false,
     exchangeUnavailable,
     shouldAutoSearch,
-    staticDataReady: cache.status.statsLoaded,
+    staticDataReady: cache?.status.statsLoaded ?? false,
     iconUrl:
       quickValuation?.iconUrl ||
       (unidentifiedUniqueCandidates.length === 1 ? unidentifiedUniqueCandidates[0].iconUrl : ""),
     unidentifiedUniqueCandidates,
+    sourceLocale,
+    market,
+    localeWarning,
   };
 }
 
-function annotateDevMods(
+export interface DevMatchedStat {
+  statId: string;
+  explicitStatId: string | null;
+  statText: string;
+  negated: boolean;
+  values: number[];
+  primaryValue: number | null;
+  valueCapability: StatValueCapability;
+  capturedText: string | null;
+  statOptions: StatOptionEntry[];
+}
+
+export type DevStatMatchOutcome =
+  | { kind: "matched"; match: DevMatchedStat }
+  | { kind: "ambiguous"; alternatives: StatAlternativeMatch[] }
+  | { kind: "unmatched" };
+
+function isDevStatsIndex(x: DevStatsIndex | Map<string, DevCompiledStat[]>): x is DevStatsIndex {
+  return !(x instanceof Map) && "statsByGroupSkel" in x;
+}
+
+function normalizeStatsIndexArg(
+  statsOrMap: DevStatsIndex | Map<string, DevCompiledStat[]>,
+  byGroupCollapsed?: Map<string, DevCompiledStat[]>,
+  knownStatIds?: Set<string>,
+): DevStatsIndex {
+  if (isDevStatsIndex(statsOrMap)) return statsOrMap;
+  const statsById = new Map<string, DevCompiledStat[]>();
+  const textCaptureTemplates: DevTextCaptureTemplate[] = [];
+  let maxLineSpan = 1;
+  for (const list of statsOrMap.values()) {
+    for (const s of list) {
+      const arr = statsById.get(s.id) ?? [];
+      arr.push(s);
+      statsById.set(s.id, arr);
+      const lc = Math.max(1, Math.min(MAX_CATALOG_JOIN_LINES, s.text.split("\n").length));
+      if (lc > maxLineSpan) maxLineSpan = lc;
+      if (s.isTextCapture) {
+        const { clean } = splitScope(stripUnscalableText(s.text));
+        const pos = clean.indexOf("#");
+        if (pos >= 0) {
+          const prefixLower = collapseWsLowerTs(clean.slice(0, pos));
+          const suffixLower = collapseWsLowerTs(clean.slice(pos + 1));
+          if (prefixLower && suffixLower) {
+            textCaptureTemplates.push({ stat: s, group: s.group, prefixLower, suffixLower });
+          }
+        }
+      }
+    }
+  }
+  return {
+    statsByGroupSkel: statsOrMap,
+    statsByGroupCollapsed: byGroupCollapsed ?? new Map(),
+    statsById,
+    textCaptureTemplates,
+    knownStatIds: knownStatIds ?? new Set(),
+    maxLineSpan,
+    statCount: statsById.size,
+  };
+}
+
+function finalizeMatchedValuesStrictTs(
+  placeholderVals: number[],
+  isSingleNumericRange: boolean,
+  negated: boolean,
+): { values: number[]; primary: number | null } {
+  const vals = negated ? placeholderVals.map((v) => -v) : [...placeholderVals];
+  let primary: number | null = null;
+  if (vals.length === 1) {
+    primary = vals[0];
+  } else if (vals.length === 2 && isSingleNumericRange) {
+    primary = Math.round(((vals[0] + vals[1]) / 2) * 100) / 100;
+  }
+  return { values: vals, primary };
+}
+
+function matchDevTextCaptureEnchant(
+  index: DevStatsIndex,
+  rawText: string,
+): DevMatchedStat | null {
+  if (index.textCaptureTemplates.length === 0) return null;
+  const unbracketed = normalizePoe2BracketMarkup(rawText);
+  if (unbracketed === null) return null;
+  const clean = stripUnscalableText(unbracketed);
+  if (clean.includes("\n") || clean.includes("\r") || /[\u0000-\u001F\u007F]/.test(clean)) {
+    return null;
+  }
+  const collapsed = clean.replace(/\s+/g, " ").trim();
+  const collapsedLower = collapsed.toLowerCase();
+
+  let matched: { stat: DevCompiledStat; captured: string } | null = null;
+  for (const tpl of index.textCaptureTemplates) {
+    if (!collapsedLower.startsWith(tpl.prefixLower) || !collapsedLower.endsWith(tpl.suffixLower)) {
+      continue;
+    }
+    const startIdx = tpl.prefixLower.length;
+    const endIdx = collapsedLower.length - tpl.suffixLower.length;
+    if (endIdx <= startIdx) continue;
+    const cap = collapsed.slice(startIdx, endIdx).trim();
+    const charLen = Array.from(cap).length;
+    if (charLen < 1 || charLen > MAX_TEXT_CAPTURE_CHARS) continue;
+    if (/[\u0000-\u001F\u007F]/.test(cap)) continue;
+    // Must contain at least one non-numeric, non-punctuation character (rejects numeric-only captures)
+    if (!/[\p{L}]/u.test(cap)) continue;
+    if (matched && matched.stat.id !== tpl.stat.id) {
+      // Conflicting distinct outcomes — reject rather than guessing
+      return null;
+    }
+    matched = { stat: tpl.stat, captured: cap };
+  }
+  if (!matched) return null;
+  return {
+    statId: matched.stat.id,
+    explicitStatId: null,
+    statText: matched.stat.text,
+    negated: false,
+    values: [],
+    primaryValue: null,
+    valueCapability: "presenceOnly",
+    capturedText: matched.captured,
+    statOptions: [],
+  };
+}
+
+export function annotateDevMods(
   item: ParsedPoe2Item,
-  byGroupSkel: Map<string, DevCompiledStat[]>,
+  statsOrMap: DevStatsIndex | Map<string, DevCompiledStat[]>,
+  locale: ClientLocale = "en",
+  byGroupCollapsed?: Map<string, DevCompiledStat[]>,
+  knownStatIds?: Set<string>,
 ) {
+  const index = normalizeStatsIndexArg(statsOrMap, byGroupCollapsed, knownStatIds);
   const tc = item.tradeCategory ?? "";
+  const decComma = getLocaleProfile(locale).clipboard.decimalComma;
+  const maxSpan = Math.max(1, Math.min(MAX_CATALOG_JOIN_LINES, index.maxLineSpan));
+
+  // 1. Verify tentative Unique flavour mods using catalog-derived longest spans (<= 32 lines / 8 KiB)
+  const tentative = item._tentativeFlavourMods ?? [];
+  item._tentativeFlavourMods = [];
+  if (tentative.length > 0) {
+    let matchedTentative = false;
+    for (let i = 0; i < tentative.length && !matchedTentative; i++) {
+      const top = Math.min(maxSpan, tentative.length - i);
+      for (let span = top; span >= 1; span--) {
+        if (
+          tentative
+            .slice(i, i + span)
+            .every((m) => (m._sectionIndex ?? 0) === (tentative[i]._sectionIndex ?? 0))
+        ) {
+          const comb = tentative
+            .slice(i, i + span)
+            .map((m) => m.text)
+            .join("\n");
+          if (UTF8_ENCODER.encode(comb).length > MAX_CATALOG_JOIN_BYTES) continue;
+          const out = matchDevStatDetailed(index, comb, tentative[i].group, tc, decComma);
+          if (out.kind !== "unmatched") {
+            matchedTentative = true;
+            break;
+          }
+        }
+      }
+    }
+    if (matchedTentative) {
+      const restoredRaws = new Set(tentative.map((m) => m.rawText));
+      item.flavourText = item.flavourText.filter((l) => !restoredRaws.has(l));
+      item.mods.push(...tentative);
+    }
+  }
+
+  // 2. Restore any single-line balanced `(...)` candidate that directly matches an official stat
+  const parenCands = item._pendingParenthesizedCandidates ?? [];
+  item._pendingParenthesizedCandidates = [];
+  if (parenCands.length > 0) {
+    let offset = 0;
+    for (const cand of parenCands) {
+      if (
+        matchDevStatDetailed(index, cand.rawLine, cand.group, tc, decComma).kind !== "unmatched"
+      ) {
+        const pos = Math.min(cand.insertBeforeModCount + offset, item.mods.length);
+        item.mods.splice(pos, 0, {
+          key: "",
+          text: cand.rawLine,
+          rawText: cand.rawLine,
+          group: cand.group,
+          isBonded: false,
+          affixKind: null,
+          tier: null,
+          modName: null,
+          tags: [],
+          values: [],
+          primaryValue: null,
+          rollRanges: [],
+          statId: null,
+          explicitStatId: null,
+          statText: null,
+          negated: false,
+          _sectionIndex: cand.sectionIndex,
+          _headerSeq: cand.headerSeq,
+          _hadReminderBefore: false,
+        });
+        offset += 1;
+      }
+    }
+  }
+
   const merged = [];
   let i = 0;
   while (i < item.mods.length) {
     let matchedSpan = 0;
-    for (const span of [4, 3, 2]) {
-      if (i + span <= item.mods.length) {
-        const grp = item.mods[i].group;
-        let sameGroup = true;
-        for (let k = 1; k < span; k++) {
-          if (item.mods[i + k].group !== grp) {
-            sameGroup = false;
-            break;
+    const topSpan = Math.min(maxSpan, item.mods.length - i);
+    for (let span = topSpan; span >= 2; span--) {
+      const first = item.mods[i];
+      const slice = item.mods.slice(i, i + span);
+      const boundaryOk =
+        slice.every(
+          (x) =>
+            x.group === first.group &&
+            (x._sectionIndex ?? 0) === (first._sectionIndex ?? 0) &&
+            (x._headerSeq ?? 0) === (first._headerSeq ?? 0),
+        ) && slice.slice(1).every((x) => !x._hadReminderBefore);
+      if (!boundaryOk) continue;
+      const comb = slice.map((x) => x.text).join("\n");
+      if (UTF8_ENCODER.encode(comb).length > MAX_CATALOG_JOIN_BYTES) continue;
+      const outcome = matchDevStatDetailed(index, comb, first.group, tc, decComma);
+      if (outcome.kind !== "unmatched") {
+        const mergedRanges = slice.flatMap((x) => x.rollRanges);
+        const tagSet = new Set<string>();
+        const mergedTags: string[] = [];
+        for (const x of slice) {
+          for (const t of x.tags) {
+            if (!tagSet.has(t)) {
+              tagSet.add(t);
+              mergedTags.push(t);
+            }
           }
         }
-        if (sameGroup) {
-          const comb = item.mods
-            .slice(i, i + span)
-            .map((x) => x.text)
-            .join("\n");
-          const hit = matchDevStat(byGroupSkel, comb, grp, tc);
-          if (hit) {
-            const m = {
-              ...item.mods[i],
-              text: comb,
-              rawText: item.mods
-                .slice(i, i + span)
-                .map((x) => x.rawText)
-                .join("\n"),
-            };
-            m.statId = hit.statId;
-            m.explicitStatId = hit.explicitStatId;
-            m.statText = hit.statText;
-            m.negated = hit.negated;
-            m.values = hit.values;
-            m.primaryValue = hit.primaryValue;
-            merged.push(m);
-            matchedSpan = span;
-            break;
-          }
+        const base = {
+          ...first,
+          text: comb,
+          rawText: slice.map((x) => x.rawText).join("\n"),
+          unscalable: slice.some((x) => Boolean(x.unscalable)),
+          rollRanges: mergedRanges,
+          tags: mergedTags,
+          affixKind: slice.find((x) => x.affixKind)?.affixKind ?? null,
+          tier: slice.find((x) => x.tier !== null)?.tier ?? null,
+          modLevel: slice.find((x) => x.modLevel !== null && x.modLevel !== undefined)?.modLevel ?? null,
+          modName: slice.find((x) => x.modName)?.modName ?? null,
+        };
+        if (outcome.kind === "matched") {
+          const hit = outcome.match;
+          merged.push({
+            ...base,
+            statId: hit.statId,
+            explicitStatId: hit.explicitStatId,
+            statText: hit.statText,
+            negated: hit.negated,
+            values: hit.values,
+            primaryValue: hit.primaryValue,
+            valueCapability: hit.valueCapability,
+            capturedText: hit.capturedText,
+            statOptions: hit.statOptions,
+            ambiguousMatches: [],
+            rollPercentile: computeRollPercentileTs(hit.values, mergedRanges),
+          });
+        } else {
+          merged.push({
+            ...base,
+            statId: null,
+            explicitStatId: null,
+            statText: null,
+            negated: false,
+            ambiguousMatches: outcome.alternatives,
+          });
         }
+        matchedSpan = span;
+        break;
       }
     }
     if (matchedSpan > 0) {
       i += matchedSpan;
       continue;
     }
+
     const m = { ...item.mods[i], text: stripUnscalableText(item.mods[i].text) };
-    const hit = matchDevStat(byGroupSkel, m.text, m.group, tc);
-    if (hit) {
+    let outcome = matchDevStatDetailed(index, m.text, m.group, tc, decComma);
+
+    if (outcome.kind === "unmatched" && m.group === "enchant" && m.unscalable) {
+      const stripped = stripTrailingEmptyParensTs(m.text);
+      if (stripped) {
+        const uHit = lookupUniqueDevEnchantOption(index, stripped, tc, decComma);
+        if (uHit) {
+          m.text = stripped;
+          outcome = { kind: "matched", match: uHit };
+        }
+      }
+    }
+
+    if (outcome.kind === "unmatched") {
+      const prefix = splitProvenInlineReminderTs(m.text);
+      if (prefix) {
+        const pOut = matchDevStatDetailed(index, prefix, m.group, tc, decComma);
+        if (pOut.kind !== "unmatched") {
+          m.text = prefix;
+          outcome = pOut;
+        }
+      }
+    }
+
+    if (outcome.kind === "matched") {
+      const hit = outcome.match;
       m.statId = hit.statId;
       m.explicitStatId = hit.explicitStatId;
       m.statText = hit.statText;
       m.negated = hit.negated;
       m.values = hit.values;
       m.primaryValue = hit.primaryValue;
+      m.valueCapability = hit.valueCapability;
+      m.capturedText = hit.capturedText;
+      m.statOptions = hit.statOptions;
+      m.ambiguousMatches = [];
+      m.rollPercentile = computeRollPercentileTs(m.values, m.rollRanges);
+    } else if (outcome.kind === "ambiguous") {
+      m.statId = null;
+      m.explicitStatId = null;
+      m.statText = null;
+      m.ambiguousMatches = outcome.alternatives;
     }
+
+    // Unlevelled unsupported `Grants Skill:` stays strictly in `grantedSkills` & `properties`
+    if (m.group === "skill" && !m.statId && !(m.ambiguousMatches?.length) && m.values.length === 0) {
+      i += 1;
+      continue;
+    }
+
     merged.push(m);
     i += 1;
   }
+
   item.mods = merged.map((m, idx) => ({ ...m, key: `m${idx}` }));
+  finalizeUniqueFlavourAfterMatching(item);
+  rebuildRichMeta(item);
 }
 
-function matchDevStat(
-  byGroupSkel: Map<string, DevCompiledStat[]>,
+function resolveDevExplicitEquivalent(
+  index: DevStatsIndex,
+  picked: DevCompiledStat,
+  skel: string,
+  rawVals: number[],
+  tc: string,
+): string | null {
+  if (picked.isTextCapture) return null;
+  const dotIdx = picked.id.indexOf(".");
+  if (dotIdx > 0) {
+    const suffix = picked.id.slice(dotIdx + 1);
+    const exactExp = `explicit.${suffix}`;
+    if (index.knownStatIds.has(exactExp)) return exactExp;
+    // Never remap a pipe-suffixed ID to a different pipe suffix via generic text lookup!
+    if (suffix.includes("|")) return null;
+  }
+  const cand = lookupDevCandidateDetailed(
+    index.statsByGroupSkel,
+    "explicit",
+    skel,
+    rawVals,
+    tc,
+    index.statsByGroupCollapsed,
+  );
+  return cand.kind === "unique" ? cand.stat.id : null;
+}
+
+function lookupUniqueDevEnchantOption(
+  index: DevStatsIndex,
+  strippedText: string,
+  tc: string,
+  decComma: boolean,
+): DevMatchedStat | null {
+  const hhHit = matchDevTextCaptureEnchant(index, strippedText);
+  if (hhHit) return hhHit;
+
+  const unbracketed = normalizePoe2BracketMarkup(strippedText);
+  if (unbracketed === null) return null;
+  const skel = canonicalModSkeleton(unbracketed, decComma);
+  if (!skel) return null;
+  const rawVals = extractNumbers(unbracketed, decComma);
+  const list =
+    index.statsByGroupSkel.get(`enchant::${skel}`) ??
+    index.statsByGroupCollapsed.get(`enchant::${skel.replace(/\n/g, " ")}`);
+  if (!list || list.length === 0) return null;
+  const valid = list.filter((s) => literalNumbersMatchDev(s, rawVals));
+  const distinctIds = new Set(valid.map((s) => s.id));
+  if (distinctIds.size !== 1) return null;
+  const picked = valid[0];
+  const placeholderVals: number[] = [];
+  picked.placeholderSlots.forEach((isPlaceholder, idx) => {
+    if (isPlaceholder && idx < rawVals.length) placeholderVals.push(rawVals[idx]);
+  });
+  const { values, primary } = finalizeMatchedValuesStrictTs(
+    placeholderVals,
+    picked.isSingleNumericRange,
+    false,
+  );
+  return {
+    statId: picked.id,
+    explicitStatId: resolveDevExplicitEquivalent(index, picked, skel, rawVals, tc),
+    statText: picked.text,
+    negated: false,
+    values,
+    primaryValue: primary,
+    valueCapability: picked.valueCapability,
+    capturedText: null,
+    statOptions: picked.options,
+  };
+}
+
+export function matchDevStatDetailed(
+  index: DevStatsIndex,
   modText: string,
   modGroup: string,
   tc: string,
-) {
+  decComma = false,
+): DevStatMatchOutcome {
   const g = modGroup === "augment" ? "rune" : modGroup.toLowerCase();
-  const cleanMod = stripUnscalableText(modText).replace(/−/g, "-");
-  const skel = canonicalModSkeleton(cleanMod);
-  if (!skel) return null;
+  if (g === "pseudo") return { kind: "unmatched" };
+
+  if (g === "enchant") {
+    const hhHit = matchDevTextCaptureEnchant(index, modText);
+    if (hhHit) return { kind: "matched", match: hhHit };
+  }
+
+  const unbracketed = normalizePoe2BracketMarkup(modText);
+  if (unbracketed === null) return { kind: "unmatched" };
+  const cleanMod = stripUnscalableText(unbracketed);
+  const skel = canonicalModSkeleton(cleanMod, decComma);
+  if (!skel) return { kind: "unmatched" };
   const groups =
     g === "explicit"
       ? tc.startsWith("sanctum")
         ? ["sanctum", "explicit", "implicit", "desecrated"]
         : ["explicit", "implicit", "desecrated", "enchant", "crafted", "sanctum"]
       : [g, "explicit"];
-  const rawVals = extractNumbers(cleanMod);
+  const rawVals = extractNumbers(cleanMod, decComma);
 
   for (const grp of groups) {
-    let picked = lookupDevCandidate(byGroupSkel, grp, skel, rawVals, tc);
+    let sel = lookupDevCandidateDetailed(
+      index.statsByGroupSkel,
+      grp,
+      skel,
+      rawVals,
+      tc,
+      index.statsByGroupCollapsed,
+    );
     let negated = false;
 
-    if (!picked) {
-      const flipped = flipPolarity(skel);
-      if (flipped) {
-        picked = lookupDevCandidate(byGroupSkel, grp, flipped, rawVals, tc);
-        if (picked) negated = true;
+    if (sel.kind === "none") {
+      for (const variant of singularPluralVariantsTs(skel)) {
+        sel = lookupDevCandidateDetailed(
+          index.statsByGroupSkel,
+          grp,
+          variant,
+          rawVals,
+          tc,
+          index.statsByGroupCollapsed,
+        );
+        if (sel.kind !== "none") break;
       }
     }
-    if (!picked && grp === "rune" && skel.startsWith("bonded: ")) {
-      picked = lookupDevCandidate(byGroupSkel, grp, skel.slice("bonded: ".length), rawVals, tc);
+
+    if (sel.kind === "none") {
+      const flipped = flipPolarity(skel);
+      if (flipped) {
+        sel = lookupDevCandidateDetailed(
+          index.statsByGroupSkel,
+          grp,
+          flipped,
+          rawVals,
+          tc,
+          index.statsByGroupCollapsed,
+        );
+        if (sel.kind === "none") {
+          for (const variant of singularPluralVariantsTs(flipped)) {
+            sel = lookupDevCandidateDetailed(
+              index.statsByGroupSkel,
+              grp,
+              variant,
+              rawVals,
+              tc,
+              index.statsByGroupCollapsed,
+            );
+            if (sel.kind !== "none") break;
+          }
+        }
+        if (sel.kind !== "none") negated = true;
+      }
     }
 
-    if (picked) {
+    if (sel.kind === "none" && grp === "rune" && skel.startsWith("bonded: ")) {
+      sel = lookupDevCandidateDetailed(
+        index.statsByGroupSkel,
+        grp,
+        skel.slice("bonded: ".length),
+        rawVals,
+        tc,
+        index.statsByGroupCollapsed,
+      );
+    }
+
+    if (sel.kind === "ambiguous") {
+      return { kind: "ambiguous", alternatives: sel.alternatives };
+    }
+
+    if (sel.kind === "unique") {
+      const picked = sel.stat;
       const placeholderVals: number[] = [];
       picked.placeholderSlots.forEach((isPlaceholder, idx) => {
         if (isPlaceholder && idx < rawVals.length) {
           placeholderVals.push(rawVals[idx]);
         }
       });
-      const vals = negated ? placeholderVals.map((v) => -v) : placeholderVals;
-      const primaryValue =
-        vals.length >= 2 && cleanMod.toLowerCase().includes(" to ")
-          ? Math.round(((vals[0] + vals[1]) / 2) * 100) / 100
-          : (vals[0] ?? null);
+      const { values, primary } = finalizeMatchedValuesStrictTs(
+        placeholderVals,
+        picked.isSingleNumericRange,
+        negated,
+      );
       const explicitStatId =
-        grp !== "explicit" && ["fractured", "desecrated", "crafted", "implicit", "enchant"].includes(g)
-          ? lookupDevCandidate(byGroupSkel, "explicit", skel, rawVals, tc)?.id ?? null
+        grp !== "explicit" &&
+        ["fractured", "desecrated", "crafted", "implicit", "enchant"].includes(g)
+          ? resolveDevExplicitEquivalent(index, picked, skel, rawVals, tc)
           : null;
       return {
-        statId: picked.id,
-        explicitStatId,
-        statText: picked.text,
-        negated,
-        values: vals,
-        primaryValue,
+        kind: "matched",
+        match: {
+          statId: picked.id,
+          explicitStatId,
+          statText: picked.text,
+          negated,
+          values,
+          primaryValue: primary,
+          valueCapability: picked.valueCapability,
+          capturedText: null,
+          statOptions: picked.options,
+        },
       };
     }
+  }
+
+  // Fallback for unlabelled Headhunter stealing enchants parsed in an explicit block
+  if (g === "explicit") {
+    const hhHit = matchDevTextCaptureEnchant(index, modText);
+    if (hhHit) return { kind: "matched", match: hhHit };
+  }
+  return { kind: "unmatched" };
+}
+
+function singularPluralVariantsTs(skeleton: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>([skeleton]);
+  const push = (cand: string) => {
+    if (!seen.has(cand)) {
+      seen.add(cand);
+      out.push(cand);
+    }
+  };
+  const pairs: [string, string][] = [
+    ["# second", "# seconds"],
+    ["# seconds", "# second"],
+    ["# charge", "# charges"],
+    ["# charges", "# charge"],
+    ["# charm slot", "# charm slots"],
+    ["# charm slots", "# charm slot"],
+    ["# skill", "# skills"],
+    ["# skills", "# skill"],
+    ["# level", "# levels"],
+    ["# levels", "# level"],
+    ["# target", "# targets"],
+    ["# targets", "# target"],
+    ["# projectile", "# projectiles"],
+    ["# projectiles", "# projectile"],
+    ["# arrow", "# arrows"],
+    ["# arrows", "# arrow"],
+    ["# bolt", "# bolts"],
+    ["# bolts", "# bolt"],
+    ["# chain", "# chains"],
+    ["# chains", "# chain"],
+    ["# time", "# times"],
+    ["# times", "# time"],
+    ["# stack", "# stacks"],
+    ["# stacks", "# stack"],
+    ["# metre", "# metres"],
+    ["# metres", "# metre"],
+    ["# socket", "# sockets"],
+    ["# sockets", "# socket"],
+    ["# use", "# uses"],
+    ["# uses", "# use"],
+    ["# totem", "# totems"],
+    ["# totems", "# totem"],
+    ["# trap", "# traps"],
+    ["# traps", "# trap"],
+    ["# enemy", "# enemies"],
+    ["# enemies", "# enemy"],
+  ];
+  for (const [from, to] of pairs) {
+    if (skeleton.includes(from)) push(skeleton.split(from).join(to));
+  }
+  const flipWord = (prefix: string, word: string, suffix: string) => {
+    if (word.length < 3) return;
+    if (word.endsWith("ies") && word.length > 4) {
+      push(`${prefix}${word.slice(0, -3)}y${suffix}`);
+    } else if (word.endsWith("s") && !word.endsWith("ss")) {
+      push(`${prefix}${word.slice(0, -1)}${suffix}`);
+    } else if (word.endsWith("y") && !/[aeiou]y$/.test(word)) {
+      push(`${prefix}${word.slice(0, -1)}ies${suffix}`);
+    } else {
+      push(`${prefix}${word}s${suffix}`);
+    }
+  };
+  let pos = 0;
+  while ((pos = skeleton.indexOf("# ", pos)) >= 0) {
+    const w1Start = pos + 2;
+    const m1 = skeleton.slice(w1Start).match(/^([a-z]+)(?: ([a-z]+))?(?: ([a-z]+))?/);
+    if (m1) {
+      const w1 = m1[1];
+      const w1End = w1Start + w1.length;
+      flipWord(skeleton.slice(0, w1Start), w1, skeleton.slice(w1End));
+      if (m1[2]) {
+        const w2Start = w1End + 1;
+        const w2 = m1[2];
+        const w2End = w2Start + w2.length;
+        flipWord(skeleton.slice(0, w2Start), w2, skeleton.slice(w2End));
+        if (m1[3]) {
+          const w3Start = w2End + 1;
+          const w3 = m1[3];
+          flipWord(skeleton.slice(0, w3Start), w3, skeleton.slice(w3Start + w3.length));
+        }
+      }
+      pos = w1End;
+    } else {
+      pos += 2;
+    }
+  }
+  return out;
+}
+
+function stripTrailingEmptyParensTs(text: string): string | null {
+  const trimmed = text.trimEnd();
+  for (const suf of ["()", "( )", "（）"]) {
+    if (trimmed.endsWith(suf)) {
+      const clean = trimmed.slice(0, trimmed.length - suf.length).trimEnd();
+      if (clean) return clean;
+    }
+  }
+  return null;
+}
+
+function splitProvenInlineReminderTs(text: string): string | null {
+  const trimmed = text.trim();
+  const isFullwidth = trimmed.endsWith("）");
+  if (!isFullwidth && !trimmed.endsWith(")")) return null;
+  const openCh = isFullwidth ? "（" : "(";
+  const closeCh = isFullwidth ? "）" : ")";
+  let depth = 0;
+  let openIdx = -1;
+  for (let idx = trimmed.length - 1; idx >= 0; idx--) {
+    const ch = trimmed[idx];
+    if (ch === closeCh) depth += 1;
+    else if (ch === openCh) {
+      depth -= 1;
+      if (depth === 0) {
+        openIdx = idx;
+        break;
+      }
+    }
+  }
+  if (openIdx <= 0) return null;
+  const prefix = trimmed.slice(0, openIdx).trimEnd();
+  if (!prefix) return null;
+  const inside = trimmed.slice(openIdx + 1, -1).trim();
+  const scopes = new Set([
+    "local",
+    "global",
+    "jewel",
+    "tablets",
+    "flask",
+    "charm",
+    "weapons",
+    "armour",
+    "jewellery",
+    "gold piles",
+  ]);
+  if (scopes.has(inside.toLowerCase())) return null;
+  const words = inside.split(/\s+/).filter(Boolean).length;
+  const hasPunct = /[.,:]/.test(inside);
+  return words >= 3 || (words >= 2 && hasPunct) ? prefix : null;
+}
+
+function literalNumbersMatchDev(s: DevCompiledStat, modNumbers: number[]): boolean {
+  if (modNumbers.length !== s.placeholderSlots.length) return false;
+  if (s.literalNumbers.length === 0) return true;
+  return s.literalNumbers.every(
+    ([slotIdx, expected]) =>
+      slotIdx < modNumbers.length && Math.abs(modNumbers[slotIdx] - expected) <= 1e-6,
+  );
+}
+
+function disambiguateUnlabelledDuplicateStatTs(
+  candidates: DevCompiledStat[],
+  skel: string,
+  tcRaw: string,
+): DevCompiledStat | null {
+  const tc = tcRaw.trim().toLowerCase();
+  const isWeapon = tc.startsWith("weapon");
+  const isSceptre = tc === "weapon.sceptre";
+  const isArmour = tc.startsWith("armour") && tc !== "armour.quiver";
+  let preferredSuffix: string | null = null;
+  switch (skel.trim()) {
+    case "#% increased critical hit chance":
+      preferredSuffix =
+        isWeapon && !["weapon.wand", "weapon.staff", "weapon.sceptre"].includes(tc)
+          ? "stat_2375316951"
+          : "stat_587431675";
+      break;
+    case "# to spirit":
+      preferredSuffix = isSceptre ? "stat_2704225257" : "stat_3981240776";
+      break;
+    case "#% increased spirit":
+      preferredSuffix = isSceptre ? "stat_3984865854" : "stat_1416406066";
+      break;
+    case "has # charm slot":
+    case "has # charm slots":
+      preferredSuffix = "stat_1416292992";
+      break;
+    case "# to maximum runic ward":
+      preferredSuffix = isArmour ? "stat_774059442" : "stat_3336230913";
+      break;
+    case "# to all attributes":
+      preferredSuffix = "stat_1379411836";
+      break;
+    case "#% more spell damage":
+      preferredSuffix = "stat_2886964002";
+      break;
+  }
+  if (preferredSuffix) {
+    const found = candidates.find((c) => {
+      const dot = c.id.indexOf(".");
+      return dot > 0 && c.id.slice(dot + 1) === preferredSuffix;
+    });
+    if (found) return found;
   }
   return null;
 }
@@ -1073,34 +2536,71 @@ function preferredScopesForStat(skel: string, tc: string): string[] {
                 : ["Global", "Default", "Gold Piles", "Local"];
 }
 
-function lookupDevCandidate(
+type DevCandidateSelection =
+  | { kind: "unique"; stat: DevCompiledStat }
+  | { kind: "ambiguous"; alternatives: StatAlternativeMatch[] }
+  | { kind: "none" };
+
+function buildSortedAlternativesTs(cands: DevCompiledStat[]): StatAlternativeMatch[] {
+  const byId = new Map<string, StatAlternativeMatch>();
+  for (const c of cands) {
+    if (!byId.has(c.id)) {
+      byId.set(c.id, {
+        statId: c.id,
+        explicitStatId: null,
+        statText: c.text,
+        group: c.group,
+        scope: c.scope === "Default" ? null : c.scope,
+        valueCapability: c.valueCapability,
+        options: c.options,
+      });
+    }
+  }
+  return [...byId.values()].sort((a, b) => a.statId.localeCompare(b.statId));
+}
+
+function dedupeByStatIdTs(cands: DevCompiledStat[]): DevCompiledStat[] {
+  const seen = new Set<string>();
+  const out: DevCompiledStat[] = [];
+  for (const c of cands) {
+    if (!seen.has(c.id)) {
+      seen.add(c.id);
+      out.push(c);
+    }
+  }
+  return out;
+}
+
+function lookupDevCandidateDetailed(
   map: Map<string, DevCompiledStat[]>,
   group: string,
   skel: string,
   modNumbers: number[],
   tc: string,
-): DevCompiledStat | null {
-  const list = map.get(`${group}::${skel}`);
-  if (!list || list.length === 0) return null;
-  const valid = list.filter((s) => {
-    if (s.literalNumbers.length === 0) return true;
-    if (modNumbers.length !== s.placeholderSlots.length) return false;
-    return s.literalNumbers.every(
-      ([slotIdx, expected]) =>
-        slotIdx < modNumbers.length && Math.abs(modNumbers[slotIdx] - expected) <= 1e-6,
-    );
-  });
-  if (valid.length === 0) return null;
-  if (valid.length === 1) return valid[0];
+  collapsedMap?: Map<string, DevCompiledStat[]>,
+): DevCandidateSelection {
+  const list =
+    map.get(`${group}::${skel}`) ??
+    collapsedMap?.get(`${group}::${skel.replace(/\n/g, " ")}`);
+  if (!list || list.length === 0) return { kind: "none" };
+  const valid = dedupeByStatIdTs(list.filter((s) => literalNumbersMatchDev(s, modNumbers)));
+  if (valid.length === 0) return { kind: "none" };
+  if (valid.length === 1) return { kind: "unique", stat: valid[0] };
   const maxLit = Math.max(...valid.map((s) => s.literalNumbers.length));
   const top = valid.filter((s) => s.literalNumbers.length === maxLit);
-  if (top.length === 1) return top[0];
+  if (top.length === 1) return { kind: "unique", stat: top[0] };
   const order = preferredScopesForStat(skel, tc);
   for (const sc of order) {
-    const hit = top.find((s) => s.scope === sc);
-    if (hit) return hit;
+    const scopeHits = top.filter((s) => s.scope === sc);
+    if (scopeHits.length === 0) continue;
+    if (scopeHits.length === 1) return { kind: "unique", stat: scopeHits[0] };
+    const disamb = disambiguateUnlabelledDuplicateStatTs(scopeHits, skel, tc);
+    if (disamb) return { kind: "unique", stat: disamb };
+    return { kind: "ambiguous", alternatives: buildSortedAlternativesTs(scopeHits) };
   }
-  return top[0];
+  const disamb = disambiguateUnlabelledDuplicateStatTs(top, skel, tc);
+  if (disamb) return { kind: "unique", stat: disamb };
+  return { kind: "ambiguous", alternatives: buildSortedAlternativesTs(top) };
 }
 
 async function ensureDevCurrencyRatesLoaded(league: string): Promise<void> {
@@ -1210,7 +2710,7 @@ async function resolveDevFastValuation(
 
   let econ = useEconomyStore.getState();
   const stack = Math.max(1, item.stackSize);
-  const nameLow = normalizeLookupName(item.name);
+  const nameLow = normalizeUniqueLookupKey(item.name);
   const currency = econ.categories[categoryCacheKey(league, "currency")];
   if (!currency || currency.isStale || Date.now() / 1000 - currency.fetchedAt >= 1800) return null;
   const rates = currency.rates;
@@ -1257,7 +2757,7 @@ async function resolveDevFastValuation(
   const findInLoaded = () => {
     for (const snap of Object.values(econ.categories)) {
       if (snap.league !== league || snap.isStale || Date.now() / 1000 - snap.fetchedAt >= 1800) continue;
-      const hit = snap.items.find((r) => normalizeLookupName(r.name) === nameLow);
+      const hit = snap.items.find((r) => normalizeUniqueLookupKey(r.name) === nameLow);
       if (hit) {
         const uEx = hit.priceExalt ?? (d2e > 0 ? hit.priceDivine * d2e : 0);
         if (uEx > 0) {
@@ -1295,7 +2795,7 @@ async function resolveDevFastValuation(
   return hit;
 }
 
-function buildDevSuggestedFilters(item: ParsedPoe2Item): PriceCheckFilterState {
+export function buildDevSuggestedFilters(item: ParsedPoe2Item): PriceCheckFilterState {
   const isUnique = item.rarity === "Unique";
   const isWaystone = item.tradeCategory === "map.waystone";
   const isGem = item.rarity === "Gem";
@@ -1305,18 +2805,49 @@ function buildDevSuggestedFilters(item: ParsedPoe2Item): PriceCheckFilterState {
 
   const mods: PriceCheckModFilter[] = [];
   const twins: PriceCheckModFilter[] = [];
+  const ambiguousRows: PriceCheckModFilter[] = [];
   item.mods.forEach((m, modIdx) => {
-    if (!m.statId) return;
+    if (!m.statId) {
+      if (m.ambiguousMatches && m.ambiguousMatches.length > 0) {
+        ambiguousRows.push({
+          statId: "",
+          explicitStatId: null,
+          useExplicitStat: false,
+          enabled: false,
+          min: null,
+          max: null,
+          option: null,
+          valueCapability: "presenceOnly",
+          ambiguousMatches: m.ambiguousMatches,
+          statOptions: [],
+          sourceModIndex: modIdx,
+          isFracturedTwin: false,
+        });
+      }
+      return;
+    }
     const hasExplicitEq = Boolean(m.explicitStatId);
-    const bounds = relaxedBoundsForMod(m.primaryValue, Boolean(m.negated), false, 0.1);
+    const cap: StatValueCapability =
+      m.valueCapability ??
+      (m.primaryValue !== null ? "numeric" : "presenceOnly");
+    const numericAllowed = cap === "numeric" || cap === "numericAndOption";
+    const bounds = numericAllowed
+      ? relaxedBoundsForMod(m.primaryValue, Boolean(m.negated), false, 0.1)
+      : { min: null, max: null };
+    const isVariant =
+      m.statId.includes("|") || isHeadhunterStealingEnchantId(m.statId);
     mods.push({
       statId: m.statId,
       explicitStatId: m.explicitStatId,
       useExplicitStat:
         hasExplicitEq && ["fractured", "desecrated", "crafted"].includes(m.group),
-      enabled: isUnique && m.statId.includes("|"),
+      enabled: isUnique && isVariant,
       min: bounds.min,
       max: bounds.max,
+      option: m.matchedOptionId ?? null,
+      valueCapability: cap,
+      ambiguousMatches: [],
+      statOptions: m.statOptions ?? [],
       sourceModIndex: modIdx,
       isFracturedTwin: false,
     });
@@ -1328,12 +2859,16 @@ function buildDevSuggestedFilters(item: ParsedPoe2Item): PriceCheckFilterState {
         enabled: false,
         min: bounds.min,
         max: bounds.max,
+        option: m.matchedOptionId ?? null,
+        valueCapability: cap,
+        ambiguousMatches: [],
+        statOptions: m.statOptions ?? [],
         sourceModIndex: modIdx,
         isFracturedTwin: true,
       });
     }
   });
-  mods.push(...twins);
+  mods.push(...twins, ...ambiguousRows);
 
   return {
     matchBaseType: exceptional || isValueBearingBaseType(item),
@@ -1359,9 +2894,19 @@ function buildDevSuggestedFilters(item: ParsedPoe2Item): PriceCheckFilterState {
     minSpirit: null,
     minSockets: exceptional && extraSockets ? item.sockets : null,
     minWaystoneTier: isWaystone ? item.waystoneStats?.tier ?? null : null,
+    maxWaystoneTier: null,
     minWaystoneRevives: null,
+    maxWaystoneRevives: null,
     minWaystoneIir: null,
+    maxWaystoneIir: null,
     minWaystonePackSize: null,
+    maxWaystonePackSize: null,
+    minWaystoneMonsterRarity: null,
+    maxWaystoneMonsterRarity: null,
+    minWaystoneMonsterEffectiveness: null,
+    maxWaystoneMonsterEffectiveness: null,
+    minWaystoneDropChance: null,
+    maxWaystoneDropChance: null,
     minGemLevel: isGem ? item.gemLevel : null,
     minGemSockets: isGem ? item.gemSockets : null,
     corrupted: item.twiceCorrupted ? "yes" : item.corrupted ? "any" : "no",
@@ -1391,9 +2936,172 @@ async function fetchWithTimeout(
   }
 }
 
+export function validateWaystoneMapFiltersTs(f: PriceCheckFilterState): void {
+  const check = (label: string, lo?: number | null, hi?: number | null) => {
+    if (lo !== null && lo !== undefined && (!Number.isFinite(lo) || lo < 0)) {
+      throw new Error(`Invalid ${label} minimum bound.`);
+    }
+    if (hi !== null && hi !== undefined && (!Number.isFinite(hi) || hi < 0)) {
+      throw new Error(`Invalid ${label} maximum bound.`);
+    }
+    if (lo !== null && lo !== undefined && hi !== null && hi !== undefined && lo > hi) {
+      throw new Error(`Invalid ${label} range: min (${lo}) cannot exceed max (${hi}).`);
+    }
+  };
+  check("Waystone Tier", f.minWaystoneTier, f.maxWaystoneTier);
+  check("Waystone Revives", f.minWaystoneRevives, f.maxWaystoneRevives);
+  check("Item Rarity", f.minWaystoneIir, f.maxWaystoneIir);
+  check("Pack Size", f.minWaystonePackSize, f.maxWaystonePackSize);
+  check("Monster Rarity", f.minWaystoneMonsterRarity, f.maxWaystoneMonsterRarity);
+  check(
+    "Monster Effectiveness",
+    f.minWaystoneMonsterEffectiveness,
+    f.maxWaystoneMonsterEffectiveness,
+  );
+  check("Waystone Drop Chance", f.minWaystoneDropChance, f.maxWaystoneDropChance);
+}
+
+export function validatePriceCheckFiltersTs(
+  f: PriceCheckFilterState,
+  supportedMapFilters?: ReadonlySet<string>,
+): void {
+  validateWaystoneMapFiltersTs(f);
+
+  if (supportedMapFilters && supportedMapFilters.size > 0) {
+    const mapChecks: [string, string, boolean][] = [
+      ["map_tier", "Waystone Tier", f.minWaystoneTier != null || f.maxWaystoneTier != null],
+      ["map_revives", "Waystone Revives", f.minWaystoneRevives != null || f.maxWaystoneRevives != null],
+      ["map_iir", "Waystone Item Rarity", f.minWaystoneIir != null || f.maxWaystoneIir != null],
+      ["map_packsize", "Waystone Pack Size", f.minWaystonePackSize != null || f.maxWaystonePackSize != null],
+      [
+        "map_rare_monsters",
+        "Waystone Monster Rarity",
+        f.minWaystoneMonsterRarity != null || f.maxWaystoneMonsterRarity != null,
+      ],
+      [
+        "map_magic_monsters",
+        "Waystone Monster Effectiveness",
+        f.minWaystoneMonsterEffectiveness != null || f.maxWaystoneMonsterEffectiveness != null,
+      ],
+      [
+        "map_bonus",
+        "Waystone Drop Chance",
+        f.minWaystoneDropChance != null || f.maxWaystoneDropChance != null,
+      ],
+    ];
+    for (const [key, label, isSet] of mapChecks) {
+      if (isSet && !supportedMapFilters.has(key)) {
+        throw new Error(`${label} filter is unavailable in the active trade catalog.`);
+      }
+    }
+  }
+
+  const coveredMembers = new Set<number>();
+  for (const c of f.combinedMods ?? []) {
+    if (c.enabled && (c.statEntries.length > 0 || c.pseudoStatId)) {
+      for (const idx of c.memberModIndices) coveredMembers.add(idx);
+    }
+  }
+
+  for (const m of f.mods) {
+    if (!m.enabled) continue;
+    if (typeof m.sourceModIndex === "number" && coveredMembers.has(m.sourceModIndex)) continue;
+    const chosenId = (m.useExplicitStat && m.explicitStatId ? m.explicitStatId : m.statId).trim();
+    if (!chosenId) {
+      throw new Error("Resolve or disable ambiguous modifiers before searching.");
+    }
+    if (m.min !== null && m.min !== undefined && !Number.isFinite(m.min)) {
+      throw new Error("Invalid modifier minimum bound.");
+    }
+    if (m.max !== null && m.max !== undefined && !Number.isFinite(m.max)) {
+      throw new Error("Invalid modifier maximum bound.");
+    }
+    if (m.min !== null && m.min !== undefined && m.max !== null && m.max !== undefined && m.min > m.max) {
+      throw new Error(`Invalid modifier range: min (${m.min}) cannot exceed max (${m.max}).`);
+    }
+    if (m.option !== undefined && m.option !== null) {
+      const validType =
+        (typeof m.option === "number" && Number.isFinite(m.option)) ||
+        (typeof m.option === "string" && m.option.trim().length > 0);
+      if (!validType) {
+        throw new Error("Select a valid modifier option before searching.");
+      }
+      if (m.statOptions && m.statOptions.length > 0 && !m.statOptions.some((o) => o.id === m.option)) {
+        throw new Error("Selected modifier option is not in the active trade catalog.");
+      }
+    } else if (m.valueCapability === "optionOnly") {
+      throw new Error("Select an option for the enabled modifier before searching.");
+    }
+  }
+}
+
+export function buildPriceCheckStatFilterRowTs(
+  m: PriceCheckModFilter,
+  effectivelyEnabled: boolean,
+  includeDisabled: boolean,
+): Record<string, unknown> | null {
+  if (!effectivelyEnabled && !includeDisabled) return null;
+  const chosenId = (m.useExplicitStat && m.explicitStatId ? m.explicitStatId : m.statId).trim();
+  if (!chosenId) return null;
+
+  const cap: StatValueCapability = m.valueCapability ?? "numeric";
+  const numericAllowed = cap === "numeric" || cap === "numericAndOption";
+  const optionAllowed = cap === "optionOnly" || cap === "numericAndOption";
+
+  const val: Record<string, unknown> = {};
+  if (numericAllowed) {
+    if (m.min !== null && m.min !== undefined && Number.isFinite(m.min)) val.min = m.min;
+    if (m.max !== null && m.max !== undefined && Number.isFinite(m.max)) val.max = m.max;
+  }
+  if (optionAllowed && m.option !== null && m.option !== undefined) {
+    const validScalar =
+      (typeof m.option === "number" && Number.isFinite(m.option)) ||
+      (typeof m.option === "string" && m.option.trim().length > 0);
+    if (validScalar) val.option = m.option;
+  }
+
+  return Object.keys(val).length > 0
+    ? { id: chosenId, value: val, disabled: !effectivelyEnabled }
+    : { id: chosenId, disabled: !effectivelyEnabled };
+}
+
+export function buildSafeTradeSiteUrlForLocale(
+  league: string,
+  matchingPublicUrl: string,
+  queryJson?: string | null,
+  sourceLocale: ClientLocale = "en",
+): string {
+  const origin = (globalTrade2SearchOriginForLocale(sourceLocale) ?? "https://www.pathofexile.com").replace(
+    /\/+$/,
+    "",
+  );
+  if (queryJson && queryJson.trim().startsWith("{")) {
+    const qUrl = `${origin}/trade2/search/poe2/${encodeURIComponent(league)}?q=${encodeURIComponent(
+      queryJson.trim(),
+    )}`;
+    if (qUrl.length <= 1900) return qUrl;
+    if (matchingPublicUrl && matchingPublicUrl.trim()) return matchingPublicUrl.trim();
+    // Over 1,900 chars without an exact-matching public query ID (e.g. edited query or 429):
+    // preserve the full encoded ?q= without truncation or resubmission.
+    return qUrl;
+  }
+  return matchingPublicUrl;
+}
+
 async function devExecuteLiveSearch(
   req: PriceCheckSearchRequest,
 ): Promise<PriceCheckSearchResponse> {
+  const sourceLocale = req.sourceLocale ?? "en";
+  const origin = globalTrade2SearchOriginForLocale(sourceLocale);
+  if (!origin) {
+    throw new Error(
+      unsupportedSearchMessage(sourceLocale) ??
+        "Price Check cannot search this game language on the global league.",
+    );
+  }
+  const cached = await ensureDevStaticCache(sourceLocale).catch(() => null);
+  const supportedMaps = cached && cached.mapFilterIds.size > 0 ? cached.mapFilterIds : undefined;
+  validatePriceCheckFiltersTs(req.filters, supportedMaps);
   if (activeDevSearchAbort) {
     activeDevSearchAbort.abort();
   }
@@ -1407,16 +3115,25 @@ async function devExecuteLiveSearch(
   if (hasActiveWeightCombined) throw new Error("Switch to Count and search again.");
   const controller = new AbortController();
   activeDevSearchAbort = controller;
-  const queryJson = JSON.stringify(buildDevSearchPayload(req));
+  const supportedMisc = cached && cached.miscFilterIds.size > 0 ? cached.miscFilterIds : undefined;
+  const queryJson = JSON.stringify(
+    buildDevSearchPayload(req, false, supportedMaps, false, supportedMisc),
+  );
   let warning: string | null = null;
   const encLeague = encodeURIComponent(req.league);
+  const cleanOrigin = origin.replace(/\/+$/, "");
 
   try {
+    const localeParam = encodeURIComponent(sourceLocale);
     const searchResp = await fetchWithTimeout(
-      `/ev-proxy/poe2-trade/api/trade2/search/poe2/${encLeague}`,
+      `/ev-proxy/poe2-trade/api/trade2/search/poe2/${encLeague}?locale=${localeParam}`,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          "X-ExileVault-Locale": sourceLocale,
+        },
         body: queryJson,
       },
       controller,
@@ -1425,7 +3142,7 @@ async function devExecuteLiveSearch(
     if (searchResp.status === 429) {
       const retryHdr = Number.parseInt(searchResp.headers.get("retry-after") ?? "", 10);
       const retrySecs = Number.isFinite(retryHdr) && retryHdr > 0 ? retryHdr : 15;
-      const qUrl = `https://www.pathofexile.com/trade2/search/poe2/${encLeague}?q=${encodeURIComponent(queryJson)}`;
+      const qUrl = `${cleanOrigin}/trade2/search/poe2/${encLeague}?q=${encodeURIComponent(queryJson)}`;
       return {
         league: req.league,
         queryId: "",
@@ -1436,7 +3153,7 @@ async function devExecuteLiveSearch(
         listings: [],
         resolvedIconUrl: "",
         queryJson,
-        warning: `Trade API busy — ready in ${retrySecs}s`,
+        warning: `Trade is busy — ready in ${retrySecs}s`,
         rateLimited: true,
         retryAfterSecs: retrySecs,
       };
@@ -1459,11 +3176,13 @@ async function devExecuteLiveSearch(
       result?: string[];
       total?: number;
     };
-    const qUrl = `https://www.pathofexile.com/trade2/search/poe2/${encLeague}?q=${encodeURIComponent(queryJson)}`;
-    const tradeUrl =
-      qUrl.length <= 1900
-        ? qUrl
-        : `https://www.pathofexile.com/trade2/search/poe2/${encLeague}/${searchData.id}`;
+    const publicFallback = `${cleanOrigin}/trade2/search/poe2/${encLeague}/${searchData.id}`;
+    const tradeUrl = buildSafeTradeSiteUrlForLocale(
+      req.league,
+      publicFallback,
+      queryJson,
+      sourceLocale,
+    );
     const ids = (searchData.result ?? []).slice(0, 15);
     await ensureDevCurrencyRatesLoaded(req.league);
     const econ = useEconomyStore.getState();
@@ -1487,8 +3206,8 @@ async function devExecuteLiveSearch(
     for (let i = 0; i < ids.length; i += 10) {
       const chunk = ids.slice(i, i + 10).join(",");
       const fetchResp = await fetchWithTimeout(
-        `/ev-proxy/poe2-trade/api/trade2/fetch/${chunk}?query=${encodeURIComponent(searchData.id)}&realm=poe2`,
-        {},
+        `/ev-proxy/poe2-trade/api/trade2/fetch/${chunk}?query=${encodeURIComponent(searchData.id)}&realm=poe2&locale=${localeParam}`,
+        { headers: { "X-ExileVault-Locale": sourceLocale } },
         controller,
       );
       if (fetchResp.status === 429) {
@@ -1497,9 +3216,9 @@ async function devExecuteLiveSearch(
         fetchRetrySecs = retrySecs;
         if (listings.length === 0) {
           fetchRateLimited = true;
-          warning = `Trade API busy — ready in ${retrySecs}s`;
+          warning = `Trade is busy — ready in ${retrySecs}s`;
         } else {
-          warning = `Showing first ${listings.length} listings (Trade API busy — ready in ${retrySecs}s)`;
+          warning = `Showing first ${listings.length} listings (Trade is busy — ready in ${retrySecs}s)`;
         }
         break;
       }
@@ -1522,7 +3241,12 @@ async function devExecuteLiveSearch(
 
     if (req.saveHistory && !fetchRateLimited) {
       const existing = loadDevHistory();
-      const enriched = JSON.stringify({ ...req.parsedItem.richMeta, rawText: req.parsedItem.rawText });
+      const enriched = JSON.stringify({
+        ...req.parsedItem.richMeta,
+        rawText: req.parsedItem.rawText,
+        sourceLocale,
+        market: getLocaleProfile(sourceLocale).market,
+      });
       const historyName =
         req.parsedItem.name.trim() ||
         (req.parsedItem.unidentified && req.parsedItem.baseType.trim()
@@ -1638,62 +3362,33 @@ export function buildPriceCheckTradeJson(
   parsedItem: ParsedPoe2Item,
   filters: PriceCheckFilterState,
   includeDisabledMods = false,
+  sourceLocale: ClientLocale = "en",
 ): string {
-  const payload = buildDevSearchPayload({
-    league: "",
-    parsedItem,
-    filters,
-    saveHistory: false,
-  });
-  if (includeDisabledMods) {
-    const query = payload.query as Record<string, unknown>;
-    const coveredMembers = new Set<number>();
-    for (const c of filters.combinedMods ?? []) {
-      if (c.enabled && (c.statEntries.length > 0 || c.pseudoStatId)) {
-        for (const idx of c.memberModIndices) coveredMembers.add(idx);
-      }
-    }
-    const allStatFilters: Record<string, unknown>[] = filters.mods.map((m) => {
-      const id = m.useExplicitStat && m.explicitStatId ? m.explicitStatId : m.statId;
-      const val: Record<string, number> = {};
-      if (m.min !== null && Number.isFinite(m.min)) val.min = m.min;
-      if (m.max !== null && Number.isFinite(m.max)) val.max = m.max;
-      const effectivelyEnabled =
-        m.enabled && !(typeof m.sourceModIndex === "number" && coveredMembers.has(m.sourceModIndex));
-      return Object.keys(val).length > 0
-        ? { id, value: val, disabled: !effectivelyEnabled }
-        : { id, disabled: !effectivelyEnabled };
-    });
-    const combinedGroups: Record<string, unknown>[] = [];
-    for (const c of filters.combinedMods ?? []) {
-      if (c.statEntries.length === 0 && !c.pseudoStatId) continue;
-      const directId =
-        c.pseudoStatId && c.mode !== "count"
-          ? c.pseudoStatId
-          : c.isSameStatMerge && c.singleStatId
-            ? c.singleStatId
-            : null;
-      if (directId) {
-        const val: Record<string, number> = {};
-        if (c.min !== null && Number.isFinite(c.min)) val.min = c.min;
-        if (c.max !== null && Number.isFinite(c.max)) val.max = c.max;
-        allStatFilters.push(
-          Object.keys(val).length > 0
-            ? { id: directId, value: val, disabled: !c.enabled }
-            : { id: directId, disabled: !c.enabled },
-        );
-      } else if (c.statEntries.length > 0) {
-        combinedGroups.push(buildCombinedTradeGroup(c, !c.enabled));
-      }
-    }
-    query.stats = [{ type: "and", filters: allStatFilters }, ...combinedGroups];
-  }
+  const cached = lastValidDevStaticCache.get(sourceLocale);
+  const supportedMaps = cached && cached.mapFilterIds.size > 0 ? cached.mapFilterIds : undefined;
+  const supportedMisc = cached && cached.miscFilterIds.size > 0 ? cached.miscFilterIds : undefined;
+  const payload = buildDevSearchPayload(
+    {
+      league: "",
+      parsedItem,
+      filters,
+      saveHistory: false,
+      sourceLocale,
+    },
+    false,
+    supportedMaps,
+    includeDisabledMods,
+    supportedMisc,
+  );
   return JSON.stringify(payload);
 }
 
-function buildDevSearchPayload(
+export function buildDevSearchPayload(
   req: PriceCheckSearchRequest,
   forceCountMode = false,
+  supportedMapFilters?: ReadonlySet<string>,
+  includeDisabledMods = false,
+  supportedMiscFilters?: ReadonlySet<string>,
 ): Record<string, unknown> {
   const item = req.parsedItem;
   const f = req.filters;
@@ -1705,7 +3400,12 @@ function buildDevSearchPayload(
 
   if (isUnique) {
     if (item.name.trim()) query.name = item.name.trim();
-    if (item.baseType.trim()) query.type = item.baseType.trim();
+    if (item.baseType.trim()) {
+      const disc = item.disc?.trim();
+      query.type = disc
+        ? { option: item.baseType.trim(), discriminator: disc }
+        : item.baseType.trim();
+    }
   } else if (isCurrOrGem) {
     query.type = item.baseType || item.name;
   } else if (f.matchBaseType && item.baseType) {
@@ -1719,23 +3419,20 @@ function buildDevSearchPayload(
     }
   }
 
-  const statFilters: Record<string, unknown>[] = f.mods
-    .filter(
-      (m) =>
-        m.enabled && !(typeof m.sourceModIndex === "number" && coveredMembers.has(m.sourceModIndex)),
-    )
-    .map((m) => {
-      const id = m.useExplicitStat && m.explicitStatId ? m.explicitStatId : m.statId;
-      const val: Record<string, number> = {};
-      if (m.min !== null && Number.isFinite(m.min)) val.min = m.min;
-      if (m.max !== null && Number.isFinite(m.max)) val.max = m.max;
-      return Object.keys(val).length > 0 ? { id, value: val, disabled: false } : { id, disabled: false };
-    });
+  // Unified stat-row builder used identically for live POST, ?q= URLs, and editor transfer
+  const statFilters: Record<string, unknown>[] = [];
+  for (const m of f.mods) {
+    const effectivelyEnabled =
+      m.enabled && !(typeof m.sourceModIndex === "number" && coveredMembers.has(m.sourceModIndex));
+    const row = buildPriceCheckStatFilterRowTs(m, effectivelyEnabled, includeDisabledMods);
+    if (row) statFilters.push(row);
+  }
   const combinedGroups: Record<string, unknown>[] = [];
   for (const c of f.combinedMods ?? []) {
-    if (!c.enabled || (c.statEntries.length === 0 && !c.pseudoStatId)) continue;
+    if (!includeDisabledMods && !c.enabled) continue;
+    if (c.statEntries.length === 0 && !c.pseudoStatId) continue;
     const directId =
-      c.pseudoStatId && !forceCountMode && c.mode !== "count"
+      c.pseudoStatId && (includeDisabledMods || !forceCountMode) && c.mode !== "count"
         ? c.pseudoStatId
         : c.isSameStatMerge && c.singleStatId
           ? c.singleStatId
@@ -1746,11 +3443,11 @@ function buildDevSearchPayload(
       if (c.max !== null && Number.isFinite(c.max)) val.max = c.max;
       statFilters.push(
         Object.keys(val).length > 0
-          ? { id: directId, value: val, disabled: false }
-          : { id: directId, disabled: false },
+          ? { id: directId, value: val, disabled: !c.enabled }
+          : { id: directId, disabled: !c.enabled },
       );
     } else if (c.statEntries.length > 0) {
-      combinedGroups.push(buildCombinedTradeGroup(c, false, forceCountMode));
+      combinedGroups.push(buildCombinedTradeGroup(c, !c.enabled, forceCountMode));
     }
   }
   query.stats = [{ type: "and", filters: statFilters }, ...combinedGroups];
@@ -1812,25 +3509,43 @@ function buildDevSearchPayload(
   if (Object.keys(eqF).length > 0) filters.equipment_filters = { disabled: false, filters: eqF };
 
   const mapF: Record<string, unknown> = {};
-  if (f.minWaystoneTier || f.maxWaystoneTier) {
-    mapF.map_tier = {
-      ...(f.minWaystoneTier ? { min: f.minWaystoneTier } : {}),
-      ...(f.maxWaystoneTier ? { max: f.maxWaystoneTier } : {}),
-    };
-  }
-  if (f.minWaystoneRevives !== null) mapF.map_revives = { min: f.minWaystoneRevives };
-  if (f.minWaystoneIir || f.maxWaystoneIir) {
-    mapF.map_iir = {
-      ...(f.minWaystoneIir ? { min: f.minWaystoneIir } : {}),
-      ...(f.maxWaystoneIir ? { max: f.maxWaystoneIir } : {}),
-    };
-  }
-  if (f.minWaystonePackSize || f.maxWaystonePackSize) {
-    mapF.map_packsize = {
-      ...(f.minWaystonePackSize ? { min: f.minWaystonePackSize } : {}),
-      ...(f.maxWaystonePackSize ? { max: f.maxWaystonePackSize } : {}),
-    };
-  }
+  const mapSupported = (k: string) => !supportedMapFilters || supportedMapFilters.has(k);
+  const addMapRange = (
+    key: string,
+    lo?: number | null,
+    hi?: number | null,
+    allowZero = true,
+  ) => {
+    if (!mapSupported(key)) return;
+    const hasLo =
+      lo !== null && lo !== undefined && Number.isFinite(lo) && (allowZero ? lo >= 0 : lo > 0);
+    const hasHi =
+      hi !== null && hi !== undefined && Number.isFinite(hi) && (allowZero ? hi >= 0 : hi > 0);
+    if (hasLo && hasHi && lo! > hi!) return;
+    if (hasLo || hasHi) {
+      mapF[key] = {
+        ...(hasLo ? { min: lo } : {}),
+        ...(hasHi ? { max: hi } : {}),
+      };
+    }
+  };
+  addMapRange("map_tier", f.minWaystoneTier, f.maxWaystoneTier, false);
+  addMapRange("map_revives", f.minWaystoneRevives, f.maxWaystoneRevives, true);
+  addMapRange("map_iir", f.minWaystoneIir, f.maxWaystoneIir, true);
+  addMapRange("map_packsize", f.minWaystonePackSize, f.maxWaystonePackSize, true);
+  addMapRange(
+    "map_rare_monsters",
+    f.minWaystoneMonsterRarity,
+    f.maxWaystoneMonsterRarity,
+    true,
+  );
+  addMapRange(
+    "map_magic_monsters",
+    f.minWaystoneMonsterEffectiveness,
+    f.maxWaystoneMonsterEffectiveness,
+    true,
+  );
+  addMapRange("map_bonus", f.minWaystoneDropChance, f.maxWaystoneDropChance, true);
   if (Object.keys(mapF).length > 0) filters.map_filters = { disabled: false, filters: mapF };
 
   const miscF: Record<string, unknown> = {};
@@ -1838,6 +3553,14 @@ function buildDevSearchPayload(
   if (f.corrupted === "no") miscF.corrupted = { option: "false" };
   if (f.twiceCorrupted === "yes") miscF.twice_corrupted = { option: "true" };
   if (f.twiceCorrupted === "no") miscF.twice_corrupted = { option: "false" };
+  const fracturedKey =
+    !supportedMiscFilters || supportedMiscFilters.has("fractured_item")
+      ? "fractured_item"
+      : supportedMiscFilters.has("fractured")
+        ? "fractured"
+        : null;
+  if (fracturedKey && f.fractured === "yes") miscF[fracturedKey] = { option: "true" };
+  if (fracturedKey && f.fractured === "no") miscF[fracturedKey] = { option: "false" };
   if (f.identified === "yes") miscF.identified = { option: "true" };
   if (f.identified === "no") miscF.identified = { option: "false" };
   if (f.minUnidentifiedTier || f.maxUnidentifiedTier) {
@@ -2007,19 +3730,37 @@ function routeDevMods(
         description?: unknown;
         text?: unknown;
         line?: unknown;
+        domain?: unknown;
+        hash?: unknown;
+        id?: unknown;
         flags?: Record<string, unknown>;
         fractured?: unknown;
         crafted?: unknown;
         desecrated?: unknown;
         rune?: unknown;
         enchant?: unknown;
+        implicit?: unknown;
       };
-      const flags = obj.flags ?? {};
-      if (flags.fractured || obj.fractured) bucket = "fractured";
-      else if (flags.desecrated || obj.desecrated) bucket = "desecrated";
-      else if (flags.crafted || obj.crafted) bucket = "crafted";
-      else if (flags.rune || obj.rune) bucket = "rune";
-      else if (flags.enchant || obj.enchant) bucket = "enchant";
+      const rawHash = typeof obj.hash === "string" ? obj.hash : typeof obj.id === "string" ? obj.id : "";
+      const hashStripped = rawHash.startsWith("stat.") ? rawHash.slice(5) : rawHash;
+      const hashDomain = hashStripped.includes(".") ? hashStripped.split(".")[0].toLowerCase() : "";
+      const dom =
+        (typeof obj.domain === "string" ? obj.domain.trim().toLowerCase() : "") || hashDomain;
+      if (dom === "fractured") bucket = "fractured";
+      else if (dom === "desecrated") bucket = "desecrated";
+      else if (dom === "crafted") bucket = "crafted";
+      else if (dom === "rune" || dom === "augment" || dom === "socketed") bucket = "rune";
+      else if (dom === "enchant" || dom === "enchantment") bucket = "enchant";
+      else if (dom === "implicit") bucket = "implicit";
+      else {
+        const flags = obj.flags ?? {};
+        if (flags.fractured || obj.fractured) bucket = "fractured";
+        else if (flags.desecrated || obj.desecrated) bucket = "desecrated";
+        else if (flags.crafted || obj.crafted) bucket = "crafted";
+        else if (flags.rune || obj.rune) bucket = "rune";
+        else if (flags.enchant || obj.enchant) bucket = "enchant";
+        else if (flags.implicit || obj.implicit) bucket = "implicit";
+      }
       if (typeof obj.description === "string") text = obj.description;
       else if (typeof obj.text === "string") text = obj.text;
       else if (typeof obj.line === "string") text = obj.line;
@@ -2048,6 +3789,10 @@ function buildDevRichItemJson(item: Record<string, unknown>, itemQuality: number
   const typeLine = typeof item.typeLine === "string" ? item.typeLine.trim() : "";
   const baseType = typeof item.baseType === "string" && item.baseType.trim() ? item.baseType.trim() : typeLine;
   const props = formatDevKvArray(item.properties, true);
+  for (const sk of formatDevKvArray(item.grantedSkills, false)) {
+    const formatted = sk.toLowerCase().startsWith("grants skill:") ? sk : `Grants Skill: ${sk}`;
+    if (!props.includes(formatted)) props.push(formatted);
+  }
   if (item.twiceCorrupted && !props.some((p) => p.toLowerCase() === "twice corrupted")) {
     props.push("Twice Corrupted");
   }
@@ -2176,8 +3921,15 @@ function compileDevTemplateSkeleton(t: string): {
   skeleton: string;
   placeholderSlots: boolean[];
   literalNumbers: [number, number][];
+  isSingleNumericRange: boolean;
 } {
-  const norm = t.replace(/−/g, "-");
+  const norm = t
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .replace(/−/g, "-")
+    .split("\n")
+    .map((line) => line.trim())
+    .join("\n");
   const placeholderSlots: boolean[] = [];
   const literalNumbers: [number, number][] = [];
   const skeleton = norm
@@ -2199,10 +3951,31 @@ function compileDevTemplateSkeleton(t: string): {
       }
       return full;
     })
-    .replace(/[ \t]+/g, " ")
+    .split("\n")
+    .map((line) => line.replace(/[ \t]+/g, " ").trim())
+    .join("\n")
     .trim()
     .toLowerCase();
-  return { skeleton, placeholderSlots, literalNumbers };
+
+  // Prove whether this template represents a single adjacent numeric range (`# to #`, `#% to #%`,
+  // `# - #`, `#% - #%`) — NEVER prose containing "to" between separate placeholders!
+  const placeholderCount = placeholderSlots.filter(Boolean).length;
+  let isSingleNumericRange = false;
+  if (placeholderCount === 2) {
+    const cleanHashMatches = [...norm.matchAll(/[+-]?#%?/g)];
+    if (
+      cleanHashMatches.length === 2 &&
+      cleanHashMatches[0].index !== undefined &&
+      cleanHashMatches[1].index !== undefined
+    ) {
+      const between = norm
+        .slice(cleanHashMatches[0].index + cleanHashMatches[0][0].length, cleanHashMatches[1].index)
+        .trim()
+        .toLowerCase();
+      isSingleNumericRange = between === "to" || between === "-" || between === "–";
+    }
+  }
+  return { skeleton, placeholderSlots, literalNumbers, isSingleNumericRange };
 }
 
 function stripUnscalableText(t: string): string {
@@ -2212,10 +3985,15 @@ function stripUnscalableText(t: string): string {
     .trim();
 }
 
-function canonicalModSkeleton(t: string): string {
-  return stripUnscalableText(t)
+function canonicalModSkeleton(t: string, decimalComma = false): string {
+  const norm = normalizeNumericToken(stripUnscalableText(t), decimalComma)
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n");
+  return norm
     .replace(/(^|[^A-Za-z0-9])[+-]?\d+(?:\.\d+)?/g, "$1#")
-    .replace(/[ \t]+/g, " ")
+    .split("\n")
+    .map((line) => line.replace(/[ \t]+/g, " ").trim())
+    .join("\n")
     .trim()
     .toLowerCase();
 }

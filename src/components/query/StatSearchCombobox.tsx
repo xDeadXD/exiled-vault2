@@ -28,14 +28,44 @@ const QUICK_GROUP_FILTERS = [
   "all",
   "explicit",
   "implicit",
+  "enchant",
   "rune",
   "fractured",
   "desecrated",
+  "crafted",
   "pseudo",
+  "skill",
 ] as const;
 
+const PAGE_INITIAL = 50;
+const PAGE_STEP = 100;
+
+function formatStatDisplayLabel(stat: TradeCatalogStat): string {
+  const flat = stat.text.replace(/\n/g, " / ");
+  if (
+    flat.toLowerCase().startsWith("when stealing #") ||
+    flat.includes("#")
+  ) {
+    // Keep Headhunter stealing descriptions crystal clear & distinct across all 5 outcomes
+    if (
+      stat.id === "enchant.stat_1030618737" ||
+      stat.id === "enchant.stat_507999380" ||
+      stat.id === "enchant.stat_4029996157" ||
+      stat.id === "enchant.stat_1263439668" ||
+      stat.id === "enchant.stat_3139889462"
+    ) {
+      return flat.replace("#", "<Modifier>");
+    }
+  }
+  return flat;
+}
+
 /**
- * Instant tokenized fuzzy search combobox across all ~8,300 live PoE 2 `/api/trade2/data/stats` entries.
+ * Instant tokenized search combobox across all ~9,517 live PoE 2 `/api/trade2/data/stats` entries:
+ * - Searches canonical text, merged aliases, and declared choice labels
+ * - Deduplicates strictly by full stat ID while preserving group badges
+ * - Hides internal DNT entries and raw IDs outside Developer Mode
+ * - Supports incremental paging so every matching stat is reachable beyond 50
  */
 export function StatSearchCombobox({
   stats,
@@ -53,7 +83,7 @@ export function StatSearchCombobox({
           ? "Loading modifier…"
           : "Selected modifier"
       : valueId;
-  const resolvedDisplay = selectedStat?.text ?? displayFallback;
+  const resolvedDisplay = selectedStat ? formatStatDisplayLabel(selectedStat) : displayFallback;
 
   const [query, setQuery] = useState(resolvedDisplay);
   const [groupFilter, setGroupFilter] =
@@ -61,6 +91,7 @@ export function StatSearchCombobox({
   const [open, setOpen] = useState(false);
   const [openUpward, setOpenUpward] = useState(false);
   const [highlightIdx, setHighlightIdx] = useState(0);
+  const [visibleLimit, setVisibleLimit] = useState(PAGE_INITIAL);
   const rootRef = useRef<HTMLDivElement>(null);
 
   const openDropdown = () => {
@@ -87,24 +118,33 @@ export function StatSearchCombobox({
     return () => window.removeEventListener("mousedown", onDown);
   }, [open, resolvedDisplay]);
 
-  const matches = useMemo(() => {
+  const allMatches = useMemo(() => {
     const raw = query.trim().toLowerCase();
     const tokens = raw.split(/\s+/).filter(Boolean);
+    const seenIds = new Set<string>();
     const results: { stat: TradeCatalogStat; score: number }[] = [];
 
     for (const s of stats) {
+      if (seenIds.has(s.id)) continue;
       if (groupFilter !== "all" && s.group !== groupFilter) continue;
+      if (!developerMode && s.isInternalDnt && s.id !== valueId) continue;
+
       if (tokens.length === 0) {
+        seenIds.add(s.id);
         results.push({ stat: s, score: s.group === "explicit" ? 20 : 10 });
-        if (results.length >= 60) break;
         continue;
       }
 
-      const textLow = s.text.toLowerCase();
-      const idLow = s.id.toLowerCase();
+      const textLow = formatStatDisplayLabel(s).toLowerCase();
+      const rawTextLow = s.text.toLowerCase();
+      const aliasLow = (s.aliases ?? []).join(" ").toLowerCase();
+      const optionsLow = (s.options ?? []).map((o) => o.text).join(" ").toLowerCase();
+      const idLow = developerMode ? s.id.toLowerCase() : "";
+      const hay = `${textLow} ${rawTextLow} ${aliasLow} ${optionsLow}`;
+
       let ok = true;
       for (const tok of tokens) {
-        if (!textLow.includes(tok) && !idLow.includes(tok) && s.group !== tok) {
+        if (!hay.includes(tok) && !(developerMode && idLow.includes(tok)) && s.group !== tok) {
           ok = false;
           break;
         }
@@ -112,27 +152,41 @@ export function StatSearchCombobox({
       if (!ok) continue;
 
       let score = 0;
-      if (textLow === raw || idLow === raw) score += 120;
-      else if (textLow.startsWith(raw)) score += 60;
-      else if (textLow.includes(raw)) score += 35;
-      // Prefer explicit/pseudo slightly over niche groups when tie-breaking
+      if (textLow === raw || rawTextLow === raw || (developerMode && idLow === raw)) score += 120;
+      else if (textLow.startsWith(raw) || rawTextLow.startsWith(raw)) score += 60;
+      else if (textLow.includes(raw) || rawTextLow.includes(raw)) score += 35;
+      else if (aliasLow.includes(raw)) score += 28;
+      else if (optionsLow.includes(raw)) score += 22;
+
       if (s.group === "explicit") score += 12;
       else if (s.group === "pseudo") score += 10;
+      else if (s.group === "enchant") score += 8;
       else if (s.group === "implicit") score += 6;
-      // Shorter templates are usually more direct matches ("# to maximum Life" over long conditional mods)
       score -= Math.min(30, Math.floor(s.text.length / 4));
 
+      seenIds.add(s.id);
       results.push({ stat: s, score });
-      if (results.length >= 300) break;
     }
 
-    results.sort((a, b) => b.score - a.score || a.stat.text.length - b.stat.text.length);
-    return results.slice(0, 50).map((r) => r.stat);
-  }, [stats, query, groupFilter]);
+    results.sort(
+      (a, b) =>
+        b.score - a.score ||
+        a.stat.text.length - b.stat.text.length ||
+        a.stat.id.localeCompare(b.stat.id),
+    );
+    return results.map((r) => r.stat);
+  }, [stats, query, groupFilter, developerMode, valueId]);
 
   useEffect(() => {
     setHighlightIdx(0);
-  }, [matches.length, query, groupFilter]);
+    setVisibleLimit(PAGE_INITIAL);
+  }, [query, groupFilter]);
+
+  const visibleMatches = useMemo(
+    () => allMatches.slice(0, visibleLimit),
+    [allMatches, visibleLimit],
+  );
+  const remainingCount = Math.max(0, allMatches.length - visibleMatches.length);
 
   const selectedBadge = selectedStat ? STAT_GROUP_BADGES[selectedStat.group] : null;
 
@@ -152,7 +206,7 @@ export function StatSearchCombobox({
           value={query}
           onFocus={() => {
             openDropdown();
-            if (selectedStat && query === selectedStat.text) {
+            if (selectedStat && query === resolvedDisplay) {
               setQuery("");
             }
           }}
@@ -167,23 +221,30 @@ export function StatSearchCombobox({
             }
             if (e.key === "ArrowDown") {
               e.preventDefault();
-              setHighlightIdx((i) => Math.min(matches.length - 1, i + 1));
+              setHighlightIdx((i) => {
+                const next = Math.min(visibleMatches.length - 1, i + 1);
+                if (next >= visibleMatches.length - 3 && remainingCount > 0) {
+                  setVisibleLimit((lim) => lim + PAGE_STEP);
+                }
+                return next;
+              });
             } else if (e.key === "ArrowUp") {
               e.preventDefault();
               setHighlightIdx((i) => Math.max(0, i - 1));
             } else if (e.key === "Enter" && open) {
               e.preventDefault();
-              if (matches[highlightIdx]) {
-                onSelect(matches[highlightIdx].id);
-                setQuery(matches[highlightIdx].text);
+              if (visibleMatches[highlightIdx]) {
+                const chosen = visibleMatches[highlightIdx];
+                onSelect(chosen.id);
+                setQuery(formatStatDisplayLabel(chosen));
                 setOpen(false);
               }
             } else if (e.key === "Escape") {
               setOpen(false);
-              setQuery(selectedStat?.text ?? valueId);
+              setQuery(resolvedDisplay);
             }
           }}
-          placeholder="Search PoE 2 stat (e.g. maximum Life, Fire Resistance, + to Level of)..."
+          placeholder="Search PoE 2 stat (e.g. maximum Life, When stealing, Allocates)..."
           className={`poe-field h-[32px] w-full border border-[#2A251F] bg-[#110F0D] pr-7 text-[12px] text-[#EDE5D5] placeholder-[#857C6E] focus:border-[#6E5D42] focus:outline-none ${
             selectedBadge && !open ? "poe-field-badged" : "pl-8"
           }`}
@@ -207,7 +268,7 @@ export function StatSearchCombobox({
 
       {open && (
         <div
-          className={`poe-option-list poe-scroll absolute left-0 z-50 w-full min-w-[340px] overflow-hidden border border-[#4A4033] bg-[#141210] shadow-[0_18px_36px_rgba(0,0,0,0.9)] ${
+          className={`poe-option-list poe-scroll absolute left-0 z-50 w-full min-w-[360px] overflow-hidden border border-[#4A4033] bg-[#141210] shadow-[0_18px_36px_rgba(0,0,0,0.9)] ${
             openUpward ? "bottom-[calc(100%+4px)]" : "top-[calc(100%+4px)]"
           }`}
         >
@@ -226,47 +287,62 @@ export function StatSearchCombobox({
               </PoeButton>
             ))}
             <span className="ml-auto text-[10px] text-[#6E665A] tabular-nums">
-              {matches.length} shown
+              {visibleMatches.length} / {allMatches.length.toLocaleString("en-US")}
             </span>
           </div>
 
-          <div role="listbox" className="max-h-[250px] overflow-y-auto py-1">
-            {matches.length === 0 ? (
+          <div role="listbox" className="max-h-[260px] overflow-y-auto py-1">
+            {visibleMatches.length === 0 ? (
               <div className="px-3 py-4 text-center text-[11.5px] text-[#857C6E]">
                 No matching PoE 2 stats found.
               </div>
             ) : (
-              matches.map((st, idx) => {
-                const active = idx === highlightIdx;
-                const badge = STAT_GROUP_BADGES[st.group] ?? {
-                  label: developerMode ? st.group : "Stat",
-                  tone: "iron",
-                };
-                return (
-                  <button
-                    key={st.id}
-                    type="button"
-                    role="option"
-                    aria-selected={active}
-                    onMouseEnter={() => setHighlightIdx(idx)}
-                    onClick={() => {
-                      onSelect(st.id);
-                      setQuery(st.text);
-                      setOpen(false);
-                    }}
-                    className={`poe-option flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[11.5px] transition-colors ${
-                      active
-                        ? "bg-[#3E362A]/85 text-[#EDE5D5]"
-                        : "text-[#C5BCB0] hover:bg-[#1F1C18]"
-                    }`}
-                  >
-                    <PoePlate tone={badge.tone} className="poe-tag w-[68px] shrink-0">
-                      {badge.label}
-                    </PoePlate>
-                    <span className="min-w-0 flex-1 truncate">{st.text.replace(/\n/g, " / ")}</span>
-                  </button>
-                );
-              })
+              <>
+                {visibleMatches.map((st, idx) => {
+                  const active = idx === highlightIdx;
+                  const badge = STAT_GROUP_BADGES[st.group] ?? {
+                    label: developerMode ? st.group : "Stat",
+                    tone: "iron",
+                  };
+                  const label = formatStatDisplayLabel(st);
+                  return (
+                    <button
+                      key={st.id}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      onMouseEnter={() => setHighlightIdx(idx)}
+                      onClick={() => {
+                        onSelect(st.id);
+                        setQuery(label);
+                        setOpen(false);
+                      }}
+                      className={`poe-option flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[11.5px] transition-colors ${
+                        active
+                          ? "bg-[#3E362A]/85 text-[#EDE5D5]"
+                          : "text-[#C5BCB0] hover:bg-[#1F1C18]"
+                      }`}
+                    >
+                      <PoePlate tone={badge.tone} className="poe-tag w-[68px] shrink-0">
+                        {badge.label}
+                      </PoePlate>
+                      <span className="min-w-0 flex-1 truncate">{label}</span>
+                    </button>
+                  );
+                })}
+                {remainingCount > 0 && (
+                  <div className="border-t border-[#221E19] px-2.5 py-1.5 text-center">
+                    <PoeButton
+                      size="xs"
+                      variant="iron"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => setVisibleLimit((lim) => lim + PAGE_STEP)}
+                    >
+                      Show more ({remainingCount.toLocaleString("en-US")} remaining)
+                    </PoeButton>
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>

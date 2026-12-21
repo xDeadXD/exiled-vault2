@@ -10,6 +10,22 @@ export type RouteId =
 
 export type HudVisibilityMode = "auto" | "always" | "hidden";
 export type GamePhase = "campaign" | "endgame" | "unknown";
+export type GameLanguageSetting =
+  | "auto"
+  | "en"
+  | "de"
+  | "fr"
+  | "es"
+  | "pt-BR"
+  | "ru"
+  | "ja"
+  | "th"
+  | "ko"
+  | "zh-TW"
+  | "tr"
+  | "zh-CN";
+export type ClientLocale = Exclude<GameLanguageSetting, "auto">;
+export type TradeMarket = "global" | "taiwan" | "tencent" | "none";
 
 export interface HotkeyConfig {
   toggleMain: string;
@@ -50,6 +66,7 @@ export interface AppSettings {
   chatMacrosEnabled: boolean;
   dndMessage: string;
   minimizeToTrayOnClose: boolean;
+  gameLanguage: GameLanguageSetting;
   developerMode: boolean;
 }
 
@@ -138,6 +155,7 @@ export interface CampaignZone {
   id: string;
   name: string;
   zoneAliases?: string[];
+  areaCodes?: string[];
   areaLevel: number;
   x: number;
   y: number;
@@ -310,6 +328,7 @@ export interface RichItemMetadata {
   rarity: string;
   name: string;
   baseType: string;
+  disc?: string | null;
   category: string;
   stackSize: number;
   maxStackSize: number | null;
@@ -844,15 +863,50 @@ export interface WaystoneStats {
   revives: number | null;
   itemRarity: number | null;
   packSize: number | null;
+  monsterRarity?: number | null;
+  monsterEffectiveness?: number | null;
   waystoneDropChance: number | null;
+  monsterLevel?: number | null;
   magicMonsters: number | null;
   rareMonsters: number | null;
+  monsterMagicPackSize?: number | null;
+  delirious?: number | null;
   remainingUses: number | null;
+  ambiguousFields?: string[];
+}
+
+export interface PendingParenthesizedCandidate {
+  sectionIndex: number;
+  insertBeforeModCount: number;
+  group: string;
+  headerSeq: number;
+  rawLine: string;
 }
 
 export interface ModRollRange {
   min: number;
   max: number;
+}
+
+export type StatValueCapability =
+  | "presenceOnly"
+  | "numeric"
+  | "optionOnly"
+  | "numericAndOption";
+
+export interface StatOptionEntry {
+  id: string | number;
+  text: string;
+}
+
+export interface StatAlternativeMatch {
+  statId: string;
+  explicitStatId?: string | null;
+  statText: string;
+  group: string;
+  scope?: string | null;
+  valueCapability?: StatValueCapability;
+  options?: StatOptionEntry[];
 }
 
 export interface ParsedItemMod {
@@ -885,6 +939,15 @@ export interface ParsedItemMod {
   explicitStatId: string | null;
   statText: string | null;
   negated: boolean;
+  valueCapability?: StatValueCapability;
+  capturedText?: string | null;
+  ambiguousMatches?: StatAlternativeMatch[];
+  statOptions?: StatOptionEntry[];
+  matchedOptionId?: string | number | null;
+  /** Internal parser boundary fields (stripped / omitted in trade payloads). */
+  _sectionIndex?: number;
+  _headerSeq?: number;
+  _hadReminderBefore?: boolean;
 }
 
 export interface ParsedPoe2Item {
@@ -894,6 +957,7 @@ export interface ParsedPoe2Item {
   rarity: string;
   name: string;
   baseType: string;
+  disc?: string | null;
   category: string;
   stackSize: number;
   maxStackSize: number | null;
@@ -925,6 +989,9 @@ export interface ParsedPoe2Item {
   flavourText: string[];
   note: string | null;
   richMeta: RichItemMetadata;
+  /** Internal transient parser metadata for StatMatcher finalization. */
+  _pendingParenthesizedCandidates?: PendingParenthesizedCandidate[];
+  _tentativeFlavourMods?: ParsedItemMod[];
 }
 
 export interface TradeStaticStatus {
@@ -998,6 +1065,10 @@ export interface PriceCheckModFilter {
   enabled: boolean;
   min: number | null;
   max: number | null;
+  option?: string | number | null;
+  valueCapability?: StatValueCapability;
+  ambiguousMatches?: StatAlternativeMatch[];
+  statOptions?: StatOptionEntry[];
   sourceModIndex?: number | null;
   isFracturedTwin?: boolean;
 }
@@ -1043,10 +1114,17 @@ export interface PriceCheckFilterState {
   minWaystoneTier: number | null;
   maxWaystoneTier?: number | null;
   minWaystoneRevives: number | null;
+  maxWaystoneRevives?: number | null;
   minWaystoneIir: number | null;
   maxWaystoneIir?: number | null;
   minWaystonePackSize: number | null;
   maxWaystonePackSize?: number | null;
+  minWaystoneMonsterRarity?: number | null;
+  maxWaystoneMonsterRarity?: number | null;
+  minWaystoneMonsterEffectiveness?: number | null;
+  maxWaystoneMonsterEffectiveness?: number | null;
+  minWaystoneDropChance?: number | null;
+  maxWaystoneDropChance?: number | null;
   minGemLevel: number | null;
   minGemSockets: number | null;
   corrupted: PriceCheckTriState;
@@ -1120,12 +1198,23 @@ export interface UnidentifiedUniqueCandidate {
   name: string;
   baseType: string;
   tradeCategory: string;
+  disc?: string | null;
   iconUrl: string;
+  iconUrls?: string[];
   priceExalt?: number | null;
   priceDivine?: number | null;
 }
 
+export interface PriceCheckCandidatesUpdatedPayload {
+  requestId: string;
+  league: string;
+  sourceLocale: ClientLocale;
+  revision: number;
+  candidates: UnidentifiedUniqueCandidate[];
+}
+
 export interface QuickPriceCheckResult {
+  requestId?: string;
   exchangeUnavailable: boolean;
   canUseWeightedSum: boolean;
   league: string;
@@ -1139,6 +1228,9 @@ export interface QuickPriceCheckResult {
   staticDataReady: boolean;
   iconUrl: string;
   unidentifiedUniqueCandidates?: UnidentifiedUniqueCandidate[];
+  sourceLocale?: ClientLocale;
+  market?: TradeMarket | string;
+  localeWarning?: string | null;
 }
 
 export interface PriceCheckSearchRequest {
@@ -1146,6 +1238,7 @@ export interface PriceCheckSearchRequest {
   parsedItem: ParsedPoe2Item;
   filters: PriceCheckFilterState;
   saveHistory: boolean;
+  sourceLocale?: ClientLocale;
 }
 
 export interface PriceCheckStats {
@@ -1252,6 +1345,10 @@ export interface TradeCatalogStat {
   id: string;
   text: string;
   group: string;
+  aliases?: string[];
+  valueCapability?: StatValueCapability;
+  isInternalDnt?: boolean;
+  options?: StatOptionEntry[];
 }
 
 export interface TradeCatalogItem {
@@ -1328,6 +1425,7 @@ export interface ComplexQuerySearchRequest {
   league: string;
   query: ComplexQueryDocument;
   savedQueryId?: number | null;
+  sourceLocale?: ClientLocale;
 }
 
 export interface ComplexQuerySearchResponse {
@@ -1342,6 +1440,7 @@ export interface ComplexQuerySearchResponse {
   hasWeightedGroups: boolean;
   requiresAuthHint: boolean;
   warning: string | null;
+  sourceLocale?: ClientLocale;
 }
 
 export interface SavedQueryFolderRecord {
@@ -1434,6 +1533,8 @@ export interface LiveSearchAlertRecord {
 export interface OpenComplexQueryEventPayload {
   queryJson: string;
   suggestedName?: string | null;
+  sourceLocale?: ClientLocale | null;
+  league?: string | null;
 }
 
 // ---------------------------------------------------------------------------

@@ -33,7 +33,10 @@ import { QueryResultsTable } from "@/components/query/QueryResultsTable";
 import { RawJsonModal } from "@/components/query/RawJsonModal";
 import { StatGroupEditor } from "@/components/query/StatGroupEditor";
 import { SelectField } from "@/components/ui/SelectField";
-import { MAX_ACTIVE_LIVE_SEARCHES } from "@/lib/complexQuery";
+import {
+  buildComplexQueryTradeUrl,
+  MAX_ACTIVE_LIVE_SEARCHES,
+} from "@/lib/complexQuery";
 import { openTradeUrlExternal } from "@/lib/priceCheck";
 import { useAppStore } from "@/store/useAppStore";
 import { useComplexQueryStore } from "@/store/useComplexQueryStore";
@@ -127,6 +130,7 @@ export function ComplexQueryScreen() {
   const activeQueryId = useComplexQueryStore((s) => s.activeQueryId);
   const queryName = useComplexQueryStore((s) => s.queryName);
   const folderId = useComplexQueryStore((s) => s.folderId);
+  const sourceLocale = useComplexQueryStore((s) => s.sourceLocale);
   const autoRelaxPct = useComplexQueryStore((s) => s.autoRelaxPct);
   const soundEnabled = useComplexQueryStore((s) => s.soundEnabled);
   const pollFallbackEnabled = useComplexQueryStore((s) => s.pollFallbackEnabled);
@@ -975,15 +979,16 @@ export function ComplexQueryScreen() {
               </PoeButton>
             )}
 
-            {searchResult?.tradeUrl && (
-              <PoeButton
-                onClick={() => void openTradeUrlExternal(searchResult.tradeUrl)}
-                className="h-[34px]"
-              >
-                <ExternalLink className="h-3.5 w-3.5 text-[#A48B62]" />
-                <span>Trade Site</span>
-              </PoeButton>
-            )}
+            <PoeButton
+              onClick={() => {
+                const url = buildComplexQueryTradeUrl(doc, league, sourceLocale, searchResult);
+                void openTradeUrlExternal(url);
+              }}
+              className="h-[34px]"
+            >
+              <ExternalLink className="h-3.5 w-3.5 text-[#A48B62]" />
+              <span>Trade Site</span>
+            </PoeButton>
           </div>
         </PoePanel>
 

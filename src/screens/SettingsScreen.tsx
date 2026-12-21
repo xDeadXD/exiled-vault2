@@ -28,6 +28,7 @@ import {
 import { TabDetectorDiagnosticsPanel } from "@/components/stash/TabDetectorDiagnosticsPanel";
 import { GainBadge } from "@/components/ui/GainBadge";
 import { SelectField } from "@/components/ui/SelectField";
+import { GAME_LANGUAGE_OPTIONS, normalizeGameLanguageSetting } from "@/lib/clipboardLocales";
 import { sanitizeUserError } from "@/lib/errors";
 import { clearAssetCache, fetchAssetCacheStats } from "@/lib/economy";
 import { getTradeStaticStatus, syncTradeStaticData } from "@/lib/priceCheck";
@@ -44,6 +45,7 @@ import { useAuthStore } from "@/store/useAuthStore";
 import { useCampaignStore } from "@/store/useCampaignStore";
 import { useEconomyStore } from "@/store/useEconomyStore";
 import { useMappingStore } from "@/store/useMappingStore";
+import { usePriceCheckStore } from "@/store/usePriceCheckStore";
 import { useSlice6Store } from "@/store/useSlice6Store";
 import { useStashStore } from "@/store/useStashStore";
 import { useTradeCompanionStore } from "@/store/useTradeCompanionStore";
@@ -565,6 +567,49 @@ export function SettingsScreen() {
             <p className="text-[11.5px] text-[#857C6E]">
               Synchronizes immediately with the Top Bar, Economy, Stash Tracker, and Query Builder.
             </p>
+          </div>
+
+          <div className="flex flex-col gap-1.5 border-t border-[#2A251F] pt-3.5">
+            <label htmlFor="game-language-select" className="text-[12px] font-medium text-[#C5BCB0]">
+              Game Language (Item Parsing)
+            </label>
+            <SelectField
+              id="game-language-select"
+              ariaLabel="Game Language"
+              value={normalizeGameLanguageSetting(settings.gameLanguage)}
+              onChange={(val) => {
+                const nextLang = normalizeGameLanguageSetting(val);
+                void updateSettings({ gameLanguage: nextLang }).then(() => {
+                  usePriceCheckStore.getState().onGameLanguageChanged(settings.league);
+                  const chosen = GAME_LANGUAGE_OPTIONS.find((o) => o.value === nextLang);
+                  showToast(`Game Language set to ${chosen?.label ?? nextLang}.`);
+                });
+              }}
+              wrapperClassName="w-full"
+              buttonClassName="h-[36px]"
+              options={GAME_LANGUAGE_OPTIONS.map((o) => ({
+                value: o.value,
+                label: o.marketSearchSupported ? o.label : `${o.label} (Overlay Only)`,
+              }))}
+            />
+            {(() => {
+              const selectedOpt = GAME_LANGUAGE_OPTIONS.find(
+                (o) => o.value === normalizeGameLanguageSetting(settings.gameLanguage),
+              );
+              if (selectedOpt?.capabilityNote) {
+                return (
+                  <p className="border border-[#4A381D] bg-[#241A10] px-2.5 py-1.5 text-[11.5px] text-[#D99B38]">
+                    {selectedOpt.capabilityNote}
+                  </p>
+                );
+              }
+              return (
+                <p className="text-[11.5px] text-[#857C6E]">
+                  Auto-Detect recognizes copied PoE 2 items automatically. Window overlay, Mapping,
+                  Campaign Guide, and incoming trade whispers work across all game languages.
+                </p>
+              );
+            })()}
           </div>
         </PoePanel>
 
@@ -1901,7 +1946,7 @@ export function SettingsScreen() {
                 ) : updateInfo ? (
                   <GainBadge variant="gain">Up to Date (v{updateInfo.currentVersion})</GainBadge>
                 ) : (
-                  <GainBadge variant="neutral">v1.1.5</GainBadge>
+                  <GainBadge variant="neutral">v1.1.6</GainBadge>
                 )}
               </div>
               <div className="mt-0.5 text-[11px] text-[#857C6E]">

@@ -1,4 +1,10 @@
 import campaignSeed from "../../data/campaign_poe2.json";
+import {
+  isLocalizedUiSceneSentinel,
+  matchWhisperDirectionPrefix,
+  parseLocalizedSystemEvent,
+  parseLocalizedTradeWhisper,
+} from "@/lib/clientLogLocales";
 import { copyTextToClipboard } from "@/lib/priceCheck";
 import { isTauriRuntime } from "@/lib/tauri";
 import type {
@@ -481,50 +487,146 @@ export function importClientLogTextInBrowser(
     return activeSession;
   };
 
-  let pendingArea: {
-    areaLevel: number;
-    areaCode: string;
-    seed: string | null;
-    zoneKind: string;
-    ts: number;
-  } | null = null;
-  let activeRun: (MapRunRecord & { seed: string | null; lastResumedAt: number; pausedAt: number | null }) | null =
-    null;
+  let activeRun:
+    | (MapRunRecord & {
+        seed: string | null;
+        lastResumedAt: number;
+        pausedAt: number | null;
+        transitionId?: number;
+      })
+    | null = null;
 
   const classifyCode = (code: string, lvl: number): string => {
-    const l = code.toLowerCase();
+    const l = code.trim().toLowerCase();
     if (l.includes("hideout")) return "hideout";
-    if (l.endsWith("_town") || l.includes("endgame_town") || l.includes("kingsmarch")) return "town";
-    if (l.includes("uberboss") || l.includes("pinnacle") || l.includes("citadel") || l.includes("monolith"))
+    if (
+      l.endsWith("_town") ||
+      l.includes("endgame_town") ||
+      l.includes("kingsmarch") ||
+      l === "g1_town" ||
+      l === "g2_town" ||
+      l === "g3_town" ||
+      l === "g4_town" ||
+      l === "g_endgame_town" ||
+      l.includes("zigguratrefuge") ||
+      l.includes("ziggurat_refuge")
+    ) {
+      return "town";
+    }
+    if (
+      l.includes("uberboss") ||
+      l.includes("pinnacle") ||
+      l.includes("citadel") ||
+      l.includes("monolith") ||
+      l.includes("arbiter") ||
+      l.includes("simulacrum") ||
+      l.includes("xesht") ||
+      l.includes("olroth") ||
+      l.includes("kinginthemists") ||
+      l.includes("trialmaster") ||
+      l.includes("breachboss") ||
+      l.includes("deliriumboss") ||
+      l.includes("expeditionboss") ||
+      l.includes("ritualboss") ||
+      l.includes("boss_pin") ||
+      l.startsWith("conquerors_castle_")
+    ) {
       return "pinnacle";
-    if (l.startsWith("map") || l.startsWith("endgame")) return "map";
-    if (/^(g[1-4]_|c_g|i[1-3]_)/.test(l)) return "campaign";
+    }
+    if (
+      l.startsWith("map") ||
+      l.startsWith("endgame") ||
+      l.startsWith("atlas_") ||
+      l.endsWith("_endgame") ||
+      l.startsWith("expeditionlogbook") ||
+      l.startsWith("expedition_logbook") ||
+      l.startsWith("incursionhubendgame") ||
+      (l.startsWith("incursiontemple") && lvl >= 65) ||
+      (l.startsWith("conquerors_") && lvl >= 65) ||
+      (l.includes("endgame") && !l.includes("town"))
+    ) {
+      return "map";
+    }
+    if (/^(g[1-6]_|c_g|i[1-3]_|p[1-3]_)/.test(l)) return "campaign";
     return lvl >= 65 ? "map" : "campaign";
   };
 
+  const humanizeAreaCode = (areaCode: string): string => {
+    const trimmed = areaCode.trim();
+    if (!trimmed) return "";
+    const stripped = trimmed
+      .replace(
+        /^(?:MapUberBoss_|MapBoss_|Map|Conquerors_Castle_|Conquerors_|ExpeditionLogBook_|Endgame_|Atlas_)/,
+        "",
+      )
+      .replace(/_Endgame$/, "");
+    let out = "";
+    let prevLower = false;
+    for (const ch of stripped) {
+      if (ch === "_" || ch === "-") {
+        if (out && !out.endsWith(" ")) out += " ";
+        prevLower = false;
+      } else if (/[A-Z]/.test(ch) && prevLower) {
+        out += " " + ch;
+        prevLower = false;
+      } else {
+        out += ch;
+        prevLower = /[a-z]/.test(ch);
+      }
+    }
+    return out.replace(/\s+/g, " ").trim() || trimmed;
+  };
+
   const classifyName = (name: string): string => {
-    const l = name.toLowerCase();
+    const l = name.trim().toLowerCase();
     if (l.includes("hideout")) return "hideout";
     if (
       [
         "clearfell encampment",
         "the ardura caravan",
+        "ardura caravan",
         "ziggurat encampment",
+        "the ziggurat encampment",
         "the ziggurat refuge",
+        "ziggurat refuge",
         "kingsmarch",
+        "the hideaway",
+        "hideaway",
+        "all that remains",
         "the refuge",
         "the khari bazaar",
+        "khari bazaar",
         "the glade",
       ].includes(l)
-    )
+    ) {
       return "town";
-    if (l.includes("citadel") || l.includes("monolith")) return "pinnacle";
+    }
+    if (
+      [
+        "the burning monolith",
+        "the iron citadel",
+        "iron citadel",
+        "the copper citadel",
+        "copper citadel",
+        "the stone citadel",
+        "stone citadel",
+        "twisted domain",
+        "crux of nothingness",
+        "simulacrum",
+        "the arbiter of ash",
+      ].includes(l) ||
+      l.includes("citadel") ||
+      l.includes("monolith")
+    ) {
+      return "pinnacle";
+    }
     return "campaign";
   };
 
   const isIgnoredScene = (raw: string): boolean => {
     const t = raw.trim().toLowerCase();
     if (!t) return true;
+    if (isLocalizedUiSceneSentinel(raw)) return true;
     if (
       [
         "(null)",
@@ -554,6 +656,74 @@ export function importClientLogTextInBrowser(
     return /^(?:act|interlude)\s+\d+$/.test(t);
   };
 
+  interface ReducedZoneTransition {
+    identity: number;
+    source: "areaGenerated" | "systemZoneEntered" | "sceneFallback";
+    labelSource: "codeFallback" | "scene" | "system";
+    isEnrichment: boolean;
+    areaCode: string | null;
+    areaLevel: number | null;
+    seed: string | null;
+    zoneKind: string;
+    displayLabel: string;
+    timestamp: number;
+  }
+
+  let nextTransitionId = 1;
+  let pendingGen: {
+    identity: number;
+    areaCode: string;
+    areaLevel: number;
+    seed: string | null;
+    zoneKind: string;
+    labelSource: "codeFallback" | "scene" | "system";
+    displayLabel: string;
+    timestamp: number;
+  } | null = null;
+  let provisional: { zoneName: string; fromSceneFallback: boolean; timestamp: number } | null = null;
+  let lastCommittedUnpaired: { zoneName: string; timestamp: number } | null = null;
+  const getLastCommittedUnpaired = () => lastCommittedUnpaired;
+  const getActiveRun = () => activeRun;
+  let lastTransitionIdentity: number | null = null;
+  let lastCampaignTransitionId: number | null = null;
+
+  const commitProvisional = (p: {
+    zoneName: string;
+    fromSceneFallback: boolean;
+    timestamp: number;
+  }): ReducedZoneTransition => {
+    const identity = nextTransitionId++;
+    lastCommittedUnpaired = { zoneName: p.zoneName, timestamp: p.timestamp };
+    return {
+      identity,
+      source: p.fromSceneFallback ? "sceneFallback" : "systemZoneEntered",
+      labelSource: p.fromSceneFallback ? "scene" : "system",
+      isEnrichment: false,
+      areaCode: null,
+      areaLevel: null,
+      seed: null,
+      zoneKind: classifyName(p.zoneName),
+      displayLabel: p.zoneName,
+      timestamp: p.timestamp,
+    };
+  };
+
+  const flushExpiredProvisional = (nowTs: number): ReducedZoneTransition[] => {
+    if (provisional && nowTs - provisional.timestamp > 2) {
+      const p = provisional;
+      provisional = null;
+      return [commitProvisional(p)];
+    }
+    return [];
+  };
+
+  const flushAllProvisional = (): ReducedZoneTransition[] => {
+    if (!provisional) return [];
+    const p = provisional;
+    provisional = null;
+    return [commitProvisional(p)];
+  };
+
   const closeActiveRun = (endTs: number) => {
     if (!activeRun) return;
     if (activeRun.pausedAt !== null) {
@@ -576,6 +746,189 @@ export function importClientLogTextInBrowser(
     activeRun = null;
   };
 
+  const applyCampaignTransition = (tr: ReducedZoneTransition) => {
+    if (tr.isEnrichment && lastCampaignTransitionId === tr.identity) return;
+    const codeLower = tr.areaCode?.trim().toLowerCase() ?? "";
+    const zoneLower = tr.displayLabel.trim().toLowerCase();
+    const normZone = zoneLower.replace(/^the\s+/, "");
+    let matchedActId: string | null = null;
+    let matchedZone: { id: string; name: string } | null = null;
+
+    // Code-first lookup across BUILTIN_DATA.acts
+    if (codeLower) {
+      for (const act of BUILTIN_DATA.acts) {
+        const hit = act.zones.find((z) =>
+          (z.areaCodes ?? []).some((c) => c.trim().toLowerCase() === codeLower),
+        );
+        if (hit) {
+          matchedActId = act.id;
+          matchedZone = hit;
+          break;
+        }
+      }
+    }
+    // Name/alias fallback when no areaCode matched
+    if (!matchedZone) {
+      for (const act of BUILTIN_DATA.acts) {
+        const hit = act.zones.find(
+          (z) =>
+            z.name.toLowerCase() === zoneLower ||
+            z.name.toLowerCase().replace(/^the\s+/, "") === normZone ||
+            (z.zoneAliases ?? []).some(
+              (al) =>
+                al.toLowerCase() === zoneLower ||
+                al.toLowerCase().replace(/^the\s+/, "") === normZone,
+            ),
+        );
+        if (hit) {
+          matchedActId = act.id;
+          matchedZone = hit;
+          break;
+        }
+      }
+    }
+    if (matchedActId && matchedZone) {
+      campStore.selectedActId = matchedActId;
+      campStore.selectedZoneId = matchedZone.id;
+      campStore.liveZoneId = matchedZone.id;
+      campStore.lastAutoAdvancedZone = matchedZone.name;
+      campStore.lastAutoAdvancedAt = tr.timestamp;
+      if (!campStore.visitedZoneIds.includes(matchedZone.id)) {
+        campStore.visitedZoneIds.push(matchedZone.id);
+      }
+      lastCampaignTransitionId = tr.identity;
+    }
+  };
+
+  const applyZoneTransition = (tr: ReducedZoneTransition) => {
+    applyCampaignTransition(tr);
+
+    if (tr.isEnrichment) {
+      if (lastTransitionIdentity !== tr.identity) return;
+      mapStore.liveZoneName = tr.displayLabel;
+      if (activeRun && activeRun.transitionId === tr.identity) {
+        activeRun.mapName = tr.displayLabel;
+      }
+      return;
+    }
+
+    if (
+      tr.source === "sceneFallback" &&
+      !tr.areaCode &&
+      mapStore.liveZoneName &&
+      mapStore.liveZoneName.toLowerCase() === tr.displayLabel.toLowerCase()
+    ) {
+      return;
+    }
+
+    // Safeguard 1: Portal re-entry & same-seed checkpoint respawn
+    if (activeRun && (activeRun.zoneKind === "map" || activeRun.zoneKind === "pinnacle")) {
+      const sameName = activeRun.mapName.toLowerCase() === tr.displayLabel.toLowerCase();
+      const sameCode = Boolean(
+        tr.areaCode &&
+          activeRun.areaCode &&
+          activeRun.areaCode.toLowerCase() === tr.areaCode.toLowerCase(),
+      );
+      const sameSeed = Boolean(tr.seed && tr.seed === activeRun.seed && (sameName || sameCode));
+      if (activeRun.pausedAt !== null) {
+        if (
+          sameSeed ||
+          (!tr.areaCode &&
+            sameName &&
+            tr.timestamp - activeRun.pausedAt >= 0 &&
+            tr.timestamp - activeRun.pausedAt <= 900)
+        ) {
+          activeRun.hideoutSecs += Math.min(1800, Math.max(0, tr.timestamp - activeRun.pausedAt));
+          activeRun.pausedAt = null;
+          activeRun.lastResumedAt = tr.timestamp;
+          activeRun.transitionId = tr.identity;
+          lastTransitionIdentity = tr.identity;
+          mapStore.liveZoneName = activeRun.mapName;
+          mapStore.liveZoneKind = activeRun.zoneKind;
+          mapStore.liveAreaLevel = activeRun.areaLevel;
+          mapStore.liveEnteredAt = tr.timestamp;
+          return;
+        }
+      } else if (sameSeed) {
+        activeRun.durationSecs += Math.max(0, tr.timestamp - activeRun.lastResumedAt);
+        activeRun.lastResumedAt = tr.timestamp;
+        activeRun.transitionId = tr.identity;
+        lastTransitionIdentity = tr.identity;
+        mapStore.liveEnteredAt = tr.timestamp;
+        return;
+      }
+    }
+
+    // Unknown unpaired scene cannot create a campaign run
+    if (tr.source === "sceneFallback" && !tr.areaCode && tr.zoneKind === "campaign") {
+      return;
+    }
+
+    const zoneKind = tr.areaCode ? tr.zoneKind : classifyName(tr.displayLabel);
+    lastTransitionIdentity = tr.identity;
+
+    if (zoneKind === "hideout" || zoneKind === "town") {
+      if (activeRun) {
+        if (activeRun.zoneKind === "map" || activeRun.zoneKind === "pinnacle") {
+          if (activeRun.pausedAt === null) {
+            activeRun.durationSecs += Math.max(0, tr.timestamp - activeRun.lastResumedAt);
+            activeRun.pausedAt = tr.timestamp;
+          }
+        } else {
+          closeActiveRun(tr.timestamp);
+        }
+      }
+      mapStore.liveZoneName = tr.displayLabel;
+      mapStore.liveZoneKind = zoneKind;
+      mapStore.liveAreaLevel = tr.areaLevel ?? null;
+      mapStore.liveEnteredAt = tr.timestamp;
+      return;
+    }
+
+    closeActiveRun(tr.timestamp);
+    const sess = ensureSession(tr.timestamp);
+    const dup = mapStore.runs.find(
+      (r) =>
+        r.league === league &&
+        r.startedAt === tr.timestamp &&
+        ((tr.areaCode && r.areaCode === tr.areaCode) || r.mapName === tr.displayLabel),
+    );
+    if (!dup) {
+      const rec: MapRunRecord = {
+        id: mapStore.nextId++,
+        sessionId: sess.id,
+        league,
+        characterName: mapStore.characterProfile?.characterName ?? "",
+        mapName: tr.displayLabel,
+        areaCode: tr.areaCode ?? "",
+        areaLevel: tr.areaLevel ?? 0,
+        zoneKind,
+        startedAt: tr.timestamp,
+        endedAt: null,
+        durationSecs: 0,
+        hideoutSecs: 0,
+        deaths: 0,
+        netCurrencyExalt: null,
+        netCurrencyDivine: null,
+        stashStartSnapshotId: null,
+        stashEndSnapshotId: null,
+      };
+      mapStore.runs.unshift(rec);
+      activeRun = Object.assign(rec, {
+        seed: tr.seed,
+        lastResumedAt: tr.timestamp,
+        pausedAt: null,
+        transitionId: tr.identity,
+      });
+      if (zoneKind === "campaign") campaignSplitsImported++;
+      else mapRunsImported++;
+    }
+    mapStore.liveZoneName = tr.displayLabel;
+    mapStore.liveZoneKind = zoneKind;
+    mapStore.liveAreaLevel = tr.areaLevel ?? null;
+    mapStore.liveEnteredAt = tr.timestamp;
+  };
+
   for (const rawLine of lines) {
     const cleaned = rawLine.replace(/^\uFEFF/, "").trim();
     if (!cleaned) continue;
@@ -591,170 +944,193 @@ export function importClientLogTextInBrowser(
     // 1. Generating level N area "Code" with seed S
     const genM = payload.match(/^Generating level (\d+) area "([^"]+)"(?:\s+with seed (\d+))?/);
     if (genM) {
+      eventsParsed++;
       const areaLevel = Number.parseInt(genM[1], 10);
       const areaCode = genM[2];
-      pendingArea = {
-        areaLevel,
+      const seed = genM[3] ?? null;
+      const zoneKind = classifyCode(areaCode, areaLevel);
+
+      let mergedLabel: { label: string; src: "scene" | "system" } | null = null;
+      if (provisional) {
+        const dt = ts - provisional.timestamp;
+        const compat = !(zoneKind !== "hideout" && classifyName(provisional.zoneName) === "hideout");
+        if (compat && dt >= 0 && dt <= 2) {
+          mergedLabel = {
+            label: provisional.zoneName,
+            src: provisional.fromSceneFallback ? "scene" : "system",
+          };
+          provisional = null;
+        } else {
+          const p = provisional;
+          provisional = null;
+          applyZoneTransition(commitProvisional(p));
+        }
+      }
+
+      const identity = nextTransitionId++;
+      const displayLabel = mergedLabel ? mergedLabel.label : humanizeAreaCode(areaCode);
+      const labelSource = mergedLabel ? mergedLabel.src : "codeFallback";
+      pendingGen = {
+        identity,
         areaCode,
-        seed: genM[3] ?? null,
-        zoneKind: classifyCode(areaCode, areaLevel),
-        ts,
+        areaLevel,
+        seed,
+        zoneKind,
+        labelSource,
+        displayLabel,
+        timestamp: ts,
       };
-      eventsParsed++;
+      applyZoneTransition({
+        identity,
+        source: "areaGenerated",
+        labelSource,
+        isEnrichment: false,
+        areaCode,
+        areaLevel,
+        seed,
+        zoneKind,
+        displayLabel,
+        timestamp: ts,
+      });
       continue;
     }
 
-    // 2. `[SCENE] Set Source [<Zone>]` or System `: You have entered <Zone>.`
+    // 2. `[SCENE] Set Source [<Zone>]` or localized System ZoneEntered
     const sceneM = payload.match(/^\[SCENE\]\s+Set Source\s+\[([^\]]+)\]/);
-    const enterM = payload.startsWith(": ")
-      ? payload.slice(2).trim().match(/^You have entered (.+?)\.?$/)
-      : null;
-    const rawZoneName = enterM ? enterM[1].trim() : sceneM ? sceneM[1].trim() : null;
+    const sysEvent = payload.startsWith(": ")
+      ? parseLocalizedSystemEvent(payload.slice(2), isIgnoredScene)
+      : payload.startsWith("You have entered ")
+        ? parseLocalizedSystemEvent(payload, isIgnoredScene)
+        : null;
+    const rawZoneName =
+      sysEvent?.kind === "zoneEntered"
+        ? sysEvent.zoneName
+        : sceneM
+          ? sceneM[1].trim()
+          : null;
     if (rawZoneName !== null) {
       if (isIgnoredScene(rawZoneName)) continue;
-      const fromSceneFallback = !enterM;
+      const fromSceneFallback = sysEvent?.kind !== "zoneEntered";
       eventsParsed++;
-      const zoneName = rawZoneName;
-      const freshArea = pendingArea && ts - pendingArea.ts <= 20 ? pendingArea : null;
-      pendingArea = null;
 
+      for (const flushed of flushExpiredProvisional(ts)) {
+        applyZoneTransition(flushed);
+      }
+
+      let handledByGen = false;
+      if (pendingGen) {
+        const dt = ts - pendingGen.timestamp;
+        if (dt >= -2 && dt <= 20) {
+          if (pendingGen.labelSource === "system") {
+            // Suppress BOTH repeated `[SCENE]` AND repeated System `: You have entered ...`
+            // echoes of the exact same zone within the pairing window so duplicates never
+            // trigger a phantom unpaired transition or split an active map run!
+            if (pendingGen.displayLabel.toLowerCase() === rawZoneName.toLowerCase()) {
+              handledByGen = true;
+            } else {
+              pendingGen = null;
+            }
+          } else if (pendingGen.labelSource === "scene") {
+            if (fromSceneFallback) {
+              if (pendingGen.displayLabel.toLowerCase() === rawZoneName.toLowerCase()) {
+                handledByGen = true;
+              } else {
+                pendingGen = null;
+              }
+            } else if (
+              pendingGen.zoneKind !== "hideout" &&
+              classifyName(rawZoneName) === "hideout"
+            ) {
+              pendingGen = null;
+            } else {
+              pendingGen.labelSource = "system";
+              pendingGen.displayLabel = rawZoneName;
+              applyZoneTransition({
+                identity: pendingGen.identity,
+                source: "systemZoneEntered",
+                labelSource: "system",
+                isEnrichment: true,
+                areaCode: pendingGen.areaCode,
+                areaLevel: pendingGen.areaLevel,
+                seed: pendingGen.seed,
+                zoneKind: pendingGen.zoneKind,
+                displayLabel: rawZoneName,
+                timestamp: pendingGen.timestamp,
+              });
+              handledByGen = true;
+            }
+          } else {
+            if (pendingGen.zoneKind !== "hideout" && classifyName(rawZoneName) === "hideout") {
+              pendingGen = null;
+            } else {
+              pendingGen.labelSource = fromSceneFallback ? "scene" : "system";
+              pendingGen.displayLabel = rawZoneName;
+              applyZoneTransition({
+                identity: pendingGen.identity,
+                source: fromSceneFallback ? "sceneFallback" : "systemZoneEntered",
+                labelSource: pendingGen.labelSource,
+                isEnrichment: true,
+                areaCode: pendingGen.areaCode,
+                areaLevel: pendingGen.areaLevel,
+                seed: pendingGen.seed,
+                zoneKind: pendingGen.zoneKind,
+                displayLabel: rawZoneName,
+                timestamp: pendingGen.timestamp,
+              });
+              handledByGen = true;
+            }
+          }
+        } else {
+          pendingGen = null;
+        }
+      }
+
+      if (handledByGen) continue;
+
+      const lastUnpaired = getLastCommittedUnpaired();
       if (
         fromSceneFallback &&
-        !freshArea &&
-        mapStore.liveZoneName &&
-        mapStore.liveZoneName.toLowerCase() === zoneName.toLowerCase()
+        lastUnpaired &&
+        lastUnpaired.zoneName.toLowerCase() === rawZoneName.toLowerCase() &&
+        Math.abs(ts - lastUnpaired.timestamp) <= 2
       ) {
         continue;
       }
 
-      // Safeguard 1: Portal re-entry & same-seed checkpoint respawn
-      if (activeRun && (activeRun.zoneKind === "map" || activeRun.zoneKind === "pinnacle")) {
-        const sameName = activeRun.mapName.toLowerCase() === zoneName.toLowerCase();
-        const sameSeed = Boolean(freshArea?.seed && freshArea.seed === activeRun.seed && sameName);
-        if (activeRun.pausedAt !== null) {
-          if (
-            sameSeed ||
-            (!freshArea && sameName && ts - activeRun.pausedAt >= 0 && ts - activeRun.pausedAt <= 900)
-          ) {
-            activeRun.hideoutSecs += Math.max(0, ts - activeRun.pausedAt);
-            activeRun.pausedAt = null;
-            activeRun.lastResumedAt = ts;
-            mapStore.liveZoneName = zoneName;
-            mapStore.liveZoneKind = activeRun.zoneKind;
-            mapStore.liveAreaLevel = activeRun.areaLevel;
-            mapStore.liveEnteredAt = ts;
-            continue;
+      if (provisional) {
+        if (
+          provisional.zoneName.toLowerCase() === rawZoneName.toLowerCase() &&
+          Math.abs(ts - provisional.timestamp) <= 2
+        ) {
+          if (!fromSceneFallback && provisional.fromSceneFallback) {
+            provisional.fromSceneFallback = false;
+            provisional.zoneName = rawZoneName;
           }
-        } else if (sameSeed) {
-          activeRun.durationSecs += Math.max(0, ts - activeRun.lastResumedAt);
-          activeRun.lastResumedAt = ts;
-          mapStore.liveEnteredAt = ts;
           continue;
         }
+        const prev = provisional;
+        provisional = null;
+        applyZoneTransition(commitProvisional(prev));
       }
 
-      const nameKind = classifyName(zoneName);
-      const zoneKind = freshArea
-        ? nameKind === "hideout" || nameKind === "town"
-          ? nameKind
-          : freshArea.zoneKind
-        : nameKind;
-
-      // Campaign auto-advance match
-      const normZone = zoneName.toLowerCase().replace(/^the\s+/, "");
-      for (const act of BUILTIN_DATA.acts) {
-        const matched = act.zones.find(
-          (z) =>
-            z.name.toLowerCase() === zoneName.toLowerCase() ||
-            z.name.toLowerCase().replace(/^the\s+/, "") === normZone ||
-            (z.zoneAliases ?? []).some(
-              (al) =>
-                al.toLowerCase() === zoneName.toLowerCase() ||
-                al.toLowerCase().replace(/^the\s+/, "") === normZone,
-            ),
-        );
-        if (matched) {
-          campStore.selectedActId = act.id;
-          campStore.selectedZoneId = matched.id;
-          campStore.liveZoneId = matched.id;
-          campStore.lastAutoAdvancedZone = matched.name;
-          campStore.lastAutoAdvancedAt = ts;
-          if (!campStore.visitedZoneIds.includes(matched.id)) {
-            campStore.visitedZoneIds.push(matched.id);
-          }
-          break;
-        }
-      }
-
-      if (zoneKind === "hideout" || zoneKind === "town") {
-        if (activeRun) {
-          if (activeRun.zoneKind === "map" || activeRun.zoneKind === "pinnacle") {
-            if (activeRun.pausedAt === null) {
-              activeRun.durationSecs += Math.max(0, ts - activeRun.lastResumedAt);
-              activeRun.pausedAt = ts;
-            }
-          } else {
-            closeActiveRun(ts);
-          }
-        }
-        mapStore.liveZoneName = zoneName;
-        mapStore.liveZoneKind = zoneKind;
-        mapStore.liveAreaLevel = freshArea?.areaLevel ?? null;
-        mapStore.liveEnteredAt = ts;
-        continue;
-      }
-
-      closeActiveRun(ts);
-      const sess = ensureSession(ts);
-      const dup = mapStore.runs.find(
-        (r) => r.league === league && r.mapName === zoneName && r.startedAt === ts,
-      );
-      if (!dup) {
-        const rec: MapRunRecord = {
-          id: mapStore.nextId++,
-          sessionId: sess.id,
-          league,
-          characterName: mapStore.characterProfile?.characterName ?? "",
-          mapName: zoneName,
-          areaCode: freshArea?.areaCode ?? "",
-          areaLevel: freshArea?.areaLevel ?? 0,
-          zoneKind,
-          startedAt: ts,
-          endedAt: null,
-          durationSecs: 0,
-          hideoutSecs: 0,
-          deaths: 0,
-          netCurrencyExalt: null,
-          netCurrencyDivine: null,
-          stashStartSnapshotId: null,
-          stashEndSnapshotId: null,
-        };
-        mapStore.runs.unshift(rec);
-        activeRun = Object.assign(rec, {
-          seed: freshArea?.seed ?? null,
-          lastResumedAt: ts,
-          pausedAt: null,
-        });
-        if (zoneKind === "campaign") campaignSplitsImported++;
-        else mapRunsImported++;
-      }
-      mapStore.liveZoneName = zoneName;
-      mapStore.liveZoneKind = zoneKind;
-      mapStore.liveAreaLevel = freshArea?.areaLevel ?? null;
-      mapStore.liveEnteredAt = ts;
+      provisional = { zoneName: rawZoneName, fromSceneFallback, timestamp: ts };
       continue;
     }
 
-    // 2b. Remaining System `: ` lines
+    // Flush held provisional zone before non-zone gameplay events so deaths/levelups attribute properly
     if (payload.startsWith(": ")) {
-      const sys = payload.slice(2).trim();
+      for (const flushed of flushAllProvisional()) {
+        applyZoneTransition(flushed);
+      }
+    }
 
-      const lvlM = sys.match(/^([^\s:]+)(?:\s+\(([^)]+)\))?\s+is now level\s+(\d+)\.?$/);
-      if (lvlM) {
+    // 2b. Remaining localized System `: ` lines (LevelUp, PlayerDeath, PlayerAreaPresence)
+    if (sysEvent && sysEvent.kind !== "zoneEntered") {
+      if (sysEvent.kind === "levelUp") {
         eventsParsed++;
-        const charName = lvlM[1];
-        const cls = lvlM[2] ?? "";
-        const lvl = Number.parseInt(lvlM[3], 10);
+        const charName = sysEvent.characterName;
+        const cls = sysEvent.className;
+        const lvl = sysEvent.level;
         mapStore.characterProfile = {
           characterName: charName,
           className: cls || mapStore.characterProfile?.className || null,
@@ -786,13 +1162,13 @@ export function importClientLogTextInBrowser(
         continue;
       }
 
-      const deathM = sys.match(/^([^\s:]+)\s+has been slain\.$/);
-      if (deathM) {
+      if (sysEvent.kind === "playerDeath") {
         eventsParsed++;
-        if (activeRun) activeRun.deaths += 1;
+        const currentRun = getActiveRun();
+        if (currentRun) currentRun.deaths += 1;
         if (!mapStore.characterProfile) {
           mapStore.characterProfile = {
-            characterName: deathM[1],
+            characterName: sysEvent.characterName,
             className: null,
             level: null,
             lastZoneName: mapStore.liveZoneName,
@@ -802,13 +1178,12 @@ export function importClientLogTextInBrowser(
         continue;
       }
 
-      const joinM = sys.match(/^(.+?)\s+has (joined|left) the area\.$/);
-      if (joinM) {
+      if (sysEvent.kind === "playerAreaPresence") {
         eventsParsed++;
-        const who = joinM[1].trim().toLowerCase();
-        const joined = joinM[2] === "joined";
+        const who = sysEvent.playerName.trim().toLowerCase();
+        const joined = sysEvent.joined;
         for (const w of whispers) {
-          if (w.status === "active" && w.playerName.toLowerCase() === who) {
+          if (w.status === "active" && w.playerName.trim().toLowerCase() === who) {
             w.inHideout = joined;
           }
         }
@@ -816,93 +1191,30 @@ export function importClientLogTextInBrowser(
       }
     }
 
-    // 3. Trade-only whispers
-    if (payload.startsWith("@From ") || payload.startsWith("@To ")) {
-      const direction = payload.startsWith("@From ") ? "incoming" : "outgoing";
-      const rest = payload.slice(direction === "incoming" ? 6 : 4);
-      const colonIdx = rest.indexOf(": ");
-      if (colonIdx < 1) continue;
-      const senderPart = rest.slice(0, colonIdx).trim();
-      const rawMsg = rest.slice(colonIdx + 2).trim();
-      let guild = "";
-      let playerName = senderPart;
-      const gM = senderPart.match(/^<([^>]+)>\s+(.+)$/);
-      if (gM) {
-        guild = gM[1];
-        playerName = gM[2];
-      }
-
-      let itemName = "";
-      let priceAmount: number | null = null;
-      let priceCurrency = "";
-      let wLeague = "";
-      let stashTab = "";
-      let stashX: number | null = null;
-      let stashY: number | null = null;
-
-      const buyM = rawMsg.match(
-        /^(?:hi,\s*)?i(?:\s+would|'d)\s+like\s+to\s+buy\s+your\s+(.+?)\s+listed\s+for\s+(\d+(?:[.,]\d+)?)\s+(.+?)\s+in\s+([^(]+?)(?:\s*\(stash\s+tab\s+"([^"]*)";\s*position:\s*left\s+(\d+),\s*top\s+(\d+)\))?\s*\.?$/i,
+    // 3. Multi-language Trade-only whispers (longest verified localized direction prefix)
+    const dirMatch = matchWhisperDirectionPrefix(payload);
+    if (dirMatch) {
+      const parsedWhisper = parseLocalizedTradeWhisper(
+        dirMatch.direction,
+        dirMatch.rest,
+        dirMatch.localeHints,
+        customRegexes,
       );
-      const bulkM = !buyM
-        ? rawMsg.match(
-            /^(?:hi,\s*)?i(?:\s+would|'d)\s+like\s+to\s+buy\s+your\s+(\d+(?:[.,]\d+)?\s+.+?)\s+for\s+my\s+(\d+(?:[.,]\d+)?)\s+(.+?)\s+in\s+([^(.]+?)\.?$/i,
-          )
-        : null;
-      const unpricedM = !buyM && !bulkM
-        ? rawMsg.match(
-            /^(?:hi,\s*)?i(?:\s+would|'d)\s+like\s+to\s+buy\s+your\s+(.+?)\s+in\s+([^(]+?)(?:\s*\(stash\s+tab\s+"([^"]*)";\s*position:\s*left\s+(\d+),\s*top\s+(\d+)\))?\s*\.?$/i,
-          )
-        : null;
+      if (!parsedWhisper) continue;
 
-      const normCur = (c: string) => {
-        const l = c.trim().toLowerCase();
-        if (l.includes("div")) return "divine";
-        if (l.includes("ex")) return "exalt";
-        if (l.includes("chaos")) return "chaos";
-        if (l.includes("annul")) return "annul";
-        if (l.includes("mirror")) return "mirror";
-        return l;
-      };
-
-      if (buyM) {
-        itemName = buyM[1].trim();
-        priceAmount = Number.parseFloat(buyM[2].replace(",", "."));
-        priceCurrency = normCur(buyM[3]);
-        wLeague = buyM[4].trim();
-        stashTab = buyM[5]?.trim() ?? "";
-        stashX = buyM[6] ? Number.parseInt(buyM[6], 10) : null;
-        stashY = buyM[7] ? Number.parseInt(buyM[7], 10) : null;
-      } else if (bulkM) {
-        itemName = bulkM[1].trim();
-        priceAmount = Number.parseFloat(bulkM[2].replace(",", "."));
-        priceCurrency = normCur(bulkM[3]);
-        wLeague = bulkM[4].trim();
-      } else if (unpricedM) {
-        itemName = unpricedM[1].trim();
-        wLeague = unpricedM[2].trim();
-        stashTab = unpricedM[3]?.trim() ?? "";
-        stashX = unpricedM[4] ? Number.parseInt(unpricedM[4], 10) : null;
-        stashY = unpricedM[5] ? Number.parseInt(unpricedM[5], 10) : null;
-      } else {
-        let matchedCustom = false;
-        for (const re of customRegexes) {
-          const m = rawMsg.match(re);
-          if (m) {
-            matchedCustom = true;
-            itemName = m.groups?.item?.trim() || rawMsg.slice(0, 80);
-            priceAmount = m.groups?.price
-              ? Number.parseFloat(m.groups.price.replace(",", "."))
-              : null;
-            priceCurrency = m.groups?.currency ? normCur(m.groups.currency) : "";
-            wLeague = m.groups?.league?.trim() ?? "";
-            stashTab = m.groups?.tab?.trim() ?? "";
-            stashX = m.groups?.left ? Number.parseInt(m.groups.left, 10) : null;
-            stashY = m.groups?.top ? Number.parseInt(m.groups.top, 10) : null;
-            break;
-          }
-        }
-        if (!matchedCustom) continue;
-      }
+      const {
+        direction,
+        guild,
+        playerName,
+        itemName,
+        priceAmount,
+        priceCurrency,
+        league: wLeague,
+        stashTab,
+        stashX,
+        stashY,
+        rawMessage: rawMsg,
+      } = parsedWhisper;
 
       eventsParsed++;
       const dupW = whispers.some(
@@ -936,8 +1248,13 @@ export function importClientLogTextInBrowser(
     }
   }
 
+  // Flush any trailing provisional zone transition at EOF
+  for (const flushed of flushAllProvisional()) {
+    applyZoneTransition(flushed);
+  }
+
   // Finalize open run if >15 min old
-  if (activeRun && now - (mapStore.liveEnteredAt ?? now) > 900) {
+  if (getActiveRun() && now - (mapStore.liveEnteredAt ?? now) > 900) {
     closeActiveRun(mapStore.liveEnteredAt ?? now);
   }
 

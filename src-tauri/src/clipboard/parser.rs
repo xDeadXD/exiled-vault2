@@ -1,7 +1,15 @@
 use serde::{Deserialize, Serialize};
 
-use crate::clipboard::{infer_item_category, normalize_rarity, RichItemMetadata};
+use crate::clipboard::locales::{
+    canonical_rarity_for_locale, detect_clipboard_locale, get_locale_profile, label_matches_any,
+    normalize_numeric_token, split_localized_kv, trim_unicode_spaces, ClientLocale,
+    ClipboardLocalePack, GameLanguageSetting, LocaleDetectionResult,
+};
+use crate::clipboard::{infer_item_category, RichItemMetadata};
 use crate::error::{AppError, AppResult};
+
+const MAX_REMINDER_LINES: usize = 32;
+const MAX_REMINDER_BYTES: usize = 8192;
 
 /// Optional lookup interface passed into the parser by `trade::static_data::TradeItemsIndex`
 /// so Magic base types and missing `Item Class:` headers resolve against live `trade2/data/items`.
@@ -92,10 +100,50 @@ pub struct WaystoneStats {
     pub revives: Option<u32>,
     pub item_rarity: Option<f64>,
     pub pack_size: Option<f64>,
+    #[serde(default)]
+    pub monster_rarity: Option<f64>,
+    #[serde(default)]
+    pub monster_effectiveness: Option<f64>,
     pub waystone_drop_chance: Option<f64>,
+    #[serde(default)]
+    pub monster_level: Option<u32>,
     pub magic_monsters: Option<f64>,
     pub rare_monsters: Option<f64>,
+    #[serde(default)]
+    pub monster_magic_pack_size: Option<f64>,
+    #[serde(default)]
+    pub delirious: Option<f64>,
     pub remaining_uses: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ambiguous_fields: Vec<String>,
+}
+
+impl WaystoneStats {
+    pub fn has_any(&self) -> bool {
+        self.tier.is_some()
+            || self.revives.is_some()
+            || self.item_rarity.is_some()
+            || self.pack_size.is_some()
+            || self.monster_rarity.is_some()
+            || self.monster_effectiveness.is_some()
+            || self.waystone_drop_chance.is_some()
+            || self.monster_level.is_some()
+            || self.magic_monsters.is_some()
+            || self.rare_monsters.is_some()
+            || self.monster_magic_pack_size.is_some()
+            || self.delirious.is_some()
+            || self.remaining_uses.is_some()
+            || !self.ambiguous_fields.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PendingParenthesizedCandidate {
+    pub section_index: usize,
+    pub insert_before_mod_count: usize,
+    pub group: String,
+    pub header_seq: u32,
+    pub raw_line: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -103,6 +151,36 @@ pub struct WaystoneStats {
 pub struct ModRollRange {
     pub min: f64,
     pub max: f64,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum StatValueCapability {
+    /// Presence-only / fixed-literal / Headhunter text-capture stat (emits ID only, no `value`).
+    PresenceOnly,
+    /// Numeric rollable stat (1+ `#` placeholders; emits `value.min` / `value.max`).
+    #[default]
+    Numeric,
+    /// Catalog-declared choice dropdown stat without independent numeric roll (`value.option`).
+    OptionOnly,
+    /// Catalog-declared choice dropdown stat with independent numeric roll (`value.option` + `min`/`max`).
+    NumericAndOption,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct StatOptionEntry {
+    /// Raw JSON scalar ID (integer or string, including `0`).
+    pub id: serde_json::Value,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StatAlternativeMatch {
+    pub stat_id: String,
+    pub stat_text: String,
+    pub scope: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -139,7 +217,7 @@ pub struct ParsedItemMod {
     /// Extracted numeric values in order of appearance.
     #[serde(default)]
     pub values: Vec<f64>,
-    /// Primary numeric value for trade search filtering (midpoint for `Adds A to B`, single value otherwise).
+    /// Primary numeric value for trade search filtering (midpoint for proven `# to #` range, single value otherwise).
     pub primary_value: Option<f64>,
     /// Optional `Ctrl+Alt+C` or `poe2_mod_levels.json` roll ranges `(min, max)`.
     #[serde(default)]
@@ -155,6 +233,30 @@ pub struct ParsedItemMod {
     pub stat_text: Option<String>,
     /// True if polarity was inverted (e.g. `reduced` matched against an `increased` template).
     pub negated: bool,
+    /// Explicit wire value capability derived from the catalog template (defaults safely for v11 history).
+    #[serde(default)]
+    pub value_capability: StatValueCapability,
+    /// Display-only captured text from bounded text-slot enchants (e.g. Headhunter stolen modifier).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub captured_text: Option<String>,
+    /// Populated when distinct full IDs tie unambiguously (no silent arbitrary winner).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ambiguous_matches: Vec<StatAlternativeMatch>,
+    /// Catalog-declared option choices (only populated when the live catalog declares `option.options`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stat_options: Vec<StatOptionEntry>,
+    /// Matched declared option scalar ID when applicable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matched_option_id: Option<serde_json::Value>,
+    /// Source `--------` section index (internal matching/join boundary only).
+    #[serde(skip)]
+    pub section_index: usize,
+    /// Monotonic advanced `{ ... }` header sequence within the section (joins never cross headers).
+    #[serde(skip)]
+    pub header_seq: u32,
+    /// True when a stripped reminder block sat immediately before this line (joins never cross reminders).
+    #[serde(skip)]
+    pub had_reminder_before: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -166,6 +268,8 @@ pub struct ParsedPoe2Item {
     pub rarity: String,
     pub name: String,
     pub base_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disc: Option<String>,
     pub category: String,
     pub stack_size: i64,
     pub max_stack_size: Option<i64>,
@@ -210,6 +314,79 @@ pub struct ParsedPoe2Item {
     pub flavour_text: Vec<String>,
     pub note: Option<String>,
     pub rich_meta: RichItemMetadata,
+    /// Single-line balanced `(...)` blocks stripped as reminders, retained transiently so
+    /// `StatMatcher::annotate_item` can restore an independently matched parenthesized stat.
+    #[serde(skip)]
+    pub pending_parenthesized_candidates: Vec<PendingParenthesizedCandidate>,
+    /// Tentative terminal Unique flavour section stored transiently so `StatMatcher::annotate_item`
+    /// can restore it if any line (or multi-line join) actually matches an official stat template.
+    #[serde(skip)]
+    pub tentative_flavour_mods: Vec<ParsedItemMod>,
+    /// Whether this item had any non-property mechanical section (mods or granted skills).
+    #[serde(skip)]
+    pub had_mechanical_section: bool,
+}
+
+impl ParsedPoe2Item {
+    /// Rebuilds `rich_meta` cleanly from the item's finalized `mods`, `properties`, and `flavour_text`.
+    pub fn rebuild_rich_metadata(&mut self) {
+        self.rich_meta = build_rich_metadata(self);
+    }
+
+    /// Runs terminal Unique flavour/lore finalization AFTER `StatMatcher` has annotated all real
+    /// mechanics (including 4->3->2->1 joins). Walks back over already-classified status/note/
+    /// instruction sections and moves ONLY genuinely un-matched, positively prose-evidenced
+    /// terminal sections to `flavour_text`, never hiding an ambiguous unmatched stat.
+    pub fn finalize_unique_flavour_after_matching(&mut self) {
+        if !self.rarity.eq_ignore_ascii_case("Unique") {
+            return;
+        }
+        // Only inspect the final remaining mod section when there is prior mechanical context
+        // (either another earlier mod section OR granted skills).
+        let Some(last_sec) = self.mods.iter().map(|m| m.section_index).max() else {
+            return;
+        };
+        let has_earlier_mechanics = !self.granted_skills.is_empty()
+            || self.mods.iter().any(|m| m.section_index < last_sec);
+        if !has_earlier_mechanics {
+            return;
+        }
+        let tail_mods: Vec<&ParsedItemMod> = self
+            .mods
+            .iter()
+            .filter(|m| m.section_index == last_sec)
+            .collect();
+        if tail_mods.is_empty() {
+            return;
+        }
+        // If ANY line in the terminal section matched a stat, has a non-explicit group, has an
+        // advanced header, or has roll ranges, it is 100% mechanical.
+        if tail_mods.iter().any(|m| {
+            m.stat_id.is_some()
+                || m.group != "explicit"
+                || m.affix_kind.is_some()
+                || m.tier.is_some()
+                || m.mod_name.is_some()
+                || !m.tags.is_empty()
+                || !m.roll_ranges.is_empty()
+                || m.unscalable
+        }) {
+            return;
+        }
+        let lines: Vec<&str> = tail_mods.iter().map(|m| m.raw_text.as_str()).collect();
+        if section_is_positive_unique_flavour(&lines) {
+            for line in lines {
+                if !self.flavour_text.iter().any(|existing| existing == line) {
+                    self.flavour_text.push(line.to_string());
+                }
+            }
+            self.mods.retain(|m| m.section_index != last_sec);
+            for (idx, m) in self.mods.iter_mut().enumerate() {
+                m.key = format!("m{idx}");
+            }
+            self.rebuild_rich_metadata();
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -223,12 +400,38 @@ struct PendingAdvancedHeader {
 }
 
 /// Parses both standard `Ctrl+C` and advanced `Ctrl+Alt+C` PoE 2 clipboard item descriptions.
-/// Normalizes `\r\n` -> `\n` at entry and supports items with or without an `Item Class:` header.
+/// Auto-detects the item's PoE 2 client language from Section 0 headers when possible and fails
+/// closed on conflicting/invalid headers instead of falling back to English Normal.
 pub fn parse_full_poe2_item(
     raw: &str,
     resolver: Option<&dyn ItemBaseResolver>,
 ) -> AppResult<ParsedPoe2Item> {
-    let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
+    let locale = match detect_clipboard_locale(raw, GameLanguageSetting::Auto) {
+        LocaleDetectionResult::Resolved { locale, .. } => locale,
+        LocaleDetectionResult::OverrideMismatch { message, .. }
+        | LocaleDetectionResult::AmbiguousOrMixed { message } => {
+            return Err(AppError::InvalidInput(message));
+        }
+        LocaleDetectionResult::NotAnItem => ClientLocale::En,
+    };
+    parse_full_poe2_item_with_locale(raw, resolver, locale)
+}
+
+/// Locale-aware parser for both plain `Ctrl+C` and advanced `Ctrl+Alt+C` PoE 2 clipboard copies.
+/// Normalizes BOM and `\r\n` -> `\n` at entry and supports items with or without `Item Class:`.
+pub fn parse_full_poe2_item_with_locale(
+    raw: &str,
+    resolver: Option<&dyn ItemBaseResolver>,
+    locale: ClientLocale,
+) -> AppResult<ParsedPoe2Item> {
+    let profile = get_locale_profile(locale);
+    let pack = &profile.clipboard;
+    let dec_comma = pack.decimal_comma;
+
+    let normalized = raw
+        .trim_start_matches('\u{FEFF}')
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
     let trimmed = normalized.trim();
     if trimmed.is_empty() {
         return Err(AppError::InvalidInput(
@@ -236,26 +439,63 @@ pub fn parse_full_poe2_item(
         ));
     }
 
-    let sections = split_item_sections(trimmed);
-    if sections.is_empty() {
+    let raw_sections = split_item_sections_preserving_blanks(trimmed);
+    if raw_sections.is_empty() {
         return Err(AppError::InvalidInput(
             "Could not detect a Path of Exile 2 item in clipboard text.".to_string(),
         ));
     }
 
-    let header = &sections[0];
+    let header: Vec<&str> = raw_sections[0]
+        .iter()
+        .map(|l| trim_unicode_spaces(l))
+        .filter(|l| !l.is_empty())
+        .collect();
     let mut item_class = String::new();
     let mut rarity = String::new();
+    let mut seen_item_class = false;
+    let mut seen_rarity = false;
     let mut header_names: Vec<&str> = Vec::new();
 
-    for line in header {
-        if let Some(rest) = line.strip_prefix("Item Class:") {
-            item_class = rest.trim().to_string();
-        } else if let Some(rest) = line.strip_prefix("Rarity:") {
-            rarity = normalize_rarity(rest.trim());
-        } else {
-            header_names.push(line);
+    for line in &header {
+        if let Some((k, v)) = split_localized_kv(line) {
+            if label_matches_any(k, &pack.item_class_labels) || k.eq_ignore_ascii_case("Item Class")
+            {
+                if seen_item_class && !item_class.eq_ignore_ascii_case(v) {
+                    return Err(AppError::InvalidInput(
+                        "Copied item contains duplicate conflicting Item Class headers."
+                            .to_string(),
+                    ));
+                }
+                seen_item_class = true;
+                item_class = v.to_string();
+                continue;
+            }
+            if label_matches_any(k, &pack.rarity_labels) || k.eq_ignore_ascii_case("Rarity") {
+                let parsed_rarity = canonical_rarity_for_locale(locale, v)
+                    .or_else(|| {
+                        if locale == ClientLocale::En {
+                            crate::clipboard::try_normalize_rarity(v)
+                        } else {
+                            None
+                        }
+                    })
+                    .ok_or_else(|| {
+                        AppError::InvalidInput(format!(
+                            "Copied item has an unrecognized Rarity header ('{v}')."
+                        ))
+                    })?;
+                if seen_rarity && !rarity.eq_ignore_ascii_case(parsed_rarity) {
+                    return Err(AppError::InvalidInput(
+                        "Copied item contains duplicate conflicting Rarity headers.".to_string(),
+                    ));
+                }
+                seen_rarity = true;
+                rarity = parsed_rarity.to_string();
+                continue;
+            }
         }
+        header_names.push(line);
     }
 
     if rarity.is_empty() && item_class.is_empty() {
@@ -266,9 +506,25 @@ pub fn parse_full_poe2_item(
     }
 
     if rarity.is_empty() {
-        rarity = if item_class.to_ascii_lowercase().contains("currency") {
+        let low_cls = item_class.to_lowercase();
+        rarity = if low_cls.contains("currency")
+            || low_cls.contains("währung")
+            || low_cls.contains("monétaire")
+            || low_cls.contains("валюта")
+            || low_cls.contains("화폐")
+            || low_cls.contains("カレンシー")
+            || low_cls.contains("通貨")
+            || low_cls.contains("通货")
+        {
             "Currency".to_string()
-        } else if item_class.to_ascii_lowercase().contains("gem") {
+        } else if low_cls.contains("gem")
+            || low_cls.contains("gemme")
+            || low_cls.contains("камни")
+            || low_cls.contains("젬")
+            || low_cls.contains("ジェム")
+            || low_cls.contains("寶石")
+            || low_cls.contains("宝石")
+        {
             "Gem".to_string()
         } else {
             "Normal".to_string()
@@ -281,10 +537,10 @@ pub fn parse_full_poe2_item(
         [single] => {
             let s = (*single).trim().to_string();
             if rarity.eq_ignore_ascii_case("Magic") {
-                let extracted = extract_magic_base_type(&s, resolver);
+                let extracted = extract_magic_base_type_locale(&s, resolver, locale);
                 (s, extracted)
             } else if rarity.eq_ignore_ascii_case("Normal") {
-                let cleaned = extract_normal_base_type(&s, resolver);
+                let cleaned = extract_normal_base_type_locale(&s, resolver, pack);
                 (s, cleaned)
             } else {
                 (s.clone(), s)
@@ -360,82 +616,44 @@ pub fn parse_full_poe2_item(
     let mut reload_time: Option<f64> = None;
     let mut defense = DefenseStats::default();
     let mut waystone = WaystoneStats::default();
+    let mut explicit_waystone_label_seen = false;
 
-    let mut seen_explicit_mod_section = false;
+    let mut seen_any_mechanical_section = false;
+    let mut header_seq_counter: u32 = 0;
 
-    for section in sections.iter().skip(1) {
-        if section.is_empty() {
+    let is_stackable_exchange_item = item.rarity.eq_ignore_ascii_case("Currency")
+        || item.item_class.to_ascii_lowercase().contains("currency")
+        || matches!(item.category.as_str(), "Verisium & Alloys" | "Forgemarks");
+
+    for (sec_offset, raw_section) in raw_sections.iter().skip(1).enumerate() {
+        let section_index = sec_offset + 1;
+        // First strip bounded balanced multi-line `(...)` / `（...）` reminder blocks BEFORE testing
+        // section classifications (skill, property, instruction, lore, or mods).
+        let (cleaned_lines, stripped_candidates) =
+            strip_balanced_reminders_from_section(raw_section, section_index, pack, &item.rarity);
+
+        if cleaned_lines.is_empty() {
+            // Standalone reminder section (e.g. immediately after skill or mod section) — skip cleanly
+            // while retaining single-line parenthesized stat candidates for catalog check.
+            for sc in stripped_candidates {
+                item.pending_parenthesized_candidates.push(PendingParenthesizedCandidate {
+                    section_index,
+                    insert_before_mod_count: item.mods.len(),
+                    group: "explicit".to_string(),
+                    header_seq: header_seq_counter,
+                    raw_line: sc,
+                });
+            }
             continue;
         }
 
-        // 1. Single-line status flags
-        if section.len() == 1 {
-            let line = section[0];
-            if line.eq_ignore_ascii_case("Corrupted") {
-                item.corrupted = true;
-                continue;
-            }
-            if line.eq_ignore_ascii_case("Twice Corrupted") {
-                item.corrupted = true;
-                item.twice_corrupted = true;
-                continue;
-            }
-            if let Some(tier_opt) = parse_unidentified_line(line) {
-                item.unidentified = true;
-                if let Some(t) = tier_opt {
-                    item.unidentified_tier = Some(t);
-                }
-                if !item.properties.iter().any(|p| p.eq_ignore_ascii_case(line)) {
-                    item.properties.push(line.to_string());
-                }
-                continue;
-            }
-            if line.eq_ignore_ascii_case("Mirrored") {
-                item.mirrored = true;
-                item.properties.push("Mirrored".to_string());
-                continue;
-            }
-            if line.eq_ignore_ascii_case("Fractured Item") || line.eq_ignore_ascii_case("Sanctified") {
-                item.properties.push(line.to_string());
-                continue;
-            }
-            if let Some(rest) = line.strip_prefix("Note:") {
-                item.note = Some(rest.trim().to_string());
-                continue;
-            }
-            if let Some(rest) = line.strip_prefix("Item Level:") {
-                if let Ok(ilvl) = parse_leading_i32(rest) {
-                    item.item_level = Some(ilvl);
-                }
-                continue;
-            }
-            if let Some(rest) = line.strip_prefix("Area Level:") {
-                if let Ok(alvl) = parse_leading_i32(rest) {
-                    item.area_level = Some(alvl);
-                }
-                item.properties.push(line.to_string());
-                continue;
-            }
-            if let Some(rest) = line.strip_prefix("Sockets:") {
-                let count = count_poe2_sockets(rest);
-                if count > 0 {
-                    if item.rarity.eq_ignore_ascii_case("Gem") {
-                        item.gem_sockets.get_or_insert(count);
-                    } else {
-                        item.sockets = Some(count);
-                    }
-                }
-                item.properties.push(line.to_string());
-                continue;
-            }
-        }
+        let section: Vec<&str> = cleaned_lines.iter().map(|l| l.text).collect();
 
-        // 2. Requirements section (both PoE 2 single-line "Requires: Level 70, 41 Str, 115 Dex"
-        //    and multi-line "Requirements:\nLevel: 64\nStr: 41")
-        if section[0].starts_with("Requirements:") {
+        // 1. Requirements section (`Requirements:\nLevel: 64...` or `Requires: Level 70, 41 Str`)
+        if is_requirements_header_line(section[0], pack) && section.len() > 1 {
             for req in section.iter().skip(1) {
                 if item.requires_level.is_none() {
-                    if let Some(lvl) = extract_requires_level_token(req) {
+                    if let Some(lvl) = extract_requires_level_token(req, pack) {
                         item.requires_level = Some(lvl);
                     }
                 }
@@ -443,178 +661,148 @@ pub fn parse_full_poe2_item(
             }
             continue;
         }
-        if section.len() == 1 && section[0].starts_with("Requires:") {
-            if let Some(rest) = section[0].strip_prefix("Requires:") {
-                for part in rest.split(',') {
+        if section.len() == 1 {
+            if let Some(rest) = strip_requires_inline_prefix(section[0], pack) {
+                for part in rest.split([',', '、']) {
                     let clean = part.trim();
                     if !clean.is_empty() {
                         if item.requires_level.is_none() {
-                            if let Some(lvl) = extract_requires_level_token(clean) {
+                            if let Some(lvl) = extract_requires_level_token(clean, pack) {
                                 item.requires_level = Some(lvl);
                             }
                         }
                         item.requirements.push(clean.to_string());
                     }
                 }
+                continue;
+            }
+        }
+
+        // 2. Pure status/footer section (handles single OR multi-line status/footer combinations
+        //    such as Corrupted, Twice Corrupted, Mirrored, Sanctified, Fractured Item, Foil Unique,
+        //    Unidentified, Unmodifiable, Cannot Use, Note:)
+        if section.iter().all(|l| is_status_or_footer_line(l, pack)) {
+            for &line in &section {
+                consume_status_or_footer_line(line, pack, &mut item);
             }
             continue;
         }
 
-        // 3. Grants Skill section (e.g. "Grants Skill: Spear Throw" / "Grants Skill: Level 18 Purity of Fire")
-        if section.iter().all(|l| l.starts_with("Grants Skill:")) {
-            for line in section {
-                item.granted_skills.push((*line).to_string());
-                item.properties.push((*line).to_string());
-                let vals = extract_numbers(line);
-                item.mods.push(ParsedItemMod {
-                    key: format!("m{}", item.mods.len()),
-                    text: (*line).to_string(),
-                    raw_text: (*line).to_string(),
-                    group: "skill".to_string(),
-                    values: vals.clone(),
-                    primary_value: vals.first().copied(),
-                    ..Default::default()
-                });
+        // 3. Untagged Grants Skill section (reminder blocks already stripped cleanly above;
+        //    tagged lines like `Grants Skill: Purity of Lightning (fractured)` preserve their
+        //    tagged group in Section 7 instead of being coerced into `skill`!)
+        if section
+            .iter()
+            .all(|l| is_untagged_grants_skill_line(l, pack))
+        {
+            seen_any_mechanical_section = true;
+            for &line in &section {
+                push_granted_skill_line(line, section_index, header_seq_counter, dec_comma, &mut item);
             }
             continue;
         }
 
-        // 4. Instructional description lines on Currency / Gems / Waystones / Tablets
-        if is_instructional_section(section) {
+        // 4. Instructional description section on Currency / Gems / Waystones / Tablets
+        if is_instructional_section(&section) {
             continue;
         }
 
-        // 5. Property blocks (Weapons, Armours, Waystones, Tablets, Flasks, Charms, Jewels, Gems, Stacks)
-        if is_property_section(section, &item.rarity) {
-            for line in section {
-                if let Some(rest) = line.strip_prefix("Stack Size:") {
-                    let (cur, max) = parse_stack_size(rest.trim());
-                    item.stack_size = cur;
-                    item.max_stack_size = max;
-                } else if let Some((q_type, q_val)) = parse_quality_line(line) {
-                    item.quality = Some(q_val);
-                    if q_type.is_some() {
-                        item.quality_type = q_type;
-                    }
-                } else if let Some(rest) = line.strip_prefix("Item Level:") {
-                    if let Ok(ilvl) = parse_leading_i32(rest) {
-                        item.item_level = Some(ilvl);
-                    }
-                } else if let Some(rest) = line
-                    .strip_prefix("Area Level:")
-                    .or_else(|| line.strip_prefix("Monster Level:"))
-                    .or_else(|| line.strip_prefix("Waystone Area Level:"))
-                {
-                    if let Ok(alvl) = parse_leading_i32(rest) {
-                        item.area_level = Some(alvl);
-                    }
-                } else if let Some(rest) = line.strip_prefix("Sockets:") {
-                    let count = count_poe2_sockets(rest);
-                    if count > 0 {
-                        if item.rarity.eq_ignore_ascii_case("Gem") {
-                            item.gem_sockets.get_or_insert(count);
-                        } else {
-                            item.sockets = Some(count);
-                        }
-                    }
-                } else if let Some(rest) = line.strip_prefix("Level:") {
-                    if let Ok(lvl) = parse_leading_i32(rest) {
-                        item.gem_level = Some(lvl.max(0) as u32);
-                    }
-                } else if let Some(rest) = line
-                    .strip_prefix("Gem Sockets:")
-                    .or_else(|| line.strip_prefix("Support Gem Sockets:"))
-                    .filter(|_| item.rarity.eq_ignore_ascii_case("Gem"))
-                {
-                    if let Ok(gs) = parse_leading_i32(rest) {
-                        item.gem_sockets = Some(gs.max(0) as u32);
-                    }
-                } else if let Some(rest) = line.strip_prefix("Physical Damage:") {
-                    phys_ranges.extend(extract_damage_ranges(rest));
-                } else if let Some(rest) = line
-                    .strip_prefix("Elemental Damage:")
-                    .or_else(|| line.strip_prefix("Fire Damage:"))
-                    .or_else(|| line.strip_prefix("Cold Damage:"))
-                    .or_else(|| line.strip_prefix("Lightning Damage:"))
-                {
-                    ele_ranges.extend(extract_damage_ranges(rest));
-                } else if let Some(rest) = line.strip_prefix("Chaos Damage:") {
-                    chaos_ranges.extend(extract_damage_ranges(rest));
-                } else if let Some(rest) = line.strip_prefix("Attacks per Second:") {
-                    aps = parse_first_f64(rest);
-                } else if let Some(rest) = line.strip_prefix("Critical Hit Chance:") {
-                    crit_chance = parse_first_f64(rest);
-                } else if let Some(rest) = line.strip_prefix("Reload Time:") {
-                    reload_time = parse_first_f64(rest);
-                } else if let Some(rest) = line.strip_prefix("Armour:") {
-                    defense.armour = parse_first_f64(rest);
-                } else if let Some(rest) = line.strip_prefix("Evasion Rating:") {
-                    defense.evasion = parse_first_f64(rest);
-                } else if let Some(rest) = line.strip_prefix("Energy Shield:") {
-                    defense.energy_shield = parse_first_f64(rest);
-                } else if let Some(rest) = line.strip_prefix("Runic Ward:") {
-                    defense.runic_ward = parse_first_f64(rest);
-                } else if let Some(rest) = strip_prefix_ignore_ascii_case(line, "Block chance:") {
-                    defense.block_chance = parse_first_f64(rest);
-                } else if let Some(rest) = line.strip_prefix("Spirit:") {
-                    defense.spirit = parse_first_f64(rest);
-                } else if let Some(rest) = line.strip_prefix("Waystone Tier:") {
-                    waystone.tier = parse_leading_i32(rest).ok().map(|v| v.max(0) as u32);
-                } else if let Some(rest) = line
-                    .strip_prefix("Revives Available:")
-                    .or_else(|| line.strip_prefix("Waystone Revives:"))
-                {
-                    waystone.revives = parse_leading_i32(rest).ok().map(|v| v.max(0) as u32);
-                } else if let Some(rest) = line.strip_prefix("Item Rarity:") {
-                    waystone.item_rarity = parse_first_f64(rest);
-                } else if let Some(rest) = line
-                    .strip_prefix("Monster Pack Size:")
-                    .or_else(|| line.strip_prefix("Pack Size:"))
-                {
-                    waystone.pack_size = parse_first_f64(rest);
-                } else if let Some(rest) = line.strip_prefix("Waystone Drop Chance:") {
-                    waystone.waystone_drop_chance = parse_first_f64(rest);
-                } else if let Some(rest) = line.strip_prefix("Magic Monsters:") {
-                    waystone.magic_monsters = parse_first_f64(rest);
-                } else if let Some(rest) = line.strip_prefix("Rare Monsters:") {
-                    waystone.rare_monsters = parse_first_f64(rest);
-                } else if let Some(rest) = line.strip_prefix("Remaining Uses:") {
-                    waystone.remaining_uses = parse_leading_i32(rest).ok().map(|v| v.max(0) as u32);
-                } else if let Some(rest) = line
-                    .strip_prefix("Limited to:")
-                    .or_else(|| line.strip_prefix("Limit:"))
-                {
-                    item.limited_to = parse_leading_i32(rest).ok().map(|v| v.max(0) as u32);
-                } else if let Some(tier_opt) = parse_unidentified_line(line) {
-                    item.unidentified = true;
-                    if let Some(t) = tier_opt {
-                        item.unidentified_tier = Some(t);
-                    }
-                } else if let Some(rest) = line.strip_prefix("Radius:") {
-                    item.radius = Some(
-                        rest.replace("(augmented)", "")
-                            .trim()
-                            .to_string(),
-                    );
+        // 5. Property region (per-line recognition so one unknown label NEVER demotes the whole block!)
+        let is_gem = item.rarity.eq_ignore_ascii_case("Gem");
+        let known_prop_count = section
+            .iter()
+            .filter(|&&l| {
+                is_property_line_locale(l, is_gem, pack)
+                    || is_status_or_footer_line(l, pack)
+                    || is_untagged_grants_skill_line(l, pack)
+            })
+            .count();
+        let has_mod_syntax = section.iter().any(|&l| {
+            parse_advanced_mod_header_locale(l, pack).is_some()
+                || matches!(
+                    strip_known_mod_tag_locale(l, pack).1,
+                    Some("implicit" | "enchant" | "rune" | "fractured" | "desecrated" | "crafted")
+                )
+        });
+        // A section belongs to the property region if:
+        // - ALL lines are recognized property/status/skill lines, OR
+        // - It appears in the property region (before mechanical mods) AND has no mod tags/headers
+        //   AND either has at least one recognized property line OR every line is a `Key: Value`
+        //   metadata line (not a colon-containing mechanic like `Bonded:`).
+        let is_prop_block = !has_mod_syntax
+            && (known_prop_count == section.len()
+                || (!seen_any_mechanical_section
+                    && (known_prop_count > 0
+                        || section.iter().all(|&l| is_unknown_property_shaped_line(l)))));
+
+        if is_prop_block {
+            for &line in &section {
+                if is_status_or_footer_line(line, pack) {
+                    consume_status_or_footer_line(line, pack, &mut item);
+                    continue;
                 }
-                item.properties.push((*line).to_string());
+                if is_untagged_grants_skill_line(line, pack) {
+                    seen_any_mechanical_section = true;
+                    push_granted_skill_line(
+                        line,
+                        section_index,
+                        header_seq_counter,
+                        dec_comma,
+                        &mut item,
+                    );
+                    continue;
+                }
+                if is_instructional_line(line) {
+                    continue;
+                }
+                if parse_property_line_into_item(
+                    line,
+                    pack,
+                    dec_comma,
+                    &mut item,
+                    &mut phys_ranges,
+                    &mut ele_ranges,
+                    &mut chaos_ranges,
+                    &mut aps,
+                    &mut crit_chance,
+                    &mut reload_time,
+                    &mut defense,
+                    &mut waystone,
+                    &mut explicit_waystone_label_seen,
+                ) {
+                    continue;
+                }
+                // Unknown property-shaped line inside the property region stays display-only
+                // (never demotes sibling properties or leaks into mods!).
+                if is_unknown_property_shaped_line(line)
+                    || (is_gem && looks_like_gem_tag_line(line))
+                {
+                    item.properties.push(line.to_string());
+                } else {
+                    // Genuine non-property mechanic sitting beside a property line — preserve as mod
+                    seen_any_mechanical_section = true;
+                    item.mods.push(build_parsed_mod_from_line(
+                        line,
+                        "explicit",
+                        None,
+                        section_index,
+                        header_seq_counter,
+                        false,
+                        pack,
+                        dec_comma,
+                        &mut waystone,
+                    ));
+                }
             }
             continue;
         }
 
-        // 5B. Currency / Socketable / Omen / Abyssal Bone / Verisium Alloy / Forgemark descriptive
-        // prose blocks are NEVER Trade2 affix modifiers (keep them in flavour_text for tooltips only).
-        let is_stackable_exchange_item = item.rarity.eq_ignore_ascii_case("Currency")
-            || item.item_class.to_ascii_lowercase().contains("currency")
-            || matches!(
-                item.category.as_str(),
-                "Verisium & Alloys" | "Forgemarks"
-            );
+        // 5B. Currency / Socketable / Omen / Verisium Alloy / Forgemark descriptive prose blocks
         if is_stackable_exchange_item {
             let has_explicit_mod_tag = section.iter().any(|l| {
-                let (pre, _) = strip_unscalable_suffix(l);
+                let (pre, _) = strip_unscalable_suffix_locale(l, pack);
                 matches!(
-                    strip_known_mod_tag(&pre).1,
+                    strip_known_mod_tag_locale(&pre, pack).1,
                     Some("implicit" | "enchant" | "rune" | "fractured" | "desecrated" | "crafted")
                 )
             });
@@ -626,149 +814,130 @@ pub fn parse_full_poe2_item(
             }
         }
 
-        // 6. Unique flavour text detection (strictly poetic/quoted prose after explicit mods)
-        if looks_like_unique_flavour(&item.rarity, seen_explicit_mod_section, section) {
-            for line in section {
-                item.flavour_text.push((*line).to_string());
+        // 6. Conservative Unique flavour/lore check (after ANY mechanical section — implicit,
+        //    enchant, rune, skill, or explicit). Stores tentative lines so `StatMatcher` can
+        //    still restore them if any line/join actually matches a real official stat template!
+        let has_adv_or_tag_in_sec = section.iter().any(|&l| {
+            parse_advanced_mod_header_locale(l, pack).is_some()
+                || strip_known_mod_tag_locale(l, pack).1.is_some()
+        });
+        if item.rarity.eq_ignore_ascii_case("Unique")
+            && seen_any_mechanical_section
+            && !has_adv_or_tag_in_sec
+            && section_is_positive_unique_flavour(&section)
+        {
+            for &line in &section {
+                item.flavour_text.push(line.to_string());
+                item.tentative_flavour_mods.push(build_parsed_mod_from_line(
+                    line,
+                    "explicit",
+                    None,
+                    section_index,
+                    header_seq_counter,
+                    false,
+                    pack,
+                    dec_comma,
+                    &mut waystone,
+                ));
             }
             continue;
         }
 
         // 7. Modifier section (supports both Ctrl+C and Ctrl+Alt+C advanced header blocks)
-        // Propagate dedicated section group (`implicit` / `enchant` / `rune`) across untagged
-        // lines of a multi-line mod in that dedicated section (e.g. PoE 2 1.0 Tablets:
-        // "Adds a Kalguuran Expedition to a Map\n10 uses remaining (implicit)").
-        let section_propagated_group = detect_dedicated_section_group(section);
+        let section_propagated_group = detect_dedicated_section_group_locale(&section, pack);
         let mut pending_header: Option<PendingAdvancedHeader> = None;
-        let mut section_had_explicit_like = false;
+        let mut section_had_any_mod = false;
 
-        for line in section {
-            if let Some(adv) = parse_advanced_mod_header(line) {
-                pending_header = Some(adv);
-                continue;
-            }
-            if line.eq_ignore_ascii_case("Mirrored") {
-                item.mirrored = true;
-                continue;
-            }
-            if line.eq_ignore_ascii_case("Corrupted") {
-                item.corrupted = true;
-                continue;
-            }
-            if line.eq_ignore_ascii_case("Twice Corrupted") {
-                item.corrupted = true;
-                item.twice_corrupted = true;
-                continue;
-            }
-            if let Some(tier_opt) = parse_unidentified_line(line) {
-                item.unidentified = true;
-                if let Some(t) = tier_opt {
-                    item.unidentified_tier = Some(t);
-                }
-                if !item.properties.iter().any(|p| p.eq_ignore_ascii_case(line)) {
-                    item.properties.push(line.to_string());
-                }
-                continue;
-            }
-            // Skip Ctrl+Alt+C helper reminder lines inside parentheses like "(Armour protects against...)"
-            if line.starts_with('(') && line.ends_with(')') && line.len() > 24 {
-                continue;
-            }
-
-            let (pre_clean, unscalable_a) = strip_unscalable_suffix(line);
-            let (after_tag, explicit_tag_group) = strip_known_mod_tag(&pre_clean);
-            let (raw_without_tag, unscalable_b) = strip_unscalable_suffix(&after_tag);
-            let unscalable = unscalable_a || unscalable_b;
-            let group = explicit_tag_group
-                .map(str::to_string)
-                .or_else(|| {
-                    pending_header
-                        .as_ref()
-                        .and_then(|h| h.header_group.clone())
-                })
-                .or_else(|| section_propagated_group.map(str::to_string))
-                .unwrap_or_else(|| "explicit".to_string());
-
-            // Capture Tablet implicit "N uses remaining" into structured metadata
-            if waystone.remaining_uses.is_none() {
-                let low_line = raw_without_tag.to_ascii_lowercase();
-                if low_line.ends_with("uses remaining") || low_line.ends_with("use remaining") {
-                    if let Ok(uses) = parse_leading_i32(&raw_without_tag) {
-                        if uses > 0 {
-                            waystone.remaining_uses = Some(uses as u32);
-                        }
-                    }
-                }
-            }
-
-            if matches!(
-                group.as_str(),
-                "explicit" | "fractured" | "desecrated" | "crafted"
-            ) {
-                section_had_explicit_like = true;
-            }
-
-            let is_bonded = group == "rune"
-                && raw_without_tag
-                    .to_ascii_lowercase()
-                    .starts_with("bonded:");
-
-            let (canonical_text, roll_ranges) = strip_inline_roll_ranges(&raw_without_tag);
-            let values = extract_numbers(&canonical_text);
-            let primary_value = compute_primary_value(&canonical_text, &values);
-
-            let (affix_kind, tier, mod_level, mod_name, tags) = if let Some(ref hdr) = pending_header {
-                (
-                    hdr.affix_kind.clone(),
-                    hdr.tier,
-                    hdr.mod_level,
-                    hdr.mod_name.clone(),
-                    hdr.tags.clone(),
-                )
-            } else {
-                (None, None, None, None, Vec::new())
-            };
-
-            let roll_percentile = compute_roll_percentile(&values, &roll_ranges);
-
-            item.mods.push(ParsedItemMod {
-                key: format!("m{}", item.mods.len()),
-                text: canonical_text,
-                raw_text: raw_without_tag,
-                group,
-                is_bonded,
-                unscalable,
-                affix_kind,
-                tier,
-                max_tier: None,
-                mod_level,
-                mod_name,
-                tags,
-                values,
-                primary_value,
-                roll_ranges,
-                roll_percentile,
-                stat_id: None,
-                explicit_stat_id: None,
-                stat_text: None,
-                negated: false,
+        for sc in stripped_candidates {
+            item.pending_parenthesized_candidates.push(PendingParenthesizedCandidate {
+                section_index,
+                insert_before_mod_count: item.mods.len(),
+                group: section_propagated_group
+                    .unwrap_or("explicit")
+                    .to_string(),
+                header_seq: header_seq_counter,
+                raw_line: sc,
             });
         }
 
-        if section_had_explicit_like {
-            seen_explicit_mod_section = true;
+        for cl in &cleaned_lines {
+            let line = cl.text;
+            if let Some(adv) = parse_advanced_mod_header_locale(line, pack) {
+                header_seq_counter = header_seq_counter.wrapping_add(1);
+                pending_header = Some(adv);
+                continue;
+            }
+            if is_status_or_footer_line(line, pack) {
+                consume_status_or_footer_line(line, pack, &mut item);
+                continue;
+            }
+            if is_instructional_line(line) {
+                continue;
+            }
+            if is_grants_skill_line(line, pack) {
+                let (pre_unsc, _) = strip_unscalable_suffix_locale(line, pack);
+                let (clean_skill, explicit_tag) = strip_known_mod_tag_locale(&pre_unsc, pack);
+                if explicit_tag.is_some() {
+                    if !item.granted_skills.iter().any(|s| s == &clean_skill) {
+                        item.granted_skills.push(clean_skill);
+                    }
+                    item.mods.push(build_parsed_mod_from_line(
+                        line,
+                        section_propagated_group.unwrap_or("explicit"),
+                        pending_header.as_ref(),
+                        section_index,
+                        header_seq_counter,
+                        cl.had_reminder_before,
+                        pack,
+                        dec_comma,
+                        &mut waystone,
+                    ));
+                    section_had_any_mod = true;
+                    continue;
+                }
+                seen_any_mechanical_section = true;
+                push_granted_skill_line(
+                    line,
+                    section_index,
+                    header_seq_counter,
+                    dec_comma,
+                    &mut item,
+                );
+                continue;
+            }
+            // Veiled Desecrated Prefix / Suffix placeholders are item state, NEVER real rolls.
+            if is_veiled_placeholder_line(line, pack) {
+                item.properties.push(line.to_string());
+                continue;
+            }
+
+            let parsed_mod = build_parsed_mod_from_line(
+                line,
+                section_propagated_group.unwrap_or("explicit"),
+                pending_header.as_ref(),
+                section_index,
+                header_seq_counter,
+                cl.had_reminder_before,
+                pack,
+                dec_comma,
+                &mut waystone,
+            );
+            section_had_any_mod = true;
+            item.mods.push(parsed_mod);
+        }
+
+        if section_had_any_mod {
+            seen_any_mechanical_section = true;
         }
     }
 
-    // Normalize unidentified items before combat/defense/rich metadata finalization:
-    // - Unidentified non-Waystone items can carry a trailing `(Tier N)` on the header line
-    //   (e.g. `Sapphire Ring (Tier 5)`); strip it so `base_type` stays clean for Trade2.
-    // - Unidentified single-line Uniques (e.g. `Diamond`, `Heavy Belt`) keep `name` empty
-    //   until disambiguated via `TradeItemsIndex::uniques_for_base_type` or the Select Item picker.
+    item.had_mechanical_section = seen_any_mechanical_section;
+
+    // Normalize unidentified items before combat/defense/rich metadata finalization
     if item.unidentified {
         if single_header_line {
             let raw_hdr = header_names[0].trim();
-            if !raw_hdr.to_ascii_lowercase().contains("waystone") {
+            if !is_waystone_text(raw_hdr, &item.item_class, trade_category.as_deref()) {
                 let (clean_base, hdr_tier) = strip_trailing_item_tier(raw_hdr);
                 if let Some(t) = hdr_tier {
                     if item.unidentified_tier.is_none() {
@@ -776,7 +945,7 @@ pub fn parse_full_poe2_item(
                     }
                 }
                 let final_base = if item.rarity.eq_ignore_ascii_case("Normal") {
-                    extract_normal_base_type(clean_base, resolver)
+                    extract_normal_base_type_locale(clean_base, resolver, pack)
                 } else {
                     clean_base.to_string()
                 };
@@ -814,7 +983,7 @@ pub fn parse_full_poe2_item(
             if item.rarity.eq_ignore_ascii_case("Unique") {
                 item.name.clear();
             }
-        } else if !item.base_type.to_ascii_lowercase().contains("waystone") {
+        } else if !is_waystone_text(&item.base_type, &item.item_class, trade_category.as_deref()) {
             let (clean_base, hdr_tier) = strip_trailing_item_tier(&item.base_type);
             if let Some(t) = hdr_tier {
                 if item.unidentified_tier.is_none() {
@@ -864,8 +1033,7 @@ pub fn parse_full_poe2_item(
         });
     }
 
-    // Finalize defense stats (with PoE 2 multiplicative Q20 projection on uncorrupted,
-    // non-mirrored Armours/Shields/Bucklers/Foci with quality < 20%; Block & Spirit excluded)
+    // Finalize defense stats
     if defense.armour.is_some()
         || defense.evasion.is_some()
         || defense.energy_shield.is_some()
@@ -899,38 +1067,56 @@ pub fn parse_full_poe2_item(
         item.defense_stats = Some(defense);
     }
 
-    // Derive PoE 2 1.0 Waystone tier from base type (`Waystone (Tier 15)`) or `Monster Level`
-    // when the explicit `Waystone Tier:` property line is absent.
-    let is_waystone_item = trade_category.as_deref() == Some("map.waystone")
-        || item.item_class.to_ascii_lowercase().contains("waystone")
-        || item.base_type.to_ascii_lowercase().contains("waystone");
-    if is_waystone_item && waystone.tier.is_none() {
+    // Derive PoE 2 1.0 Waystone tier ONLY for confirmed Waystones (never Tablets, never from ilvl):
+    // 1. Explicit `Waystone Tier:` (already populated; skip if ambiguous)
+    // 2. Localized tier in base type (`Waystone (Tier 15)`, `Wegstein (Stufe 15)`, etc.)
+    // 3. Confirmed Waystone `monster_level` / `area_level` strictly inside `65..=80` (`level - 64`)
+    //    — NEVER clamp out-of-range future levels to a guessed tier!
+    let is_tablet_item = is_tablet_text(&item.base_type, &item.item_class, trade_category.as_deref());
+    let is_waystone_item = !is_tablet_item
+        && (explicit_waystone_label_seen
+            || is_waystone_text(&item.base_type, &item.item_class, trade_category.as_deref()));
+    if is_waystone_item
+        && waystone.tier.is_none()
+        && !waystone.ambiguous_fields.iter().any(|f| f == "tier")
+    {
         if let (_, Some(t)) = strip_trailing_item_tier(&item.base_type) {
             waystone.tier = Some(t);
-        } else if let Some(alvl) = item.area_level {
-            if alvl >= 65 {
-                waystone.tier = Some((alvl - 64).clamp(1, 16) as u32);
+        } else if let Some(alvl) = waystone.monster_level.or_else(|| {
+            item.area_level.filter(|&v| v > 0).map(|v| v as u32)
+        }) {
+            if (65..=80).contains(&alvl) {
+                waystone.tier = Some(alvl - 64);
             }
         }
     }
 
-    // Finalize waystone/tablet stats
-    if waystone.tier.is_some()
-        || waystone.revives.is_some()
-        || waystone.item_rarity.is_some()
-        || waystone.pack_size.is_some()
-        || waystone.waystone_drop_chance.is_some()
-        || waystone.remaining_uses.is_some()
-    {
-        if trade_category.is_none() && waystone.tier.is_some() {
-            trade_category = Some("map.waystone".to_string());
-            item.trade_category = trade_category.clone();
-            if item.item_class.is_empty() {
-                item.item_class = "Waystones".to_string();
-            }
-            item.category = "Waystones".to_string();
+    // Synchronize `item.area_level` with `waystone.monster_level` when present
+    if let Some(mlvl) = waystone.monster_level {
+        if item.area_level.is_none() {
+            item.area_level = Some(mlvl as i32);
         }
+    }
+
+    // Promote coarse `map` or unset category to `map.waystone` for confirmed localized Waystones
+    // (e.g. German `Wegsteine` / `Wegstein (Stufe 15)`), NEVER promoting Tablets.
+    if is_waystone_item && matches!(trade_category.as_deref(), None | Some("map")) {
+        trade_category = Some("map.waystone".to_string());
+        item.trade_category = trade_category.clone();
+        if item.item_class.is_empty() {
+            item.item_class = "Waystones".to_string();
+        }
+        item.category = "Waystones".to_string();
+    }
+
+    // Finalize waystone/tablet stats (`has_any()` covers ALL 13 fields + ambiguity flags!)
+    if waystone.has_any() {
         item.waystone_stats = Some(waystone);
+    }
+
+    // Re-assign sequential keys `m0..mN`
+    for (idx, m) in item.mods.iter_mut().enumerate() {
+        m.key = format!("m{idx}");
     }
 
     // Compute deduplicated socketed/bonded rune counts vs total augmentable sockets
@@ -1080,70 +1266,966 @@ fn build_rich_metadata(item: &ParsedPoe2Item) -> RichItemMetadata {
     }
 }
 
-fn split_item_sections(trimmed: &str) -> Vec<Vec<&str>> {
+#[derive(Debug, Clone, Copy)]
+struct CleanedSectionLine<'a> {
+    text: &'a str,
+    had_reminder_before: bool,
+}
+
+fn split_item_sections_preserving_blanks(trimmed: &str) -> Vec<Vec<&str>> {
     let mut sections: Vec<Vec<&str>> = Vec::new();
     let mut current: Vec<&str> = Vec::new();
 
     for raw_line in trimmed.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() {
-            continue;
-        }
+        let line = trim_unicode_spaces(raw_line);
         if line.len() >= 4 && line.bytes().all(|b| b == b'-') {
-            if !current.is_empty() {
+            if current.iter().any(|l| !l.is_empty()) {
                 sections.push(std::mem::take(&mut current));
+            } else {
+                current.clear();
             }
             continue;
         }
         current.push(line);
     }
-    if !current.is_empty() {
+    if current.iter().any(|l| !l.is_empty()) {
         sections.push(current);
     }
     sections
 }
 
-/// Extracts the clean base type from a PoE 2 Magic item name (e.g.
-/// `"Experimenter's Dousing Charm of the Perpetual"` -> `"Dousing Charm"`).
-/// Strips PoE 2 Normal item prefixes (`"Exceptional "`, `"Superior "`) so Trade2 receives
-/// the clean canonical base type (e.g. `"Exceptional Gemini Bow"` -> `"Gemini Bow"`).
+fn line_starts_with_signed_number(line: &str) -> bool {
+    let mut chars = line.trim_start().chars();
+    match (chars.next(), chars.next()) {
+        (Some('+' | '-' | '−' | '–' | '＋' | '－'), Some(d)) => {
+            d.is_ascii_digit() || ('０'..='９').contains(&d)
+        }
+        _ => false,
+    }
+}
+
+fn line_contains_inline_roll_range(line: &str) -> bool {
+    !strip_inline_roll_ranges(line).1.is_empty()
+}
+
+/// Scans a section (preserving internal blank lines) and strips bounded, balanced multi-line
+/// `(...)` and `（...）` reminder/explanation blocks BEFORE any section-level classification.
+/// Enforces max 32 lines / 8 KiB, handles nested parens, blank lines inside blocks, adjacent
+/// blocks, short/numeric blocks, and rolls back cleanly on any barrier or unclosed paren.
+fn strip_balanced_reminders_from_section<'a>(
+    raw_lines: &[&'a str],
+    section_index: usize,
+    pack: &ClipboardLocalePack,
+    rarity: &str,
+) -> (Vec<CleanedSectionLine<'a>>, Vec<String>) {
+    let is_gem = rarity.eq_ignore_ascii_case("Gem");
+    let mut out: Vec<CleanedSectionLine<'a>> = Vec::new();
+    let mut single_line_candidates: Vec<String> = Vec::new();
+    let mut pending_reminder_boundary = false;
+    let mut i = 0usize;
+
+    while i < raw_lines.len() {
+        let line = raw_lines[i];
+        if line.is_empty() {
+            i += 1;
+            continue;
+        }
+
+        let starts_paren = line.starts_with('(') || line.starts_with('（');
+        if starts_paren && section_index >= 1 {
+            if let Some((end_idx, is_single_line)) = try_scan_balanced_reminder(
+                raw_lines,
+                i,
+                pack,
+                is_gem,
+            ) {
+                if is_single_line && line.len() <= 256 {
+                    single_line_candidates.push(line.to_string());
+                }
+                pending_reminder_boundary = true;
+                i = end_idx + 1;
+                continue;
+            }
+        }
+
+        out.push(CleanedSectionLine {
+            text: line,
+            had_reminder_before: pending_reminder_boundary,
+        });
+        pending_reminder_boundary = false;
+        i += 1;
+    }
+
+    (out, single_line_candidates)
+}
+
+fn try_scan_balanced_reminder(
+    raw_lines: &[&str],
+    start: usize,
+    pack: &ClipboardLocalePack,
+    is_gem: bool,
+) -> Option<(usize, bool)> {
+    let first = raw_lines[start];
+    if !(first.starts_with('(') || first.starts_with('（')) {
+        return None;
+    }
+    // Never eat a standalone known tag like `(implicit)` or `(augmented)`
+    if strip_known_mod_tag_locale(first, pack).1.is_some() {
+        return None;
+    }
+    if pack
+        .augmented_tokens
+        .iter()
+        .any(|t| t.eq_ignore_ascii_case(first))
+    {
+        return None;
+    }
+
+    let mut depth: i32 = 0;
+    let mut total_bytes: usize = 0;
+    let mut non_empty_lines: usize = 0;
+
+    for offset in 0..MAX_REMINDER_LINES {
+        let idx = start + offset;
+        if idx >= raw_lines.len() {
+            return None; // Unclosed at end of section -> roll back!
+        }
+        let line = raw_lines[idx];
+        total_bytes += line.len() + 1;
+        if total_bytes > MAX_REMINDER_BYTES {
+            return None; // Over byte cap -> roll back!
+        }
+
+        if line.is_empty() {
+            continue;
+        }
+        non_empty_lines += 1;
+
+        // Barrier check on continuation lines (offset > 0): never swallow headers, status,
+        // properties, skills, tagged mods, signed roll lines, or inline roll ranges!
+        if offset > 0
+            && ((line.len() >= 4 && line.bytes().all(|b| b == b'-'))
+                || parse_advanced_mod_header_locale(line, pack).is_some()
+                || is_status_or_footer_line(line, pack)
+                || is_requirements_header_line(line, pack)
+                || strip_requires_inline_prefix(line, pack).is_some()
+                || is_grants_skill_line(line, pack)
+                || is_property_line_locale(line, is_gem, pack)
+                || strip_known_mod_tag_locale(line, pack).1.is_some()
+                || line_starts_with_signed_number(line)
+                || line_contains_inline_roll_range(line))
+        {
+            return None;
+        }
+
+        let mut closed_at_zero = false;
+        let mut trailing_non_ws_after_zero = false;
+        for ch in line.chars() {
+            if closed_at_zero {
+                if !ch.is_whitespace() {
+                    trailing_non_ws_after_zero = true;
+                    break;
+                }
+                continue;
+            }
+            match ch {
+                '(' | '（' => depth += 1,
+                ')' | '）' => {
+                    depth -= 1;
+                    if depth < 0 {
+                        return None;
+                    }
+                    if depth == 0 {
+                        closed_at_zero = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        if trailing_non_ws_after_zero {
+            // E.g. `(15-25)% increased Damage` or `(Short) followed by mechanical text`
+            return None;
+        }
+        if closed_at_zero && depth == 0 {
+            return Some((idx, offset == 0 && non_empty_lines == 1));
+        }
+    }
+
+    None
+}
+
+fn record_waystone_u32(
+    slot: &mut Option<u32>,
+    ambiguous: &mut Vec<String>,
+    field_key: &str,
+    val: u32,
+) {
+    if ambiguous.iter().any(|k| k == field_key) {
+        *slot = None;
+        return;
+    }
+    match *slot {
+        None => *slot = Some(val),
+        Some(prev) if prev == val => {}
+        Some(_) => {
+            *slot = None;
+            ambiguous.push(field_key.to_string());
+        }
+    }
+}
+
+fn record_waystone_f64(
+    slot: &mut Option<f64>,
+    ambiguous: &mut Vec<String>,
+    field_key: &str,
+    val: f64,
+) {
+    if !val.is_finite() {
+        return;
+    }
+    if ambiguous.iter().any(|k| k == field_key) {
+        *slot = None;
+        return;
+    }
+    match *slot {
+        None => *slot = Some(val),
+        Some(prev) if (prev - val).abs() < 1e-6 => {}
+        Some(_) => {
+            *slot = None;
+            ambiguous.push(field_key.to_string());
+        }
+    }
+}
+
+fn is_tablet_text(base_or_hdr: &str, item_class: &str, trade_category: Option<&str>) -> bool {
+    if trade_category == Some("map.tablet") {
+        return true;
+    }
+    let combined = format!("{} {}", item_class, base_or_hdr).to_lowercase();
+    combined.contains("tablet")
+        || combined.contains("tafel")
+        || combined.contains("tablette")
+        || combined.contains("tablilla")
+        || combined.contains("tabuleta")
+        || combined.contains("скрижаль")
+        || combined.contains("石板")
+        || combined.contains("석판")
+        || combined.contains("タブレット")
+        || combined.contains("แท็บเล็ต")
+}
+
+fn is_waystone_text(base_or_hdr: &str, item_class: &str, trade_category: Option<&str>) -> bool {
+    if is_tablet_text(base_or_hdr, item_class, trade_category) {
+        return false;
+    }
+    if trade_category == Some("map.waystone") {
+        return true;
+    }
+    let combined = format!("{} {}", item_class, base_or_hdr).to_lowercase();
+    combined.contains("waystone")
+        || combined.contains("wegstein")
+        || combined.contains("pierre de téléportation")
+        || combined.contains("piedra guía")
+        || combined.contains("pedra de guia")
+        || combined.contains("путевой камень")
+        || combined.contains("путевые камни")
+        || combined.contains("ウェイストーン")
+        || combined.contains("ศิลาวิถี")
+        || combined.contains("경로석")
+        || combined.contains("換界石")
+        || combined.contains("引路石")
+        || combined.contains("yoltaş")
+}
+
+fn is_requirements_header_line(line: &str, pack: &ClipboardLocalePack) -> bool {
+    let trimmed = trim_unicode_spaces(line);
+    if let Some((k, v)) = split_localized_kv(trimmed) {
+        v.is_empty()
+            && (label_matches_any(k, &pack.requirements_headers)
+                || k.eq_ignore_ascii_case("Requirements"))
+    } else {
+        false
+    }
+}
+
+fn strip_requires_inline_prefix<'a>(line: &'a str, pack: &ClipboardLocalePack) -> Option<&'a str> {
+    let (k, v) = split_localized_kv(line)?;
+    if v.is_empty() {
+        return None;
+    }
+    if label_matches_any(k, &pack.requires_labels) || k.eq_ignore_ascii_case("Requires") {
+        Some(v)
+    } else {
+        None
+    }
+}
+
+fn is_grants_skill_line(line: &str, pack: &ClipboardLocalePack) -> bool {
+    if let Some((k, v)) = split_localized_kv(line) {
+        !v.is_empty()
+            && (label_matches_any(k, &pack.grants_skill_labels)
+                || k.eq_ignore_ascii_case("Grants Skill"))
+    } else {
+        false
+    }
+}
+
+fn is_untagged_grants_skill_line(line: &str, pack: &ClipboardLocalePack) -> bool {
+    if !is_grants_skill_line(line, pack) {
+        return false;
+    }
+    let (pre_unsc, _) = strip_unscalable_suffix_locale(line, pack);
+    strip_known_mod_tag_locale(&pre_unsc, pack).1.is_none()
+}
+
+fn push_granted_skill_line(
+    line: &str,
+    section_index: usize,
+    header_seq: u32,
+    decimal_comma: bool,
+    item: &mut ParsedPoe2Item,
+) {
+    if !item.granted_skills.iter().any(|s| s == line) {
+        item.granted_skills.push(line.to_string());
+    }
+    if !item.properties.iter().any(|p| p == line) {
+        item.properties.push(line.to_string());
+    }
+    let vals = extract_numbers_locale(line, decimal_comma);
+    item.mods.push(ParsedItemMod {
+        key: format!("m{}", item.mods.len()),
+        text: line.to_string(),
+        raw_text: line.to_string(),
+        group: "skill".to_string(),
+        values: vals.clone(),
+        primary_value: vals.first().copied(),
+        section_index,
+        header_seq,
+        ..Default::default()
+    });
+}
+
+fn is_status_or_footer_line(line: &str, pack: &ClipboardLocalePack) -> bool {
+    let trimmed = trim_unicode_spaces(line);
+    if trimmed.is_empty() {
+        return false;
+    }
+    if label_matches_any(trimmed, &pack.corrupted_labels)
+        || trimmed.eq_ignore_ascii_case("Corrupted")
+        || label_matches_any(trimmed, &pack.twice_corrupted_labels)
+        || trimmed.eq_ignore_ascii_case("Twice Corrupted")
+        || label_matches_any(trimmed, &pack.mirrored_labels)
+        || trimmed.eq_ignore_ascii_case("Mirrored")
+        || label_matches_any(trimmed, &pack.sanctified_labels)
+        || trimmed.eq_ignore_ascii_case("Sanctified")
+        || label_matches_any(trimmed, &pack.fractured_item_labels)
+        || trimmed.eq_ignore_ascii_case("Fractured Item")
+        || label_matches_any(trimmed, &pack.foil_unique_labels)
+        || trimmed.eq_ignore_ascii_case("Foil Unique")
+        || label_matches_any(trimmed, &pack.unmodifiable_labels)
+        || trimmed.eq_ignore_ascii_case("Unmodifiable")
+        || parse_unidentified_line_locale(trimmed, pack).is_some()
+    {
+        return true;
+    }
+    if !pack.cannot_use_prefix.is_empty()
+        && trimmed
+            .to_lowercase()
+            .starts_with(&pack.cannot_use_prefix.to_lowercase())
+    {
+        return true;
+    }
+    if trimmed
+        .to_ascii_lowercase()
+        .starts_with("you cannot use this item")
+    {
+        return true;
+    }
+    if let Some((k, _)) = split_localized_kv(trimmed) {
+        if label_matches_any(k, &pack.note_labels) || k.eq_ignore_ascii_case("Note") {
+            return true;
+        }
+    }
+    false
+}
+
+fn consume_status_or_footer_line(
+    line: &str,
+    pack: &ClipboardLocalePack,
+    item: &mut ParsedPoe2Item,
+) {
+    let trimmed = trim_unicode_spaces(line);
+    if label_matches_any(trimmed, &pack.twice_corrupted_labels)
+        || trimmed.eq_ignore_ascii_case("Twice Corrupted")
+    {
+        item.corrupted = true;
+        item.twice_corrupted = true;
+        return;
+    }
+    if label_matches_any(trimmed, &pack.corrupted_labels)
+        || trimmed.eq_ignore_ascii_case("Corrupted")
+    {
+        item.corrupted = true;
+        return;
+    }
+    if let Some(tier_opt) = parse_unidentified_line_locale(trimmed, pack) {
+        item.unidentified = true;
+        if let Some(t) = tier_opt {
+            item.unidentified_tier = Some(t);
+        }
+        if !item.properties.iter().any(|p| p.eq_ignore_ascii_case(trimmed)) {
+            item.properties.push(trimmed.to_string());
+        }
+        return;
+    }
+    if label_matches_any(trimmed, &pack.mirrored_labels) || trimmed.eq_ignore_ascii_case("Mirrored")
+    {
+        item.mirrored = true;
+        if !item.properties.iter().any(|p| p == trimmed) {
+            item.properties.push(trimmed.to_string());
+        }
+        return;
+    }
+    if label_matches_any(trimmed, &pack.fractured_item_labels)
+        || trimmed.eq_ignore_ascii_case("Fractured Item")
+        || label_matches_any(trimmed, &pack.sanctified_labels)
+        || trimmed.eq_ignore_ascii_case("Sanctified")
+        || label_matches_any(trimmed, &pack.foil_unique_labels)
+        || trimmed.eq_ignore_ascii_case("Foil Unique")
+        || label_matches_any(trimmed, &pack.unmodifiable_labels)
+        || trimmed.eq_ignore_ascii_case("Unmodifiable")
+    {
+        if !item.properties.iter().any(|p| p == trimmed) {
+            item.properties.push(trimmed.to_string());
+        }
+        return;
+    }
+    if let Some((k, v)) = split_localized_kv(trimmed) {
+        if label_matches_any(k, &pack.note_labels) || k.eq_ignore_ascii_case("Note") {
+            item.note = Some(v.to_string());
+        }
+    }
+}
+
+fn is_veiled_placeholder_line(line: &str, pack: &ClipboardLocalePack) -> bool {
+    let trimmed = trim_unicode_spaces(line);
+    label_matches_any(trimmed, &pack.veiled_prefix_labels)
+        || label_matches_any(trimmed, &pack.veiled_suffix_labels)
+        || trimmed.eq_ignore_ascii_case("Desecrated Prefix")
+        || trimmed.eq_ignore_ascii_case("Desecrated Suffix")
+}
+
+fn is_unknown_property_shaped_line(line: &str) -> bool {
+    let Some((k, v)) = split_localized_kv(line) else {
+        return false;
+    };
+    if v.is_empty() || k.chars().count() > 48 {
+        return false;
+    }
+    let low_k = k.to_lowercase();
+    let low_v = v.to_lowercase();
+    // Protect colon-containing mechanics such as `Bonded: ...`, `Left/Right ring slot: ...`,
+    // trigger/conditional intros, or any clause whose value looks like a mechanical modifier sentence.
+    !(low_k == "bonded"
+        || low_k.contains("ring slot")
+        || low_k.contains("weapon set")
+        || low_k.contains("socketed")
+        || low_k.contains("equipped")
+        || low_k.starts_with("triggers ")
+        || low_k.starts_with("when ")
+        || low_k.starts_with("while ")
+        || low_k.starts_with("if ")
+        || low_k.contains("skills ")
+        || low_k.contains("attacks ")
+        || low_k.contains("spells ")
+        || low_k.contains("hits ")
+        || low_v.contains("projectiles ")
+        || low_v.contains("cannot ")
+        || low_v.contains("for 20 seconds")
+        || (line.contains('(')
+            && (line.to_ascii_lowercase().ends_with("(implicit)")
+                || line.to_ascii_lowercase().ends_with("(enchant)")
+                || line.to_ascii_lowercase().ends_with("(rune)")
+                || line.to_ascii_lowercase().ends_with("(fractured)")
+                || line.to_ascii_lowercase().ends_with("(desecrated)")
+                || line.to_ascii_lowercase().ends_with("(crafted)"))))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn parse_property_line_into_item(
+    line: &str,
+    pack: &ClipboardLocalePack,
+    decimal_comma: bool,
+    item: &mut ParsedPoe2Item,
+    phys_ranges: &mut Vec<(f64, f64)>,
+    ele_ranges: &mut Vec<(f64, f64)>,
+    chaos_ranges: &mut Vec<(f64, f64)>,
+    aps: &mut Option<f64>,
+    crit_chance: &mut Option<f64>,
+    reload_time: &mut Option<f64>,
+    defense: &mut DefenseStats,
+    waystone: &mut WaystoneStats,
+    explicit_waystone_label_seen: &mut bool,
+) -> bool {
+    let is_gem = item.rarity.eq_ignore_ascii_case("Gem");
+    if !is_property_line_locale(line, is_gem, pack) {
+        return false;
+    }
+
+    if let Some((q_type, q_val)) = parse_quality_line_locale(line, pack) {
+        item.quality = Some(q_val);
+        if q_type.is_some() {
+            item.quality_type = q_type;
+        }
+        item.properties.push(line.to_string());
+        return true;
+    }
+
+    if let Some((k, v)) = split_localized_kv(line) {
+        let cleaned_val = strip_augmented_tokens(v, pack);
+        if label_matches_any(k, &pack.stack_size_labels) || k.eq_ignore_ascii_case("Stack Size") {
+            let (cur, max) = parse_stack_size(&cleaned_val);
+            item.stack_size = cur;
+            item.max_stack_size = max;
+        } else if label_matches_any(k, &pack.item_level_labels)
+            || k.eq_ignore_ascii_case("Item Level")
+        {
+            if let Ok(ilvl) = parse_leading_i32_locale(&cleaned_val) {
+                item.item_level = Some(ilvl);
+            }
+            // Item Level is kept out of item.properties for backward compatibility when single-line
+            if item.item_level.is_some() {
+                item.properties.push(line.to_string());
+            }
+            return true;
+        } else if label_matches_any(k, &pack.waystone_monster_level_labels)
+            || k.eq_ignore_ascii_case("Monster Level")
+            || k.eq_ignore_ascii_case("Waystone Area Level")
+        {
+            if let Ok(mlvl) = parse_leading_i32_locale(&cleaned_val) {
+                if mlvl >= 0 {
+                    record_waystone_u32(
+                        &mut waystone.monster_level,
+                        &mut waystone.ambiguous_fields,
+                        "monsterLevel",
+                        mlvl as u32,
+                    );
+                    item.area_level = waystone.monster_level.map(|m| m as i32);
+                }
+            }
+        } else if label_matches_any(k, &pack.area_level_labels)
+            || k.eq_ignore_ascii_case("Area Level")
+        {
+            if let Ok(alvl) = parse_leading_i32_locale(&cleaned_val) {
+                item.area_level = Some(alvl);
+            }
+        } else if label_matches_any(k, &pack.sockets_labels) || k.eq_ignore_ascii_case("Sockets") {
+            let count = count_poe2_sockets(&cleaned_val);
+            if count > 0 {
+                if is_gem {
+                    item.gem_sockets.get_or_insert(count);
+                } else {
+                    item.sockets = Some(count);
+                }
+            }
+        } else if label_matches_any(k, &pack.level_labels) || k.eq_ignore_ascii_case("Level") {
+            if let Ok(lvl) = parse_leading_i32_locale(&cleaned_val) {
+                item.gem_level = Some(lvl.max(0) as u32);
+            }
+        } else if is_gem
+            && (k.eq_ignore_ascii_case("Gem Sockets")
+                || k.eq_ignore_ascii_case("Support Gem Sockets"))
+        {
+            if let Ok(gs) = parse_leading_i32_locale(&cleaned_val) {
+                item.gem_sockets = Some(gs.max(0) as u32);
+            }
+        } else if label_matches_any(k, &pack.physical_damage_labels)
+            || k.eq_ignore_ascii_case("Physical Damage")
+        {
+            phys_ranges.extend(extract_damage_ranges_locale(&cleaned_val, decimal_comma));
+        } else if label_matches_any(k, &pack.elemental_damage_labels)
+            || label_matches_any(k, &pack.fire_damage_labels)
+            || label_matches_any(k, &pack.cold_damage_labels)
+            || label_matches_any(k, &pack.lightning_damage_labels)
+            || k.eq_ignore_ascii_case("Elemental Damage")
+            || k.eq_ignore_ascii_case("Fire Damage")
+            || k.eq_ignore_ascii_case("Cold Damage")
+            || k.eq_ignore_ascii_case("Lightning Damage")
+        {
+            ele_ranges.extend(extract_damage_ranges_locale(&cleaned_val, decimal_comma));
+        } else if label_matches_any(k, &pack.chaos_damage_labels)
+            || k.eq_ignore_ascii_case("Chaos Damage")
+        {
+            chaos_ranges.extend(extract_damage_ranges_locale(&cleaned_val, decimal_comma));
+        } else if label_matches_any(k, &pack.attacks_per_second_labels)
+            || k.eq_ignore_ascii_case("Attacks per Second")
+        {
+            *aps = parse_first_f64_locale(&cleaned_val, decimal_comma);
+        } else if label_matches_any(k, &pack.crit_chance_labels)
+            || k.eq_ignore_ascii_case("Critical Hit Chance")
+        {
+            *crit_chance = parse_first_f64_locale(&cleaned_val, decimal_comma);
+        } else if label_matches_any(k, &pack.reload_time_labels)
+            || k.eq_ignore_ascii_case("Reload Time")
+        {
+            *reload_time = parse_first_f64_locale(&cleaned_val, decimal_comma);
+        } else if label_matches_any(k, &pack.armour_labels) || k.eq_ignore_ascii_case("Armour") {
+            defense.armour = parse_first_f64_locale(&cleaned_val, decimal_comma);
+        } else if label_matches_any(k, &pack.evasion_labels)
+            || k.eq_ignore_ascii_case("Evasion Rating")
+        {
+            defense.evasion = parse_first_f64_locale(&cleaned_val, decimal_comma);
+        } else if label_matches_any(k, &pack.energy_shield_labels)
+            || k.eq_ignore_ascii_case("Energy Shield")
+        {
+            defense.energy_shield = parse_first_f64_locale(&cleaned_val, decimal_comma);
+        } else if label_matches_any(k, &pack.ward_labels) || k.eq_ignore_ascii_case("Runic Ward") {
+            defense.runic_ward = parse_first_f64_locale(&cleaned_val, decimal_comma);
+        } else if label_matches_any(k, &pack.block_labels)
+            || k.eq_ignore_ascii_case("Block chance")
+        {
+            defense.block_chance = parse_first_f64_locale(&cleaned_val, decimal_comma);
+        } else if label_matches_any(k, &pack.spirit_labels) || k.eq_ignore_ascii_case("Spirit") {
+            defense.spirit = parse_first_f64_locale(&cleaned_val, decimal_comma);
+        } else if label_matches_any(k, &pack.waystone_tier_labels)
+            || k.eq_ignore_ascii_case("Waystone Tier")
+        {
+            *explicit_waystone_label_seen = true;
+            if let Ok(t) = parse_leading_i32_locale(&cleaned_val) {
+                if t >= 0 {
+                    record_waystone_u32(
+                        &mut waystone.tier,
+                        &mut waystone.ambiguous_fields,
+                        "tier",
+                        t as u32,
+                    );
+                }
+            }
+        } else if label_matches_any(k, &pack.waystone_revives_labels)
+            || k.eq_ignore_ascii_case("Revives Available")
+            || k.eq_ignore_ascii_case("Waystone Revives")
+        {
+            if let Ok(r) = parse_leading_i32_locale(&cleaned_val) {
+                if r >= 0 {
+                    record_waystone_u32(
+                        &mut waystone.revives,
+                        &mut waystone.ambiguous_fields,
+                        "revives",
+                        r as u32,
+                    );
+                }
+            }
+        } else if label_matches_any(k, &pack.waystone_item_rarity_labels)
+            || k.eq_ignore_ascii_case("Item Rarity")
+        {
+            if let Some(val) = parse_first_f64_locale(&cleaned_val, decimal_comma) {
+                record_waystone_f64(
+                    &mut waystone.item_rarity,
+                    &mut waystone.ambiguous_fields,
+                    "itemRarity",
+                    val,
+                );
+            }
+        } else if label_matches_any(k, &pack.waystone_magic_pack_size_labels)
+            || k.eq_ignore_ascii_case("Monster Magic Pack Size")
+        {
+            // Disjoint from Pack Size / Monster Pack Size!
+            if let Some(val) = parse_first_f64_locale(&cleaned_val, decimal_comma) {
+                record_waystone_f64(
+                    &mut waystone.monster_magic_pack_size,
+                    &mut waystone.ambiguous_fields,
+                    "monsterMagicPackSize",
+                    val,
+                );
+            }
+        } else if label_matches_any(k, &pack.waystone_pack_size_labels)
+            || k.eq_ignore_ascii_case("Monster Pack Size")
+            || k.eq_ignore_ascii_case("Pack Size")
+        {
+            if let Some(val) = parse_first_f64_locale(&cleaned_val, decimal_comma) {
+                record_waystone_f64(
+                    &mut waystone.pack_size,
+                    &mut waystone.ambiguous_fields,
+                    "packSize",
+                    val,
+                );
+            }
+        } else if label_matches_any(k, &pack.waystone_monster_rarity_labels)
+            || k.eq_ignore_ascii_case("Monster Rarity")
+        {
+            if let Some(val) = parse_first_f64_locale(&cleaned_val, decimal_comma) {
+                record_waystone_f64(
+                    &mut waystone.monster_rarity,
+                    &mut waystone.ambiguous_fields,
+                    "monsterRarity",
+                    val,
+                );
+            }
+        } else if label_matches_any(k, &pack.waystone_monster_effectiveness_labels)
+            || k.eq_ignore_ascii_case("Monster Effectiveness")
+        {
+            if let Some(val) = parse_first_f64_locale(&cleaned_val, decimal_comma) {
+                record_waystone_f64(
+                    &mut waystone.monster_effectiveness,
+                    &mut waystone.ambiguous_fields,
+                    "monsterEffectiveness",
+                    val,
+                );
+            }
+        } else if label_matches_any(k, &pack.waystone_drop_chance_labels)
+            || k.eq_ignore_ascii_case("Waystone Drop Chance")
+        {
+            if let Some(val) = parse_first_f64_locale(&cleaned_val, decimal_comma) {
+                record_waystone_f64(
+                    &mut waystone.waystone_drop_chance,
+                    &mut waystone.ambiguous_fields,
+                    "waystoneDropChance",
+                    val,
+                );
+            }
+        } else if label_matches_any(k, &pack.waystone_magic_monsters_labels)
+            || k.eq_ignore_ascii_case("Magic Monsters")
+        {
+            if let Some(val) = parse_first_f64_locale(&cleaned_val, decimal_comma) {
+                record_waystone_f64(
+                    &mut waystone.magic_monsters,
+                    &mut waystone.ambiguous_fields,
+                    "magicMonsters",
+                    val,
+                );
+            }
+        } else if label_matches_any(k, &pack.waystone_rare_monsters_labels)
+            || k.eq_ignore_ascii_case("Rare Monsters")
+        {
+            if let Some(val) = parse_first_f64_locale(&cleaned_val, decimal_comma) {
+                record_waystone_f64(
+                    &mut waystone.rare_monsters,
+                    &mut waystone.ambiguous_fields,
+                    "rareMonsters",
+                    val,
+                );
+            }
+        } else if label_matches_any(k, &pack.waystone_delirious_labels)
+            || k.eq_ignore_ascii_case("Delirious")
+        {
+            if let Some(val) = parse_first_f64_locale(&cleaned_val, decimal_comma) {
+                record_waystone_f64(
+                    &mut waystone.delirious,
+                    &mut waystone.ambiguous_fields,
+                    "delirious",
+                    val,
+                );
+            }
+        } else if label_matches_any(k, &pack.remaining_uses_labels)
+            || k.eq_ignore_ascii_case("Remaining Uses")
+        {
+            if let Ok(u) = parse_leading_i32_locale(&cleaned_val) {
+                if u >= 0 {
+                    record_waystone_u32(
+                        &mut waystone.remaining_uses,
+                        &mut waystone.ambiguous_fields,
+                        "remainingUses",
+                        u as u32,
+                    );
+                }
+            }
+        } else if label_matches_any(k, &pack.limited_to_labels)
+            || k.eq_ignore_ascii_case("Limited to")
+            || k.eq_ignore_ascii_case("Limit")
+        {
+            item.limited_to = parse_leading_i32_locale(&cleaned_val)
+                .ok()
+                .map(|v| v.max(0) as u32);
+        } else if label_matches_any(k, &pack.radius_labels) || k.eq_ignore_ascii_case("Radius") {
+            item.radius = Some(cleaned_val.trim().to_string());
+        } else if let Some(tier_opt) = parse_unidentified_line_locale(line, pack) {
+            item.unidentified = true;
+            if let Some(t) = tier_opt {
+                item.unidentified_tier = Some(t);
+            }
+        }
+    } else if let Some(tier_opt) = parse_unidentified_line_locale(line, pack) {
+        item.unidentified = true;
+        if let Some(t) = tier_opt {
+            item.unidentified_tier = Some(t);
+        }
+    }
+
+    item.properties.push(line.to_string());
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_parsed_mod_from_line(
+    line: &str,
+    default_group: &str,
+    pending_header: Option<&PendingAdvancedHeader>,
+    section_index: usize,
+    header_seq: u32,
+    had_reminder_before: bool,
+    pack: &ClipboardLocalePack,
+    decimal_comma: bool,
+    waystone: &mut WaystoneStats,
+) -> ParsedItemMod {
+    let (pre_clean, unscalable_a) = strip_unscalable_suffix_locale(line, pack);
+    let (after_tag, explicit_tag_group) = strip_known_mod_tag_locale(&pre_clean, pack);
+    let (raw_without_tag, unscalable_b) = strip_unscalable_suffix_locale(&after_tag, pack);
+    let unscalable = unscalable_a || unscalable_b;
+    let group = explicit_tag_group
+        .map(str::to_string)
+        .or_else(|| pending_header.and_then(|h| h.header_group.clone()))
+        .unwrap_or_else(|| default_group.to_string());
+
+    // Capture Tablet implicit "N uses remaining" into structured metadata
+    if waystone.remaining_uses.is_none() {
+        let low_line = raw_without_tag.to_ascii_lowercase();
+        if low_line.ends_with("uses remaining") || low_line.ends_with("use remaining") {
+            if let Ok(uses) = parse_leading_i32_locale(&raw_without_tag) {
+                if uses > 0 {
+                    waystone.remaining_uses = Some(uses as u32);
+                }
+            }
+        }
+    }
+
+    let is_bonded = group == "rune"
+        && raw_without_tag
+            .to_ascii_lowercase()
+            .starts_with("bonded:");
+
+    let (canonical_text, roll_ranges) =
+        strip_inline_roll_ranges_locale(&raw_without_tag, decimal_comma);
+    let values = extract_numbers_locale(&canonical_text, decimal_comma);
+    let primary_value = compute_primary_value(&canonical_text, &values);
+
+    let (affix_kind, tier, mod_level, mod_name, tags) = if let Some(hdr) = pending_header {
+        (
+            hdr.affix_kind.clone(),
+            hdr.tier,
+            hdr.mod_level,
+            hdr.mod_name.clone(),
+            hdr.tags.clone(),
+        )
+    } else {
+        (None, None, None, None, Vec::new())
+    };
+
+    let roll_percentile = compute_roll_percentile(&values, &roll_ranges);
+
+    ParsedItemMod {
+        key: String::new(),
+        text: canonical_text,
+        raw_text: raw_without_tag,
+        group,
+        is_bonded,
+        unscalable,
+        affix_kind,
+        tier,
+        max_tier: None,
+        mod_level,
+        mod_name,
+        tags,
+        values,
+        primary_value,
+        roll_ranges,
+        roll_percentile,
+        stat_id: None,
+        explicit_stat_id: None,
+        stat_text: None,
+        negated: false,
+        section_index,
+        header_seq,
+        had_reminder_before,
+        value_capability: StatValueCapability::default(),
+        captured_text: None,
+        ambiguous_matches: Vec::new(),
+        stat_options: Vec::new(),
+        matched_option_id: None,
+    }
+}
+
+/// Strips PoE 2 Normal item prefixes/suffixes (`Exceptional`, `Superior`, localized forms).
 pub fn extract_normal_base_type(full_name: &str, resolver: Option<&dyn ItemBaseResolver>) -> String {
+    extract_normal_base_type_locale(full_name, resolver, &get_locale_profile(ClientLocale::En).clipboard)
+}
+
+fn extract_normal_base_type_locale(
+    full_name: &str,
+    resolver: Option<&dyn ItemBaseResolver>,
+    pack: &ClipboardLocalePack,
+) -> String {
     let trimmed = full_name.trim();
     if let Some(r) = resolver {
         if let Some(exact) = r.resolve_base(trimmed) {
             return exact.base_type;
         }
     }
-    let mut cur = trimmed;
+    let mut cur = trimmed.to_string();
     loop {
-        let lower = cur.to_ascii_lowercase();
-        if lower.starts_with("exceptional ") {
-            cur = cur["exceptional ".len()..].trim();
-        } else if lower.starts_with("superior ") {
-            cur = cur["superior ".len()..].trim();
-        } else {
+        let low = cur.to_lowercase();
+        let mut changed = false;
+        for pref in pack
+            .exceptional_prefixes
+            .iter()
+            .chain(pack.superior_prefixes.iter())
+        {
+            let pl = pref.to_lowercase();
+            if !pl.is_empty() && low.starts_with(&pl) {
+                let char_len = pref.chars().count();
+                cur = cur.chars().skip(char_len).collect::<String>().trim().to_string();
+                changed = true;
+                break;
+            }
+        }
+        if changed {
+            continue;
+        }
+        for suf in pack
+            .exceptional_suffixes
+            .iter()
+            .chain(pack.superior_suffixes.iter())
+        {
+            let sl = suf.to_lowercase();
+            if !sl.is_empty() && low.ends_with(&sl) {
+                let keep_chars = cur.chars().count().saturating_sub(suf.chars().count());
+                cur = cur.chars().take(keep_chars).collect::<String>().trim().to_string();
+                changed = true;
+                break;
+            }
+        }
+        if !changed {
             break;
         }
     }
     if let Some(r) = resolver {
-        if let Some(resolved) = r.resolve_base(cur) {
+        if let Some(resolved) = r.resolve_base(&cur) {
             return resolved.base_type;
         }
     }
-    cur.to_string()
+    cur
 }
 
 pub fn extract_magic_base_type(full_name: &str, resolver: Option<&dyn ItemBaseResolver>) -> String {
+    extract_magic_base_type_locale(full_name, resolver, ClientLocale::En)
+}
+
+fn extract_magic_base_type_locale(
+    full_name: &str,
+    resolver: Option<&dyn ItemBaseResolver>,
+    locale: ClientLocale,
+) -> String {
     if let Some(resolved) = resolver.and_then(|r| r.extract_magic_base(full_name)) {
         return resolved.base_type;
     }
+    if locale != ClientLocale::En {
+        return full_name.trim().to_string();
+    }
 
     let mut candidate = full_name.trim();
-    // Strip suffix " of ..." (case-sensitive PoE convention)
     if let Some(idx) = candidate.find(" of ") {
         candidate = candidate[..idx].trim();
     }
-    // Strip leading prefix word if 3+ words (e.g. "Experimenter's Dousing Charm" -> "Dousing Charm")
     let words: Vec<&str> = candidate.split_whitespace().collect();
     if words.len() >= 3 {
         words[1..].join(" ")
@@ -1154,36 +2236,44 @@ pub fn extract_magic_base_type(full_name: &str, resolver: Option<&dyn ItemBaseRe
     }
 }
 
-fn is_instructional_section(section: &[&str]) -> bool {
-    section.iter().any(|l| {
-        let lower = l.to_ascii_lowercase();
-        lower.starts_with("right click")
-            || lower.starts_with("shift click")
-            || lower.starts_with("place into")
-            || lower.starts_with("can be used in")
-            || lower.starts_with("can only be equipped")
-            || lower.starts_with("travel to ")
-            || lower.starts_with("randomises the numeric values")
-            || lower.starts_with("augments a ")
-            || lower.starts_with("upgrades a ")
-            || lower.starts_with("removes a random modifier")
-            || lower.starts_with("corrupts an item")
-            || lower.starts_with("creates a mirrored copy")
-    })
+fn is_instructional_line(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    lower.starts_with("right click")
+        || lower.starts_with("shift click")
+        || lower.starts_with("place into")
+        || lower.starts_with("can be used in")
+        || lower.starts_with("can only be equipped")
+        || lower.starts_with("travel to ")
+        || lower.starts_with("randomises the numeric values")
+        || lower.starts_with("augments a ")
+        || lower.starts_with("upgrades a ")
+        || lower.starts_with("removes a random modifier")
+        || lower.starts_with("corrupts an item")
+        || lower.starts_with("creates a mirrored copy")
 }
 
-fn detect_dedicated_section_group(section: &[&str]) -> Option<&'static str> {
+fn is_instructional_section(section: &[&str]) -> bool {
+    !section.is_empty() && section.iter().all(|l| is_instructional_line(l))
+}
+
+fn detect_dedicated_section_group_locale(
+    section: &[&str],
+    pack: &ClipboardLocalePack,
+) -> Option<&'static str> {
     if section.len() < 2 {
         return None;
     }
-    if section.iter().any(|l| parse_advanced_mod_header(l).is_some()) {
+    if section
+        .iter()
+        .any(|l| parse_advanced_mod_header_locale(l, pack).is_some())
+    {
         return None;
     }
     let mut found: Option<&'static str> = None;
     let mut has_untagged = false;
     for line in section {
-        let (pre, _) = strip_unscalable_suffix(line);
-        let (_, tag_opt) = strip_known_mod_tag(&pre);
+        let (pre, _) = strip_unscalable_suffix_locale(line, pack);
+        let (_, tag_opt) = strip_known_mod_tag_locale(&pre, pack);
         match tag_opt {
             Some(grp @ ("implicit" | "enchant" | "rune")) => {
                 if let Some(prev) = found {
@@ -1207,10 +2297,19 @@ fn detect_dedicated_section_group(section: &[&str]) -> Option<&'static str> {
 
 fn looks_like_gem_tag_line(line: &str) -> bool {
     let trimmed = line.trim();
-    if trimmed.is_empty() || trimmed.contains(':') || trimmed.contains('%') || trimmed.chars().any(|c| c.is_ascii_digit()) {
+    if trimmed.is_empty()
+        || trimmed.contains(':')
+        || trimmed.contains('：')
+        || trimmed.contains('%')
+        || trimmed.chars().any(|c| c.is_ascii_digit())
+    {
         return false;
     }
-    let parts: Vec<&str> = trimmed.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+    let parts: Vec<&str> = trimmed
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
     if parts.is_empty() {
         return false;
     }
@@ -1226,103 +2325,179 @@ fn looks_like_gem_tag_line(line: &str) -> bool {
     })
 }
 
-fn is_property_line(line: &str, is_gem: bool) -> bool {
+/// Matches ONLY genuine Flask/Charm charge & recovery header properties (e.g.
+/// `Consumes 15 of 75 Charges on use`, `Lasts 5.00 Seconds`, `Currently has 75 Charges`,
+/// `Recovers 450 Life over 3.00 Seconds`), NEVER mechanical modifiers such as
+/// `Consumes all charges when used to grant Bloodwell for 10 seconds`.
+fn is_flask_duration_or_charge_property(line: &str) -> bool {
+    let trimmed = line.trim();
+    if let Some(rest) = trimmed.strip_prefix("Consumes ") {
+        let first_word_digit = rest.chars().next().is_some_and(|c| c.is_ascii_digit());
+        let low = rest.to_ascii_lowercase();
+        return first_word_digit && low.contains(" of ") && low.contains("charge");
+    }
+    if let Some(rest) = trimmed.strip_prefix("Lasts ") {
+        return rest.chars().next().is_some_and(|c| c.is_ascii_digit());
+    }
+    if let Some(rest) = trimmed.strip_prefix("Currently has ") {
+        return rest.chars().next().is_some_and(|c| c.is_ascii_digit());
+    }
+    if let Some(rest) = trimmed.strip_prefix("Recovers ") {
+        let first_word_digit = rest.chars().next().is_some_and(|c| c.is_ascii_digit());
+        let low = rest.to_ascii_lowercase();
+        return first_word_digit && low.contains(" over ");
+    }
+    false
+}
+
+fn is_property_line_locale(line: &str, is_gem: bool, pack: &ClipboardLocalePack) -> bool {
     let lower = line.to_ascii_lowercase();
     if is_gem && looks_like_gem_tag_line(line) {
         return true;
     }
-    matches!(
+    if matches!(
         lower.as_str(),
-        "soul core" | "rune" | "idol" | "talisman" | "channelled" | "support" | "meta" | "skill gem" | "spirit gem"
-    ) || line.starts_with("Stack Size:")
-        || line.starts_with("Quality:")
-        || line.starts_with("Quality (")
-        || line.starts_with("Sockets:")
-        || line.starts_with("Item Level:")
-        || line.starts_with("Area Level:")
-        || line.starts_with("Monster Level:")
-        || line.starts_with("Waystone Area Level:")
-        || line.starts_with("Minimum Modifier Level:")
-        || line.starts_with("Level:")
-        || line.starts_with("Gem Sockets:")
-        || line.starts_with("Support Gem Sockets:")
-        || line.starts_with("Armour:")
-        || line.starts_with("Evasion Rating:")
-        || line.starts_with("Energy Shield:")
-        || line.starts_with("Runic Ward:")
-        || line.starts_with("Physical Damage:")
-        || line.starts_with("Elemental Damage:")
-        || line.starts_with("Fire Damage:")
-        || line.starts_with("Cold Damage:")
-        || line.starts_with("Lightning Damage:")
-        || line.starts_with("Chaos Damage:")
-        || line.starts_with("Critical Hit Chance:")
-        || line.starts_with("Attacks per Second:")
-        || line.starts_with("Reload Time:")
-        || line.starts_with("Weapon Range:")
-        || lower.starts_with("block chance:")
-        || line.starts_with("Spirit:")
-        || line.starts_with("Charm Slots:")
-        || line.starts_with("Waystone Tier:")
-        || line.starts_with("Waystone Drop Chance:")
-        || line.starts_with("Revives Available:")
-        || line.starts_with("Waystone Revives:")
-        || line.starts_with("Item Rarity:")
-        || line.starts_with("Item Quantity:")
-        || line.starts_with("Monster Rarity:")
-        || line.starts_with("Monster Effectiveness:")
-        || line.starts_with("Monster Pack Size:")
-        || line.starts_with("Pack Size:")
-        || line.starts_with("Gold:")
-        || line.starts_with("Magic Monsters:")
-        || line.starts_with("Rare Monsters:")
-        || line.starts_with("Remaining Uses:")
-        || line.starts_with("Maps in Range:")
-        || line.starts_with("Limited to:")
-        || line.starts_with("Limit:")
-        || line.starts_with("Radius:")
-        || line.starts_with("Lasts ")
-        || line.starts_with("Consumes ")
-        || line.starts_with("Currently has ")
-        || line.starts_with("Recovers ")
-        || line.starts_with("Cost:")
-        || line.starts_with("Mana Cost:")
-        || line.starts_with("Reservation:")
-        || line.starts_with("Cast Time:")
-        || line.starts_with("Cooldown Time:")
-        || line.starts_with("Attack Speed:")
-        || line.starts_with("Attack Damage:")
-        || line.starts_with("Attack Time:")
-        || line.starts_with("Effectiveness of Added Damage:")
-        || line.starts_with("Projectile Speed:")
-        || line.starts_with("Experience:")
-        || line.starts_with("Tier:")
-        || lower.starts_with("unidentified tier:")
+        "soul core"
+            | "rune"
+            | "idol"
+            | "talisman"
+            | "channelled"
+            | "support"
+            | "meta"
+            | "skill gem"
+            | "spirit gem"
+    ) {
+        return true;
+    }
+    if parse_quality_line_locale(line, pack).is_some()
+        || parse_unidentified_line_locale(line, pack).is_some()
+    {
+        return true;
+    }
+    if is_flask_duration_or_charge_property(line) {
+        return true;
+    }
+    let Some((k, _)) = split_localized_kv(line) else {
+        return false;
+    };
+    let k_low = k.to_ascii_lowercase();
+    label_matches_any(k, &pack.stack_size_labels)
+        || label_matches_any(k, &pack.quality_labels)
+        || label_matches_any(k, &pack.sockets_labels)
+        || label_matches_any(k, &pack.item_level_labels)
+        || label_matches_any(k, &pack.area_level_labels)
+        || label_matches_any(k, &pack.waystone_monster_level_labels)
+        || label_matches_any(k, &pack.level_labels)
+        || label_matches_any(k, &pack.armour_labels)
+        || label_matches_any(k, &pack.evasion_labels)
+        || label_matches_any(k, &pack.energy_shield_labels)
+        || label_matches_any(k, &pack.ward_labels)
+        || label_matches_any(k, &pack.block_labels)
+        || label_matches_any(k, &pack.spirit_labels)
+        || label_matches_any(k, &pack.charm_slots_labels)
+        || label_matches_any(k, &pack.physical_damage_labels)
+        || label_matches_any(k, &pack.elemental_damage_labels)
+        || label_matches_any(k, &pack.fire_damage_labels)
+        || label_matches_any(k, &pack.cold_damage_labels)
+        || label_matches_any(k, &pack.lightning_damage_labels)
+        || label_matches_any(k, &pack.chaos_damage_labels)
+        || label_matches_any(k, &pack.crit_chance_labels)
+        || label_matches_any(k, &pack.attacks_per_second_labels)
+        || label_matches_any(k, &pack.reload_time_labels)
+        || label_matches_any(k, &pack.waystone_tier_labels)
+        || label_matches_any(k, &pack.waystone_revives_labels)
+        || label_matches_any(k, &pack.waystone_item_rarity_labels)
+        || label_matches_any(k, &pack.waystone_pack_size_labels)
+        || label_matches_any(k, &pack.waystone_monster_rarity_labels)
+        || label_matches_any(k, &pack.waystone_monster_effectiveness_labels)
+        || label_matches_any(k, &pack.waystone_drop_chance_labels)
+        || label_matches_any(k, &pack.waystone_magic_monsters_labels)
+        || label_matches_any(k, &pack.waystone_rare_monsters_labels)
+        || label_matches_any(k, &pack.waystone_magic_pack_size_labels)
+        || label_matches_any(k, &pack.waystone_delirious_labels)
+        || label_matches_any(k, &pack.remaining_uses_labels)
+        || label_matches_any(k, &pack.limited_to_labels)
+        || label_matches_any(k, &pack.radius_labels)
+        || matches!(
+            k_low.as_str(),
+            "stack size"
+                | "quality"
+                | "sockets"
+                | "item level"
+                | "area level"
+                | "monster level"
+                | "waystone area level"
+                | "minimum modifier level"
+                | "level"
+                | "gem sockets"
+                | "support gem sockets"
+                | "armour"
+                | "evasion rating"
+                | "energy shield"
+                | "runic ward"
+                | "physical damage"
+                | "elemental damage"
+                | "fire damage"
+                | "cold damage"
+                | "lightning damage"
+                | "chaos damage"
+                | "critical hit chance"
+                | "attacks per second"
+                | "reload time"
+                | "weapon range"
+                | "block chance"
+                | "spirit"
+                | "charm slots"
+                | "waystone tier"
+                | "waystone drop chance"
+                | "revives available"
+                | "waystone revives"
+                | "item rarity"
+                | "item quantity"
+                | "monster rarity"
+                | "monster effectiveness"
+                | "monster pack size"
+                | "pack size"
+                | "monster magic pack size"
+                | "delirious"
+                | "gold"
+                | "magic monsters"
+                | "rare monsters"
+                | "remaining uses"
+                | "maps in range"
+                | "limited to"
+                | "limit"
+                | "radius"
+                | "cost"
+                | "mana cost"
+                | "reservation"
+                | "cast time"
+                | "cooldown time"
+                | "attack speed"
+                | "attack damage"
+                | "attack time"
+                | "effectiveness of added damage"
+                | "projectile speed"
+                | "experience"
+                | "tier"
+                | "unidentified tier"
+        )
 }
 
-fn is_property_section(section: &[&str], rarity: &str) -> bool {
-    let is_gem = rarity.eq_ignore_ascii_case("Gem");
-    if section.is_empty() {
-        return false;
+fn parse_unidentified_line_locale(line: &str, pack: &ClipboardLocalePack) -> Option<Option<u32>> {
+    let trimmed = trim_unicode_spaces(line);
+    if label_matches_any(trimmed, &pack.unidentified_labels) {
+        return Some(None);
     }
-    // Single-line gem tag block without any colon property isn't a property block on its own
-    if is_gem && section.len() == 1 && !section[0].contains(':') {
-        return false;
-    }
-    section.iter().all(|line| is_property_line(line, is_gem))
-}
-
-/// Parses PoE 2 `Unidentified`, `Unidentified (Tier N)`, `Unidentified Tier N`, or
-/// `Unidentified Tier: N` lines. Returns `Some(tier_opt)` when the line indicates an
-/// unidentified item, or `None` otherwise.
-fn parse_unidentified_line(line: &str) -> Option<Option<u32>> {
-    let trimmed = line.trim();
     let lower = trimmed.to_ascii_lowercase();
     if lower == "unidentified" {
         return Some(None);
     }
     if let Some(rest) = lower.strip_prefix("unidentified tier:") {
-        let tier = parse_leading_i32(rest).ok().filter(|v| *v > 0).map(|v| v as u32);
+        let tier = parse_leading_i32(rest)
+            .ok()
+            .filter(|v| *v > 0)
+            .map(|v| v as u32);
         return Some(tier);
     }
     if let Some(rest) = lower.strip_prefix("unidentified") {
@@ -1341,23 +2516,53 @@ fn parse_unidentified_line(line: &str) -> Option<Option<u32>> {
             }
         }
     }
+    // Check localized `Unidentified (Tier N)` variants
+    for lbl in &pack.unidentified_labels {
+        let lbl_low = lbl.to_lowercase();
+        let line_low = trimmed.to_lowercase();
+        if !lbl_low.is_empty() && line_low.starts_with(&lbl_low) {
+            let rest = trimmed
+                .chars()
+                .skip(lbl.chars().count())
+                .collect::<String>();
+            let rest = rest.trim();
+            if rest.starts_with('(') && rest.ends_with(')') {
+                if let Ok(n) = parse_leading_i32_locale(rest) {
+                    if n > 0 {
+                        return Some(Some(n as u32));
+                    }
+                }
+            }
+        }
+    }
     None
 }
 
-/// Strips a trailing `(Tier N)` suffix from a non-Waystone base type name
-/// (e.g. `"Sapphire Ring (Tier 5)"` -> `("Sapphire Ring", Some(5))`).
+/// Strips a trailing localized `(Tier N)` / `(Stufe N)` / `(Palier N)` / `(N등급)` / `(ティアN)`
+/// suffix from an item base type (e.g. `"Waystone (Tier 15)"` -> `("Waystone", Some(15))`).
 fn strip_trailing_item_tier(input: &str) -> (&str, Option<u32>) {
     let trimmed = input.trim();
-    if let Some(open_idx) = trimmed.rfind('(') {
-        if trimmed.ends_with(')') && open_idx > 0 {
-            let inside = trimmed[open_idx + 1..trimmed.len() - 1].trim();
-            let lower = inside.to_ascii_lowercase();
-            if let Some(after_tier) = lower.strip_prefix("tier") {
-                let num_part = after_tier.trim().trim_start_matches(':').trim();
-                if let Ok(n) = parse_leading_i32(num_part) {
-                    if n > 0 {
-                        return (trimmed[..open_idx].trim(), Some(n as u32));
-                    }
+    let open_close = trimmed
+        .rfind('(')
+        .filter(|&o| trimmed.ends_with(')') && o > 0)
+        .map(|o| (o, trimmed.len() - 1, 1usize))
+        .or_else(|| {
+            trimmed
+                .rfind('（')
+                .filter(|&o| trimmed.ends_with('）') && o > 0)
+                .map(|o| (o, trimmed.len() - '）'.len_utf8(), '（'.len_utf8()))
+        });
+    if let Some((open_idx, close_idx, open_len)) = open_close {
+        let inside = trimmed[open_idx + open_len..close_idx].trim();
+        let lower = inside.to_lowercase();
+        const TIER_WORDS: [&str; 12] = [
+            "tier", "stufe", "palier", "grado", "grau", "уровень", "ティア", "ระดับ", "등급",
+            "階級", "阶级", "kademe",
+        ];
+        if TIER_WORDS.iter().any(|w| lower.contains(w)) {
+            if let Ok(n) = parse_leading_i32_locale(inside) {
+                if n > 0 {
+                    return (trimmed[..open_idx].trim(), Some(n as u32));
                 }
             }
         }
@@ -1365,45 +2570,131 @@ fn strip_trailing_item_tier(input: &str) -> (&str, Option<u32>) {
     (trimmed, None)
 }
 
-fn looks_like_unique_flavour(
-    rarity: &str,
-    seen_explicit_mod_section: bool,
-    section: &[&str],
-) -> bool {
-    if !rarity.eq_ignore_ascii_case("Unique") || !seen_explicit_mod_section {
+/// Positive, conservative Unique lore/flavour recognizer:
+/// - Leading dash + space (`- Lavianga, Advisor to Kaom` / `— Author`) is attribution, NOT a negative number.
+/// - Title words like "Damage" or "Skills" inside poetic prose prove nothing on their own.
+/// - Rejects any line containing signed numbers (`+53`, `-4`), numeric percents (`20%`), inline
+///   roll syntax, `Grants Skill:`, `Allocates `, `Passives in Radius`, or `Bonded:`.
+/// - Requires positive prose evidence (quotes, attribution dash, OR sentence punctuation without
+///   an unquoted PoE game-rule starter) so novel unsupported mechanics are NEVER silently hidden!
+pub(crate) fn section_is_positive_unique_flavour(section: &[&str]) -> bool {
+    if section.is_empty() {
         return false;
     }
-    let has_tagged_or_adv = section.iter().any(|l| {
-        (l.starts_with('{') && l.ends_with('}'))
-            || strip_known_mod_tag(l).1.is_some()
-    });
-    if has_tagged_or_adv {
-        return false;
+
+    let mut has_quotes = false;
+    let mut has_attribution = false;
+    let mut has_sentence_punct = false;
+
+    for &raw_line in section {
+        let line = trim_unicode_spaces(raw_line);
+        if line.is_empty() {
+            continue;
+        }
+        // Reject signed numbers (`+53`, `-4`, `−4`) — note `- Lavianga` has space after `-`, NOT a digit!
+        if line_starts_with_signed_number(line) || line_contains_inline_roll_range(line) {
+            return false;
+        }
+        // Reject percentage numbers (`20%`, `#%`) or leading numeric stats (`10 to 20 ...`)
+        let chars: Vec<char> = line.chars().collect();
+        if chars.first().is_some_and(|c| c.is_ascii_digit() || ('０'..='９').contains(c)) {
+            return false;
+        }
+        if chars.windows(2).any(|w| {
+            (w[0].is_ascii_digit() || ('０'..='９').contains(&w[0])) && (w[1] == '%' || w[1] == '％')
+        }) {
+            return false;
+        }
+        // Reject clear PoE mechanic prefixes / colon-key syntax
+        let low = line.to_ascii_lowercase();
+        if low.starts_with("grants skill:")
+            || low.starts_with("allocates ")
+            || low.starts_with("passives in radius")
+            || low.starts_with("bonded:")
+            || low.starts_with("adds ")
+            || low.contains(" per 10 ")
+            || low.contains(" for 60 seconds")
+        {
+            return false;
+        }
+
+        if line.starts_with('"')
+            || line.starts_with('“')
+            || line.starts_with('«')
+            || line.starts_with('「')
+            || line.starts_with('『')
+            || line.ends_with('"')
+            || line.ends_with('”')
+            || line.ends_with('»')
+            || line.ends_with('」')
+            || line.ends_with('』')
+        {
+            has_quotes = true;
+        }
+        if line.starts_with("- ") || line.starts_with("— ") || line.starts_with("– ") {
+            has_attribution = true;
+        }
+        if line.ends_with('.')
+            || line.ends_with('!')
+            || line.ends_with('?')
+            || line.ends_with(',')
+            || line.ends_with(';')
+            || line.ends_with('。')
+            || line.ends_with('！')
+            || line.ends_with('？')
+            || line.ends_with('…')
+        {
+            has_sentence_punct = true;
+        }
     }
-    let looks_mechanical = section.iter().any(|l| {
-        l.starts_with('+')
-            || l.starts_with('-')
-            || l.contains('%')
-            || l.contains("Radius")
-            || l.contains("Passive")
-            || l.contains("Damage")
-            || l.contains("Resistance")
-            || l.contains("Skills")
-            || l.contains("Flask")
-            || l.contains("Charges")
-            || l.contains("Enemies")
-            || l.contains("Allies")
-            || l.contains("Possessed by")
-            || l.contains("Grants Skill")
-    });
-    !looks_mechanical
+
+    if has_quotes || has_attribution {
+        return true;
+    }
+
+    // Unquoted narrative: require sentence punctuation (PoE 2 stat lines almost never end with
+    // `.`/`!`/`?`, and any official stat that does is caught/restored by StatMatcher!) AND reject
+    // unquoted lines starting with classic PoE mechanical subject phrases.
+    if has_sentence_punct {
+        let first_low = trim_unicode_spaces(section[0]).to_ascii_lowercase();
+        const UNQUOTED_MECH_PREFIXES: [&str; 12] = [
+            "your ",
+            "skills ",
+            "attacks ",
+            "spells ",
+            "hits ",
+            "modifiers to ",
+            "players ",
+            "monsters ",
+            "minions ",
+            "allies ",
+            "enemies ",
+            "socketed ",
+        ];
+        if section.len() == 1
+            && UNQUOTED_MECH_PREFIXES
+                .iter()
+                .any(|p| first_low.starts_with(p))
+        {
+            return false;
+        }
+        return true;
+    }
+
+    false
 }
 
-/// Parses PoE 2 `Ctrl+Alt+C` header blocks such as:
+/// Parses PoE 2 `Ctrl+Alt+C` header blocks across English and localized clients, including:
 /// - `{ Prefix Modifier "Merciless" (Tier: 1) — Damage, Physical, Attack }`
+/// - `{ Enhancement }` / `{ Verstärkung }` / `{ Amélioration }` -> `enchant`
+/// - `{ Corruption Enhancement }` -> `enchant`
 /// - `{ Desecrated Suffix Modifier "of Celerity" (Tier: 2) — Speed }`
 /// - `{ Implicit Modifier — Life }`
-fn parse_advanced_mod_header(line: &str) -> Option<PendingAdvancedHeader> {
+/// - `{ Unique Modifier }`
+fn parse_advanced_mod_header_locale(
+    line: &str,
+    pack: &ClipboardLocalePack,
+) -> Option<PendingAdvancedHeader> {
     let trimmed = line.trim();
     if !(trimmed.starts_with('{') && trimmed.ends_with('}')) {
         return None;
@@ -1421,24 +2712,35 @@ fn parse_advanced_mod_header(line: &str) -> Option<PendingAdvancedHeader> {
         (inner, None)
     };
 
-    let lower = left.to_ascii_lowercase();
-    let affix_kind = if lower.contains("prefix") {
+    let lower = left.to_lowercase();
+    let contains_any = |labels: &[String]| {
+        labels
+            .iter()
+            .any(|l| !l.is_empty() && lower.contains(&l.to_lowercase()))
+    };
+
+    let affix_kind = if lower.contains("prefix") || contains_any(&pack.prefix_modifier_labels) {
         Some("Prefix".to_string())
-    } else if lower.contains("suffix") {
+    } else if lower.contains("suffix") || contains_any(&pack.suffix_modifier_labels) {
         Some("Suffix".to_string())
     } else {
         None
     };
 
-    let header_group = if lower.contains("implicit") {
+    let header_group = if lower.contains("implicit") || contains_any(&pack.implicit_modifier_labels)
+    {
         Some("implicit".to_string())
-    } else if lower.contains("enchant") {
+    } else if lower.contains("enchant")
+        || lower.contains("enhancement")
+        || contains_any(&pack.enchant_modifier_labels)
+        || contains_any(&pack.corrupted_modifier_labels)
+    {
         Some("enchant".to_string())
     } else if lower.contains("rune") || lower.contains("augment") {
         Some("rune".to_string())
-    } else if lower.contains("fractured") {
+    } else if lower.contains("fractured") || contains_any(&pack.fractured_modifier_labels) {
         Some("fractured".to_string())
-    } else if lower.contains("desecrated") {
+    } else if lower.contains("desecrated") || contains_any(&pack.desecrated_modifier_labels) {
         Some("desecrated".to_string())
     } else if lower.contains("crafted") {
         Some("crafted".to_string())
@@ -1448,40 +2750,28 @@ fn parse_advanced_mod_header(line: &str) -> Option<PendingAdvancedHeader> {
         || lower.contains("sanctified")
         || lower.contains("mutated")
         || lower.contains("modifier")
+        || affix_kind.is_some()
+        || contains_any(&pack.unique_modifier_labels)
     {
         Some("explicit".to_string())
     } else {
         None
     };
 
-    let mod_name = left.split('"').nth(1).map(|s| s.trim().to_string());
+    let mod_name = left
+        .split('"')
+        .nth(1)
+        .or_else(|| left.split('«').nth(1).and_then(|s| s.split('»').next()))
+        .or_else(|| left.split('「').nth(1).and_then(|s| s.split('」').next()))
+        .map(|s| s.trim().to_string());
 
-    let tier = lower.find("tier:").and_then(|idx| {
-        let rest = &left[idx + "tier:".len()..];
-        let digits: String = rest
-            .trim_start()
-            .chars()
-            .take_while(|c| c.is_ascii_digit())
-            .collect();
-        digits.parse::<u32>().ok()
-    });
+    let tier = extract_parenthesized_header_int(left, &["tier", "stufe", "palier", "grado", "grau", "уровень", "ティア", "ระดับ", "등급", "階級", "阶级", "kademe"]);
 
-    let mod_level = lower
-        .find("level:")
-        .or_else(|| lower.find("ilvl:"))
-        .and_then(|idx| {
-            let after_colon = left[idx..].split_once(':')?.1;
-            let digits: String = after_colon
-                .trim_start()
-                .chars()
-                .take_while(|c| c.is_ascii_digit())
-                .collect();
-            digits.parse::<u32>().ok()
-        });
+    let mod_level = extract_parenthesized_header_int(left, &["level", "ilvl"]);
 
     let tags = tags_part
         .map(|tp| {
-            tp.split(',')
+            tp.split([',', '、'])
                 .map(str::trim)
                 .filter(|t| !t.is_empty())
                 .map(str::to_string)
@@ -1499,32 +2789,78 @@ fn parse_advanced_mod_header(line: &str) -> Option<PendingAdvancedHeader> {
     })
 }
 
-fn extract_requires_level_token(token: &str) -> Option<i32> {
-    let trimmed = token.trim();
-    let lower = trimmed.to_ascii_lowercase();
-    if lower.starts_with("level:") {
-        return parse_leading_i32(&trimmed["level:".len()..]).ok();
-    }
-    if lower.starts_with("level ") {
-        return parse_leading_i32(&trimmed["level ".len()..]).ok();
+fn extract_parenthesized_header_int(left: &str, keys: &[&str]) -> Option<u32> {
+    let lower = left.to_lowercase();
+    for &key in keys {
+        for sep in [":", "：", " "] {
+            let needle = format!("{key}{sep}");
+            if let Some(pos) = lower.find(&needle) {
+                let tail = &lower[pos + needle.len()..];
+                let norm = normalize_numeric_token(tail, false);
+                let digits: String = norm
+                    .trim_start()
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit())
+                    .collect();
+                if let Ok(n) = digits.parse::<u32>() {
+                    return Some(n);
+                }
+            }
+        }
     }
     None
 }
 
-/// Strips PoE 2's `— Unscalable Value` marker so mods match Trade2 stat templates cleanly.
+fn extract_requires_level_token(token: &str, pack: &ClipboardLocalePack) -> Option<i32> {
+    let trimmed = trim_unicode_spaces(token);
+    if let Some((k, v)) = split_localized_kv(trimmed) {
+        if label_matches_any(k, &pack.level_labels) || k.eq_ignore_ascii_case("Level") {
+            return parse_leading_i32_locale(v).ok();
+        }
+    }
+    let lower = trimmed.to_lowercase();
+    for lbl in pack.level_labels.iter().map(String::as_str).chain(std::iter::once("Level")) {
+        let pref = format!("{} ", lbl.to_lowercase());
+        if lower.starts_with(&pref) {
+            let rest: String = trimmed.chars().skip(lbl.chars().count()).collect();
+            if let Ok(n) = parse_leading_i32_locale(&rest) {
+                return Some(n);
+            }
+        }
+    }
+    None
+}
+
+/// Strips PoE 2's `— Unscalable Value` marker (and localized variants) so mods match Trade2 stat templates cleanly.
 pub fn strip_unscalable_suffix(line: &str) -> (String, bool) {
+    strip_unscalable_suffix_locale(line, &get_locale_profile(ClientLocale::En).clipboard)
+}
+
+fn strip_unscalable_suffix_locale(line: &str, pack: &ClipboardLocalePack) -> (String, bool) {
     let trimmed = line.trim();
-    let lower = trimmed.to_ascii_lowercase();
-    const MARKERS: [&str; 4] = [
+    let lower = trimmed.to_lowercase();
+    const ENGLISH_MARKERS: [&str; 4] = [
         "— unscalable value",
         "– unscalable value",
         "- unscalable value",
         "(unscalable value)",
     ];
-    for marker in MARKERS {
-        if let Some(pos) = lower.find(marker) {
-            let before = trimmed[..pos].trim_end();
-            let after = trimmed[pos + marker.len()..].trim_start();
+    for marker in ENGLISH_MARKERS
+        .iter()
+        .copied()
+        .chain(pack.unscalable_markers.iter().map(String::as_str))
+    {
+        let m_low = marker.to_lowercase();
+        if m_low.is_empty() {
+            continue;
+        }
+        if let Some(pos) = lower.find(&m_low) {
+            let char_pos = lower[..pos].chars().count();
+            let marker_chars = m_low.chars().count();
+            let before: String = trimmed.chars().take(char_pos).collect();
+            let after: String = trimmed.chars().skip(char_pos + marker_chars).collect();
+            let before = before.trim_end_matches(|c: char| c.is_whitespace() || c == '—' || c == '–' || c == '-');
+            let after = after.trim_start();
             let combined = if after.is_empty() {
                 before.to_string()
             } else {
@@ -1536,15 +2872,39 @@ pub fn strip_unscalable_suffix(line: &str) -> (String, bool) {
     (trimmed.to_string(), false)
 }
 
-fn compute_roll_percentile(values: &[f64], ranges: &[ModRollRange]) -> Option<f64> {
+fn strip_augmented_tokens(val: &str, pack: &ClipboardLocalePack) -> String {
+    let mut out = val.to_string();
+    for tok in pack
+        .augmented_tokens
+        .iter()
+        .map(String::as_str)
+        .chain(std::iter::once("(augmented)"))
+    {
+        if tok.is_empty() {
+            continue;
+        }
+        let low_out = out.to_lowercase();
+        let low_tok = tok.to_lowercase();
+        if let Some(pos) = low_out.find(&low_tok) {
+            let char_pos = low_out[..pos].chars().count();
+            let tok_chars = low_tok.chars().count();
+            let before: String = out.chars().take(char_pos).collect();
+            let after: String = out.chars().skip(char_pos + tok_chars).collect();
+            out = format!("{}{}", before.trim_end(), after);
+        }
+    }
+    out.trim().to_string()
+}
+
+pub(crate) fn compute_roll_percentile(values: &[f64], ranges: &[ModRollRange]) -> Option<f64> {
     if values.is_empty() || ranges.is_empty() {
         return None;
     }
     let count = values.len().min(ranges.len());
     let mut sum = 0.0;
     for i in 0..count {
-        let lo = ranges[i].min;
-        let hi = ranges[i].max;
+        let lo = ranges[i].min.min(ranges[i].max);
+        let hi = ranges[i].min.max(ranges[i].max);
         let v = if lo >= 0.0 && hi >= 0.0 {
             values[i].abs()
         } else {
@@ -1562,8 +2922,6 @@ fn compute_roll_percentile(values: &[f64], ranges: &[ModRollRange]) -> Option<f6
 
 /// Deduplicates PoE 2 `(rune)` and `Bonded: ... (rune)` lines to estimate how many sockets
 /// currently hold replaceable Runes / Soul Cores / Idols vs open augmentable sockets.
-/// In PoE 2, a single socketed rune/idol can emit both a base `(rune)` line and a `Bonded:` line
-/// (or dual-stat lines), so we pair `Bonded:` lines against base lines and clamp by `total_sockets`.
 fn estimate_socketed_rune_counts(total_sockets: Option<u32>, mods: &[ParsedItemMod]) -> (u32, u32) {
     let mut non_bonded_lines = 0u32;
     let mut bonded_lines = 0u32;
@@ -1579,7 +2937,6 @@ fn estimate_socketed_rune_counts(total_sockets: Option<u32>, mods: &[ParsedItemM
     if non_bonded_lines == 0 && bonded_lines == 0 {
         return (0, 0);
     }
-    // Bonded lines pair with their socketed rune; estimate socketed runes cleanly without double-counting
     let estimated = if non_bonded_lines > 0 {
         non_bonded_lines.max(bonded_lines)
     } else {
@@ -1592,8 +2949,10 @@ fn estimate_socketed_rune_counts(total_sockets: Option<u32>, mods: &[ParsedItemM
     (clamped, bonded_lines)
 }
 
-fn strip_known_mod_tag(line: &str) -> (String, Option<&'static str>) {
-    // Tags that assign a specific PoE 2 trade2 stat group
+fn strip_known_mod_tag_locale(
+    line: &str,
+    pack: &ClipboardLocalePack,
+) -> (String, Option<&'static str>) {
     const GROUP_TAGS: [(&str, &str); 7] = [
         ("(implicit)", "implicit"),
         ("(enchant)", "enchant"),
@@ -1603,7 +2962,6 @@ fn strip_known_mod_tag(line: &str) -> (String, Option<&'static str>) {
         ("(desecrated)", "desecrated"),
         ("(crafted)", "crafted"),
     ];
-    // PoE 2 1.0 cosmetic/origin suffix tags whose stats live in explicit/fractured/implicit/enchant
     const AUX_TAGS: [&str; 6] = [
         "(forgemark)",
         "(bloodmark)",
@@ -1616,14 +2974,23 @@ fn strip_known_mod_tag(line: &str) -> (String, Option<&'static str>) {
     let mut current = line.trim().to_string();
     let mut detected_group: Option<&'static str> = None;
 
+    let locale_groups: [(&[String], &str); 6] = [
+        (&pack.group_suffixes.implicit, "implicit"),
+        (&pack.group_suffixes.enchant, "enchant"),
+        (&pack.group_suffixes.rune, "rune"),
+        (&pack.group_suffixes.fractured, "fractured"),
+        (&pack.group_suffixes.desecrated, "desecrated"),
+        (&pack.group_suffixes.crafted, "crafted"),
+    ];
+
     loop {
-        let lower = current.to_ascii_lowercase();
+        let lower = current.to_lowercase();
         let mut stripped_any = false;
 
         for (suffix, group) in GROUP_TAGS {
             if lower.ends_with(suffix) {
-                let cut = current.len().saturating_sub(suffix.len());
-                current = current[..cut].trim().to_string();
+                let keep = current.chars().count().saturating_sub(suffix.chars().count());
+                current = current.chars().take(keep).collect::<String>().trim().to_string();
                 if detected_group.is_none() || detected_group == Some("explicit") {
                     detected_group = Some(group);
                 }
@@ -1635,10 +3002,36 @@ fn strip_known_mod_tag(line: &str) -> (String, Option<&'static str>) {
             continue;
         }
 
-        for suffix in AUX_TAGS {
-            if lower.ends_with(suffix) {
-                let cut = current.len().saturating_sub(suffix.len());
-                current = current[..cut].trim().to_string();
+        for (suffixes, group) in locale_groups {
+            for suf in suffixes {
+                let suf_low = suf.to_lowercase();
+                if !suf_low.is_empty() && lower.ends_with(&suf_low) {
+                    let keep = current.chars().count().saturating_sub(suf.chars().count());
+                    current = current.chars().take(keep).collect::<String>().trim().to_string();
+                    if detected_group.is_none() || detected_group == Some("explicit") {
+                        detected_group = Some(group);
+                    }
+                    stripped_any = true;
+                    break;
+                }
+            }
+            if stripped_any {
+                break;
+            }
+        }
+        if stripped_any {
+            continue;
+        }
+
+        for suffix in AUX_TAGS
+            .iter()
+            .copied()
+            .chain(pack.augmented_tokens.iter().map(String::as_str))
+        {
+            let suf_low = suffix.to_lowercase();
+            if !suf_low.is_empty() && lower.ends_with(&suf_low) {
+                let keep = current.chars().count().saturating_sub(suffix.chars().count());
+                current = current.chars().take(keep).collect::<String>().trim().to_string();
                 if detected_group.is_none() {
                     detected_group = Some("explicit");
                 }
@@ -1654,10 +3047,17 @@ fn strip_known_mod_tag(line: &str) -> (String, Option<&'static str>) {
     (current, detected_group)
 }
 
-/// Strips inline `Ctrl+Alt+C` roll range annotations like `179(170-179)%` -> `179%`
-/// or `Adds 24(20-26) to 48(42-52) Physical Damage` -> `Adds 24 to 48 Physical Damage`,
+/// Strips inline `Ctrl+Alt+C` roll range annotations like `179(170-179)%` -> `179%`,
+/// descending ranges `29(30-25)%` -> `29%`, or negative ranges `-10(-12--8)%` -> `-10%`,
 /// recording each `(min, max)` roll range.
 pub fn strip_inline_roll_ranges(input: &str) -> (String, Vec<ModRollRange>) {
+    strip_inline_roll_ranges_locale(input, false)
+}
+
+fn strip_inline_roll_ranges_locale(
+    input: &str,
+    decimal_comma: bool,
+) -> (String, Vec<ModRollRange>) {
     let mut out = String::with_capacity(input.len());
     let mut ranges = Vec::new();
     let bytes = input.as_bytes();
@@ -1667,8 +3067,11 @@ pub fn strip_inline_roll_ranges(input: &str) -> (String, Vec<ModRollRange>) {
         if bytes[i] == b'(' {
             if let Some(close_rel) = input[i + 1..].find(')') {
                 let inside = &input[i + 1..i + 1 + close_rel];
-                if let Some((min, max)) = parse_roll_range_pair(inside) {
-                    ranges.push(ModRollRange { min, max });
+                if let Some((a, b)) = parse_roll_range_pair_locale(inside, decimal_comma) {
+                    ranges.push(ModRollRange {
+                        min: a.min(b),
+                        max: a.max(b),
+                    });
                     i += close_rel + 2;
                     continue;
                 }
@@ -1682,8 +3085,8 @@ pub fn strip_inline_roll_ranges(input: &str) -> (String, Vec<ModRollRange>) {
     (out, ranges)
 }
 
-fn parse_roll_range_pair(inside: &str) -> Option<(f64, f64)> {
-    let normalized = inside.trim().replace('−', "-");
+fn parse_roll_range_pair_locale(inside: &str, decimal_comma: bool) -> Option<(f64, f64)> {
+    let normalized = normalize_numeric_token(inside.trim(), decimal_comma);
     let s = normalized.as_str();
     if s.is_empty() {
         return None;
@@ -1704,7 +3107,11 @@ fn parse_roll_range_pair(inside: &str) -> Option<(f64, f64)> {
 }
 
 pub fn extract_numbers(text: &str) -> Vec<f64> {
-    let normalized = text.replace('−', "-");
+    extract_numbers_locale(text, false)
+}
+
+pub fn extract_numbers_locale(text: &str, decimal_comma: bool) -> Vec<f64> {
+    let normalized = normalize_numeric_token(text, decimal_comma);
     let mut nums = Vec::new();
     let chars: Vec<char> = normalized.chars().collect();
     let mut i = 0usize;
@@ -1722,7 +3129,11 @@ pub fn extract_numbers(text: &str) -> Vec<f64> {
             while i < chars.len() {
                 if chars[i].is_ascii_digit() {
                     i += 1;
-                } else if chars[i] == '.' && !seen_dot && i + 1 < chars.len() && chars[i + 1].is_ascii_digit() {
+                } else if chars[i] == '.'
+                    && !seen_dot
+                    && i + 1 < chars.len()
+                    && chars[i + 1].is_ascii_digit()
+                {
                     seen_dot = true;
                     i += 1;
                 } else {
@@ -1757,18 +3168,28 @@ fn compute_primary_value(text: &str, values: &[f64]) -> Option<f64> {
     }
 }
 
-fn parse_quality_line(line: &str) -> Option<(Option<String>, i32)> {
-    if let Some(rest) = line.strip_prefix("Quality:") {
-        let digits: String = rest.chars().filter(|c| c.is_ascii_digit()).collect();
-        return digits.parse::<i32>().ok().map(|v| (None, v));
+fn parse_quality_line_locale(
+    line: &str,
+    pack: &ClipboardLocalePack,
+) -> Option<(Option<String>, i32)> {
+    let (k, v) = split_localized_kv(line)?;
+    let k_trim = trim_unicode_spaces(k);
+    if label_matches_any(k_trim, &pack.quality_labels) || k_trim.eq_ignore_ascii_case("Quality") {
+        let norm = normalize_numeric_token(v, false);
+        let digits: String = norm.chars().filter(|c| c.is_ascii_digit()).collect();
+        return digits.parse::<i32>().ok().map(|val| (None, val));
     }
-    if let Some(rest) = line.strip_prefix("Quality (") {
-        if let Some((q_type, after)) = rest.split_once("):") {
-            let digits: String = after.chars().filter(|c| c.is_ascii_digit()).collect();
-            return digits
-                .parse::<i32>()
-                .ok()
-                .map(|v| (Some(q_type.trim().to_string()), v));
+    // Catalyst quality form: `Quality (Defence Modifiers): +40%` (or localized equivalent)
+    if let Some((base_k, after_open)) = k_trim.split_once('(') {
+        let base_k = trim_unicode_spaces(base_k);
+        if (label_matches_any(base_k, &pack.quality_labels)
+            || base_k.eq_ignore_ascii_case("Quality"))
+            && after_open.ends_with(')')
+        {
+            let q_type = after_open[..after_open.len() - 1].trim().to_string();
+            let norm = normalize_numeric_token(v, false);
+            let digits: String = norm.chars().filter(|c| c.is_ascii_digit()).collect();
+            return digits.parse::<i32>().ok().map(|val| (Some(q_type), val));
         }
     }
     None
@@ -1792,18 +3213,21 @@ fn count_poe2_sockets(rest: &str) -> u32 {
         .count() as u32
 }
 
-fn extract_damage_ranges(rest: &str) -> Vec<(f64, f64)> {
+fn extract_damage_ranges_locale(rest: &str, decimal_comma: bool) -> Vec<(f64, f64)> {
     let mut out = Vec::new();
     for segment in rest.split(',') {
-        let cleaned = segment
-            .replace("(augmented)", "")
-            .replace("(fire)", "")
-            .replace("(cold)", "")
-            .replace("(lightning)", "")
-            .trim()
-            .to_string();
-        if let Some((a_s, b_s)) = cleaned.split_once('-') {
-            if let (Ok(a), Ok(b)) = (a_s.trim().parse::<f64>(), b_s.trim().parse::<f64>()) {
+        let cleaned = normalize_numeric_token(
+            &segment
+                .replace("(augmented)", "")
+                .replace("(fire)", "")
+                .replace("(cold)", "")
+                .replace("(lightning)", ""),
+            decimal_comma,
+        );
+        if let Some((a_s, b_s)) = cleaned.trim().split_once('-') {
+            let a_nums = extract_numbers_locale(a_s, false);
+            let b_nums = extract_numbers_locale(b_s, false);
+            if let (Some(&a), Some(&b)) = (a_nums.last(), b_nums.first()) {
                 if a.is_finite() && b.is_finite() {
                     out.push((a, b));
                 }
@@ -1814,7 +3238,12 @@ fn extract_damage_ranges(rest: &str) -> Vec<(f64, f64)> {
 }
 
 fn parse_leading_i32(rest: &str) -> Result<i32, std::num::ParseIntError> {
-    let token: String = rest
+    parse_leading_i32_locale(rest)
+}
+
+fn parse_leading_i32_locale(rest: &str) -> Result<i32, std::num::ParseIntError> {
+    let norm = normalize_numeric_token(rest, false);
+    let token: String = norm
         .trim()
         .chars()
         .skip_while(|c| !c.is_ascii_digit() && *c != '-')
@@ -1823,10 +3252,11 @@ fn parse_leading_i32(rest: &str) -> Result<i32, std::num::ParseIntError> {
     token.parse::<i32>()
 }
 
-fn parse_first_f64(rest: &str) -> Option<f64> {
-    extract_numbers(rest).into_iter().next()
+fn parse_first_f64_locale(rest: &str, decimal_comma: bool) -> Option<f64> {
+    extract_numbers_locale(rest, decimal_comma).into_iter().next()
 }
 
+#[cfg(test)]
 fn strip_prefix_ignore_ascii_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
     let head = s.get(..prefix.len())?;
     if head.eq_ignore_ascii_case(prefix) {
@@ -2018,11 +3448,11 @@ pub fn infer_trade_category(
     {
         return Some("jewel".to_string());
     }
-    if cls.contains("waystone") || base.contains("waystone") {
-        return Some("map.waystone".to_string());
-    }
-    if cls.contains("tablet") || base.contains("tablet") {
+    if is_tablet_text(base_type, item_class, None) {
         return Some("map.tablet".to_string());
+    }
+    if is_waystone_text(base_type, item_class, None) {
+        return Some("map.waystone".to_string());
     }
     if cls.contains("helmet")
         || base.contains("tiara")

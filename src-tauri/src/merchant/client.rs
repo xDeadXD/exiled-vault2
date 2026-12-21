@@ -379,21 +379,34 @@ pub fn clean_poe2_markup(raw: &str) -> String {
     out
 }
 
-pub fn extract_str_array(val: Option<&Value>) -> Vec<String> {
+/// Preserves exact array indices (mapping empty/null slots to `None`) so `extended.hashes`
+/// index lookups never drift when an earlier listing description is blank or non-string.
+pub fn extract_indexed_str_array(val: Option<&Value>) -> Vec<Option<String>> {
     val.and_then(Value::as_array)
         .map(|arr| {
             arr.iter()
-                .filter_map(|entry| {
-                    entry
+                .map(|entry| {
+                    let raw = entry
                         .as_str()
                         .or_else(|| entry.get("description").and_then(Value::as_str))
-                        .or_else(|| entry.get("text").and_then(Value::as_str))
+                        .or_else(|| entry.get("text").and_then(Value::as_str))?;
+                    let cleaned = clean_poe2_markup(raw.trim());
+                    if cleaned.is_empty() {
+                        None
+                    } else {
+                        Some(cleaned)
+                    }
                 })
-                .map(|s| clean_poe2_markup(s.trim()))
-                .filter(|s| !s.is_empty())
                 .collect()
         })
         .unwrap_or_default()
+}
+
+pub fn extract_str_array(val: Option<&Value>) -> Vec<String> {
+    extract_indexed_str_array(val)
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 pub fn format_poe_kv_array(val: Option<&Value>) -> Vec<String> {

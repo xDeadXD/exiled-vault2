@@ -8,8 +8,8 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tracing::{info, warn};
 
 use crate::clipboard::{
-    parse_poe2_clipboard_item, read_clipboard_text, trigger_single_game_copy_and_read,
-    GameCopyOutcome, RichItemMetadata,
+    parse_poe2_clipboard_item, read_clipboard_text_with_open_retry,
+    trigger_single_game_copy_and_read_bound, GameCopyOutcome, RichItemMetadata,
 };
 use crate::db::{unix_timestamp, Database, HotkeyConfig};
 use crate::error::{AppError, AppResult};
@@ -21,7 +21,8 @@ use crate::state::{
 };
 use crate::win32::{
     align_hud_to_physical_rect, align_hud_to_primary_monitor, clamp_drawer_origin,
-    exclude_window_from_capture, get_cursor_physical_pos, GameRect,
+    exclude_window_from_capture, focus_bound_game_window, get_cursor_physical_pos,
+    is_current_process_foreground, verify_foreground_game_binding, ForegroundGameBinding, GameRect,
 };
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -101,15 +102,33 @@ pub fn set_hud_edit_mode_internal(app: &AppHandle, enabled: bool) -> AppResult<b
 /// Opens the Ctrl+D Price Check popup exclusively inside the transparent `hud` window,
 /// anchored near the cursor (clamped to the game/monitor physical rect) and making ONLY
 /// the `hud` window interactive—never popping open the 1280x800 `main` window.
+/// Checks foreground ownership FIRST (ExileVault II or validated PoE 2) before reading
+/// the clipboard at most once.
 pub fn open_price_check_in_hud(app: &AppHandle) -> AppResult<PriceCheckAnchorPayload> {
-    let raw_clip = read_clipboard_text().ok().filter(|s| !s.trim().is_empty());
-    open_price_check_in_hud_with_text(app, raw_clip, "manual")
+    let binding = crate::win32::query_game_window_state().foreground_binding();
+    let app_owned = is_current_process_foreground();
+    if !app_owned && binding.is_none() {
+        return Err(AppError::InvalidInput(
+            "Focus ExileVault II or Path of Exile 2 before opening Price Check.".to_string(),
+        ));
+    }
+    let raw_clip = read_clipboard_text_with_open_retry(|| {
+        if let Some(b) = binding {
+            verify_foreground_game_binding(b)
+        } else {
+            is_current_process_foreground()
+        }
+    })
+    .ok()
+    .flatten();
+    open_price_check_in_hud_with_text(app, raw_clip, "manual", binding)
 }
 
 pub fn open_price_check_in_hud_with_text(
     app: &AppHandle,
     raw_clipboard_text: Option<String>,
     source: &str,
+    bound_game: Option<ForegroundGameBinding>,
 ) -> AppResult<PriceCheckAnchorPayload> {
     let state = app.state::<OverlayRuntimeState>();
     let (game_bounds, game_dpi_scale) = {
@@ -171,8 +190,10 @@ pub fn open_price_check_in_hud_with_text(
         source: source.to_string(),
     };
 
-    let lost_focus =
-        || source == "hotkey" && !crate::win32::query_game_window_state().in_foreground();
+    let lost_focus = || {
+        source == "hotkey"
+            && !bound_game.is_some_and(verify_foreground_game_binding)
+    };
     if lost_focus() {
         return Ok(payload);
     }
@@ -240,10 +261,11 @@ fn spawn_price_check_hotkey_flow(app: AppHandle) {
 
         // Re-query live Win32 foreground state immediately so a <250ms Alt-Tab to CS2, browser,
         // or desktop NEVER receives synthetic Ctrl+Alt+C or a focus-stealing HUD popup.
-        let (live_gw, ev_focused) = tokio::task::spawn_blocking(|| {
+        let hud_app = app.clone();
+        let (live_gw, hud_focused) = tokio::task::spawn_blocking(move || {
             (
                 crate::win32::query_game_window_state(),
-                crate::win32::is_current_process_foreground(),
+                crate::win32::is_hud_window_foreground(&hud_app),
             )
         })
         .await
@@ -254,18 +276,23 @@ fn spawn_price_check_hotkey_flow(app: AppHandle) {
         }
 
         let mut recheck_from_open_popup = false;
-        if !live_gw.focused {
-            // Strict CS2/desktop safety: only allow re-check when ExileVault's Price Check popup
-            // is open AND ExileVault itself is the foreground process (no unrelated app focused).
-            if !(was_price_check_open && ev_focused) {
+        let bound_game = if let Some(binding) = live_gw.foreground_binding() {
+            binding
+        } else {
+            // Strict CS2/desktop safety: only allow re-check when ExileVault's own HUD Price Check
+            // popup is open AND the HUD window itself is focused (never main window or another app).
+            let Some(target_binding) = live_gw.detected_binding() else {
+                return;
+            };
+            if !(was_price_check_open && hud_focused) {
                 return;
             }
             recheck_from_open_popup = true;
             let handle = app.clone();
             if !tokio::task::spawn_blocking(move || {
                 popup_open(&handle)
-                    && crate::win32::is_current_process_foreground()
-                    && crate::win32::focus_game_window()
+                    && crate::win32::is_hud_window_foreground(&handle)
+                    && focus_bound_game_window(target_binding)
             })
             .await
             .unwrap_or(false)
@@ -273,13 +300,15 @@ fn spawn_price_check_hotkey_flow(app: AppHandle) {
                 return;
             }
             tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-            let after_gw = tokio::task::spawn_blocking(crate::win32::query_game_window_state)
-                .await
-                .unwrap_or_default();
-            if !(after_gw.detected && after_gw.focused && !after_gw.minimized) {
+            let still_bound =
+                tokio::task::spawn_blocking(move || verify_foreground_game_binding(target_binding))
+                    .await
+                    .unwrap_or(false);
+            if !still_bound {
                 return;
             }
-        }
+            target_binding
+        };
 
         let auto_copy = app
             .try_state::<Database>()
@@ -288,7 +317,11 @@ fn spawn_price_check_hotkey_flow(app: AppHandle) {
             .unwrap_or(true);
 
         let text = if auto_copy {
-            match tokio::task::spawn_blocking(trigger_single_game_copy_and_read).await {
+            match tokio::task::spawn_blocking(move || {
+                trigger_single_game_copy_and_read_bound(bound_game)
+            })
+            .await
+            {
                 Ok(Ok(GameCopyOutcome::Copied(text))) => Some(text),
                 Ok(Ok(GameCopyOutcome::NoItemUnderCursor)) => None,
                 Ok(Err(e)) => {
@@ -301,13 +334,22 @@ fn spawn_price_check_hotkey_flow(app: AppHandle) {
                 }
             }
         } else {
-            read_clipboard_text().ok().filter(|s| !s.trim().is_empty())
+            match tokio::task::spawn_blocking(move || {
+                read_clipboard_text_with_open_retry(|| verify_foreground_game_binding(bound_game))
+                    .ok()
+                    .flatten()
+            })
+            .await
+            {
+                Ok(val) => val,
+                Err(_) => return,
+            }
         };
 
-        // Check at delivery, even if the main thread was busy throughout the clipboard poll.
+        // Check exact bound game foreground at delivery, even if the main thread was busy.
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || {
-            if !crate::win32::query_game_window_state().in_foreground() {
+            if !verify_foreground_game_binding(bound_game) {
                 return;
             }
             if auto_copy && text.is_none() {
@@ -320,7 +362,9 @@ fn spawn_price_check_hotkey_flow(app: AppHandle) {
                         1500,
                     );
                 }
-            } else if let Err(e) = open_price_check_in_hud_with_text(&handle, text, "hotkey") {
+            } else if let Err(e) =
+                open_price_check_in_hud_with_text(&handle, text, "hotkey", Some(bound_game))
+            {
                 warn!("price_check hotkey failed: {e}");
             }
         });
@@ -352,15 +396,30 @@ pub fn close_price_check_in_hud(app: &AppHandle, refocus_game: bool) -> AppResul
 
 /// Triggers the compact 1-second `Ctrl+Shift+B` Purchase Capture bar.
 pub fn trigger_purchase_capture(app: &AppHandle) -> AppResult<()> {
-    let (parsed_item, raw_error) =
-        match read_clipboard_text().and_then(|t| parse_poe2_clipboard_item(&t)) {
+    let game = crate::win32::query_game_window_state();
+    let Some(binding) = game.foreground_binding() else {
+        return Ok(());
+    };
+
+    let clip = read_clipboard_text_with_open_retry(|| verify_foreground_game_binding(binding));
+    if !verify_foreground_game_binding(binding) {
+        return Ok(());
+    }
+
+    let (parsed_item, raw_error) = match clip {
+        Ok(Some(t)) => match parse_poe2_clipboard_item(&t) {
             Ok(item) => (Some(item), None),
             Err(err) => (None, Some(err.to_string())),
-        };
+        },
+        Ok(None) => (
+            None,
+            Some("Clipboard is empty. Hover an item in PoE 2 and press Ctrl+C first.".to_string()),
+        ),
+        Err(err) => (None, Some(err.to_string())),
+    };
 
     let state = app.state::<OverlayRuntimeState>();
-    let game = crate::win32::query_game_window_state();
-    if !game.in_foreground() {
+    if !verify_foreground_game_binding(binding) {
         return Ok(());
     }
     {
@@ -378,11 +437,11 @@ pub fn trigger_purchase_capture(app: &AppHandle) -> AppResult<()> {
         }
         sync_hud_interactivity(app)?;
         if let Some(hud) = app.get_webview_window("hud") {
-            if !crate::win32::query_game_window_state().in_foreground() {
+            if !verify_foreground_game_binding(binding) {
                 return close_purchase_capture_in_hud(app, false);
             }
             let _ = hud.show();
-            if !crate::win32::query_game_window_state().in_foreground()
+            if !verify_foreground_game_binding(binding)
                 && !crate::win32::is_current_process_foreground()
             {
                 return close_purchase_capture_in_hud(app, false);
@@ -422,22 +481,44 @@ pub fn close_purchase_capture_in_hud(app: &AppHandle, refocus_game: bool) -> App
 /// Scans the currently copied PoE 2 clipboard item (`Ctrl+Shift+C`) into local SQLite
 /// `stash_clipboard_items` for non-public stash tab tracking.
 pub fn trigger_stash_clipboard_scan(app: &AppHandle) -> AppResult<()> {
+    let Some(binding) = crate::win32::query_game_window_state().foreground_binding() else {
+        return Ok(());
+    };
     let db = app.state::<Database>();
     let stash = app.state::<StashService>();
     let league = db.get_settings()?.league;
 
-    let payload = match read_clipboard_text()
-        .and_then(|raw| stash.scan_clipboard_text(&db, &league, None, &raw))
-    {
-        Ok(rec) => ClipboardStashScanPayload {
-            success: true,
-            item_name: Some(rec.name.clone()),
-            stack_size: rec.stack_size,
-            tab_name: rec.tab_name.clone(),
-            message: format!(
-                "Scanned {}× {} into '{}'. Refresh Stash Snapshot to value.",
-                rec.stack_size, rec.name, rec.tab_name
-            ),
+    let clip = read_clipboard_text_with_open_retry(|| verify_foreground_game_binding(binding));
+    if !verify_foreground_game_binding(binding) {
+        return Ok(());
+    }
+
+    let payload = match clip {
+        Ok(Some(raw)) => match stash.scan_clipboard_text(&db, &league, None, &raw) {
+            Ok(rec) => ClipboardStashScanPayload {
+                success: true,
+                item_name: Some(rec.name.clone()),
+                stack_size: rec.stack_size,
+                tab_name: rec.tab_name.clone(),
+                message: format!(
+                    "Scanned {}× {} into '{}'. Refresh Stash Snapshot to value.",
+                    rec.stack_size, rec.name, rec.tab_name
+                ),
+            },
+            Err(err) => ClipboardStashScanPayload {
+                success: false,
+                item_name: None,
+                stack_size: 0,
+                tab_name: "Clipboard Scan".to_string(),
+                message: err.to_string(),
+            },
+        },
+        Ok(None) => ClipboardStashScanPayload {
+            success: false,
+            item_name: None,
+            stack_size: 0,
+            tab_name: "Clipboard Scan".to_string(),
+            message: "Clipboard is empty. Copy an item in PoE 2 first.".to_string(),
         },
         Err(err) => ClipboardStashScanPayload {
             success: false,
@@ -744,6 +825,23 @@ pub fn sync_runtime_hotkeys(app: &AppHandle) {
     });
 }
 
+pub fn eligible_hotkey_action(
+    action: &str,
+    game: &crate::win32::GameWindowState,
+    app_focused: bool,
+    hud_focused: bool,
+    popup: bool,
+    preview: bool,
+) -> bool {
+    game.in_foreground()
+        || match action {
+            "toggle_main" | "toggle_hud_edit" => app_focused && (game.detected || preview),
+            "price_check" => hud_focused && popup && game.detected && !game.minimized,
+            _ => false,
+        }
+}
+
+#[cfg(test)]
 fn eligible(
     action: &str,
     game: &crate::win32::GameWindowState,
@@ -751,13 +849,7 @@ fn eligible(
     popup: bool,
     preview: bool,
 ) -> bool {
-    game.in_foreground()
-        || (app_focused
-            && match action {
-                "toggle_main" | "toggle_hud_edit" => game.detected || preview,
-                "price_check" => popup && game.detected && !game.minimized,
-                _ => false,
-            })
+    eligible_hotkey_action(action, game, app_focused, app_focused, popup, preview)
 }
 
 fn popup_open(app: &AppHandle) -> bool {
@@ -784,10 +876,12 @@ fn reconcile_hotkeys(app: &AppHandle) {
 
     let game = crate::win32::query_game_window_state();
     let focused = crate::win32::is_current_process_foreground();
-    if eligible(
+    let hud_focused = crate::win32::is_hud_window_foreground(app);
+    if eligible_hotkey_action(
         "toggle_main",
         &game,
         focused,
+        hud_focused,
         false,
         settings.hud_dev_preview,
     ) {
@@ -795,7 +889,7 @@ fn reconcile_hotkeys(app: &AppHandle) {
         push_unique("toggle_hud_edit", &cfg.toggle_hud_edit);
     }
 
-    if eligible("price_check", &game, focused, popup_open(app), false) {
+    if eligible_hotkey_action("price_check", &game, focused, hud_focused, popup_open(app), false) {
         push_unique("price_check", &cfg.price_check);
     }
 
@@ -859,10 +953,11 @@ fn reconcile_hotkeys(app: &AppHandle) {
                     .state::<Database>()
                     .get_settings()
                     .is_ok_and(|s| s.hud_dev_preview);
-            if !eligible(
+            if !eligible_hotkey_action(
                 action,
                 &crate::win32::query_game_window_state(),
                 crate::win32::is_current_process_foreground(),
+                crate::win32::is_hud_window_foreground(app_handle),
                 popup_open(app_handle),
                 preview,
             ) {
@@ -946,9 +1041,13 @@ fn reconcile_hotkeys(app: &AppHandle) {
 
                     match cmd_result {
                         Ok(command) => {
+                            let Some(window) = app_handle.get_window("main") else {
+                                warn!("Chat macro skipped because the main window is unavailable");
+                                return;
+                            };
                             tauri::async_runtime::spawn(async move {
                                 let res = tokio::task::spawn_blocking(move || {
-                                    chat_macro::send_chat_command_to_poe2(&command)
+                                    chat_macro::send_chat_command_to_poe2(&window, &command)
                                 })
                                 .await;
                                 if let Ok(Err(err)) = res {

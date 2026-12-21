@@ -1,0 +1,1918 @@
+{
+  "result": [
+    {
+      "id": "explicit",
+      "label": "Explicit",
+      "entries": [
+        {
+          "id": "explicit.stat_1050105434",
+          "text": "# to maximum Mana",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3299347043",
+          "text": "# to maximum Life",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_4220027924",
+          "text": "#% to Cold Resistance",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3372524247",
+          "text": "#% to Fire Resistance",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1671376347",
+          "text": "#% to Lightning Resistance",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_328541901",
+          "text": "# to Intelligence",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3917489142",
+          "text": "#% increased Rarity of Items found",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3261801346",
+          "text": "# to Dexterity",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_4080418644",
+          "text": "# to Strength",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_789117908",
+          "text": "#% increased Mana Regeneration Rate",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3981240776",
+          "text": "# to Spirit",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2250533757",
+          "text": "#% increased Movement Speed",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1379411836",
+          "text": "# to all Attributes",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1940865751",
+          "text": "Adds # to # Physical Damage",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2162097452",
+          "text": "# to Level of all Minion Skills",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_518292764",
+          "text": "#% to Critical Hit Chance",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3015669065",
+          "text": "Gain #% of Damage as Extra Fire Damage",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3984865854",
+          "text": "#% increased Spirit",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_680068163",
+          "text": "#% increased Stun Threshold",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3585532255",
+          "text": "#% increased Charm Charges gained",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2748665614",
+          "text": "#% increased maximum Mana",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2753083623",
+          "text": "Monsters have #% increased Critical Hit Chance",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_57326096",
+          "text": "Monsters have #% Critical Damage Bonus",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_95249895",
+          "text": "#% more Monster Life",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1054098949",
+          "text": "+#% Monster Elemental Resistances",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1994551050",
+          "text": "Monsters have #% increased Ailment Threshold",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_4101943684",
+          "text": "Monsters have #% increased Stun Threshold",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3909654181",
+          "text": "Monsters have #% increased Attack, Cast and Movement Speed",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_92381065",
+          "text": "Monsters deal #% of Damage as Extra Fire",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_211727",
+          "text": "Monsters deal #% of Damage as Extra Cold",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1890519597",
+          "text": "#% increased Monster Damage",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_554690751",
+          "text": "Players are periodically Cursed with Elemental Weakness",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2029171424",
+          "text": "Players are periodically Cursed with Enfeeble",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1629357380",
+          "text": "Players are periodically Cursed with Temporal Chains",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_512071314",
+          "text": "Monsters deal #% of Damage as Extra Lightning",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_95221307",
+          "text": "Monsters have #% chance to Poison on Hit",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1570770415",
+          "text": "#% reduced Charm Charges used",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_133340941",
+          "text": "Area has patches of Ignited Ground",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_115425161",
+          "text": "Monsters have #% increased Stun Buildup",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2570249991",
+          "text": "Monsters are Evasive",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_4181072906",
+          "text": "Players have #% less Recovery Rate of Life and Energy Shield",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2549889921",
+          "text": "Players gain #% reduced Flask Charges",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2539290279",
+          "text": "Monsters are Armoured",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3877264671",
+          "text": "Monster have #% increased Elemental Ailment Application",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2887760183",
+          "text": "Monsters gain #% of maximum Life as Extra maximum Energy Shield",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3376488707",
+          "text": "#% maximum Player Resistances",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1898978455",
+          "text": "Monster Damage Penetrates #% Elemental Resistances",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2506820610",
+          "text": "Monsters have #% chance to inflict Bleeding on Hit",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_337935900",
+          "text": "Monsters take #% reduced Extra Damage from Critical Hits",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_349586058",
+          "text": "Area has patches of Chilled Ground",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3477720557",
+          "text": "Area has patches of Shocked Ground",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1200678966",
+          "text": "#% increased bonuses gained from Equipped Quiver",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1879340377",
+          "text": "Monsters Break Armour equal to #% of Physical Damage dealt",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_941368244",
+          "text": "Players have #% more Cooldown Recovery Rate",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1588049749",
+          "text": "Monsters have #% increased Accuracy Rating",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3796523155",
+          "text": "#% less effect of Curses on Monsters",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2200661314",
+          "text": "Monsters deal #% of Damage as Extra Chaos",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_434750362",
+          "text": "#% increased Area of Effect for Attacks per 10 Intelligence",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_889691035",
+          "text": "#% increased Attack Speed per 10 Dexterity",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1791136590",
+          "text": "#% increased Weapon Damage per 10 Strength",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1309819744",
+          "text": "Monsters fire # additional Projectiles",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3523867985",
+          "text": "#% increased Armour, Evasion and Energy Shield",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1708461270",
+          "text": "Monsters have #% increased Area of Effect",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3676141501",
+          "text": "#% to Maximum Cold Resistance",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2480498143",
+          "text": "#% of Skill Mana Costs Converted to Life Costs",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2550456553",
+          "text": "Rare Monsters have # additional Modifier",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3398787959",
+          "text": "Gain #% of Damage as Extra Chaos Damage",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2153364323",
+          "text": "# Intelligence Requirement",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1631928082",
+          "text": "Increases and Reductions to Minion Damage also affect you",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1769611692",
+          "text": "Delirium Fog in Area applies #% increased Deliriousness to Players",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1769611692",
+          "text": "Delirium Fog in Map applies #% increased Deliriousness to Players",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_4163415912",
+          "text": "# to Spirit per Socket filled",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3885501357",
+          "text": "#% increased bonuses gained from right Equipped Ring",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_513747733",
+          "text": "#% increased bonuses gained from left Equipped Ring",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_243380454",
+          "text": "# additional Rare Monsters are spawned from Abysses",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_243380454",
+          "text": "# additional Rare Monsters are spawned from Abysses in Map",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1451444093",
+          "text": "Bifurcates Critical Hits",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_944630113",
+          "text": "Abysses spawn #% increased Monsters",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_944630113",
+          "text": "Abysses in Map spawn #% increased Monsters",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3441651621",
+          "text": "# Physical Damage taken from Attack Hits",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3081479811",
+          "text": "Allies in your Presence Regenerate #% of their Maximum Life per second",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2173791158",
+          "text": "Allies in your Presence Gain #% of Damage as Extra Fire Damage",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2786852525",
+          "text": "Enemies in your Presence Resist Elemental Damage based on their Lowest Resistance",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_258955603",
+          "text": "Alternating every 5 seconds:\nTake #% more Damage from Hits\nTake #% more Damage over time",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1811098987",
+          "text": "Engage applies Parried on Hit while in Off-hand\n Hits do not remove the Parried Debuff while in your Main Hand\n All Hits count as Consuming the Parried Debuff while in your Main Hand",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2913235441",
+          "text": "When you kill a Rare monster, you gain its Modifiers for 60 seconds",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3490187949",
+          "text": "Area contains # additional Abysses",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3490187949",
+          "text": "Map contains # additional Abysses",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2741291867",
+          "text": "Area is overrun by the Abyssal",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2741291867",
+          "text": "Map is overrun by the Abyssal",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_548198834",
+          "text": "#% increased Melee Strike Range with this weapon",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_360553763",
+          "text": "Abyssal Monsters have increased Difficulty and Reward for each closed Pit",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_360553763",
+          "text": "Abyssal Monsters in Map have increased Difficulty and Reward for each closed Pit",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_150391334",
+          "text": "# to maximum Life per Socket filled",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3679769182",
+          "text": "# to Stun Threshold per Socket filled",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1580426064",
+          "text": "Cannot use Life Flasks\nNon-Unique Life Flasks apply their Effects constantly\nRecovery from Life Flasks cannot be Instant\nRecovery from your Life Flasks cannot be applied to anything other than you",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_4151994709",
+          "text": "Notable Passive Skills in Radius also grant #% to Maximum Fire Resistance",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2466011626",
+          "text": "#% chance for Lightning Damage with Hits to be Lucky",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2996245527",
+          "text": "You cannot be Chilled or Frozen",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_746505085",
+          "text": "Reflects opposite Ring",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2264240911",
+          "text": "Small Passive Skills in Radius also grant #% to Chaos Resistance",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1523029617",
+          "text": "Grants Skill: Purity of Fire",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1416292992",
+          "text": "Has # Charm Slot",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_436406826",
+          "text": "Players are Marked for Death for # seconds\nafter killing a Rare or Unique monster",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2278777540",
+          "text": "Abysses lead to an Abyssal Depths",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2975078312",
+          "text": "Abyssal Monsters grant #% increased Experience",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1388221282",
+          "text": "Abyss Cracks have #% chance to spawn all Monsters as at least Magic",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_4157613372",
+          "text": "Abyss Pits have #% chance to spawn all Monsters as at least Magic",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1168851547",
+          "text": "Natural Rare Monsters in Area have # extra Abyssal Modifier",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1751584857",
+          "text": "Monsters inflict # Grasping Vine on Hit",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3190283174",
+          "text": "Area has patches of Mana Siphoning Ground",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1365079333",
+          "text": "Players steal the Eaten Souls of Slain Rare Monsters in Area",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1266185101",
+          "text": "Natural Rare Monsters in Area Eat the Souls of slain Monsters in their Presence",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2399592398",
+          "text": "Abysses lead to an Abyssal Boss",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2408625104",
+          "text": "Players and their Minions deal no damage for 3 out of every 10 seconds",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2880620593",
+          "text": "Final Strikes can be performed twice in succession",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3428124128",
+          "text": "Delirious Monsters Killed in Area provide #% increased Reward Progress",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3428124128",
+          "text": "Delirious Monsters Killed in Map provide #% increased Reward Progress",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2422708892|47759",
+          "text": "Passives in Radius of Whispers of Doom can be Allocated\nwithout being connected to your tree",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_448592698|220",
+          "text": "# to Level of all Wolf Pack Skills",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|62310",
+          "text": "Allocates Incendiary",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|40990",
+          "text": "Allocates Exposed to the Storm",
+          "type": "explicit"
+        }
+      ]
+    },
+    {
+      "id": "implicit",
+      "label": "Implicit",
+      "entries": [
+        {
+          "id": "implicit.stat_3917489142",
+          "text": "#% increased Rarity of Items found",
+          "type": "implicit"
+        },
+        {
+          "id": "implicit.stat_3981240776",
+          "text": "# to Spirit",
+          "type": "implicit"
+        },
+        {
+          "id": "implicit.stat_4220027924",
+          "text": "#% to Cold Resistance",
+          "type": "implicit"
+        },
+        {
+          "id": "implicit.stat_789117908",
+          "text": "#% increased Mana Regeneration Rate",
+          "type": "implicit"
+        },
+        {
+          "id": "implicit.stat_1671376347",
+          "text": "#% to Lightning Resistance",
+          "type": "implicit"
+        },
+        {
+          "id": "implicit.stat_3372524247",
+          "text": "#% to Fire Resistance",
+          "type": "implicit"
+        },
+        {
+          "id": "implicit.stat_1379411836",
+          "text": "# to all Attributes",
+          "type": "implicit"
+        },
+        {
+          "id": "implicit.stat_3299347043",
+          "text": "# to maximum Life",
+          "type": "implicit"
+        },
+        {
+          "id": "implicit.stat_3261801346",
+          "text": "# to Dexterity",
+          "type": "implicit"
+        },
+        {
+          "id": "implicit.stat_328541901",
+          "text": "# to Intelligence",
+          "type": "implicit"
+        },
+        {
+          "id": "implicit.stat_4080418644",
+          "text": "# to Strength",
+          "type": "implicit"
+        },
+        {
+          "id": "implicit.stat_1050105434",
+          "text": "# to maximum Mana",
+          "type": "implicit"
+        },
+        {
+          "id": "implicit.stat_1416292992",
+          "text": "Has # Charm Slot",
+          "type": "implicit"
+        },
+        {
+          "id": "implicit.stat_680068163",
+          "text": "#% increased Stun Threshold",
+          "type": "implicit"
+        },
+        {
+          "id": "implicit.stat_462041840",
+          "text": "#% of Flask Recovery applied Instantly",
+          "type": "implicit"
+        },
+        {
+          "id": "implicit.stat_548198834",
+          "text": "#% increased Melee Strike Range with this weapon",
+          "type": "implicit"
+        },
+        {
+          "id": "implicit.stat_1570770415",
+          "text": "#% reduced Charm Charges used",
+          "type": "implicit"
+        },
+        {
+          "id": "implicit.stat_3585532255",
+          "text": "#% increased Charm Charges gained",
+          "type": "implicit"
+        },
+        {
+          "id": "implicit.stat_2250533757",
+          "text": "#% increased Movement Speed",
+          "type": "implicit"
+        },
+        {
+          "id": "implicit.stat_2880620593",
+          "text": "Final Strikes can be performed twice in succession",
+          "type": "implicit"
+        },
+        {
+          "id": "implicit.stat_2748665614",
+          "text": "#% increased maximum Mana",
+          "type": "implicit"
+        },
+        {
+          "id": "implicit.stat_2480498143",
+          "text": "#% of Skill Mana Costs Converted to Life Costs",
+          "type": "implicit"
+        },
+        {
+          "id": "implicit.stat_3676141501",
+          "text": "#% to Maximum Cold Resistance",
+          "type": "implicit"
+        },
+        {
+          "id": "implicit.stat_2153364323",
+          "text": "# Intelligence Requirement",
+          "type": "implicit"
+        },
+        {
+          "id": "implicit.stat_1451444093",
+          "text": "Bifurcates Critical Hits",
+          "type": "implicit"
+        },
+        {
+          "id": "implicit.stat_1890519597",
+          "text": "#% increased Monster Damage",
+          "type": "implicit"
+        }
+      ]
+    },
+    {
+      "id": "fractured",
+      "label": "Fractured",
+      "entries": [
+        {
+          "id": "fractured.stat_3299347043",
+          "text": "# to maximum Life",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_1050105434",
+          "text": "# to maximum Mana",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_4220027924",
+          "text": "#% to Cold Resistance",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_3372524247",
+          "text": "#% to Fire Resistance",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_3261801346",
+          "text": "# to Dexterity",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_1940865751",
+          "text": "Adds # to # Physical Damage",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_3917489142",
+          "text": "#% increased Rarity of Items found",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_328541901",
+          "text": "# to Intelligence",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_4080418644",
+          "text": "# to Strength",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_3981240776",
+          "text": "# to Spirit",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_2162097452",
+          "text": "# to Level of all Minion Skills",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_2250533757",
+          "text": "#% increased Movement Speed",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_518292764",
+          "text": "#% to Critical Hit Chance",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_1523029617",
+          "text": "Grants Skill: Purity of Fire",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_1671376347",
+          "text": "#% to Lightning Resistance",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_1379411836",
+          "text": "# to all Attributes",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_3885501357",
+          "text": "#% increased bonuses gained from right Equipped Ring",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_3015669065",
+          "text": "Gain #% of Damage as Extra Fire Damage",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_513747733",
+          "text": "#% increased bonuses gained from left Equipped Ring",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_789117908",
+          "text": "#% increased Mana Regeneration Rate",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_2748665614",
+          "text": "#% increased maximum Mana",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_3585532255",
+          "text": "#% increased Charm Charges gained",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_1570770415",
+          "text": "#% reduced Charm Charges used",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_3984865854",
+          "text": "#% increased Spirit",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_1200678966",
+          "text": "#% increased bonuses gained from Equipped Quiver",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_3523867985",
+          "text": "#% increased Armour, Evasion and Energy Shield",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_680068163",
+          "text": "#% increased Stun Threshold",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_3676141501",
+          "text": "#% to Maximum Cold Resistance",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_2480498143",
+          "text": "#% of Skill Mana Costs Converted to Life Costs",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_2550456553",
+          "text": "Rare Monsters have # additional Modifier",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_4181072906",
+          "text": "Players have #% less Recovery Rate of Life and Energy Shield",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_554690751",
+          "text": "Players are periodically Cursed with Elemental Weakness",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_349586058",
+          "text": "Area has patches of Chilled Ground",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_512071314",
+          "text": "Monsters deal #% of Damage as Extra Lightning",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_2200661314",
+          "text": "Monsters deal #% of Damage as Extra Chaos",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_3477720557",
+          "text": "Area has patches of Shocked Ground",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_1898978455",
+          "text": "Monster Damage Penetrates #% Elemental Resistances",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_2570249991",
+          "text": "Monsters are Evasive",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_1588049749",
+          "text": "Monsters have #% increased Accuracy Rating",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_2887760183",
+          "text": "Monsters gain #% of maximum Life as Extra maximum Energy Shield",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_95249895",
+          "text": "#% more Monster Life",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_3376488707",
+          "text": "#% maximum Player Resistances",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_941368244",
+          "text": "Players have #% more Cooldown Recovery Rate",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_2549889921",
+          "text": "Players gain #% reduced Flask Charges",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_2029171424",
+          "text": "Players are periodically Cursed with Enfeeble",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_57326096",
+          "text": "Monsters have #% Critical Damage Bonus",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_1054098949",
+          "text": "+#% Monster Elemental Resistances",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_115425161",
+          "text": "Monsters have #% increased Stun Buildup",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_211727",
+          "text": "Monsters deal #% of Damage as Extra Cold",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_1629357380",
+          "text": "Players are periodically Cursed with Temporal Chains",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_95221307",
+          "text": "Monsters have #% chance to Poison on Hit",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_2753083623",
+          "text": "Monsters have #% increased Critical Hit Chance",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_92381065",
+          "text": "Monsters deal #% of Damage as Extra Fire",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_2539290279",
+          "text": "Monsters are Armoured",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_2506820610",
+          "text": "Monsters have #% chance to inflict Bleeding on Hit",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_3909654181",
+          "text": "Monsters have #% increased Attack, Cast and Movement Speed",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_4101943684",
+          "text": "Monsters have #% increased Stun Threshold",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_3877264671",
+          "text": "Monster have #% increased Elemental Ailment Application",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_133340941",
+          "text": "Area has patches of Ignited Ground",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_1890519597",
+          "text": "#% increased Monster Damage",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_3398787959",
+          "text": "Gain #% of Damage as Extra Chaos Damage",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_3796523155",
+          "text": "#% less effect of Curses on Monsters",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_1994551050",
+          "text": "Monsters have #% increased Ailment Threshold",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_1879340377",
+          "text": "Monsters Break Armour equal to #% of Physical Damage dealt",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_337935900",
+          "text": "Monsters take #% reduced Extra Damage from Critical Hits",
+          "type": "fractured"
+        }
+      ]
+    },
+    {
+      "id": "crafted",
+      "label": "Crafted",
+      "entries": [
+        {
+          "id": "crafted.stat_3917489142",
+          "text": "#% increased Rarity of Items found",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_1940865751",
+          "text": "Adds # to # Physical Damage",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_4220027924",
+          "text": "#% to Cold Resistance",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_1671376347",
+          "text": "#% to Lightning Resistance",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_3372524247",
+          "text": "#% to Fire Resistance",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_3299347043",
+          "text": "# to maximum Life",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2748665614",
+          "text": "#% increased maximum Mana",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_1050105434",
+          "text": "# to maximum Mana",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_518292764",
+          "text": "#% to Critical Hit Chance",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2250533757",
+          "text": "#% increased Movement Speed",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_3981240776",
+          "text": "# to Spirit",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_3261801346",
+          "text": "# to Dexterity",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_4080418644",
+          "text": "# to Strength",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_328541901",
+          "text": "# to Intelligence",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_3015669065",
+          "text": "Gain #% of Damage as Extra Fire Damage",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_789117908",
+          "text": "#% increased Mana Regeneration Rate",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2162097452",
+          "text": "# to Level of all Minion Skills",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2480498143",
+          "text": "#% of Skill Mana Costs Converted to Life Costs",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_3398787959",
+          "text": "Gain #% of Damage as Extra Chaos Damage",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_3676141501",
+          "text": "#% to Maximum Cold Resistance",
+          "type": "crafted"
+        }
+      ]
+    },
+    {
+      "id": "enchant",
+      "label": "Enchant",
+      "entries": [
+        {
+          "id": "enchant.stat_1715784068",
+          "text": "Players in Area are #% Delirious",
+          "type": "enchant"
+        },
+        {
+          "id": "enchant.stat_3261801346",
+          "text": "# to Dexterity",
+          "type": "enchant"
+        },
+        {
+          "id": "enchant.stat_4080418644",
+          "text": "# to Strength",
+          "type": "enchant"
+        },
+        {
+          "id": "enchant.stat_328541901",
+          "text": "# to Intelligence",
+          "type": "enchant"
+        },
+        {
+          "id": "enchant.stat_1671376347",
+          "text": "#% to Lightning Resistance",
+          "type": "enchant"
+        },
+        {
+          "id": "enchant.stat_4220027924",
+          "text": "#% to Cold Resistance",
+          "type": "enchant"
+        },
+        {
+          "id": "enchant.stat_3372524247",
+          "text": "#% to Fire Resistance",
+          "type": "enchant"
+        },
+        {
+          "id": "enchant.stat_789117908",
+          "text": "#% increased Mana Regeneration Rate",
+          "type": "enchant"
+        },
+        {
+          "id": "enchant.stat_3299347043",
+          "text": "# to maximum Life",
+          "type": "enchant"
+        },
+        {
+          "id": "enchant.stat_3981240776",
+          "text": "# to Spirit",
+          "type": "enchant"
+        },
+        {
+          "id": "enchant.stat_1050105434",
+          "text": "# to maximum Mana",
+          "type": "enchant"
+        },
+        {
+          "id": "enchant.stat_2162097452",
+          "text": "# to Level of all Minion Skills",
+          "type": "enchant"
+        },
+        {
+          "id": "enchant.stat_3676141501",
+          "text": "#% to Maximum Cold Resistance",
+          "type": "enchant"
+        },
+        {
+          "id": "enchant.stat_3917489142",
+          "text": "#% increased Rarity of Items found",
+          "type": "enchant"
+        },
+        {
+          "id": "enchant.stat_680068163",
+          "text": "#% increased Stun Threshold",
+          "type": "enchant"
+        },
+        {
+          "id": "enchant.stat_548198834",
+          "text": "#% increased Melee Strike Range with this weapon",
+          "type": "enchant"
+        },
+        {
+          "id": "enchant.stat_2250533757",
+          "text": "#% increased Movement Speed",
+          "type": "enchant"
+        },
+        {
+          "id": "enchant.stat_3984865854",
+          "text": "#% increased Spirit",
+          "type": "enchant"
+        },
+        {
+          "id": "enchant.stat_3398787959",
+          "text": "Gain #% of Damage as Extra Chaos Damage",
+          "type": "enchant"
+        },
+        {
+          "id": "enchant.stat_2954116742|40985",
+          "text": "Allocates Empowering Remnants",
+          "type": "enchant"
+        },
+        {
+          "id": "enchant.stat_2954116742|61921",
+          "text": "Allocates Storm Surge",
+          "type": "enchant"
+        },
+        {
+          "id": "enchant.stat_2954116742|62310",
+          "text": "Allocates Incendiary",
+          "type": "enchant"
+        },
+        {
+          "id": "enchant.stat_2954116742|40990",
+          "text": "Allocates Exposed to the Storm",
+          "type": "enchant"
+        }
+      ]
+    },
+    {
+      "id": "rune",
+      "label": "Augment",
+      "entries": [
+        {
+          "id": "rune.stat_3523867985",
+          "text": "#% increased Armour, Evasion and Energy Shield",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_3372524247",
+          "text": "#% to Fire Resistance",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_1671376347",
+          "text": "#% to Lightning Resistance",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_4220027924",
+          "text": "#% to Cold Resistance",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_3299347043",
+          "text": "# to maximum Life",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_789117908",
+          "text": "#% increased Mana Regeneration Rate",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_1050105434",
+          "text": "# to maximum Mana",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_328541901",
+          "text": "# to Intelligence",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_3261801346",
+          "text": "# to Dexterity",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_2748665614",
+          "text": "#% increased maximum Mana",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_4080418644",
+          "text": "# to Strength",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_2250533757",
+          "text": "#% increased Movement Speed",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_3398787959",
+          "text": "Gain #% of Damage as Extra Chaos Damage",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_3015669065",
+          "text": "Gain #% of Damage as Extra Fire Damage",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_3984865854",
+          "text": "#% increased Spirit",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_3981240776",
+          "text": "# to Spirit",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_3917489142",
+          "text": "#% increased Rarity of Items found",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_3676141501",
+          "text": "#% to Maximum Cold Resistance",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_1379411836",
+          "text": "# to all Attributes",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_2480498143",
+          "text": "#% of Skill Mana Costs Converted to Life Costs",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_2153364323",
+          "text": "# Intelligence Requirement",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_3441651621",
+          "text": "# Physical Damage taken from Attack Hits",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_1940865751",
+          "text": "Adds # to # Physical Damage",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_518292764",
+          "text": "#% to Critical Hit Chance",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_3585532255",
+          "text": "#% increased Charm Charges gained",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_258955603",
+          "text": "Alternating every 5 seconds:\nTake #% more Damage from Hits\nTake #% more Damage over time",
+          "type": "augment"
+        }
+      ]
+    },
+    {
+      "id": "desecrated",
+      "label": "Desecrated",
+      "entries": [
+        {
+          "id": "desecrated.stat_3299347043",
+          "text": "# to maximum Life",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_3372524247",
+          "text": "#% to Fire Resistance",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_1671376347",
+          "text": "#% to Lightning Resistance",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_4220027924",
+          "text": "#% to Cold Resistance",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_3917489142",
+          "text": "#% increased Rarity of Items found",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_1050105434",
+          "text": "# to maximum Mana",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_3981240776",
+          "text": "# to Spirit",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_2250533757",
+          "text": "#% increased Movement Speed",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_328541901",
+          "text": "# to Intelligence",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_3261801346",
+          "text": "# to Dexterity",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_1940865751",
+          "text": "Adds # to # Physical Damage",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_4080418644",
+          "text": "# to Strength",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_3398787959",
+          "text": "Gain #% of Damage as Extra Chaos Damage",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_789117908",
+          "text": "#% increased Mana Regeneration Rate",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_3015669065",
+          "text": "Gain #% of Damage as Extra Fire Damage",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_3984865854",
+          "text": "#% increased Spirit",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_518292764",
+          "text": "#% to Critical Hit Chance",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_2466011626",
+          "text": "#% chance for Lightning Damage with Hits to be Lucky",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_1379411836",
+          "text": "# to all Attributes",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_2162097452",
+          "text": "# to Level of all Minion Skills",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_2480498143",
+          "text": "#% of Skill Mana Costs Converted to Life Costs",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_1200678966",
+          "text": "#% increased bonuses gained from Equipped Quiver",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_3490187949",
+          "text": "Area contains # additional Abysses",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_3490187949",
+          "text": "Map contains # additional Abysses",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_3676141501",
+          "text": "#% to Maximum Cold Resistance",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_2741291867",
+          "text": "Area is overrun by the Abyssal",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_2741291867",
+          "text": "Map is overrun by the Abyssal",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_680068163",
+          "text": "#% increased Stun Threshold",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_243380454",
+          "text": "# additional Rare Monsters are spawned from Abysses",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_243380454",
+          "text": "# additional Rare Monsters are spawned from Abysses in Map",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_360553763",
+          "text": "Abyssal Monsters have increased Difficulty and Reward for each closed Pit",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_360553763",
+          "text": "Abyssal Monsters in Map have increased Difficulty and Reward for each closed Pit",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_3523867985",
+          "text": "#% increased Armour, Evasion and Energy Shield",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_944630113",
+          "text": "Abysses spawn #% increased Monsters",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_944630113",
+          "text": "Abysses in Map spawn #% increased Monsters",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_2748665614",
+          "text": "#% increased maximum Mana",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_1168851547",
+          "text": "Natural Rare Monsters in Area have # extra Abyssal Modifier",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_3585532255",
+          "text": "#% increased Charm Charges gained",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_436406826",
+          "text": "Players are Marked for Death for # seconds\nafter killing a Rare or Unique monster",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_2975078312",
+          "text": "Abyssal Monsters grant #% increased Experience",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_2278777540",
+          "text": "Abysses lead to an Abyssal Depths",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_1388221282",
+          "text": "Abyss Cracks have #% chance to spawn all Monsters as at least Magic",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_4157613372",
+          "text": "Abyss Pits have #% chance to spawn all Monsters as at least Magic",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_1751584857",
+          "text": "Monsters inflict # Grasping Vine on Hit",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_1570770415",
+          "text": "#% reduced Charm Charges used",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_3190283174",
+          "text": "Area has patches of Mana Siphoning Ground",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_1266185101",
+          "text": "Natural Rare Monsters in Area Eat the Souls of slain Monsters in their Presence",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_1365079333",
+          "text": "Players steal the Eaten Souls of Slain Rare Monsters in Area",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_2408625104",
+          "text": "Players and their Minions deal no damage for 3 out of every 10 seconds",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_2399592398",
+          "text": "Abysses lead to an Abyssal Boss",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_1054098949",
+          "text": "+#% Monster Elemental Resistances",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_2887760183",
+          "text": "Monsters gain #% of maximum Life as Extra maximum Energy Shield",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_337935900",
+          "text": "Monsters take #% reduced Extra Damage from Critical Hits",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_211727",
+          "text": "Monsters deal #% of Damage as Extra Cold",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_554690751",
+          "text": "Players are periodically Cursed with Elemental Weakness",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_3909654181",
+          "text": "Monsters have #% increased Attack, Cast and Movement Speed",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_3877264671",
+          "text": "Monster have #% increased Elemental Ailment Application",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_95249895",
+          "text": "#% more Monster Life",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_2539290279",
+          "text": "Monsters are Armoured",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_941368244",
+          "text": "Players have #% more Cooldown Recovery Rate",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_4101943684",
+          "text": "Monsters have #% increased Stun Threshold",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_1994551050",
+          "text": "Monsters have #% increased Ailment Threshold",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_1890519597",
+          "text": "#% increased Monster Damage",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_2549889921",
+          "text": "Players gain #% reduced Flask Charges",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_3796523155",
+          "text": "#% less effect of Curses on Monsters",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_57326096",
+          "text": "Monsters have #% Critical Damage Bonus",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_2753083623",
+          "text": "Monsters have #% increased Critical Hit Chance",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_95221307",
+          "text": "Monsters have #% chance to Poison on Hit",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_1898978455",
+          "text": "Monster Damage Penetrates #% Elemental Resistances",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_92381065",
+          "text": "Monsters deal #% of Damage as Extra Fire",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_4181072906",
+          "text": "Players have #% less Recovery Rate of Life and Energy Shield",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_1588049749",
+          "text": "Monsters have #% increased Accuracy Rating",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_349586058",
+          "text": "Area has patches of Chilled Ground",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_1879340377",
+          "text": "Monsters Break Armour equal to #% of Physical Damage dealt",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_2200661314",
+          "text": "Monsters deal #% of Damage as Extra Chaos",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_3477720557",
+          "text": "Area has patches of Shocked Ground",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_512071314",
+          "text": "Monsters deal #% of Damage as Extra Lightning",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_3376488707",
+          "text": "#% maximum Player Resistances",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_2506820610",
+          "text": "Monsters have #% chance to inflict Bleeding on Hit",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_2550456553",
+          "text": "Rare Monsters have # additional Modifier",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_1309819744",
+          "text": "Monsters fire # additional Projectiles",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_1629357380",
+          "text": "Players are periodically Cursed with Temporal Chains",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_2029171424",
+          "text": "Players are periodically Cursed with Enfeeble",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_115425161",
+          "text": "Monsters have #% increased Stun Buildup",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_2570249991",
+          "text": "Monsters are Evasive",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_133340941",
+          "text": "Area has patches of Ignited Ground",
+          "type": "desecrated"
+        }
+      ]
+    },
+    {
+      "id": "sanctum",
+      "label": "Sanctum",
+      "entries": [
+        {
+          "id": "sanctum.stat_3376488707",
+          "text": "#% to all Maximum Resistances",
+          "type": "sanctum"
+        },
+        {
+          "id": "sanctum.stat_3909654181",
+          "text": "Monsters have #% increased Attack, Cast and Movement Speed",
+          "type": "sanctum"
+        },
+        {
+          "id": "sanctum.stat_1890519597",
+          "text": "Monsters deal #% increased Damage",
+          "type": "sanctum"
+        }
+      ]
+    },
+    {
+      "id": "skill",
+      "label": "Skill",
+      "entries": [
+        {
+          "id": "skill.purity_of_fire",
+          "text": "Grants Skill: Level # Purity of Fire",
+          "type": "skill"
+        }
+      ]
+    }
+  ]
+}

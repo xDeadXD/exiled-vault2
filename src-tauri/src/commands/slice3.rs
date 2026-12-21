@@ -1,10 +1,10 @@
 use tauri::{AppHandle, State};
 
 use crate::auth::AuthService;
-use crate::clipboard::{read_clipboard_text, write_clipboard_text};
+use crate::clipboard::{write_clipboard_text, ClientLocale, ClipboardOwner};
 use crate::db::{Database, PriceCheckHistoryRecord};
 use crate::economy::EconomyService;
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::net::ggg_client::GggHttpClient;
 use crate::net::rate_limiter::GggRateLimiter;
 use crate::trade::search::{PriceCheckSearchRequest, PriceCheckSearchResponse};
@@ -16,8 +16,13 @@ use crate::waystone::WaystoneService;
 pub fn trade_get_static_status(
     db: State<'_, Database>,
     trade: State<'_, TradeService>,
+    locale: Option<String>,
 ) -> AppResult<TradeStaticStatus> {
-    trade.get_static_status(&db)
+    let loc = locale
+        .as_deref()
+        .and_then(ClientLocale::from_code)
+        .unwrap_or(ClientLocale::En);
+    trade.get_static_status_for_locale(&db, loc)
 }
 
 #[tauri::command]
@@ -27,9 +32,14 @@ pub async fn trade_sync_static_data(
     ggg_client: State<'_, GggHttpClient>,
     limiter: State<'_, GggRateLimiter>,
     force: Option<bool>,
+    locale: Option<String>,
 ) -> AppResult<TradeStaticStatus> {
+    let loc = locale
+        .as_deref()
+        .and_then(ClientLocale::from_code)
+        .unwrap_or(ClientLocale::En);
     let compiled = trade
-        .ensure_static_data(&db, &ggg_client, &limiter, force.unwrap_or(false))
+        .ensure_static_data_for_locale(&db, &ggg_client, &limiter, loc, force.unwrap_or(false))
         .await?;
     Ok(compiled.status())
 }
@@ -37,6 +47,8 @@ pub async fn trade_sync_static_data(
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn price_check_parse_item(
+    app: AppHandle,
+    window: tauri::Window,
     db: State<'_, Database>,
     trade: State<'_, TradeService>,
     ggg_client: State<'_, GggHttpClient>,
@@ -47,13 +59,48 @@ pub async fn price_check_parse_item(
     league: String,
     raw_text: Option<String>,
 ) -> AppResult<QuickPriceCheckResult> {
-    let text = match raw_text.filter(|s| !s.trim().is_empty()) {
-        Some(t) => t,
-        None => read_clipboard_text()?,
-    };
-    trade
+    let text = raw_text
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| {
+            AppError::InvalidInput(
+                "No item text provided. Hover an item in Path of Exile 2 and press Ctrl+D, or paste item text below."
+                    .to_string(),
+            )
+        })?;
+    let result = trade
         .quick_parse_and_value(&db, &ggg_client, &limiter, &economy, &waystone, &auth, &league, &text)
-        .await
+        .await?;
+
+    // Progressive non-blocking background warm when an Unidentified Unique picker opens:
+    // returns immediately available manifest/cached artwork first, then emits
+    // `price-check-candidates-updated` strictly to the requesting window once Scout warms.
+    if result.parsed_item.rarity.eq_ignore_ascii_case("Unique")
+        && result.parsed_item.unidentified
+        && result.unidentified_unique_candidates.len() > 1
+    {
+        let priority_cat = crate::trade::infer_poe2scout_unique_category(
+            result.parsed_item.trade_category.as_deref().or_else(|| {
+                result
+                    .unidentified_unique_candidates
+                    .first()
+                    .map(|c| c.trade_category.as_str())
+            }),
+            &result.parsed_item.item_class,
+        );
+        trade.spawn_league_unique_icon_warm(
+            app,
+            league,
+            priority_cat,
+            Some((
+                window.label().to_string(),
+                result.request_id.clone(),
+                result.source_locale,
+                result.unidentified_unique_candidates.clone(),
+            )),
+        );
+    }
+
+    Ok(result)
 }
 
 #[tauri::command]
@@ -116,8 +163,8 @@ pub fn price_check_clear_history(
 }
 
 #[tauri::command]
-pub fn clipboard_write_text(text: String) -> AppResult<()> {
-    write_clipboard_text(&text)
+pub fn clipboard_write_text(window: tauri::Window, text: String) -> AppResult<()> {
+    write_clipboard_text(ClipboardOwner::from_window(&window)?, &text)
 }
 
 #[tauri::command]

@@ -1,0 +1,3827 @@
+{
+  "version": "1.1.6",
+  "locales": [
+    {
+      "code": "en",
+      "label": "English",
+      "market": "global",
+      "provenance": "live_verified_v1_and_exiled_exchange_a025aeb",
+      "capabilities": {
+        "headerRecognition": true,
+        "clipboardGrammar": true,
+        "staticFeed": true,
+        "marketSearch": true,
+        "messageEnvelopes": true,
+        "buyoutWhispers": true,
+        "bulkWhispers": true,
+        "systemEvents": true
+      },
+      "capabilityNote": null,
+      "sentinel": {
+        "filterId": "map_magic_monsters",
+        "expectedText": "Monster Effectiveness"
+      },
+      "clipboard": {
+        "itemClassLabels": [
+          "Item Class"
+        ],
+        "rarityLabels": [
+          "Rarity"
+        ],
+        "rarities": {
+          "normal": [
+            "Normal"
+          ],
+          "magic": [
+            "Magic"
+          ],
+          "rare": [
+            "Rare"
+          ],
+          "unique": [
+            "Unique"
+          ],
+          "gem": [
+            "Gem",
+            "Skill Gem",
+            "Support Gem"
+          ],
+          "currency": [
+            "Currency",
+            "Stackable Currency"
+          ]
+        },
+        "itemLevelLabels": [
+          "Item Level"
+        ],
+        "areaLevelLabels": [
+          "Area Level"
+        ],
+        "qualityLabels": [
+          "Quality"
+        ],
+        "stackSizeLabels": [
+          "Stack Size"
+        ],
+        "socketsLabels": [
+          "Sockets"
+        ],
+        "levelLabels": [
+          "Level"
+        ],
+        "requiresLabels": [
+          "Requires"
+        ],
+        "requirementsHeaders": [
+          "Requirements"
+        ],
+        "grantsSkillLabels": [
+          "Grants Skill"
+        ],
+        "noteLabels": [
+          "Note"
+        ],
+        "radiusLabels": [
+          "Radius"
+        ],
+        "limitedToLabels": [
+          "Limited to"
+        ],
+        "charmSlotsLabels": [
+          "Charm Slots"
+        ],
+        "spiritLabels": [
+          "Spirit"
+        ],
+        "armourLabels": [
+          "Armour"
+        ],
+        "evasionLabels": [
+          "Evasion Rating"
+        ],
+        "energyShieldLabels": [
+          "Energy Shield"
+        ],
+        "wardLabels": [
+          "Runic Ward",
+          "Ward"
+        ],
+        "blockLabels": [
+          "Block chance",
+          "Chance to Block"
+        ],
+        "physicalDamageLabels": [
+          "Physical Damage"
+        ],
+        "elementalDamageLabels": [
+          "Elemental Damage"
+        ],
+        "fireDamageLabels": [
+          "Fire Damage"
+        ],
+        "coldDamageLabels": [
+          "Cold Damage"
+        ],
+        "lightningDamageLabels": [
+          "Lightning Damage"
+        ],
+        "chaosDamageLabels": [
+          "Chaos Damage"
+        ],
+        "critChanceLabels": [
+          "Critical Hit Chance",
+          "Critical Strike Chance"
+        ],
+        "attacksPerSecondLabels": [
+          "Attacks per Second"
+        ],
+        "reloadTimeLabels": [
+          "Reload Time"
+        ],
+        "waystoneTierLabels": [
+          "Waystone Tier",
+          "Map Tier"
+        ],
+        "waystoneMonsterLevelLabels": [
+          "Monster Level",
+          "Waystone Area Level"
+        ],
+        "waystoneRevivesLabels": [
+          "Revives Available",
+          "Waystone Revives"
+        ],
+        "waystoneItemRarityLabels": [
+          "Item Rarity"
+        ],
+        "waystonePackSizeLabels": [
+          "Pack Size",
+          "Monster Pack Size"
+        ],
+        "waystoneMonsterRarityLabels": [
+          "Monster Rarity"
+        ],
+        "waystoneMonsterEffectivenessLabels": [
+          "Monster Effectiveness"
+        ],
+        "waystoneDropChanceLabels": [
+          "Waystone Drop Chance"
+        ],
+        "waystoneMagicMonstersLabels": [
+          "Magic Monsters"
+        ],
+        "waystoneRareMonstersLabels": [
+          "Rare Monsters"
+        ],
+        "waystoneMagicPackSizeLabels": [
+          "Monster Magic Pack Size"
+        ],
+        "waystoneDeliriousLabels": [
+          "Delirious"
+        ],
+        "remainingUsesLabels": [
+          "Remaining Uses"
+        ],
+        "corruptedLabels": [
+          "Corrupted"
+        ],
+        "twiceCorruptedLabels": [
+          "Twice Corrupted"
+        ],
+        "mirroredLabels": [
+          "Mirrored"
+        ],
+        "sanctifiedLabels": [
+          "Sanctified"
+        ],
+        "fracturedItemLabels": [
+          "Fractured Item"
+        ],
+        "foilUniqueLabels": [
+          "Foil Unique"
+        ],
+        "unidentifiedLabels": [
+          "Unidentified"
+        ],
+        "unmodifiableLabels": [
+          "Unmodifiable"
+        ],
+        "cannotUsePrefix": "You cannot use this item",
+        "prefixModifierLabels": [
+          "Prefix Modifier"
+        ],
+        "suffixModifierLabels": [
+          "Suffix Modifier"
+        ],
+        "implicitModifierLabels": [
+          "Implicit Modifier"
+        ],
+        "enchantModifierLabels": [
+          "Enhancement",
+          "Enchant Modifier",
+          "Enchantment"
+        ],
+        "corruptedModifierLabels": [
+          "Corruption Enhancement",
+          "Corrupted Modifier"
+        ],
+        "fracturedModifierLabels": [
+          "Fractured"
+        ],
+        "desecratedModifierLabels": [
+          "Desecrated"
+        ],
+        "uniqueModifierLabels": [
+          "Unique Modifier",
+          "Vaal Unique Modifier"
+        ],
+        "veiledPrefixLabels": [
+          "Desecrated Prefix",
+          "Veiled Prefix"
+        ],
+        "veiledSuffixLabels": [
+          "Desecrated Suffix",
+          "Veiled Suffix"
+        ],
+        "unscalableMarkers": [
+          "— Unscalable Value",
+          "- Unscalable Value",
+          "Unscalable Value"
+        ],
+        "augmentedTokens": [
+          "(augmented)"
+        ],
+        "groupSuffixes": {
+          "implicit": [
+            "(implicit)"
+          ],
+          "enchant": [
+            "(enchant)"
+          ],
+          "rune": [
+            "(rune)",
+            "(augment)"
+          ],
+          "fractured": [
+            "(fractured)"
+          ],
+          "desecrated": [
+            "(desecrated)"
+          ],
+          "crafted": [
+            "(crafted)"
+          ],
+          "scourge": [
+            "(scourge)"
+          ]
+        },
+        "superiorPrefixes": [
+          "Superior "
+        ],
+        "superiorSuffixes": [],
+        "exceptionalPrefixes": [
+          "Exceptional "
+        ],
+        "exceptionalSuffixes": [],
+        "decimalComma": false,
+        "rangeSeparator": "-"
+      },
+      "clientLog": {
+        "whisperFromPrefixes": [
+          "@From"
+        ],
+        "whisperToPrefixes": [
+          "@To"
+        ],
+        "levelUpSuffix": " is now level ",
+        "levelUpTrailing": "",
+        "levelUpSpaceAfterClass": true,
+        "zoneEnteredPrefixes": [
+          "You have entered "
+        ],
+        "playerSlainSuffixes": [
+          " has been slain."
+        ],
+        "playerSuicideSuffixes": [
+          " has committed suicide."
+        ],
+        "playerJoinedSuffixes": [
+          " has joined the area."
+        ],
+        "playerLeftSuffixes": [
+          " has left the area."
+        ],
+        "uiSceneSentinels": [],
+        "zoneEnteredSuffixes": [],
+        "currencyAliases": {
+          "divine": [
+            "divine",
+            "div",
+            "divines",
+            "divine orb",
+            "divine orbs",
+            "d"
+          ],
+          "exalt": [
+            "exalt",
+            "exalted",
+            "exalts",
+            "exalted orb",
+            "exalted orbs",
+            "ex",
+            "exa"
+          ],
+          "chaos": [
+            "chaos",
+            "chaos orb",
+            "chaos orbs",
+            "c"
+          ],
+          "annul": [
+            "annul",
+            "annuls",
+            "annulment",
+            "orb of annulment",
+            "orbs of annulment",
+            "annul orb"
+          ],
+          "mirror": [
+            "mirror",
+            "mirrors",
+            "mirror of kalandra",
+            "mirrors of kalandra"
+          ],
+          "regal": [
+            "regal",
+            "regals",
+            "regal orb",
+            "regal orbs"
+          ],
+          "alch": [
+            "alch",
+            "alchs",
+            "alchemy",
+            "orb of alchemy",
+            "orbs of alchemy"
+          ],
+          "vaal": [
+            "vaal",
+            "vaals",
+            "vaal orb",
+            "vaal orbs"
+          ]
+        }
+      }
+    },
+    {
+      "code": "de",
+      "label": "Deutsch",
+      "market": "global",
+      "provenance": "live_static_and_search_verified_exiled_exchange_a025aeb",
+      "capabilities": {
+        "headerRecognition": true,
+        "clipboardGrammar": true,
+        "staticFeed": true,
+        "marketSearch": true,
+        "messageEnvelopes": true,
+        "buyoutWhispers": true,
+        "bulkWhispers": true,
+        "systemEvents": true
+      },
+      "capabilityNote": null,
+      "sentinel": {
+        "filterId": "map_magic_monsters",
+        "expectedText": "Monster-Schlagkraft"
+      },
+      "clipboard": {
+        "itemClassLabels": [
+          "Gegenstandsklasse"
+        ],
+        "rarityLabels": [
+          "Seltenheit"
+        ],
+        "rarities": {
+          "normal": [
+            "Normal"
+          ],
+          "magic": [
+            "Magisch"
+          ],
+          "rare": [
+            "Selten"
+          ],
+          "unique": [
+            "Einzigartig"
+          ],
+          "gem": [
+            "Gemme"
+          ],
+          "currency": [
+            "Währung"
+          ]
+        },
+        "itemLevelLabels": [
+          "Gegenstandsstufe"
+        ],
+        "areaLevelLabels": [
+          "Gebietsstufe"
+        ],
+        "qualityLabels": [
+          "Qualität"
+        ],
+        "stackSizeLabels": [
+          "Stapelgröße"
+        ],
+        "socketsLabels": [
+          "Fassungen"
+        ],
+        "levelLabels": [
+          "Stufe"
+        ],
+        "requiresLabels": [
+          "Erfordert"
+        ],
+        "requirementsHeaders": [
+          "Anforderungen"
+        ],
+        "grantsSkillLabels": [
+          "Gewährt Fertigkeit"
+        ],
+        "noteLabels": [
+          "Hinweis"
+        ],
+        "radiusLabels": [
+          "Radius"
+        ],
+        "limitedToLabels": [
+          "Begrenzt auf"
+        ],
+        "charmSlotsLabels": [
+          "Phiolen-Plätze"
+        ],
+        "spiritLabels": [
+          "Wille"
+        ],
+        "armourLabels": [
+          "Rüstung"
+        ],
+        "evasionLabels": [
+          "Ausweichwert"
+        ],
+        "energyShieldLabels": [
+          "Energieschild"
+        ],
+        "wardLabels": [
+          "Runenschutz"
+        ],
+        "blockLabels": [
+          "Blockchance"
+        ],
+        "physicalDamageLabels": [
+          "Physischer Schaden"
+        ],
+        "elementalDamageLabels": [
+          "Elementarschaden"
+        ],
+        "fireDamageLabels": [
+          "Feuerschaden"
+        ],
+        "coldDamageLabels": [
+          "Kälteschaden"
+        ],
+        "lightningDamageLabels": [
+          "Blitzschaden"
+        ],
+        "chaosDamageLabels": [
+          "Chaosschaden"
+        ],
+        "critChanceLabels": [
+          "Kritische Trefferchance"
+        ],
+        "attacksPerSecondLabels": [
+          "Angriffe pro Sekunde"
+        ],
+        "reloadTimeLabels": [
+          "Nachladezeit"
+        ],
+        "waystoneTierLabels": [
+          "Wegsteinlevel",
+          "Karte Level"
+        ],
+        "waystoneMonsterLevelLabels": [
+          "Monsterstufe"
+        ],
+        "waystoneRevivesLabels": [
+          "Wiederbelebungen verfügbar"
+        ],
+        "waystoneItemRarityLabels": [
+          "Gegenstandsseltenheit"
+        ],
+        "waystonePackSizeLabels": [
+          "Monstergruppengröße"
+        ],
+        "waystoneMonsterRarityLabels": [
+          "Monsterseltenheit"
+        ],
+        "waystoneMonsterEffectivenessLabels": [
+          "Monster-Schlagkraft"
+        ],
+        "waystoneDropChanceLabels": [
+          "Chance auf fallen gelassene Wegsteine"
+        ],
+        "waystoneMagicMonstersLabels": [
+          "Magische Monster"
+        ],
+        "waystoneRareMonstersLabels": [
+          "Seltene Monster"
+        ],
+        "waystoneMagicPackSizeLabels": [],
+        "waystoneDeliriousLabels": [
+          "Delirium"
+        ],
+        "remainingUsesLabels": [],
+        "corruptedLabels": [
+          "Verderbt"
+        ],
+        "twiceCorruptedLabels": [
+          "Doppelt verderbt"
+        ],
+        "mirroredLabels": [
+          "Gespiegelt"
+        ],
+        "sanctifiedLabels": [
+          "Geheiligt"
+        ],
+        "fracturedItemLabels": [
+          "Brüchiger Gegenstand"
+        ],
+        "foilUniqueLabels": [
+          "Foil-Relikt"
+        ],
+        "unidentifiedLabels": [
+          "Nicht identifiziert"
+        ],
+        "unmodifiableLabels": [
+          "Nicht modifizierbar"
+        ],
+        "cannotUsePrefix": "Du kannst diesen Gegenstand nicht benutzen",
+        "prefixModifierLabels": [
+          "Präfix-Modifikator"
+        ],
+        "suffixModifierLabels": [
+          "Suffix-Modifikator"
+        ],
+        "implicitModifierLabels": [
+          "Impliziter Modifikator"
+        ],
+        "enchantModifierLabels": [
+          "Verstärkung"
+        ],
+        "corruptedModifierLabels": [
+          "Verderbnis-Verstärkung"
+        ],
+        "fracturedModifierLabels": [
+          "Brüchig"
+        ],
+        "desecratedModifierLabels": [
+          "Entweiht"
+        ],
+        "uniqueModifierLabels": [
+          "Einzigartiger Modifikator",
+          "Einzigartiger Vaal-Modifikator"
+        ],
+        "veiledPrefixLabels": [
+          "Entweihtes Präfix"
+        ],
+        "veiledSuffixLabels": [
+          "Entweihtes Suffix"
+        ],
+        "unscalableMarkers": [
+          "— Nicht skalierbarer Wert",
+          "- Nicht skalierbarer Wert"
+        ],
+        "augmentedTokens": [
+          "(augmented)",
+          "(erhöht)"
+        ],
+        "groupSuffixes": {
+          "implicit": [
+            "(implicit)",
+            "(implizit)"
+          ],
+          "enchant": [
+            "(enchant)",
+            "(verzaubert)"
+          ],
+          "rune": [
+            "(rune)",
+            "(augment)"
+          ],
+          "fractured": [
+            "(fractured)",
+            "(brüchig)"
+          ],
+          "desecrated": [
+            "(desecrated)",
+            "(entweiht)"
+          ],
+          "crafted": [
+            "(crafted)",
+            "(hergestellt)"
+          ],
+          "scourge": [
+            "(scourge)"
+          ]
+        },
+        "superiorPrefixes": [],
+        "superiorSuffixes": [
+          " (hochwertig)"
+        ],
+        "exceptionalPrefixes": [
+          "Außergewöhnlicher ",
+          "Außergewöhnliche ",
+          "Außergewöhnliches "
+        ],
+        "exceptionalSuffixes": [],
+        "decimalComma": true,
+        "rangeSeparator": "-"
+      },
+      "clientLog": {
+        "whisperFromPrefixes": [
+          "@Von"
+        ],
+        "whisperToPrefixes": [
+          "@An"
+        ],
+        "levelUpSuffix": " ist jetzt Stufe ",
+        "levelUpTrailing": "",
+        "levelUpSpaceAfterClass": true,
+        "zoneEnteredPrefixes": [
+          "Du hast das Gebiet ",
+          "Du hast "
+        ],
+        "playerSlainSuffixes": [
+          " wurde getötet."
+        ],
+        "playerSuicideSuffixes": [
+          " hat Selbstmord begangen."
+        ],
+        "playerJoinedSuffixes": [
+          " hat das Gebiet betreten."
+        ],
+        "playerLeftSuffixes": [
+          " hat das Gebiet verlassen."
+        ],
+        "uiSceneSentinels": [
+          "Weltkarte"
+        ],
+        "zoneEnteredSuffixes": [
+          " betreten."
+        ],
+        "currencyAliases": {
+          "divine": [
+            "göttliche sphäre",
+            "göttliche sphären"
+          ],
+          "exalt": [
+            "erhabene sphäre",
+            "erhabene sphären"
+          ],
+          "chaos": [
+            "chaossphäre",
+            "chaossphären"
+          ],
+          "annul": [
+            "sphäre der annullierung",
+            "sphären der annullierung"
+          ],
+          "mirror": [
+            "spiegel von kalandra"
+          ],
+          "regal": [
+            "hoheitliche sphäre",
+            "hoheitliche sphären"
+          ],
+          "alch": [
+            "sphäre der alchemie",
+            "sphären der alchemie"
+          ],
+          "vaal": [
+            "vaalsphäre",
+            "vaalsphären"
+          ]
+        }
+      }
+    },
+    {
+      "code": "fr",
+      "label": "Français",
+      "market": "global",
+      "provenance": "live_static_and_search_verified_exiled_exchange_a025aeb",
+      "capabilities": {
+        "headerRecognition": true,
+        "clipboardGrammar": true,
+        "staticFeed": true,
+        "marketSearch": false,
+        "messageEnvelopes": true,
+        "buyoutWhispers": true,
+        "bulkWhispers": true,
+        "systemEvents": true
+      },
+      "capabilityNote": "Live market search for French items is not verified yet. Copy the item in English to check its price.",
+      "sentinel": {
+        "filterId": "map_magic_monsters",
+        "expectedText": "Efficacité des Monstres"
+      },
+      "clipboard": {
+        "itemClassLabels": [
+          "Classe d'objet"
+        ],
+        "rarityLabels": [
+          "Rareté"
+        ],
+        "rarities": {
+          "normal": [
+            "Normal"
+          ],
+          "magic": [
+            "Magique"
+          ],
+          "rare": [
+            "Rare"
+          ],
+          "unique": [
+            "Unique"
+          ],
+          "gem": [
+            "Gemme"
+          ],
+          "currency": [
+            "Objet monétaire"
+          ]
+        },
+        "itemLevelLabels": [
+          "Niveau de l'objet"
+        ],
+        "areaLevelLabels": [
+          "Niveau de la zone"
+        ],
+        "qualityLabels": [
+          "Qualité"
+        ],
+        "stackSizeLabels": [
+          "Taille de l'ensemble"
+        ],
+        "socketsLabels": [
+          "Châsses"
+        ],
+        "levelLabels": [
+          "Niveau"
+        ],
+        "requiresLabels": [
+          "Prérequis"
+        ],
+        "requirementsHeaders": [
+          "Prérequis"
+        ],
+        "grantsSkillLabels": [
+          "Octroie l'Aptitude"
+        ],
+        "noteLabels": [
+          "Commentaire"
+        ],
+        "radiusLabels": [
+          "Rayon"
+        ],
+        "limitedToLabels": [
+          "Limité à"
+        ],
+        "charmSlotsLabels": [
+          "Emplacements de Charmes"
+        ],
+        "spiritLabels": [
+          "Esprit"
+        ],
+        "armourLabels": [
+          "Armure"
+        ],
+        "evasionLabels": [
+          "Score d'Évasion"
+        ],
+        "energyShieldLabels": [
+          "Bouclier d'énergie"
+        ],
+        "wardLabels": [
+          "Sauvegarde runique"
+        ],
+        "blockLabels": [
+          "Chances de Blocage"
+        ],
+        "physicalDamageLabels": [
+          "Dégâts Physiques"
+        ],
+        "elementalDamageLabels": [
+          "Dégâts Élémentaires"
+        ],
+        "fireDamageLabels": [
+          "Dégâts de feu"
+        ],
+        "coldDamageLabels": [
+          "Dégâts de froid"
+        ],
+        "lightningDamageLabels": [
+          "Dégâts de foudre"
+        ],
+        "chaosDamageLabels": [
+          "Dégâts de chaos"
+        ],
+        "critChanceLabels": [
+          "Chances de Touche critique"
+        ],
+        "attacksPerSecondLabels": [
+          "Attaques par seconde"
+        ],
+        "reloadTimeLabels": [
+          "Temps de Rechargement"
+        ],
+        "waystoneTierLabels": [
+          "Palier de Pierre de téléportation",
+          "Carte Palier"
+        ],
+        "waystoneMonsterLevelLabels": [
+          "Niveau des monstres"
+        ],
+        "waystoneRevivesLabels": [
+          "Résurrections disponibles"
+        ],
+        "waystoneItemRarityLabels": [
+          "Rareté des objets"
+        ],
+        "waystonePackSizeLabels": [
+          "Taille des Groupes"
+        ],
+        "waystoneMonsterRarityLabels": [
+          "Rareté des Monstres"
+        ],
+        "waystoneMonsterEffectivenessLabels": [
+          "Efficacité des Monstres"
+        ],
+        "waystoneDropChanceLabels": [
+          "Chances de trouver des Pierres de téléportation"
+        ],
+        "waystoneMagicMonstersLabels": [
+          "Monstres magiques"
+        ],
+        "waystoneRareMonstersLabels": [
+          "Monstres rares"
+        ],
+        "waystoneMagicPackSizeLabels": [],
+        "waystoneDeliriousLabels": [
+          "Délirant"
+        ],
+        "remainingUsesLabels": [],
+        "corruptedLabels": [
+          "Corrompu"
+        ],
+        "twiceCorruptedLabels": [
+          "Double Corruption"
+        ],
+        "mirroredLabels": [
+          "Reflété"
+        ],
+        "sanctifiedLabels": [
+          "Sanctifié"
+        ],
+        "fracturedItemLabels": [
+          "Objet fissuré"
+        ],
+        "foilUniqueLabels": [
+          "Unique en version surbrillante"
+        ],
+        "unidentifiedLabels": [
+          "Non identifié"
+        ],
+        "unmodifiableLabels": [
+          "Non modifiable"
+        ],
+        "cannotUsePrefix": "Vous ne pouvez pas utiliser cet objet",
+        "prefixModifierLabels": [
+          "Préfixe"
+        ],
+        "suffixModifierLabels": [
+          "Suffixe"
+        ],
+        "implicitModifierLabels": [
+          "Modificateur Implicite"
+        ],
+        "enchantModifierLabels": [
+          "Amélioration"
+        ],
+        "corruptedModifierLabels": [
+          "Amélioration de Corruption"
+        ],
+        "fracturedModifierLabels": [
+          "Fissuré"
+        ],
+        "desecratedModifierLabels": [
+          "Profané"
+        ],
+        "uniqueModifierLabels": [
+          "Modificateur d'Objet unique",
+          "Modificateur vaal unique"
+        ],
+        "veiledPrefixLabels": [
+          "Préfixe profané"
+        ],
+        "veiledSuffixLabels": [
+          "Suffixe profané"
+        ],
+        "unscalableMarkers": [
+          "— Valeur fixe",
+          "- Valeur fixe"
+        ],
+        "augmentedTokens": [
+          "(augmented)",
+          "(augmenté)"
+        ],
+        "groupSuffixes": {
+          "implicit": [
+            "(implicit)",
+            "(implicite)"
+          ],
+          "enchant": [
+            "(enchant)",
+            "(enchanté)"
+          ],
+          "rune": [
+            "(rune)",
+            "(augment)"
+          ],
+          "fractured": [
+            "(fractured)",
+            "(fissuré)"
+          ],
+          "desecrated": [
+            "(desecrated)",
+            "(profané)"
+          ],
+          "crafted": [
+            "(crafted)",
+            "(fabriqué)"
+          ],
+          "scourge": [
+            "(scourge)"
+          ]
+        },
+        "superiorPrefixes": [],
+        "superiorSuffixes": [
+          " supérieur",
+          " supérieure",
+          " supérieurs",
+          " supérieures"
+        ],
+        "exceptionalPrefixes": [
+          "Exceptionnel ",
+          "Exceptionnelle ",
+          "Exceptionnels ",
+          "Exceptionnelles "
+        ],
+        "exceptionalSuffixes": [],
+        "decimalComma": true,
+        "rangeSeparator": "-"
+      },
+      "clientLog": {
+        "whisperFromPrefixes": [
+          "@De"
+        ],
+        "whisperToPrefixes": [
+          "@À"
+        ],
+        "levelUpSuffix": " vient de passer au niveau ",
+        "levelUpTrailing": ".",
+        "levelUpSpaceAfterClass": true,
+        "zoneEnteredPrefixes": [
+          "Vous êtes entré dans "
+        ],
+        "playerSlainSuffixes": [
+          " a été tué.",
+          " s'est fait tuer."
+        ],
+        "playerSuicideSuffixes": [
+          " s'est suicidé."
+        ],
+        "playerJoinedSuffixes": [
+          " a rejoint la zone."
+        ],
+        "playerLeftSuffixes": [
+          " a quitté la zone."
+        ],
+        "uiSceneSentinels": [
+          "Carte du monde"
+        ],
+        "zoneEnteredSuffixes": [],
+        "currencyAliases": {
+          "divine": [
+            "orbe divin",
+            "orbes divins"
+          ],
+          "exalt": [
+            "orbe exalté",
+            "orbes exaltés"
+          ],
+          "chaos": [
+            "orbe du chaos",
+            "orbes du chaos"
+          ],
+          "annul": [
+            "orbe d'annulation",
+            "orbes d'annulation"
+          ],
+          "mirror": [
+            "miroir de kalandra",
+            "miroirs de kalandra"
+          ],
+          "regal": [
+            "orbe royal",
+            "orbes royaux"
+          ],
+          "alch": [
+            "orbe d'alchimie",
+            "orbes d'alchimie"
+          ],
+          "vaal": [
+            "orbe vaal",
+            "orbes vaal"
+          ]
+        }
+      }
+    },
+    {
+      "code": "es",
+      "label": "Español",
+      "market": "global",
+      "provenance": "live_static_verified_exiled_exchange_a025aeb",
+      "capabilities": {
+        "headerRecognition": true,
+        "clipboardGrammar": true,
+        "staticFeed": true,
+        "marketSearch": false,
+        "messageEnvelopes": true,
+        "buyoutWhispers": true,
+        "bulkWhispers": true,
+        "systemEvents": true
+      },
+      "capabilityNote": "Live market search for Spanish items is not verified yet. Copy the item in English to check its price.",
+      "sentinel": {
+        "filterId": "map_magic_monsters",
+        "expectedText": "Efectividad de los monstruos"
+      },
+      "clipboard": {
+        "itemClassLabels": [
+          "Clase de objeto"
+        ],
+        "rarityLabels": [
+          "Rareza"
+        ],
+        "rarities": {
+          "normal": [
+            "Normal"
+          ],
+          "magic": [
+            "Mágico"
+          ],
+          "rare": [
+            "Raro"
+          ],
+          "unique": [
+            "Único"
+          ],
+          "gem": [
+            "Gema"
+          ],
+          "currency": [
+            "Objetos monetarios"
+          ]
+        },
+        "itemLevelLabels": [
+          "Nivel de objeto"
+        ],
+        "areaLevelLabels": [
+          "Nivel del área"
+        ],
+        "qualityLabels": [
+          "Calidad"
+        ],
+        "stackSizeLabels": [
+          "Tamaño de la pila"
+        ],
+        "socketsLabels": [
+          "Engarces"
+        ],
+        "levelLabels": [
+          "Nivel"
+        ],
+        "requiresLabels": [
+          "Requiere"
+        ],
+        "requirementsHeaders": [
+          "Requisitos"
+        ],
+        "grantsSkillLabels": [
+          "Otorga la habilidad"
+        ],
+        "noteLabels": [
+          "Nota"
+        ],
+        "radiusLabels": [
+          "Radio"
+        ],
+        "limitedToLabels": [
+          "Limitado a"
+        ],
+        "charmSlotsLabels": [
+          "Espacios para vial"
+        ],
+        "spiritLabels": [
+          "Espíritu"
+        ],
+        "armourLabels": [
+          "Armadura"
+        ],
+        "evasionLabels": [
+          "Evasión"
+        ],
+        "energyShieldLabels": [
+          "Escudo de energía"
+        ],
+        "wardLabels": [
+          "Barrera rúnica"
+        ],
+        "blockLabels": [
+          "Probabilidad de bloqueo"
+        ],
+        "physicalDamageLabels": [
+          "Daño físico"
+        ],
+        "elementalDamageLabels": [
+          "Daño elemental"
+        ],
+        "fireDamageLabels": [
+          "Daño de fuego"
+        ],
+        "coldDamageLabels": [
+          "Daño de hielo"
+        ],
+        "lightningDamageLabels": [
+          "Daño de rayo"
+        ],
+        "chaosDamageLabels": [
+          "Daño de caos"
+        ],
+        "critChanceLabels": [
+          "Probabilidad de impacto crítico"
+        ],
+        "attacksPerSecondLabels": [
+          "Ataques por segundo"
+        ],
+        "reloadTimeLabels": [
+          "Tiempo de recarga"
+        ],
+        "waystoneTierLabels": [
+          "Grado de la piedra guía",
+          "Mapa Grado"
+        ],
+        "waystoneMonsterLevelLabels": [
+          "Nivel de los monstruos"
+        ],
+        "waystoneRevivesLabels": [
+          "Resurrecciones disponibles"
+        ],
+        "waystoneItemRarityLabels": [
+          "Rareza de objetos"
+        ],
+        "waystonePackSizeLabels": [
+          "Tamaño de los grupos de monstruos"
+        ],
+        "waystoneMonsterRarityLabels": [
+          "Rareza de los monstruos"
+        ],
+        "waystoneMonsterEffectivenessLabels": [
+          "Efectividad de los monstruos"
+        ],
+        "waystoneDropChanceLabels": [
+          "Probabilidad de que caigan piedras guía"
+        ],
+        "waystoneMagicMonstersLabels": [
+          "Monstruos mágicos"
+        ],
+        "waystoneRareMonstersLabels": [
+          "Monstruos raros"
+        ],
+        "waystoneMagicPackSizeLabels": [],
+        "waystoneDeliriousLabels": [
+          "Delirante"
+        ],
+        "remainingUsesLabels": [],
+        "corruptedLabels": [
+          "Corrupto"
+        ],
+        "twiceCorruptedLabels": [
+          "Doblemente corrupto"
+        ],
+        "mirroredLabels": [
+          "Reflejado"
+        ],
+        "sanctifiedLabels": [
+          "Santificado"
+        ],
+        "fracturedItemLabels": [
+          "Objeto fracturado"
+        ],
+        "foilUniqueLabels": [
+          "Único brillante"
+        ],
+        "unidentifiedLabels": [
+          "Sin identificar"
+        ],
+        "unmodifiableLabels": [
+          "No se puede modificar"
+        ],
+        "cannotUsePrefix": "No puedes usar este objeto",
+        "prefixModifierLabels": [
+          "Mod. de prefijo"
+        ],
+        "suffixModifierLabels": [
+          "Mod. de sufijo"
+        ],
+        "implicitModifierLabels": [
+          "Mod. implícito"
+        ],
+        "enchantModifierLabels": [
+          "Mejoría"
+        ],
+        "corruptedModifierLabels": [
+          "Mejoría de corrupción"
+        ],
+        "fracturedModifierLabels": [
+          "fracturado"
+        ],
+        "desecratedModifierLabels": [
+          "profanado"
+        ],
+        "uniqueModifierLabels": [
+          "Mod. único",
+          "Modificador único vaal"
+        ],
+        "veiledPrefixLabels": [
+          "Prefijo profanado"
+        ],
+        "veiledSuffixLabels": [
+          "Sufijo profanado"
+        ],
+        "unscalableMarkers": [
+          "— Valor fijo",
+          "- Valor fijo"
+        ],
+        "augmentedTokens": [
+          "(augmented)",
+          "(aumentado)"
+        ],
+        "groupSuffixes": {
+          "implicit": [
+            "(implicit)",
+            "(implícito)"
+          ],
+          "enchant": [
+            "(enchant)",
+            "(encantamiento)"
+          ],
+          "rune": [
+            "(rune)",
+            "(augment)"
+          ],
+          "fractured": [
+            "(fractured)",
+            "(fracturado)"
+          ],
+          "desecrated": [
+            "(desecrated)",
+            "(profanado)"
+          ],
+          "crafted": [
+            "(crafted)",
+            "(fabricado)"
+          ],
+          "scourge": [
+            "(scourge)"
+          ]
+        },
+        "superiorPrefixes": [],
+        "superiorSuffixes": [
+          " Superior",
+          " Superiores"
+        ],
+        "exceptionalPrefixes": [],
+        "exceptionalSuffixes": [
+          " excepcional",
+          " excepcionales"
+        ],
+        "decimalComma": true,
+        "rangeSeparator": "-"
+      },
+      "clientLog": {
+        "whisperFromPrefixes": [
+          "@De"
+        ],
+        "whisperToPrefixes": [
+          "@Para"
+        ],
+        "levelUpSuffix": " es ahora nivel ",
+        "levelUpTrailing": "",
+        "levelUpSpaceAfterClass": true,
+        "zoneEnteredPrefixes": [
+          "Has entrado en ",
+          "Entraste en "
+        ],
+        "playerSlainSuffixes": [
+          " ha sido asesinado.",
+          " ha muerto."
+        ],
+        "playerSuicideSuffixes": [
+          " se ha suicidado."
+        ],
+        "playerJoinedSuffixes": [
+          " se ha unido al área."
+        ],
+        "playerLeftSuffixes": [
+          " ha abandonado el área."
+        ],
+        "uiSceneSentinels": [
+          "Mapa del mundo"
+        ],
+        "zoneEnteredSuffixes": [],
+        "currencyAliases": {
+          "divine": [
+            "orbe divino",
+            "orbes divinos"
+          ],
+          "exalt": [
+            "orbe exaltado",
+            "orbes exaltados"
+          ],
+          "chaos": [
+            "orbe de caos",
+            "orbes de caos"
+          ],
+          "annul": [
+            "orbe de anulación",
+            "orbes de anulación"
+          ],
+          "mirror": [
+            "espejo de kalandra",
+            "espejos de kalandra"
+          ],
+          "regal": [
+            "orbe regio",
+            "orbes regios"
+          ],
+          "alch": [
+            "orbe de alquimia",
+            "orbes de alquimia"
+          ],
+          "vaal": [
+            "orbe vaal",
+            "orbes vaal"
+          ]
+        }
+      }
+    },
+    {
+      "code": "pt-BR",
+      "label": "Português (Brasil)",
+      "market": "global",
+      "provenance": "live_static_verified_exiled_exchange_a025aeb",
+      "capabilities": {
+        "headerRecognition": true,
+        "clipboardGrammar": true,
+        "staticFeed": true,
+        "marketSearch": false,
+        "messageEnvelopes": true,
+        "buyoutWhispers": true,
+        "bulkWhispers": true,
+        "systemEvents": true
+      },
+      "capabilityNote": "Live market search for Portuguese (Brazil) items is not verified yet. Copy the item in English to check its price.",
+      "sentinel": {
+        "filterId": "map_magic_monsters",
+        "expectedText": "Eficiência do Monstro"
+      },
+      "clipboard": {
+        "itemClassLabels": [
+          "Classe do Item"
+        ],
+        "rarityLabels": [
+          "Raridade"
+        ],
+        "rarities": {
+          "normal": [
+            "Normal"
+          ],
+          "magic": [
+            "Mágico"
+          ],
+          "rare": [
+            "Raro"
+          ],
+          "unique": [
+            "Único"
+          ],
+          "gem": [
+            "Gema"
+          ],
+          "currency": [
+            "Moeda"
+          ]
+        },
+        "itemLevelLabels": [
+          "Nível do Item"
+        ],
+        "areaLevelLabels": [
+          "Nível da Área"
+        ],
+        "qualityLabels": [
+          "Qualidade"
+        ],
+        "stackSizeLabels": [
+          "Tamanho da Pilha"
+        ],
+        "socketsLabels": [
+          "Encaixes"
+        ],
+        "levelLabels": [
+          "Nível"
+        ],
+        "requiresLabels": [
+          "Requer"
+        ],
+        "requirementsHeaders": [
+          "Requisitos"
+        ],
+        "grantsSkillLabels": [
+          "Concede Habilidade"
+        ],
+        "noteLabels": [
+          "Nota"
+        ],
+        "radiusLabels": [
+          "Raio"
+        ],
+        "limitedToLabels": [
+          "Limitado a"
+        ],
+        "charmSlotsLabels": [
+          "Espaços de Patuás"
+        ],
+        "spiritLabels": [
+          "Espírito"
+        ],
+        "armourLabels": [
+          "Armadura"
+        ],
+        "evasionLabels": [
+          "Evasão"
+        ],
+        "energyShieldLabels": [
+          "Escudo de Energia"
+        ],
+        "wardLabels": [
+          "Salvaguarda Rúnica"
+        ],
+        "blockLabels": [
+          "Chance de Bloqueio"
+        ],
+        "physicalDamageLabels": [
+          "Dano Físico"
+        ],
+        "elementalDamageLabels": [
+          "Dano Elemental"
+        ],
+        "fireDamageLabels": [
+          "Dano de Fogo"
+        ],
+        "coldDamageLabels": [
+          "Dano de Frio"
+        ],
+        "lightningDamageLabels": [
+          "Dano Elétrico"
+        ],
+        "chaosDamageLabels": [
+          "Dano de Caos"
+        ],
+        "critChanceLabels": [
+          "Chance de Golpe Crítico"
+        ],
+        "attacksPerSecondLabels": [
+          "Ataques por Segundo"
+        ],
+        "reloadTimeLabels": [
+          "Tempo de Recarga"
+        ],
+        "waystoneTierLabels": [
+          "Nível da Pedra-guia",
+          "Mapa Nível"
+        ],
+        "waystoneMonsterLevelLabels": [
+          "Nível dos Monstros"
+        ],
+        "waystoneRevivesLabels": [
+          "Renascimentos Disponíveis"
+        ],
+        "waystoneItemRarityLabels": [
+          "Raridade de Itens"
+        ],
+        "waystonePackSizeLabels": [
+          "Tamanho de Grupos de Monstros"
+        ],
+        "waystoneMonsterRarityLabels": [
+          "Raridade de Monstros"
+        ],
+        "waystoneMonsterEffectivenessLabels": [
+          "Efetividade dos Monstros",
+          "Eficiência do Monstro"
+        ],
+        "waystoneDropChanceLabels": [
+          "Chance de obtenção de Pedra-guia"
+        ],
+        "waystoneMagicMonstersLabels": [
+          "Monstros Mágicos"
+        ],
+        "waystoneRareMonstersLabels": [
+          "Monstros Raros"
+        ],
+        "waystoneMagicPackSizeLabels": [],
+        "waystoneDeliriousLabels": [
+          "Delirante"
+        ],
+        "remainingUsesLabels": [],
+        "corruptedLabels": [
+          "Corrompido"
+        ],
+        "twiceCorruptedLabels": [
+          "Corrompido Duas Vezes"
+        ],
+        "mirroredLabels": [
+          "Espelhado"
+        ],
+        "sanctifiedLabels": [
+          "Santificado"
+        ],
+        "fracturedItemLabels": [
+          "Item Rompido"
+        ],
+        "foilUniqueLabels": [
+          "Único Metalizado"
+        ],
+        "unidentifiedLabels": [
+          "Sem Identificação"
+        ],
+        "unmodifiableLabels": [
+          "Não Modificável"
+        ],
+        "cannotUsePrefix": "Você não pode usar este item",
+        "prefixModifierLabels": [
+          "Modificador de Prefixo"
+        ],
+        "suffixModifierLabels": [
+          "Modificador de Sufixo"
+        ],
+        "implicitModifierLabels": [
+          "Modificador Implícito"
+        ],
+        "enchantModifierLabels": [
+          "Melhoria"
+        ],
+        "corruptedModifierLabels": [
+          "Melhoria de Corrupção"
+        ],
+        "fracturedModifierLabels": [
+          "Rompido"
+        ],
+        "desecratedModifierLabels": [
+          "Profanado"
+        ],
+        "uniqueModifierLabels": [
+          "Modificador Único",
+          "Modificador Único Vaal"
+        ],
+        "veiledPrefixLabels": [
+          "Prefixo Profanado"
+        ],
+        "veiledSuffixLabels": [
+          "Sufixo Profanado"
+        ],
+        "unscalableMarkers": [
+          "— Valor não escalável",
+          "- Valor não escalável"
+        ],
+        "augmentedTokens": [
+          "(augmented)",
+          "(aumentado)"
+        ],
+        "groupSuffixes": {
+          "implicit": [
+            "(implicit)",
+            "(implícito)"
+          ],
+          "enchant": [
+            "(enchant)",
+            "(encantamento)"
+          ],
+          "rune": [
+            "(rune)",
+            "(augment)"
+          ],
+          "fractured": [
+            "(fractured)",
+            "(rompido)"
+          ],
+          "desecrated": [
+            "(desecrated)",
+            "(profanado)"
+          ],
+          "crafted": [
+            "(crafted)",
+            "(criado)"
+          ],
+          "scourge": [
+            "(scourge)"
+          ]
+        },
+        "superiorPrefixes": [],
+        "superiorSuffixes": [
+          " Superior"
+        ],
+        "exceptionalPrefixes": [],
+        "exceptionalSuffixes": [
+          " Excepcional",
+          " Excepcionais"
+        ],
+        "decimalComma": true,
+        "rangeSeparator": "-"
+      },
+      "clientLog": {
+        "whisperFromPrefixes": [
+          "@De"
+        ],
+        "whisperToPrefixes": [
+          "@Para"
+        ],
+        "levelUpSuffix": " chegou ao nível ",
+        "levelUpTrailing": "",
+        "levelUpSpaceAfterClass": true,
+        "zoneEnteredPrefixes": [
+          "Você entrou em ",
+          "Você entrou na ",
+          "Você entrou no "
+        ],
+        "playerSlainSuffixes": [
+          " foi morto.",
+          " foi abatido."
+        ],
+        "playerSuicideSuffixes": [
+          " cometeu suicídio."
+        ],
+        "playerJoinedSuffixes": [
+          " entrou na área."
+        ],
+        "playerLeftSuffixes": [
+          " saiu da área."
+        ],
+        "uiSceneSentinels": [
+          "Mapa-múndi"
+        ],
+        "zoneEnteredSuffixes": [],
+        "currencyAliases": {
+          "divine": [
+            "orbe divino",
+            "orbes divinos"
+          ],
+          "exalt": [
+            "orbe exaltado",
+            "orbes exaltados"
+          ],
+          "chaos": [
+            "orbe do caos",
+            "orbes do caos"
+          ],
+          "annul": [
+            "orbe da anulação",
+            "orbes da anulação"
+          ],
+          "mirror": [
+            "espelho de kalandra",
+            "espelhos de kalandra"
+          ],
+          "regal": [
+            "orbe real",
+            "orbes reais"
+          ],
+          "alch": [
+            "orbe da alquimia",
+            "orbes da alquimia"
+          ],
+          "vaal": [
+            "orbe vaal",
+            "orbes vaal"
+          ]
+        }
+      }
+    },
+    {
+      "code": "ru",
+      "label": "Русский",
+      "market": "global",
+      "provenance": "live_static_verified_exiled_exchange_a025aeb",
+      "capabilities": {
+        "headerRecognition": true,
+        "clipboardGrammar": true,
+        "staticFeed": true,
+        "marketSearch": false,
+        "messageEnvelopes": true,
+        "buyoutWhispers": true,
+        "bulkWhispers": true,
+        "systemEvents": true
+      },
+      "capabilityNote": "Live market search for Russian items is not verified yet. Copy the item in English to check its price.",
+      "sentinel": {
+        "filterId": "map_magic_monsters",
+        "expectedText": "Эффективность монстров"
+      },
+      "clipboard": {
+        "itemClassLabels": [
+          "Класс предмета"
+        ],
+        "rarityLabels": [
+          "Редкость"
+        ],
+        "rarities": {
+          "normal": [
+            "Обычный"
+          ],
+          "magic": [
+            "Волшебный"
+          ],
+          "rare": [
+            "Редкий"
+          ],
+          "unique": [
+            "Уникальный"
+          ],
+          "gem": [
+            "Камень"
+          ],
+          "currency": [
+            "Валюта"
+          ]
+        },
+        "itemLevelLabels": [
+          "Уровень предмета"
+        ],
+        "areaLevelLabels": [
+          "Уровень области"
+        ],
+        "qualityLabels": [
+          "Качество"
+        ],
+        "stackSizeLabels": [
+          "Размер стопки"
+        ],
+        "socketsLabels": [
+          "Гнезда",
+          "Гнёзда"
+        ],
+        "levelLabels": [
+          "Уровень"
+        ],
+        "requiresLabels": [
+          "Требуется"
+        ],
+        "requirementsHeaders": [
+          "Требования"
+        ],
+        "grantsSkillLabels": [
+          "Дарует умение"
+        ],
+        "noteLabels": [
+          "Примечание"
+        ],
+        "radiusLabels": [
+          "Радиус"
+        ],
+        "limitedToLabels": [
+          "Максимум"
+        ],
+        "charmSlotsLabels": [
+          "Ячейки оберегов"
+        ],
+        "spiritLabels": [
+          "Дух"
+        ],
+        "armourLabels": [
+          "Броня"
+        ],
+        "evasionLabels": [
+          "Уклонение"
+        ],
+        "energyShieldLabels": [
+          "Энергетический щит"
+        ],
+        "wardLabels": [
+          "Рунический барьер"
+        ],
+        "blockLabels": [
+          "Шанс блока"
+        ],
+        "physicalDamageLabels": [
+          "Физический урон"
+        ],
+        "elementalDamageLabels": [
+          "Урон от стихий"
+        ],
+        "fireDamageLabels": [
+          "Урон от огня"
+        ],
+        "coldDamageLabels": [
+          "Урон от холода"
+        ],
+        "lightningDamageLabels": [
+          "Урон от молнии"
+        ],
+        "chaosDamageLabels": [
+          "Урон от хаоса"
+        ],
+        "critChanceLabels": [
+          "Шанс крит. попадания"
+        ],
+        "attacksPerSecondLabels": [
+          "Атак в секунду"
+        ],
+        "reloadTimeLabels": [
+          "Время перезарядки"
+        ],
+        "waystoneTierLabels": [
+          "Уровень путевого камня",
+          "Карта Ранг"
+        ],
+        "waystoneMonsterLevelLabels": [
+          "Уровень монстров"
+        ],
+        "waystoneRevivesLabels": [
+          "Доступно возрождений"
+        ],
+        "waystoneItemRarityLabels": [
+          "Редкость предметов"
+        ],
+        "waystonePackSizeLabels": [
+          "Размер групп монстров"
+        ],
+        "waystoneMonsterRarityLabels": [
+          "Редкость монстров"
+        ],
+        "waystoneMonsterEffectivenessLabels": [
+          "Эффективность монстров"
+        ],
+        "waystoneDropChanceLabels": [
+          "Шанс выпадения путевого камня"
+        ],
+        "waystoneMagicMonstersLabels": [
+          "Волшебные монстры"
+        ],
+        "waystoneRareMonstersLabels": [
+          "Редкие монстры"
+        ],
+        "waystoneMagicPackSizeLabels": [],
+        "waystoneDeliriousLabels": [
+          "Делириум"
+        ],
+        "remainingUsesLabels": [],
+        "corruptedLabels": [
+          "Осквернено"
+        ],
+        "twiceCorruptedLabels": [
+          "Дважды осквернено"
+        ],
+        "mirroredLabels": [
+          "Отражено"
+        ],
+        "sanctifiedLabels": [
+          "Освящено"
+        ],
+        "fracturedItemLabels": [
+          "Расколотый предмет"
+        ],
+        "foilUniqueLabels": [
+          "Особый уникальный предмет"
+        ],
+        "unidentifiedLabels": [
+          "Неопознано"
+        ],
+        "unmodifiableLabels": [
+          "Неизменяемый"
+        ],
+        "cannotUsePrefix": "Вы не можете использовать этот предмет",
+        "prefixModifierLabels": [
+          "Префикс"
+        ],
+        "suffixModifierLabels": [
+          "Суффикс"
+        ],
+        "implicitModifierLabels": [
+          "Собственное свойство"
+        ],
+        "enchantModifierLabels": [
+          "Улучшение"
+        ],
+        "corruptedModifierLabels": [
+          "Улучшение от осквернения"
+        ],
+        "fracturedModifierLabels": [
+          "Расколотое"
+        ],
+        "desecratedModifierLabels": [
+          "Очернённое"
+        ],
+        "uniqueModifierLabels": [
+          "Уникальное свойство",
+          "Уникальное свойство ваал"
+        ],
+        "veiledPrefixLabels": [
+          "Очернённый префикс"
+        ],
+        "veiledSuffixLabels": [
+          "Очернённый суффикс"
+        ],
+        "unscalableMarkers": [
+          "— Неизменяемое значение",
+          "- Неизменяемое значение"
+        ],
+        "augmentedTokens": [
+          "(augmented)",
+          "(усилено)"
+        ],
+        "groupSuffixes": {
+          "implicit": [
+            "(implicit)",
+            "(собственное)"
+          ],
+          "enchant": [
+            "(enchant)",
+            "(зачарование)"
+          ],
+          "rune": [
+            "(rune)",
+            "(augment)"
+          ],
+          "fractured": [
+            "(fractured)",
+            "(расколотое)"
+          ],
+          "desecrated": [
+            "(desecrated)",
+            "(очернённое)"
+          ],
+          "crafted": [
+            "(crafted)",
+            "(мастер)"
+          ],
+          "scourge": [
+            "(scourge)"
+          ]
+        },
+        "superiorPrefixes": [],
+        "superiorSuffixes": [
+          " высокого качества"
+        ],
+        "exceptionalPrefixes": [
+          "Образцовый ",
+          "Образцовая ",
+          "Образцовое ",
+          "Образцовые "
+        ],
+        "exceptionalSuffixes": [],
+        "decimalComma": true,
+        "rangeSeparator": "-"
+      },
+      "clientLog": {
+        "whisperFromPrefixes": [
+          "@От кого"
+        ],
+        "whisperToPrefixes": [
+          "@Кому"
+        ],
+        "levelUpSuffix": " достигает ",
+        "levelUpTrailing": " уровня",
+        "levelUpSpaceAfterClass": true,
+        "zoneEnteredPrefixes": [
+          "Вы вошли в область ",
+          "Вы вошли в "
+        ],
+        "playerSlainSuffixes": [
+          " погибает.",
+          " убит."
+        ],
+        "playerSuicideSuffixes": [
+          " совершает самоубийство."
+        ],
+        "playerJoinedSuffixes": [
+          " присоединяется к области."
+        ],
+        "playerLeftSuffixes": [
+          " покидает область."
+        ],
+        "uiSceneSentinels": [
+          "Карта мира",
+          "Атлас"
+        ],
+        "zoneEnteredSuffixes": [],
+        "currencyAliases": {
+          "divine": [
+            "божественная сфера",
+            "божественных сфер",
+            "божественные сферы"
+          ],
+          "exalt": [
+            "сфера возвышения",
+            "сфер возвышения",
+            "сферы возвышения"
+          ],
+          "chaos": [
+            "сфера хаоса",
+            "сфер хаоса",
+            "сферы хаоса"
+          ],
+          "annul": [
+            "сфера отмены",
+            "сфер отмены",
+            "сферы отмены"
+          ],
+          "mirror": [
+            "зеркало каландры",
+            "зеркал каландры"
+          ],
+          "regal": [
+            "сфера царей",
+            "сфер царей",
+            "сферы царей"
+          ],
+          "alch": [
+            "сфера алхимии",
+            "сфер алхимии",
+            "сферы алхимии"
+          ],
+          "vaal": [
+            "сфера ваал",
+            "сфер ваал",
+            "сферы ваал"
+          ]
+        }
+      }
+    },
+    {
+      "code": "ja",
+      "label": "日本語",
+      "market": "global",
+      "provenance": "live_static_and_search_verified_exiled_exchange_a025aeb",
+      "capabilities": {
+        "headerRecognition": true,
+        "clipboardGrammar": true,
+        "staticFeed": true,
+        "marketSearch": true,
+        "messageEnvelopes": true,
+        "buyoutWhispers": true,
+        "bulkWhispers": true,
+        "systemEvents": true
+      },
+      "capabilityNote": null,
+      "sentinel": {
+        "filterId": "map_magic_monsters",
+        "expectedText": "モンスターエフェクティブ"
+      },
+      "clipboard": {
+        "itemClassLabels": [
+          "アイテムクラス"
+        ],
+        "rarityLabels": [
+          "レアリティ"
+        ],
+        "rarities": {
+          "normal": [
+            "ノーマル"
+          ],
+          "magic": [
+            "マジック"
+          ],
+          "rare": [
+            "レア"
+          ],
+          "unique": [
+            "ユニーク"
+          ],
+          "gem": [
+            "ジェム"
+          ],
+          "currency": [
+            "カレンシー"
+          ]
+        },
+        "itemLevelLabels": [
+          "アイテムレベル"
+        ],
+        "areaLevelLabels": [
+          "エリアレベル"
+        ],
+        "qualityLabels": [
+          "品質"
+        ],
+        "stackSizeLabels": [
+          "スタック数"
+        ],
+        "socketsLabels": [
+          "ソケット"
+        ],
+        "levelLabels": [
+          "レベル"
+        ],
+        "requiresLabels": [
+          "装備条件"
+        ],
+        "requirementsHeaders": [
+          "装備要求"
+        ],
+        "grantsSkillLabels": [
+          "スキルを付与"
+        ],
+        "noteLabels": [
+          "メモ"
+        ],
+        "radiusLabels": [
+          "半径"
+        ],
+        "limitedToLabels": [
+          "制限"
+        ],
+        "charmSlotsLabels": [
+          "チャームスロット"
+        ],
+        "spiritLabels": [
+          "スピリット"
+        ],
+        "armourLabels": [
+          "アーマー"
+        ],
+        "evasionLabels": [
+          "回避力"
+        ],
+        "energyShieldLabels": [
+          "エナジーシールド"
+        ],
+        "wardLabels": [
+          "ルーンワード"
+        ],
+        "blockLabels": [
+          "ブロック率"
+        ],
+        "physicalDamageLabels": [
+          "物理ダメージ"
+        ],
+        "elementalDamageLabels": [
+          "元素ダメージ"
+        ],
+        "fireDamageLabels": [
+          "火ダメージ"
+        ],
+        "coldDamageLabels": [
+          "冷気ダメージ"
+        ],
+        "lightningDamageLabels": [
+          "雷ダメージ"
+        ],
+        "chaosDamageLabels": [
+          "混沌ダメージ"
+        ],
+        "critChanceLabels": [
+          "クリティカルヒット率"
+        ],
+        "attacksPerSecondLabels": [
+          "秒間アタック回数"
+        ],
+        "reloadTimeLabels": [
+          "リロード時間"
+        ],
+        "waystoneTierLabels": [
+          "ウェイストーンティア",
+          "マップ ティア"
+        ],
+        "waystoneMonsterLevelLabels": [
+          "モンスターレベル"
+        ],
+        "waystoneRevivesLabels": [
+          "復活が利用可能"
+        ],
+        "waystoneItemRarityLabels": [
+          "アイテムレアリティ"
+        ],
+        "waystonePackSizeLabels": [
+          "パックサイズ"
+        ],
+        "waystoneMonsterRarityLabels": [
+          "モンスターレアリティ"
+        ],
+        "waystoneMonsterEffectivenessLabels": [
+          "モンスターエフェクティブ"
+        ],
+        "waystoneDropChanceLabels": [
+          "ウェイストーンドロップ確率"
+        ],
+        "waystoneMagicMonstersLabels": [
+          "マジックモンスター"
+        ],
+        "waystoneRareMonstersLabels": [
+          "レアモンスター"
+        ],
+        "waystoneMagicPackSizeLabels": [],
+        "waystoneDeliriousLabels": [
+          "デリリアス"
+        ],
+        "remainingUsesLabels": [],
+        "corruptedLabels": [
+          "コラプト状態"
+        ],
+        "twiceCorruptedLabels": [
+          "ダブルコラプト状態"
+        ],
+        "mirroredLabels": [
+          "ミラー状態"
+        ],
+        "sanctifiedLabels": [
+          "聖別化"
+        ],
+        "fracturedItemLabels": [
+          "フラクチャーアイテム"
+        ],
+        "foilUniqueLabels": [
+          "フォイルユニーク"
+        ],
+        "unidentifiedLabels": [
+          "未鑑定"
+        ],
+        "unmodifiableLabels": [
+          "変更不可"
+        ],
+        "cannotUsePrefix": "このアイテムを使用できません",
+        "prefixModifierLabels": [
+          "プレフィックスモッド"
+        ],
+        "suffixModifierLabels": [
+          "サフィックスモッド"
+        ],
+        "implicitModifierLabels": [
+          "暗黙モッド"
+        ],
+        "enchantModifierLabels": [
+          "エンハンス"
+        ],
+        "corruptedModifierLabels": [
+          "コラプトエンハンス"
+        ],
+        "fracturedModifierLabels": [
+          "フラクチャー"
+        ],
+        "desecratedModifierLabels": [
+          "冒涜"
+        ],
+        "uniqueModifierLabels": [
+          "ユニークモッド",
+          "ヴァールユニークモッド"
+        ],
+        "veiledPrefixLabels": [
+          "冒涜プレフィックス"
+        ],
+        "veiledSuffixLabels": [
+          "冒涜サフィックス"
+        ],
+        "unscalableMarkers": [
+          "— スケールできない値",
+          "- スケールできない値"
+        ],
+        "augmentedTokens": [
+          "(augmented)",
+          "(強化)"
+        ],
+        "groupSuffixes": {
+          "implicit": [
+            "(implicit)",
+            "(暗黙)"
+          ],
+          "enchant": [
+            "(enchant)",
+            "(エンチャント)"
+          ],
+          "rune": [
+            "(rune)",
+            "(augment)"
+          ],
+          "fractured": [
+            "(fractured)",
+            "(フラクチャー)"
+          ],
+          "desecrated": [
+            "(desecrated)",
+            "(冒涜)"
+          ],
+          "crafted": [
+            "(crafted)",
+            "(クラフト)"
+          ],
+          "scourge": [
+            "(scourge)"
+          ]
+        },
+        "superiorPrefixes": [
+          "上質な "
+        ],
+        "superiorSuffixes": [],
+        "exceptionalPrefixes": [
+          "規格外の "
+        ],
+        "exceptionalSuffixes": [],
+        "decimalComma": false,
+        "rangeSeparator": "-"
+      },
+      "clientLog": {
+        "whisperFromPrefixes": [
+          "@差出人"
+        ],
+        "whisperToPrefixes": [
+          "@宛先"
+        ],
+        "levelUpSuffix": "は現在レベル",
+        "levelUpTrailing": "です",
+        "levelUpSpaceAfterClass": false,
+        "zoneEnteredPrefixes": [],
+        "playerSlainSuffixes": [
+          "は殺害された。",
+          "は倒された。"
+        ],
+        "playerSuicideSuffixes": [
+          "は自殺した。"
+        ],
+        "playerJoinedSuffixes": [
+          "がエリアに参加しました。"
+        ],
+        "playerLeftSuffixes": [
+          "がエリアを離れました。"
+        ],
+        "uiSceneSentinels": [
+          "アトラス",
+          "ワールドマップ"
+        ],
+        "zoneEnteredSuffixes": [
+          "に入りました。"
+        ],
+        "currencyAliases": {
+          "divine": [
+            "神のオーブ"
+          ],
+          "exalt": [
+            "高貴なオーブ"
+          ],
+          "chaos": [
+            "カオスオーブ"
+          ],
+          "annul": [
+            "消去のオーブ"
+          ],
+          "mirror": [
+            "カランドラの鏡"
+          ],
+          "regal": [
+            "王者のオーブ"
+          ],
+          "alch": [
+            "錬金術のオーブ"
+          ],
+          "vaal": [
+            "ヴァールオーブ"
+          ]
+        }
+      }
+    },
+    {
+      "code": "th",
+      "label": "ไทย",
+      "market": "global",
+      "provenance": "live_static_verified_exiled_exchange_a025aeb",
+      "capabilities": {
+        "headerRecognition": true,
+        "clipboardGrammar": true,
+        "staticFeed": true,
+        "marketSearch": false,
+        "messageEnvelopes": true,
+        "buyoutWhispers": true,
+        "bulkWhispers": true,
+        "systemEvents": true
+      },
+      "capabilityNote": "Live market search for Thai items is not verified yet. Copy the item in English to check its price.",
+      "sentinel": {
+        "filterId": "map_magic_monsters",
+        "expectedText": "ประสิทธิภาพมอนสเตอร์"
+      },
+      "clipboard": {
+        "itemClassLabels": [
+          "ชนิดไอเทม"
+        ],
+        "rarityLabels": [
+          "ความหายาก"
+        ],
+        "rarities": {
+          "normal": [
+            "ปกติ"
+          ],
+          "magic": [
+            "เมจิก"
+          ],
+          "rare": [
+            "แรร์"
+          ],
+          "unique": [
+            "ยูนิค"
+          ],
+          "gem": [
+            "หิน"
+          ],
+          "currency": [
+            "เงินตรา"
+          ]
+        },
+        "itemLevelLabels": [
+          "เลเวลไอเทม"
+        ],
+        "areaLevelLabels": [
+          "ด่านเลเวล"
+        ],
+        "qualityLabels": [
+          "ค่าคุณภาพ"
+        ],
+        "stackSizeLabels": [
+          "ขนาดกอง"
+        ],
+        "socketsLabels": [
+          "รู"
+        ],
+        "levelLabels": [
+          "เลเวล"
+        ],
+        "requiresLabels": [
+          "ต้องการ"
+        ],
+        "requirementsHeaders": [
+          "เงื่อนไข"
+        ],
+        "grantsSkillLabels": [
+          "ให้สกิล"
+        ],
+        "noteLabels": [
+          "หมายเหตุ"
+        ],
+        "radiusLabels": [
+          "รัศมี"
+        ],
+        "limitedToLabels": [
+          "จำกัด"
+        ],
+        "charmSlotsLabels": [
+          "ช่องของขลัง"
+        ],
+        "spiritLabels": [
+          "พลังวิญญาณ"
+        ],
+        "armourLabels": [
+          "ค่าเกราะ"
+        ],
+        "evasionLabels": [
+          "อัตราการหลบหลีก"
+        ],
+        "energyShieldLabels": [
+          "โล่พลังงาน"
+        ],
+        "wardLabels": [
+          "วอร์ดอักขระ"
+        ],
+        "blockLabels": [
+          "โอกาสบล็อค"
+        ],
+        "physicalDamageLabels": [
+          "ความเสียหายกายภาพ"
+        ],
+        "elementalDamageLabels": [
+          "ความเสียหายธาตุ"
+        ],
+        "fireDamageLabels": [
+          "ความเสียหายไฟ"
+        ],
+        "coldDamageLabels": [
+          "ความเสียหายน้ำแข็ง"
+        ],
+        "lightningDamageLabels": [
+          "ความเสียหายสายฟ้า"
+        ],
+        "chaosDamageLabels": [
+          "ความเสียหายเคออส"
+        ],
+        "critChanceLabels": [
+          "โอกาสปะทะคริติคอล"
+        ],
+        "attacksPerSecondLabels": [
+          "จำนวนครั้งการโจมตีต่อวินาที"
+        ],
+        "reloadTimeLabels": [
+          "เวลารีโหลด"
+        ],
+        "waystoneTierLabels": [
+          "ระดับศิลานำทาง",
+          "แผนที่ ระดับ"
+        ],
+        "waystoneMonsterLevelLabels": [
+          "มอนสเตอร์เลเวล"
+        ],
+        "waystoneRevivesLabels": [
+          "จำนวนสิทธิ์คืนชีพ"
+        ],
+        "waystoneItemRarityLabels": [
+          "ระดับความหายากของไอเทม"
+        ],
+        "waystonePackSizeLabels": [
+          "ขนาดกองมอนสเตอร์"
+        ],
+        "waystoneMonsterRarityLabels": [
+          "ระดับความหายากของมอนสเตอร์"
+        ],
+        "waystoneMonsterEffectivenessLabels": [
+          "ประสิทธิภาพของมอนสเตอร์",
+          "ประสิทธิภาพมอนสเตอร์"
+        ],
+        "waystoneDropChanceLabels": [
+          "โอกาสดรอปศิลานำทาง"
+        ],
+        "waystoneMagicMonstersLabels": [
+          "มอนสเตอร์เมจิก"
+        ],
+        "waystoneRareMonstersLabels": [
+          "มอนสเตอร์แรร์"
+        ],
+        "waystoneMagicPackSizeLabels": [],
+        "waystoneDeliriousLabels": [
+          "เดลิเรียม"
+        ],
+        "remainingUsesLabels": [],
+        "corruptedLabels": [
+          "มีมลทิน"
+        ],
+        "twiceCorruptedLabels": [
+          "มีมลทินคู่"
+        ],
+        "mirroredLabels": [
+          "ถูกสะท้อน"
+        ],
+        "sanctifiedLabels": [
+          "พิสุทธิ์"
+        ],
+        "fracturedItemLabels": [
+          "ไอเทมแตกร้าว"
+        ],
+        "foilUniqueLabels": [
+          "ไอเทมยูนิคฟอยล์"
+        ],
+        "unidentifiedLabels": [
+          "ยังไม่ได้ตรวจสอบ"
+        ],
+        "unmodifiableLabels": [
+          "ไม่สามารถเปลี่ยนแปลงได้"
+        ],
+        "cannotUsePrefix": "คุณไม่สามารถใช้ไอเทมชิ้นนี้ได้",
+        "prefixModifierLabels": [
+          "ม็อดพรีฟิกซ์"
+        ],
+        "suffixModifierLabels": [
+          "ม็อดซัฟฟิกซ์"
+        ],
+        "implicitModifierLabels": [
+          "ม็อดแฝง"
+        ],
+        "enchantModifierLabels": [
+          "เอนแชนท์"
+        ],
+        "corruptedModifierLabels": [
+          "เอนแชนท์มลทิน"
+        ],
+        "fracturedModifierLabels": [
+          "แตกร้าว"
+        ],
+        "desecratedModifierLabels": [
+          "สามานย์"
+        ],
+        "uniqueModifierLabels": [
+          "ม็อดยูนิค",
+          "ม็อดยูนิควาล์"
+        ],
+        "veiledPrefixLabels": [
+          "ม็อดพรีฟิกซ์สามานย์"
+        ],
+        "veiledSuffixLabels": [
+          "ม็อดซัฟฟิกซ์สามานย์"
+        ],
+        "unscalableMarkers": [
+          "— ไม่สามารถเพิ่มผลของค่าตัวเลขนี้ได้"
+        ],
+        "augmentedTokens": [
+          "(augmented)"
+        ],
+        "groupSuffixes": {
+          "implicit": [
+            "(implicit)"
+          ],
+          "enchant": [
+            "(enchant)"
+          ],
+          "rune": [
+            "(rune)",
+            "(augment)"
+          ],
+          "fractured": [
+            "(fractured)"
+          ],
+          "desecrated": [
+            "(desecrated)"
+          ],
+          "crafted": [
+            "(crafted)"
+          ],
+          "scourge": [
+            "(scourge)"
+          ]
+        },
+        "superiorPrefixes": [
+          "Superior "
+        ],
+        "superiorSuffixes": [],
+        "exceptionalPrefixes": [],
+        "exceptionalSuffixes": [
+          " ดีเด่น"
+        ],
+        "decimalComma": false,
+        "rangeSeparator": "-"
+      },
+      "clientLog": {
+        "whisperFromPrefixes": [
+          "@จาก"
+        ],
+        "whisperToPrefixes": [
+          "@ถึง"
+        ],
+        "levelUpSuffix": " ขึ้นเลเวล ",
+        "levelUpTrailing": " แล้ว",
+        "levelUpSpaceAfterClass": true,
+        "zoneEnteredPrefixes": [
+          "คุณได้เข้าสู่ "
+        ],
+        "playerSlainSuffixes": [
+          " ถูกสังหารแล้ว"
+        ],
+        "playerSuicideSuffixes": [
+          " ฆ่าตัวตายแล้ว"
+        ],
+        "playerJoinedSuffixes": [
+          " ได้เข้าร่วมด่านนี้แล้ว"
+        ],
+        "playerLeftSuffixes": [
+          " ได้ออกจากด่านนี้แล้ว"
+        ],
+        "uiSceneSentinels": [],
+        "zoneEnteredSuffixes": [],
+        "currencyAliases": {
+          "divine": [
+            "divine orb"
+          ],
+          "exalt": [
+            "exalted orb"
+          ],
+          "chaos": [
+            "chaos orb"
+          ],
+          "annul": [
+            "orb of annulment"
+          ],
+          "mirror": [
+            "mirror of kalandra"
+          ],
+          "regal": [
+            "regal orb"
+          ],
+          "alch": [
+            "orb of alchemy"
+          ],
+          "vaal": [
+            "vaal orb"
+          ]
+        }
+      }
+    },
+    {
+      "code": "ko",
+      "label": "한국어",
+      "market": "global",
+      "provenance": "live_static_and_search_verified_kakao_exiled_exchange_a025aeb",
+      "capabilities": {
+        "headerRecognition": true,
+        "clipboardGrammar": true,
+        "staticFeed": true,
+        "marketSearch": true,
+        "messageEnvelopes": true,
+        "buyoutWhispers": true,
+        "bulkWhispers": true,
+        "systemEvents": true
+      },
+      "capabilityNote": null,
+      "sentinel": {
+        "filterId": "map_magic_monsters",
+        "expectedText": "몬스터 효율"
+      },
+      "clipboard": {
+        "itemClassLabels": [
+          "아이템 종류"
+        ],
+        "rarityLabels": [
+          "아이템 희귀도"
+        ],
+        "rarities": {
+          "normal": [
+            "일반"
+          ],
+          "magic": [
+            "마법"
+          ],
+          "rare": [
+            "희귀"
+          ],
+          "unique": [
+            "고유"
+          ],
+          "gem": [
+            "젬"
+          ],
+          "currency": [
+            "화폐"
+          ]
+        },
+        "itemLevelLabels": [
+          "아이템 레벨"
+        ],
+        "areaLevelLabels": [
+          "지역 레벨"
+        ],
+        "qualityLabels": [
+          "퀄리티"
+        ],
+        "stackSizeLabels": [
+          "중첩 개수"
+        ],
+        "socketsLabels": [
+          "홈"
+        ],
+        "levelLabels": [
+          "레벨"
+        ],
+        "requiresLabels": [
+          "요구 사항"
+        ],
+        "requirementsHeaders": [
+          "요구사항"
+        ],
+        "grantsSkillLabels": [
+          "스킬 부여"
+        ],
+        "noteLabels": [
+          "메모"
+        ],
+        "radiusLabels": [
+          "적용 반경"
+        ],
+        "limitedToLabels": [
+          "제한"
+        ],
+        "charmSlotsLabels": [
+          "호신부 슬롯"
+        ],
+        "spiritLabels": [
+          "정신력"
+        ],
+        "armourLabels": [
+          "방어도"
+        ],
+        "evasionLabels": [
+          "회피"
+        ],
+        "energyShieldLabels": [
+          "에너지 보호막"
+        ],
+        "wardLabels": [
+          "룬 수호"
+        ],
+        "blockLabels": [
+          "막기 확률"
+        ],
+        "physicalDamageLabels": [
+          "물리 피해"
+        ],
+        "elementalDamageLabels": [
+          "원소 피해"
+        ],
+        "fireDamageLabels": [
+          "화염 피해"
+        ],
+        "coldDamageLabels": [
+          "냉기 피해"
+        ],
+        "lightningDamageLabels": [
+          "번개 피해"
+        ],
+        "chaosDamageLabels": [
+          "카오스 피해"
+        ],
+        "critChanceLabels": [
+          "치명타 명중 확률"
+        ],
+        "attacksPerSecondLabels": [
+          "초당 공격 횟수"
+        ],
+        "reloadTimeLabels": [
+          "재장전 시간"
+        ],
+        "waystoneTierLabels": [
+          "경로석 등급",
+          "지도 등급"
+        ],
+        "waystoneMonsterLevelLabels": [
+          "몬스터 레벨"
+        ],
+        "waystoneRevivesLabels": [
+          "부활 횟수"
+        ],
+        "waystoneItemRarityLabels": [
+          "아이템 희귀도"
+        ],
+        "waystonePackSizeLabels": [
+          "무리 규모"
+        ],
+        "waystoneMonsterRarityLabels": [
+          "몬스터 희귀도"
+        ],
+        "waystoneMonsterEffectivenessLabels": [
+          "몬스터 효율"
+        ],
+        "waystoneDropChanceLabels": [
+          "경로석 출현 확률"
+        ],
+        "waystoneMagicMonstersLabels": [
+          "마법 몬스터"
+        ],
+        "waystoneRareMonstersLabels": [
+          "희귀 몬스터"
+        ],
+        "waystoneMagicPackSizeLabels": [],
+        "waystoneDeliriousLabels": [
+          "환영"
+        ],
+        "remainingUsesLabels": [],
+        "corruptedLabels": [
+          "타락"
+        ],
+        "twiceCorruptedLabels": [
+          "두 번 타락"
+        ],
+        "mirroredLabels": [
+          "복제"
+        ],
+        "sanctifiedLabels": [
+          "축성"
+        ],
+        "fracturedItemLabels": [
+          "분열된 아이템"
+        ],
+        "foilUniqueLabels": [
+          "반짝이 버전 고유 아이템"
+        ],
+        "unidentifiedLabels": [
+          "미확인"
+        ],
+        "unmodifiableLabels": [
+          "속성 부여 불가"
+        ],
+        "cannotUsePrefix": "아이템 착용 불가",
+        "prefixModifierLabels": [
+          "접두어 속성 부여"
+        ],
+        "suffixModifierLabels": [
+          "접미어 속성 부여"
+        ],
+        "implicitModifierLabels": [
+          "고정 속성 부여"
+        ],
+        "enchantModifierLabels": [
+          "향상"
+        ],
+        "corruptedModifierLabels": [
+          "타락 향상"
+        ],
+        "fracturedModifierLabels": [
+          "분열된"
+        ],
+        "desecratedModifierLabels": [
+          "훼손된"
+        ],
+        "uniqueModifierLabels": [
+          "고유 속성 부여",
+          "바알 고유 속성"
+        ],
+        "veiledPrefixLabels": [
+          "훼손된 접두어"
+        ],
+        "veiledSuffixLabels": [
+          "훼손된 접미어"
+        ],
+        "unscalableMarkers": [
+          "— 변경이 불가능한 값",
+          "- 변경이 불가능한 값"
+        ],
+        "augmentedTokens": [
+          "(augmented)",
+          "(증폭)"
+        ],
+        "groupSuffixes": {
+          "implicit": [
+            "(implicit)",
+            "(고정)"
+          ],
+          "enchant": [
+            "(enchant)",
+            "(인챈트)"
+          ],
+          "rune": [
+            "(rune)",
+            "(augment)"
+          ],
+          "fractured": [
+            "(fractured)",
+            "(분열)"
+          ],
+          "desecrated": [
+            "(desecrated)",
+            "(훼손)"
+          ],
+          "crafted": [
+            "(crafted)",
+            "(제작)"
+          ],
+          "scourge": [
+            "(scourge)"
+          ]
+        },
+        "superiorPrefixes": [
+          "상급 "
+        ],
+        "superiorSuffixes": [],
+        "exceptionalPrefixes": [
+          "특출난 "
+        ],
+        "exceptionalSuffixes": [],
+        "decimalComma": false,
+        "rangeSeparator": "-"
+      },
+      "clientLog": {
+        "whisperFromPrefixes": [
+          "@수신"
+        ],
+        "whisperToPrefixes": [
+          "@발신"
+        ],
+        "levelUpSuffix": "의 레벨이 ",
+        "levelUpTrailing": "이(가) 되었습니다",
+        "levelUpSpaceAfterClass": false,
+        "zoneEnteredPrefixes": [],
+        "playerSlainSuffixes": [
+          "이(가) 사망했습니다."
+        ],
+        "playerSuicideSuffixes": [
+          "이(가) 자살했습니다."
+        ],
+        "playerJoinedSuffixes": [
+          "님이 지역에 입장했습니다."
+        ],
+        "playerLeftSuffixes": [
+          "님이 지역에서 나갔습니다."
+        ],
+        "uiSceneSentinels": [
+          "아틀라스",
+          "세계 지도"
+        ],
+        "zoneEnteredSuffixes": [
+          "에 입장했습니다."
+        ],
+        "currencyAliases": {
+          "divine": [
+            "신성한 오브"
+          ],
+          "exalt": [
+            "엑잘티드 오브"
+          ],
+          "chaos": [
+            "카오스 오브"
+          ],
+          "annul": [
+            "소멸의 오브"
+          ],
+          "mirror": [
+            "칼란드라의 거울"
+          ],
+          "regal": [
+            "제왕의 오브"
+          ],
+          "alch": [
+            "연금술의 오브"
+          ],
+          "vaal": [
+            "바알 오브"
+          ]
+        }
+      }
+    },
+    {
+      "code": "zh-TW",
+      "label": "繁體中文 (Taiwan)",
+      "market": "taiwan",
+      "provenance": "live_static_taiwan_exiled_exchange_a025aeb",
+      "capabilities": {
+        "headerRecognition": true,
+        "clipboardGrammar": true,
+        "staticFeed": true,
+        "marketSearch": false,
+        "messageEnvelopes": true,
+        "buyoutWhispers": true,
+        "bulkWhispers": true,
+        "systemEvents": true
+      },
+      "capabilityNote": "Traditional Chinese uses the separate Taiwan market; global league Price Check requires English or a global-market language.",
+      "sentinel": {
+        "filterId": "map_magic_monsters",
+        "expectedText": "怪物效用"
+      },
+      "clipboard": {
+        "itemClassLabels": [
+          "物品種類"
+        ],
+        "rarityLabels": [
+          "稀有度"
+        ],
+        "rarities": {
+          "normal": [
+            "普通",
+            "中"
+          ],
+          "magic": [
+            "魔法"
+          ],
+          "rare": [
+            "稀有"
+          ],
+          "unique": [
+            "傳奇"
+          ],
+          "gem": [
+            "寶石"
+          ],
+          "currency": [
+            "通貨"
+          ]
+        },
+        "itemLevelLabels": [
+          "物品等級"
+        ],
+        "areaLevelLabels": [
+          "區域等級"
+        ],
+        "qualityLabels": [
+          "品質"
+        ],
+        "stackSizeLabels": [
+          "堆疊數量"
+        ],
+        "socketsLabels": [
+          "插槽"
+        ],
+        "levelLabels": [
+          "等級"
+        ],
+        "requiresLabels": [
+          "需求"
+        ],
+        "requirementsHeaders": [
+          "需求"
+        ],
+        "grantsSkillLabels": [
+          "賦予技能"
+        ],
+        "noteLabels": [
+          "備註"
+        ],
+        "radiusLabels": [
+          "範圍"
+        ],
+        "limitedToLabels": [
+          "限制"
+        ],
+        "charmSlotsLabels": [
+          "護符欄位"
+        ],
+        "spiritLabels": [
+          "精魂"
+        ],
+        "armourLabels": [
+          "護甲值"
+        ],
+        "evasionLabels": [
+          "閃避值"
+        ],
+        "energyShieldLabels": [
+          "能量護盾"
+        ],
+        "wardLabels": [
+          "保護"
+        ],
+        "blockLabels": [
+          "格擋機率"
+        ],
+        "physicalDamageLabels": [
+          "物理傷害"
+        ],
+        "elementalDamageLabels": [
+          "元素傷害"
+        ],
+        "fireDamageLabels": [
+          "火焰傷害"
+        ],
+        "coldDamageLabels": [
+          "冰冷傷害"
+        ],
+        "lightningDamageLabels": [
+          "閃電傷害"
+        ],
+        "chaosDamageLabels": [
+          "混沌傷害"
+        ],
+        "critChanceLabels": [
+          "暴擊率"
+        ],
+        "attacksPerSecondLabels": [
+          "每秒攻擊次數"
+        ],
+        "reloadTimeLabels": [
+          "裝填時間"
+        ],
+        "waystoneTierLabels": [
+          "換界石階級",
+          "地圖 階級"
+        ],
+        "waystoneMonsterLevelLabels": [
+          "怪物等級"
+        ],
+        "waystoneRevivesLabels": [
+          "可用的復活數"
+        ],
+        "waystoneItemRarityLabels": [
+          "物品稀有度"
+        ],
+        "waystonePackSizeLabels": [
+          "怪群大小"
+        ],
+        "waystoneMonsterRarityLabels": [
+          "怪物稀有度"
+        ],
+        "waystoneMonsterEffectivenessLabels": [
+          "怪物效能",
+          "怪物效用"
+        ],
+        "waystoneDropChanceLabels": [
+          "換界石掉落機率"
+        ],
+        "waystoneMagicMonstersLabels": [
+          "魔法怪物"
+        ],
+        "waystoneRareMonstersLabels": [
+          "稀有怪物"
+        ],
+        "waystoneMagicPackSizeLabels": [],
+        "waystoneDeliriousLabels": [
+          "譫妄"
+        ],
+        "remainingUsesLabels": [],
+        "corruptedLabels": [
+          "已汙染"
+        ],
+        "twiceCorruptedLabels": [
+          "雙重 Corrupted",
+          "雙重汙染"
+        ],
+        "mirroredLabels": [
+          "已複製"
+        ],
+        "sanctifiedLabels": [
+          "聖化的"
+        ],
+        "fracturedItemLabels": [
+          "破裂之物"
+        ],
+        "foilUniqueLabels": [
+          "貼模傳奇"
+        ],
+        "unidentifiedLabels": [
+          "未鑑定"
+        ],
+        "unmodifiableLabels": [
+          "不可調整的"
+        ],
+        "cannotUsePrefix": "你無法使用這項裝備",
+        "prefixModifierLabels": [
+          "前綴"
+        ],
+        "suffixModifierLabels": [
+          "後綴"
+        ],
+        "implicitModifierLabels": [
+          "固定詞綴"
+        ],
+        "enchantModifierLabels": [
+          "附魔"
+        ],
+        "corruptedModifierLabels": [
+          "汙染附魔"
+        ],
+        "fracturedModifierLabels": [
+          "已破裂"
+        ],
+        "desecratedModifierLabels": [
+          "已褻瀆"
+        ],
+        "uniqueModifierLabels": [
+          "傳奇詞綴",
+          "瓦爾傳奇終結特效"
+        ],
+        "veiledPrefixLabels": [
+          "褻瀆前綴"
+        ],
+        "veiledSuffixLabels": [
+          "褻瀆後綴"
+        ],
+        "unscalableMarkers": [
+          "— 無法變動的值",
+          "- 無法變動的值"
+        ],
+        "augmentedTokens": [
+          "(augmented)"
+        ],
+        "groupSuffixes": {
+          "implicit": [
+            "(implicit)"
+          ],
+          "enchant": [
+            "(enchant)"
+          ],
+          "rune": [
+            "(rune)",
+            "(augment)"
+          ],
+          "fractured": [
+            "(fractured)"
+          ],
+          "desecrated": [
+            "(desecrated)"
+          ],
+          "crafted": [
+            "(crafted)"
+          ],
+          "scourge": [
+            "(scourge)"
+          ]
+        },
+        "superiorPrefixes": [
+          "精良的 "
+        ],
+        "superiorSuffixes": [],
+        "exceptionalPrefixes": [
+          "卓越 "
+        ],
+        "exceptionalSuffixes": [],
+        "decimalComma": false,
+        "rangeSeparator": "到"
+      },
+      "clientLog": {
+        "whisperFromPrefixes": [
+          "@來自"
+        ],
+        "whisperToPrefixes": [
+          "@向"
+        ],
+        "levelUpSuffix": " 現在等級 ",
+        "levelUpTrailing": "",
+        "levelUpSpaceAfterClass": true,
+        "zoneEnteredPrefixes": [
+          "你已進入"
+        ],
+        "playerSlainSuffixes": [
+          " 已經死亡。"
+        ],
+        "playerSuicideSuffixes": [
+          " 自殺了。"
+        ],
+        "playerJoinedSuffixes": [
+          " 加入了區域。"
+        ],
+        "playerLeftSuffixes": [
+          " 離開了區域。"
+        ],
+        "uiSceneSentinels": [
+          "輿圖",
+          "世界地圖"
+        ],
+        "zoneEnteredSuffixes": [],
+        "currencyAliases": {
+          "divine": [
+            "神聖石"
+          ],
+          "exalt": [
+            "崇高石"
+          ],
+          "chaos": [
+            "混沌石"
+          ],
+          "annul": [
+            "無效石"
+          ],
+          "mirror": [
+            "卡蘭德的魔鏡"
+          ],
+          "regal": [
+            "富豪石"
+          ],
+          "alch": [
+            "點金石"
+          ],
+          "vaal": [
+            "瓦爾寶珠"
+          ]
+        }
+      }
+    },
+    {
+      "code": "tr",
+      "label": "Türkçe",
+      "market": "none",
+      "provenance": "poe2db_terms_no_ggg_trade2_host_pending_client_capture",
+      "capabilities": {
+        "headerRecognition": true,
+        "clipboardGrammar": false,
+        "staticFeed": false,
+        "marketSearch": false,
+        "messageEnvelopes": false,
+        "buyoutWhispers": false,
+        "bulkWhispers": false,
+        "systemEvents": false
+      },
+      "capabilityNote": "Turkish market search is not available yet. Overlay, Mapping, Campaign & Hideout tools work normally; copy items in English to Price Check.",
+      "sentinel": null,
+      "clipboard": {
+        "itemClassLabels": [
+          "Eşya Sınıfı",
+          "Öğe Sınıfı"
+        ],
+        "rarityLabels": [
+          "Nadirlik"
+        ],
+        "rarities": {
+          "normal": [
+            "Normal"
+          ],
+          "magic": [
+            "Büyülü"
+          ],
+          "rare": [
+            "Nadir"
+          ],
+          "unique": [
+            "Eşsiz"
+          ],
+          "gem": [
+            "Cevher"
+          ],
+          "currency": [
+            "Para Birimi"
+          ]
+        },
+        "itemLevelLabels": [
+          "Eşya Seviyesi",
+          "Öğe Seviyesi"
+        ],
+        "areaLevelLabels": [
+          "Bölge Seviyesi"
+        ],
+        "qualityLabels": [
+          "Kalite"
+        ],
+        "stackSizeLabels": [
+          "Yığın Boyutu"
+        ],
+        "socketsLabels": [
+          "Yuvalar"
+        ],
+        "levelLabels": [
+          "Seviye"
+        ],
+        "requiresLabels": [
+          "Gereksinimler"
+        ],
+        "requirementsHeaders": [
+          "Gereksinimler"
+        ],
+        "grantsSkillLabels": [
+          "Beceri Kazandırır"
+        ],
+        "noteLabels": [
+          "Not"
+        ],
+        "radiusLabels": [
+          "Yarıçap"
+        ],
+        "limitedToLabels": [
+          "Sınırlı"
+        ],
+        "charmSlotsLabels": [],
+        "spiritLabels": [
+          "Ruh"
+        ],
+        "armourLabels": [
+          "Zırh"
+        ],
+        "evasionLabels": [
+          "Kaçınma"
+        ],
+        "energyShieldLabels": [
+          "Enerji Kalkanı"
+        ],
+        "wardLabels": [],
+        "blockLabels": [],
+        "physicalDamageLabels": [],
+        "elementalDamageLabels": [],
+        "fireDamageLabels": [],
+        "coldDamageLabels": [],
+        "lightningDamageLabels": [],
+        "chaosDamageLabels": [],
+        "critChanceLabels": [],
+        "attacksPerSecondLabels": [],
+        "reloadTimeLabels": [],
+        "waystoneTierLabels": [
+          "Yoltaşı Kademesi"
+        ],
+        "waystoneMonsterLevelLabels": [
+          "Canavar Seviyesi"
+        ],
+        "waystoneRevivesLabels": [],
+        "waystoneItemRarityLabels": [
+          "Eşya Nadirliği"
+        ],
+        "waystonePackSizeLabels": [],
+        "waystoneMonsterRarityLabels": [],
+        "waystoneMonsterEffectivenessLabels": [],
+        "waystoneDropChanceLabels": [],
+        "waystoneMagicMonstersLabels": [],
+        "waystoneRareMonstersLabels": [],
+        "waystoneMagicPackSizeLabels": [],
+        "waystoneDeliriousLabels": [],
+        "remainingUsesLabels": [],
+        "corruptedLabels": [
+          "Bozulmuş"
+        ],
+        "twiceCorruptedLabels": [],
+        "mirroredLabels": [
+          "Yansıtılmış"
+        ],
+        "sanctifiedLabels": [],
+        "fracturedItemLabels": [],
+        "foilUniqueLabels": [],
+        "unidentifiedLabels": [
+          "Tanımlanmamış"
+        ],
+        "unmodifiableLabels": [],
+        "cannotUsePrefix": "",
+        "prefixModifierLabels": [],
+        "suffixModifierLabels": [],
+        "implicitModifierLabels": [],
+        "enchantModifierLabels": [],
+        "corruptedModifierLabels": [],
+        "fracturedModifierLabels": [],
+        "desecratedModifierLabels": [],
+        "uniqueModifierLabels": [],
+        "veiledPrefixLabels": [],
+        "veiledSuffixLabels": [],
+        "unscalableMarkers": [],
+        "augmentedTokens": [
+          "(augmented)"
+        ],
+        "groupSuffixes": {
+          "implicit": [
+            "(implicit)"
+          ],
+          "enchant": [
+            "(enchant)"
+          ],
+          "rune": [
+            "(rune)",
+            "(augment)"
+          ],
+          "fractured": [
+            "(fractured)"
+          ],
+          "desecrated": [
+            "(desecrated)"
+          ],
+          "crafted": [
+            "(crafted)"
+          ],
+          "scourge": [
+            "(scourge)"
+          ]
+        },
+        "superiorPrefixes": [],
+        "superiorSuffixes": [],
+        "exceptionalPrefixes": [],
+        "exceptionalSuffixes": [],
+        "decimalComma": true,
+        "rangeSeparator": "-"
+      },
+      "clientLog": {
+        "whisperFromPrefixes": [],
+        "whisperToPrefixes": [],
+        "levelUpSuffix": "",
+        "levelUpTrailing": "",
+        "levelUpSpaceAfterClass": true,
+        "zoneEnteredPrefixes": [],
+        "playerSlainSuffixes": [],
+        "playerSuicideSuffixes": [],
+        "playerJoinedSuffixes": [],
+        "playerLeftSuffixes": [],
+        "uiSceneSentinels": [],
+        "zoneEnteredSuffixes": [],
+        "currencyAliases": {}
+      }
+    },
+    {
+      "code": "zh-CN",
+      "label": "简体中文 (Tencent)",
+      "market": "tencent",
+      "provenance": "live_static_tencent_pending_client_capture",
+      "capabilities": {
+        "headerRecognition": true,
+        "clipboardGrammar": false,
+        "staticFeed": true,
+        "marketSearch": false,
+        "messageEnvelopes": false,
+        "buyoutWhispers": false,
+        "bulkWhispers": false,
+        "systemEvents": false
+      },
+      "capabilityNote": "Simplified Chinese uses the separate Tencent market; global league Price Check requires English or a global-market language.",
+      "sentinel": {
+        "filterId": "map_magic_monsters",
+        "expectedText": "怪物效能"
+      },
+      "clipboard": {
+        "itemClassLabels": [
+          "物品类别"
+        ],
+        "rarityLabels": [
+          "稀 有 度",
+          "稀有度"
+        ],
+        "rarities": {
+          "normal": [
+            "普通"
+          ],
+          "magic": [
+            "魔法"
+          ],
+          "rare": [
+            "稀有"
+          ],
+          "unique": [
+            "传奇"
+          ],
+          "gem": [
+            "技能宝石",
+            "宝石"
+          ],
+          "currency": [
+            "通货"
+          ]
+        },
+        "itemLevelLabels": [
+          "物品等级"
+        ],
+        "areaLevelLabels": [
+          "区域等级"
+        ],
+        "qualityLabels": [
+          "品质"
+        ],
+        "stackSizeLabels": [
+          "堆叠数量"
+        ],
+        "socketsLabels": [
+          "插槽"
+        ],
+        "levelLabels": [
+          "等级"
+        ],
+        "requiresLabels": [
+          "需求"
+        ],
+        "requirementsHeaders": [
+          "需求"
+        ],
+        "grantsSkillLabels": [
+          "赋予技能"
+        ],
+        "noteLabels": [
+          "备注"
+        ],
+        "radiusLabels": [
+          "范围"
+        ],
+        "limitedToLabels": [
+          "限制"
+        ],
+        "charmSlotsLabels": [],
+        "spiritLabels": [
+          "精魂"
+        ],
+        "armourLabels": [
+          "护甲"
+        ],
+        "evasionLabels": [
+          "闪避值"
+        ],
+        "energyShieldLabels": [
+          "能量护盾"
+        ],
+        "wardLabels": [],
+        "blockLabels": [],
+        "physicalDamageLabels": [],
+        "elementalDamageLabels": [],
+        "fireDamageLabels": [],
+        "coldDamageLabels": [],
+        "lightningDamageLabels": [],
+        "chaosDamageLabels": [],
+        "critChanceLabels": [],
+        "attacksPerSecondLabels": [],
+        "reloadTimeLabels": [],
+        "waystoneTierLabels": [
+          "引路石阶级"
+        ],
+        "waystoneMonsterLevelLabels": [
+          "怪物等级"
+        ],
+        "waystoneRevivesLabels": [],
+        "waystoneItemRarityLabels": [
+          "物品稀有度"
+        ],
+        "waystonePackSizeLabels": [],
+        "waystoneMonsterRarityLabels": [],
+        "waystoneMonsterEffectivenessLabels": [
+          "怪物效能"
+        ],
+        "waystoneDropChanceLabels": [],
+        "waystoneMagicMonstersLabels": [],
+        "waystoneRareMonstersLabels": [],
+        "waystoneMagicPackSizeLabels": [],
+        "waystoneDeliriousLabels": [],
+        "remainingUsesLabels": [],
+        "corruptedLabels": [
+          "已腐化"
+        ],
+        "twiceCorruptedLabels": [],
+        "mirroredLabels": [
+          "已复制"
+        ],
+        "sanctifiedLabels": [],
+        "fracturedItemLabels": [],
+        "foilUniqueLabels": [],
+        "unidentifiedLabels": [
+          "未鉴定"
+        ],
+        "unmodifiableLabels": [],
+        "cannotUsePrefix": "",
+        "prefixModifierLabels": [],
+        "suffixModifierLabels": [],
+        "implicitModifierLabels": [],
+        "enchantModifierLabels": [],
+        "corruptedModifierLabels": [],
+        "fracturedModifierLabels": [],
+        "desecratedModifierLabels": [],
+        "uniqueModifierLabels": [],
+        "veiledPrefixLabels": [],
+        "veiledSuffixLabels": [],
+        "unscalableMarkers": [],
+        "augmentedTokens": [
+          "(augmented)"
+        ],
+        "groupSuffixes": {
+          "implicit": [
+            "(implicit)"
+          ],
+          "enchant": [
+            "(enchant)"
+          ],
+          "rune": [
+            "(rune)",
+            "(augment)"
+          ],
+          "fractured": [
+            "(fractured)"
+          ],
+          "desecrated": [
+            "(desecrated)"
+          ],
+          "crafted": [
+            "(crafted)"
+          ],
+          "scourge": [
+            "(scourge)"
+          ]
+        },
+        "superiorPrefixes": [],
+        "superiorSuffixes": [],
+        "exceptionalPrefixes": [],
+        "exceptionalSuffixes": [],
+        "decimalComma": false,
+        "rangeSeparator": "到"
+      },
+      "clientLog": {
+        "whisperFromPrefixes": [],
+        "whisperToPrefixes": [],
+        "levelUpSuffix": "",
+        "levelUpTrailing": "",
+        "levelUpSpaceAfterClass": true,
+        "zoneEnteredPrefixes": [],
+        "playerSlainSuffixes": [],
+        "playerSuicideSuffixes": [],
+        "playerJoinedSuffixes": [],
+        "playerLeftSuffixes": [],
+        "uiSceneSentinels": [],
+        "zoneEnteredSuffixes": [],
+        "currencyAliases": {
+          "divine": [
+            "神圣石"
+          ],
+          "exalt": [
+            "崇高石"
+          ],
+          "chaos": [
+            "混沌石"
+          ],
+          "annul": [
+            "剥离石"
+          ],
+          "mirror": [
+            "卡兰德的魔镜"
+          ],
+          "regal": [
+            "富豪石"
+          ],
+          "alch": [
+            "点金石"
+          ],
+          "vaal": [
+            "瓦尔宝珠"
+          ]
+        }
+      }
+    }
+  ]
+}

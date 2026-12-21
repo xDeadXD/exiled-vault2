@@ -150,6 +150,10 @@ fn default_minimize_to_tray_on_close() -> bool {
     true
 }
 
+fn default_game_language() -> String {
+    "auto".to_string()
+}
+
 fn normalize_hud_mode(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
         "always" => "always".to_string(),
@@ -201,6 +205,8 @@ pub struct AppSettings {
     pub dnd_message: String,
     #[serde(default = "default_minimize_to_tray_on_close")]
     pub minimize_to_tray_on_close: bool,
+    #[serde(default = "default_game_language")]
+    pub game_language: String,
     #[serde(default)]
     pub developer_mode: bool,
 }
@@ -231,6 +237,7 @@ impl Default for AppSettings {
             chat_macros_enabled: true,
             dnd_message: String::new(),
             minimize_to_tray_on_close: true,
+            game_language: default_game_language(),
             developer_mode: false,
         }
     }
@@ -505,6 +512,9 @@ impl Database {
         if let Some(v) = map.get("minimize_to_tray_on_close") {
             settings.minimize_to_tray_on_close = v == "true" || v == "1";
         }
+        if let Some(v) = map.get("game_language") {
+            settings.game_language = crate::clipboard::normalize_game_language_setting(v);
+        }
         if let Some(v) = map.get("developer_mode") {
             settings.developer_mode = v == "true" || v == "1";
         }
@@ -537,6 +547,8 @@ impl Database {
         normalized.wealth_hud_mode = normalize_hud_mode(&normalized.wealth_hud_mode);
         normalized.trade_whispers_hud_mode =
             normalize_hud_mode(&normalized.trade_whispers_hud_mode);
+        normalized.game_language =
+            crate::clipboard::normalize_game_language_setting(&normalized.game_language);
         normalized.dnd_message = normalized
             .dnd_message
             .chars()
@@ -558,7 +570,7 @@ impl Database {
         let custom_regexes_json = serde_json::to_string(&normalized.custom_whisper_regexes)?;
         let now = unix_timestamp();
 
-        let entries: [(&str, String); 24] = [
+        let entries: [(&str, String); 25] = [
             ("client_txt_path", normalized.client_txt_path.clone()),
             ("league", normalized.league.clone()),
             ("hotkeys", hotkeys_json),
@@ -612,6 +624,7 @@ impl Database {
                 "minimize_to_tray_on_close",
                 normalized.minimize_to_tray_on_close.to_string(),
             ),
+            ("game_language", normalized.game_language.clone()),
             ("developer_mode", normalized.developer_mode.to_string()),
         ];
 

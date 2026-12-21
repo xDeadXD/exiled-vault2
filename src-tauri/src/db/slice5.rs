@@ -579,6 +579,18 @@ impl Database {
         Ok(())
     }
 
+    pub fn update_map_run_name(&self, run_id: i64, map_name: &str) -> AppResult<()> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+        conn.execute(
+            "UPDATE map_runs SET map_name = ?2 WHERE id = ?1",
+            params![run_id, map_name],
+        )?;
+        Ok(())
+    }
+
     pub fn find_duplicate_map_run(
         &self,
         league: &str,
@@ -589,6 +601,40 @@ impl Database {
             .conn
             .lock()
             .map_err(|e| AppError::StateLock(e.to_string()))?;
+        let mut stmt = conn.prepare(
+            "SELECT id FROM map_runs
+             WHERE league = ?1 AND map_name = ?2 AND started_at = ?3
+             LIMIT 1",
+        )?;
+        Ok(stmt
+            .query_row(params![league, map_name, started_at], |row| row.get(0))
+            .optional()?)
+    }
+
+    pub fn find_duplicate_map_run_by_code_or_name(
+        &self,
+        league: &str,
+        area_code: &str,
+        map_name: &str,
+        started_at: i64,
+    ) -> AppResult<Option<i64>> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+        if !area_code.trim().is_empty() {
+            let mut stmt = conn.prepare(
+                "SELECT id FROM map_runs
+                 WHERE league = ?1 AND area_code = ?2 AND started_at = ?3
+                 LIMIT 1",
+            )?;
+            if let Some(id) = stmt
+                .query_row(params![league, area_code, started_at], |row| row.get(0))
+                .optional()?
+            {
+                return Ok(Some(id));
+            }
+        }
         let mut stmt = conn.prepare(
             "SELECT id FROM map_runs
              WHERE league = ?1 AND map_name = ?2 AND started_at = ?3
@@ -1019,20 +1065,38 @@ impl Database {
         player_name: &str,
         in_hideout: bool,
     ) -> AppResult<usize> {
-        let trimmed = player_name.trim();
-        if trimmed.is_empty() {
+        let target_lower = player_name.trim().to_lowercase();
+        if target_lower.is_empty() {
             return Ok(0);
         }
         let conn = self
             .conn
             .lock()
             .map_err(|e| AppError::StateLock(e.to_string()))?;
-        let changed = conn.execute(
-            "UPDATE trade_whisper_log
-             SET in_hideout = ?2
-             WHERE LOWER(player_name) = LOWER(?1) AND status = 'active'",
-            params![trimmed, i64::from(in_hideout)],
-        )?;
+        // Unicode-aware counterparty identity match (SQLite LOWER() is ASCII-only)
+        let matching_ids: Vec<i64> = {
+            let mut stmt = conn.prepare(
+                "SELECT id, player_name FROM trade_whisper_log WHERE status = 'active'",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })?;
+            let mut ids = Vec::new();
+            for row in rows {
+                let (id, existing) = row?;
+                if existing.trim().to_lowercase() == target_lower {
+                    ids.push(id);
+                }
+            }
+            ids
+        };
+        let mut changed = 0usize;
+        for id in matching_ids {
+            changed += conn.execute(
+                "UPDATE trade_whisper_log SET in_hideout = ?2 WHERE id = ?1",
+                params![id, i64::from(in_hideout)],
+            )?;
+        }
         Ok(changed)
     }
 

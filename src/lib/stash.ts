@@ -132,7 +132,7 @@ export function defaultStashSetup(league: string): StashSetupConfig {
     tabConfigs: defaultSpecialtyTabConfigs(league),
     overlayCurrencyMode: "auto",
     overlayPriceBasis: "unit",
-    stashAutoDetect: true,
+    stashAutoDetect: false,
     autoRefreshOnZone: true,
     usePoe2scoutUniques: true,
     useListedPriceFallback: false,

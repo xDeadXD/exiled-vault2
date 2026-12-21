@@ -722,13 +722,28 @@ async fn fetch_trade2_items_chunked(
         let parsed: TradeFetchResponse = serde_json::from_str(&resp.body)
             .map_err(|e| AppError::Network(format!("Invalid GGG trade2 fetch JSON: {e}")))?;
 
+        let mut harvested_icons = Vec::new();
         for entry_opt in parsed.result {
             let Some(entry) = entry_opt else {
                 continue;
             };
+            if let Some(h) =
+                crate::trade::unique_icons::extract_identified_unique_icon_from_trade_entry(&entry)
+            {
+                harvested_icons.push(h);
+            }
             if let Some(item) = parse_trade_fetch_entry(&entry) {
                 out.push(item);
             }
+        }
+        if !harvested_icons.is_empty() {
+            crate::trade::unique_icons::persist_unique_icon_observations(
+                ctx.db,
+                "poe2",
+                crate::clipboard::ClientLocale::En,
+                &harvested_icons,
+                "stash_trade2_sync",
+            );
         }
     }
     Ok(out)

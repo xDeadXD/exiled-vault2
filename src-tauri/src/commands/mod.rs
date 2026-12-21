@@ -105,6 +105,12 @@ pub fn save_settings(
         sync_runtime_hotkeys(&app);
     }
 
+    if previous.league != saved.league && !saved.league.trim().is_empty() {
+        if let Some(trade) = app.try_state::<crate::trade::TradeService>() {
+            trade.spawn_league_unique_icon_warm(app.clone(), saved.league.clone(), None, None);
+        }
+    }
+
     let _ = app.emit("settings-updated", &saved);
     Ok(saved)
 }

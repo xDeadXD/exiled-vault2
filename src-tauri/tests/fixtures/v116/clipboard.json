@@ -1,0 +1,596 @@
+{
+  "version": "1.1.6",
+  "provenanceNote": "Projected from audited Conquerors of Wraeclast live listings, public Sidekick/Exiled Exchange fixtures, and explicitly tagged synthetic boundary cases. Zero seller handles, tokens, or raw DMs.",
+  "waystones": [
+    {
+      "id": "14fff1ce",
+      "name": "Stained Charge",
+      "provenance": "live_listing_projected",
+      "tier": 16,
+      "corrupted": true,
+      "properties": {
+        "monsterLevel": 80,
+        "revives": 0,
+        "itemRarity": 13,
+        "packSize": 21,
+        "monsterRarity": 23,
+        "monsterEffectiveness": 16,
+        "waystoneDropChance": 90
+      },
+      "plain": "Item Class: Waystones\nRarity: Rare\nStained Charge\nWaystone (Tier 16)\n--------\nWaystone Tier: 16\nMonster Level: 80\nRevives Available: 0\nItem Rarity: +13% (augmented)\nPack Size: +21% (augmented)\nMonster Rarity: +23% (augmented)\nMonster Effectiveness: +16% (augmented)\nWaystone Drop Chance: +90% (augmented)\n--------\nItem Level: 80\n--------\nArea has patches of Shocked Ground\n21% more Monster Life\nMonsters deal 19% of Damage as Extra Fire\nMonsters deal 16% of Damage as Extra Lightning\nMonsters are Evasive\nMonsters gain 19% of maximum Life as Extra maximum Energy Shield\n--------\nCan be used in a Map Device, allowing you to enter a Map. Waystones can only be used once.\n--------\nCorrupted",
+      "advanced": "Item Class: Waystones\nRarity: Rare\nStained Charge\nWaystone (Tier 16)\n--------\nWaystone Tier: 16\nMonster Level: 80\nRevives Available: 0\nItem Rarity: +13% (augmented)\nPack Size: +21% (augmented)\nMonster Rarity: +23% (augmented)\nMonster Effectiveness: +16% (augmented)\nWaystone Drop Chance: +90% (augmented)\n--------\nItem Level: 80\n--------\n{ Prefix Modifier \"Shocking\" }\nArea has patches of Shocked Ground\n{ Prefix Modifier \"Fecund\" }\n21(18-25)% more Monster Life\n{ Prefix Modifier \"Burning\" }\nMonsters deal 19(15-22)% of Damage as Extra Fire\n{ Prefix Modifier \"Shocking\" }\nMonsters deal 16(15-22)% of Damage as Extra Lightning\n{ Suffix Modifier \"of Evasion\" }\nMonsters are Evasive\n{ Suffix Modifier \"of Insulation\" }\nMonsters gain 19(15-25)% of maximum Life as Extra maximum Energy Shield\n--------\nCan be used in a Map Device, allowing you to enter a Map. Waystones can only be used once.\n--------\nCorrupted",
+      "expectedMods": [
+        { "statId": "explicit.stat_3477720557", "value": null },
+        { "statId": "explicit.stat_95249895", "value": 21 },
+        { "statId": "explicit.stat_92381065", "value": 19 },
+        { "statId": "explicit.stat_512071314", "value": 16 },
+        { "statId": "explicit.stat_2570249991", "value": null },
+        { "statId": "explicit.stat_2887760183", "value": 19 }
+      ]
+    },
+    {
+      "id": "ef0dcd11",
+      "name": "Breeding Stone",
+      "provenance": "live_listing_projected",
+      "tier": 16,
+      "corrupted": true,
+      "properties": {
+        "monsterLevel": 80,
+        "revives": 0,
+        "itemRarity": 26,
+        "packSize": 17,
+        "monsterRarity": 23,
+        "monsterEffectiveness": 16,
+        "waystoneDropChance": 100
+      },
+      "plain": "Item Class: Waystones\nRarity: Rare\nBreeding Stone\nWaystone (Tier 16)\n--------\nMonster Level: 80\nRevives Available: 0\nItem Rarity: +26% (augmented)\nPack Size: +17% (augmented)\nMonster Rarity: +23% (augmented)\nMonster Effectiveness: +16% (augmented)\nWaystone Drop Chance: +100% (augmented)\n--------\nItem Level: 80\n--------\nPlayers are periodically Cursed with Enfeeble\n20% more Monster Life\nMonsters have 214% increased Critical Hit Chance\nMonsters have +22% Critical Damage Bonus\nMonsters deal 16% of Damage as Extra Lightning\nMonster have 107% increased Elemental Ailment Application\nPlayers have 38% less Recovery Rate of Life and Energy Shield\n--------\nCorrupted",
+      "advanced": "Item Class: Waystones\nRarity: Rare\nBreeding Stone\nWaystone (Tier 16)\n--------\nMonster Level: 80\nRevives Available: 0\nItem Rarity: +26% (augmented)\nPack Size: +17% (augmented)\nMonster Rarity: +23% (augmented)\nMonster Effectiveness: +16% (augmented)\nWaystone Drop Chance: +100% (augmented)\n--------\nItem Level: 80\n--------\n{ Suffix Modifier \"of Enfeeblement\" }\nPlayers are periodically Cursed with Enfeeble\n{ Prefix Modifier \"Fecund\" }\n20(18-25)% more Monster Life\n{ Prefix Modifier \"Savage\" }\nMonsters have 214(200-240)% increased Critical Hit Chance\nMonsters have +22(20-25)% Critical Damage Bonus\n{ Prefix Modifier \"Shocking\" }\nMonsters deal 16(15-22)% of Damage as Extra Lightning\n{ Suffix Modifier \"of Ailments\" }\nMonster have 107(90-120)% increased Elemental Ailment Application\n{ Suffix Modifier \"of Smothering\" }\nPlayers have 38(30-40)% less Recovery Rate of Life and Energy Shield\n--------\nCorrupted",
+      "expectedMods": [
+        { "statId": "explicit.stat_2029171424", "value": null },
+        { "statId": "explicit.stat_95249895", "value": 20 },
+        { "statId": "explicit.stat_2753083623", "value": 214 },
+        { "statId": "explicit.stat_57326096", "value": 22 },
+        { "statId": "explicit.stat_512071314", "value": 16 },
+        { "statId": "explicit.stat_3877264671", "value": 107 },
+        { "statId": "explicit.stat_4181072906", "value": 38 }
+      ]
+    },
+    {
+      "id": "727dd8cb",
+      "name": "Godless Panorama",
+      "provenance": "live_listing_projected",
+      "tier": 15,
+      "corrupted": true,
+      "properties": {
+        "monsterLevel": 79,
+        "revives": 0,
+        "itemRarity": 22,
+        "packSize": 24,
+        "monsterRarity": 25,
+        "monsterEffectiveness": null,
+        "waystoneDropChance": 90
+      },
+      "plain": "Item Class: Waystones\nRarity: Rare\nGodless Panorama\nWaystone (Tier 15)\n--------\nMonster Level: 79\nRevives Available: 0\nItem Rarity: +22% (augmented)\nPack Size: +24% (augmented)\nMonster Rarity: +25% (augmented)\nWaystone Drop Chance: +90% (augmented)\n--------\nItem Level: 79\n--------\nMonsters have 231% increased Critical Hit Chance\nMonsters have +21% Critical Damage Bonus\n17% increased Monster Damage\nMonsters deal 15% of Damage as Extra Lightning\n44% less effect of Curses on Monsters\nPlayers gain 31% reduced Flask Charges\nPlayers have 25% less Cooldown Recovery Rate\n--------\nCorrupted",
+      "advanced": "Item Class: Waystones\nRarity: Rare\nGodless Panorama\nWaystone (Tier 15)\n--------\nMonster Level: 79\nRevives Available: 0\nItem Rarity: +22% (augmented)\nPack Size: +24% (augmented)\nMonster Rarity: +25% (augmented)\nWaystone Drop Chance: +90% (augmented)\n--------\nItem Level: 79\n--------\n{ Prefix Modifier \"Savage\" }\nMonsters have 231(200-240)% increased Critical Hit Chance\nMonsters have +21(20-25)% Critical Damage Bonus\n{ Prefix Modifier \"Brutal\" }\n17(15-20)% increased Monster Damage\n{ Prefix Modifier \"Shocking\" }\nMonsters deal 15(15-22)% of Damage as Extra Lightning\n{ Suffix Modifier \"of Warding\" }\n44(40-50)% less effect of Curses on Monsters\n{ Suffix Modifier \"of Drought\" }\nPlayers gain 31(25-35)% reduced Flask Charges\n{ Suffix Modifier \"of Stasis\" }\nPlayers have 25(20-30)% less Cooldown Recovery Rate\n--------\nCorrupted",
+      "expectedMods": [
+        { "statId": "explicit.stat_2753083623", "value": 231 },
+        { "statId": "explicit.stat_57326096", "value": 21 },
+        { "statId": "explicit.stat_1890519597", "value": 17 },
+        { "statId": "explicit.stat_512071314", "value": 15 },
+        { "statId": "explicit.stat_3796523155", "value": 44 },
+        { "statId": "explicit.stat_2549889921", "value": 31 },
+        { "statId": "explicit.stat_941368244", "value": -25, "negated": true }
+      ]
+    },
+    {
+      "id": "c29df4d5",
+      "name": "Barren Stone",
+      "provenance": "live_listing_projected",
+      "tier": 15,
+      "corrupted": true,
+      "properties": {
+        "monsterLevel": 79,
+        "revives": 0,
+        "itemRarity": 37,
+        "packSize": 13,
+        "monsterRarity": 18,
+        "monsterEffectiveness": null,
+        "waystoneDropChance": 85
+      },
+      "plain": "Item Class: Waystones\nRarity: Rare\nBarren Stone\nWaystone (Tier 15)\n--------\nMonster Level: 79\nRevives Available: 0\nItem Rarity: +37% (augmented)\nPack Size: +13% (augmented)\nMonster Rarity: +18% (augmented)\nWaystone Drop Chance: +85% (augmented)\n--------\nItem Level: 79\n--------\nArea has patches of Chilled Ground\nMonsters take 30% reduced Extra Damage from Critical Hits\nMonsters are Evasive\n49% less effect of Curses on Monsters\nPlayers gain 31% reduced Flask Charges\nPlayers have 37% less Recovery Rate of Life and Energy Shield\n--------\nCorrupted",
+      "advanced": "Item Class: Waystones\nRarity: Rare\nBarren Stone\nWaystone (Tier 15)\n--------\nMonster Level: 79\nRevives Available: 0\nItem Rarity: +37% (augmented)\nPack Size: +13% (augmented)\nMonster Rarity: +18% (augmented)\nWaystone Drop Chance: +85% (augmented)\n--------\nItem Level: 79\n--------\n{ Prefix Modifier \"Chilling\" }\nArea has patches of Chilled Ground\n{ Prefix Modifier \"Resilient\" }\nMonsters take 30(25-35)% reduced Extra Damage from Critical Hits\n{ Suffix Modifier \"of Evasion\" }\nMonsters are Evasive\n{ Suffix Modifier \"of Warding\" }\n49(40-50)% less effect of Curses on Monsters\n{ Suffix Modifier \"of Drought\" }\nPlayers gain 31(25-35)% reduced Flask Charges\n{ Suffix Modifier \"of Smothering\" }\nPlayers have 37(30-40)% less Recovery Rate of Life and Energy Shield\n--------\nCorrupted",
+      "expectedMods": [
+        { "statId": "explicit.stat_349586058", "value": null },
+        { "statId": "explicit.stat_337935900", "value": 30 },
+        { "statId": "explicit.stat_2570249991", "value": null },
+        { "statId": "explicit.stat_3796523155", "value": 49 },
+        { "statId": "explicit.stat_2549889921", "value": 31 },
+        { "statId": "explicit.stat_4181072906", "value": 37 }
+      ]
+    },
+    {
+      "id": "ac69f4b4",
+      "name": "Ancestral Control",
+      "provenance": "live_listing_projected",
+      "tier": 15,
+      "corrupted": true,
+      "properties": {
+        "monsterLevel": 79,
+        "revives": 3,
+        "itemRarity": null,
+        "packSize": 14,
+        "monsterRarity": 25,
+        "monsterEffectiveness": null,
+        "waystoneDropChance": 55
+      },
+      "plain": "Item Class: Waystones\nRarity: Rare\nAncestral Control\nWaystone (Tier 15)\n--------\nMonster Level: 79\nRevives Available: 3\nPack Size: +14% (augmented)\nMonster Rarity: +25% (augmented)\nWaystone Drop Chance: +55% (augmented)\n--------\nItem Level: 79\n--------\nPlayers are periodically Cursed with Temporal Chains\n15% increased Monster Damage\nMonsters are Evasive\n--------\nCorrupted",
+      "advanced": "Item Class: Waystones\nRarity: Rare\nAncestral Control\nWaystone (Tier 15)\n--------\nMonster Level: 79\nRevives Available: 3\nPack Size: +14% (augmented)\nMonster Rarity: +25% (augmented)\nWaystone Drop Chance: +55% (augmented)\n--------\nItem Level: 79\n--------\n{ Suffix Modifier \"of Temporal Chains\" }\nPlayers are periodically Cursed with Temporal Chains\n{ Prefix Modifier \"Brutal\" }\n15(15-20)% increased Monster Damage\n{ Suffix Modifier \"of Evasion\" }\nMonsters are Evasive\n--------\nCorrupted",
+      "expectedMods": [
+        { "statId": "explicit.stat_1629357380", "value": null },
+        { "statId": "explicit.stat_1890519597", "value": 15 },
+        { "statId": "explicit.stat_2570249991", "value": null }
+      ]
+    },
+    {
+      "id": "5b742b1c",
+      "name": "Dire Carving",
+      "provenance": "live_listing_projected",
+      "tier": 15,
+      "corrupted": true,
+      "properties": {
+        "monsterLevel": 79,
+        "revives": 0,
+        "itemRarity": 27,
+        "packSize": 17,
+        "monsterRarity": 18,
+        "monsterEffectiveness": 15,
+        "waystoneDropChance": 105
+      },
+      "plain": "Item Class: Waystones\nRarity: Rare\nDire Carving\nWaystone (Tier 15)\n--------\nMonster Level: 79\nRevives Available: 0\nItem Rarity: +27% (augmented)\nPack Size: +17% (augmented)\nMonster Rarity: +18% (augmented)\nMonster Effectiveness: +15% (augmented)\nWaystone Drop Chance: +105% (augmented)\n--------\nItem Level: 79\n--------\nArea has patches of Ignited Ground\n-7% maximum Player Resistances\nMonsters are Armoured\nPlayers gain 31% reduced Flask Charges\nPlayers have 26% less Cooldown Recovery Rate\nPlayers have 36% less Recovery Rate of Life and Energy Shield\n--------\nCorrupted",
+      "advanced": "Item Class: Waystones\nRarity: Rare\nDire Carving\nWaystone (Tier 15)\n--------\nMonster Level: 79\nRevives Available: 0\nItem Rarity: +27% (augmented)\nPack Size: +17% (augmented)\nMonster Rarity: +18% (augmented)\nMonster Effectiveness: +15% (augmented)\nWaystone Drop Chance: +105% (augmented)\n--------\nItem Level: 79\n--------\n{ Prefix Modifier \"Burning\" }\nArea has patches of Ignited Ground\n{ Suffix Modifier \"of Exposure\" }\n-7(-9--5)% maximum Player Resistances\n{ Suffix Modifier \"of Armour\" }\nMonsters are Armoured\n{ Suffix Modifier \"of Drought\" }\nPlayers gain 31(25-35)% reduced Flask Charges\n{ Suffix Modifier \"of Stasis\" }\nPlayers have 26(20-30)% less Cooldown Recovery Rate\n{ Suffix Modifier \"of Smothering\" }\nPlayers have 36(30-40)% less Recovery Rate of Life and Energy Shield\n--------\nCorrupted",
+      "expectedMods": [
+        { "statId": "explicit.stat_133340941", "value": null },
+        { "statId": "explicit.stat_3376488707", "value": -7 },
+        { "statId": "explicit.stat_2539290279", "value": null },
+        { "statId": "explicit.stat_2549889921", "value": 31 },
+        { "statId": "explicit.stat_941368244", "value": -26, "negated": true },
+        { "statId": "explicit.stat_4181072906", "value": 36 }
+      ]
+    },
+    {
+      "id": "42cfc563",
+      "name": "Anguish Bind",
+      "provenance": "live_listing_projected",
+      "tier": 15,
+      "corrupted": true,
+      "properties": {
+        "monsterLevel": 79,
+        "revives": 0,
+        "itemRarity": 14,
+        "packSize": 16,
+        "monsterRarity": 42,
+        "monsterEffectiveness": 13,
+        "waystoneDropChance": 85
+      },
+      "plain": "Item Class: Waystones\nRarity: Rare\nAnguish Bind\nWaystone (Tier 15)\n--------\nMonster Level: 79\nRevives Available: 0\nItem Rarity: +14% (augmented)\nPack Size: +16% (augmented)\nMonster Rarity: +42% (augmented)\nMonster Effectiveness: +13% (augmented)\nWaystone Drop Chance: +85% (augmented)\n--------\nItem Level: 79\n--------\n24% more Monster Life\nMonsters deal 17% of Damage as Extra Cold\nMonsters have 10% increased Attack, Cast and Movement Speed\nMonsters Break Armour equal to 29% of Physical Damage dealt\nMonsters have 17% chance to inflict Bleeding on Hit\nMonsters have 29% chance to Poison on Hit\n--------\nCorrupted",
+      "advanced": "Item Class: Waystones\nRarity: Rare\nAnguish Bind\nWaystone (Tier 15)\n--------\nMonster Level: 79\nRevives Available: 0\nItem Rarity: +14% (augmented)\nPack Size: +16% (augmented)\nMonster Rarity: +42% (augmented)\nMonster Effectiveness: +13% (augmented)\nWaystone Drop Chance: +85% (augmented)\n--------\nItem Level: 79\n--------\n{ Prefix Modifier \"Fecund\" }\n24(18-25)% more Monster Life\n{ Prefix Modifier \"Freezing\" }\nMonsters deal 17(15-22)% of Damage as Extra Cold\n{ Prefix Modifier \"Fleet\" }\nMonsters have 10(8-12)% increased Attack, Cast and Movement Speed\n{ Suffix Modifier \"of Shattering\" }\nMonsters Break Armour equal to 29(25-35)% of Physical Damage dealt\n{ Suffix Modifier \"of Bleeding\" }\nMonsters have 17(15-20)% chance to inflict Bleeding on Hit\n{ Suffix Modifier \"of Venom\" }\nMonsters have 29(25-35)% chance to Poison on Hit\n--------\nCorrupted",
+      "expectedMods": [
+        { "statId": "explicit.stat_95249895", "value": 24 },
+        { "statId": "explicit.stat_211727", "value": 17 },
+        { "statId": "explicit.stat_3909654181", "value": 10 },
+        { "statId": "explicit.stat_1879340377", "value": 29 },
+        { "statId": "explicit.stat_2506820610", "value": 17 },
+        { "statId": "explicit.stat_95221307", "value": 29 }
+      ]
+    },
+    {
+      "id": "b17a19fe",
+      "name": "Terror Resolve",
+      "provenance": "live_listing_projected",
+      "tier": 15,
+      "corrupted": false,
+      "properties": {
+        "monsterLevel": 79,
+        "revives": 2,
+        "itemRarity": 30,
+        "packSize": 8,
+        "monsterRarity": 23,
+        "monsterEffectiveness": null,
+        "waystoneDropChance": 70
+      },
+      "plain": "Item Class: Waystones\nRarity: Rare\nTerror Resolve\nWaystone (Tier 15)\n--------\nMonster Level: 79\nRevives Available: 2\nItem Rarity: +30% (augmented)\nPack Size: +8% (augmented)\nMonster Rarity: +23% (augmented)\nWaystone Drop Chance: +70% (augmented)\n--------\nItem Level: 79\n--------\nPlayers are periodically Cursed with Temporal Chains\n20% more Monster Life\nMonsters deal 18% of Damage as Extra Cold\nMonster Damage Penetrates 13% Elemental Resistances\n--------\nCan be used in a Map Device, allowing you to enter a Map. Waystones can only be used once.",
+      "advanced": "Item Class: Waystones\nRarity: Rare\nTerror Resolve\nWaystone (Tier 15)\n--------\nMonster Level: 79\nRevives Available: 2\nItem Rarity: +30% (augmented)\nPack Size: +8% (augmented)\nMonster Rarity: +23% (augmented)\nWaystone Drop Chance: +70% (augmented)\n--------\nItem Level: 79\n--------\n{ Suffix Modifier \"of Temporal Chains\" }\nPlayers are periodically Cursed with Temporal Chains\n{ Prefix Modifier \"Fecund\" }\n20(18-25)% more Monster Life\n{ Prefix Modifier \"Freezing\" }\nMonsters deal 18(15-22)% of Damage as Extra Cold\n{ Suffix Modifier \"of Penetration\" }\nMonster Damage Penetrates 13(10-15)% Elemental Resistances\n--------\nCan be used in a Map Device, allowing you to enter a Map. Waystones can only be used once.",
+      "expectedMods": [
+        { "statId": "explicit.stat_1629357380", "value": null },
+        { "statId": "explicit.stat_95249895", "value": 20 },
+        { "statId": "explicit.stat_211727", "value": 18 },
+        { "statId": "explicit.stat_1898978455", "value": 13 }
+      ]
+    },
+    {
+      "id": "1312cc0e",
+      "name": "Cyclopean Charge",
+      "provenance": "live_listing_projected",
+      "tier": 15,
+      "corrupted": true,
+      "properties": {
+        "monsterLevel": 79,
+        "revives": 0,
+        "itemRarity": 33,
+        "packSize": 17,
+        "monsterRarity": null,
+        "monsterEffectiveness": 13,
+        "waystoneDropChance": 80
+      },
+      "plain": "Item Class: Waystones\nRarity: Rare\nCyclopean Charge\nWaystone (Tier 15)\n--------\nMonster Level: 79\nRevives Available: 0\nItem Rarity: +33% (augmented)\nPack Size: +17% (augmented)\nMonster Effectiveness: +13% (augmented)\nWaystone Drop Chance: +80% (augmented)\n--------\nItem Level: 79\n--------\nArea has patches of Chilled Ground\nMonsters have 229% increased Critical Hit Chance\nMonsters have +21% Critical Damage Bonus\nMonsters deal 15% of Damage as Extra Lightning\nMonsters have 19% chance to inflict Bleeding on Hit\n46% less effect of Curses on Monsters\nMonster have 102% increased Elemental Ailment Application\n--------\nCorrupted",
+      "advanced": "Item Class: Waystones\nRarity: Rare\nCyclopean Charge\nWaystone (Tier 15)\n--------\nMonster Level: 79\nRevives Available: 0\nItem Rarity: +33% (augmented)\nPack Size: +17% (augmented)\nMonster Effectiveness: +13% (augmented)\nWaystone Drop Chance: +80% (augmented)\n--------\nItem Level: 79\n--------\n{ Prefix Modifier \"Chilling\" }\nArea has patches of Chilled Ground\n{ Prefix Modifier \"Savage\" }\nMonsters have 229(200-240)% increased Critical Hit Chance\nMonsters have +21(20-25)% Critical Damage Bonus\n{ Prefix Modifier \"Shocking\" }\nMonsters deal 15(15-22)% of Damage as Extra Lightning\n{ Suffix Modifier \"of Bleeding\" }\nMonsters have 19(15-20)% chance to inflict Bleeding on Hit\n{ Suffix Modifier \"of Warding\" }\n46(40-50)% less effect of Curses on Monsters\n{ Suffix Modifier \"of Ailments\" }\nMonster have 102(90-120)% increased Elemental Ailment Application\n--------\nCorrupted",
+      "expectedMods": [
+        { "statId": "explicit.stat_349586058", "value": null },
+        { "statId": "explicit.stat_2753083623", "value": 229 },
+        { "statId": "explicit.stat_57326096", "value": 21 },
+        { "statId": "explicit.stat_512071314", "value": 15 },
+        { "statId": "explicit.stat_2506820610", "value": 19 },
+        { "statId": "explicit.stat_3796523155", "value": 46 },
+        { "statId": "explicit.stat_3877264671", "value": 102 }
+      ]
+    },
+    {
+      "id": "1256ed8c",
+      "name": "Haunted Bearings",
+      "provenance": "live_listing_projected",
+      "tier": 15,
+      "corrupted": false,
+      "properties": {
+        "monsterLevel": 79,
+        "revives": 2,
+        "itemRarity": 27,
+        "packSize": 14,
+        "monsterRarity": null,
+        "monsterEffectiveness": null,
+        "waystoneDropChance": 65
+      },
+      "plain": "Item Class: Waystones\nRarity: Rare\nHaunted Bearings\nWaystone (Tier 15)\n--------\nMonster Level: 79\nRevives Available: 2\nItem Rarity: +27% (augmented)\nPack Size: +14% (augmented)\nWaystone Drop Chance: +65% (augmented)\n--------\nItem Level: 79\n--------\nPlayers are periodically Cursed with Temporal Chains\nMonsters deal 18% of Damage as Extra Chaos\nMonsters are Evasive\nPlayers have 26% less Cooldown Recovery Rate",
+      "advanced": "Item Class: Waystones\nRarity: Rare\nHaunted Bearings\nWaystone (Tier 15)\n--------\nMonster Level: 79\nRevives Available: 2\nItem Rarity: +27% (augmented)\nPack Size: +14% (augmented)\nWaystone Drop Chance: +65% (augmented)\n--------\nItem Level: 79\n--------\n{ Suffix Modifier \"of Temporal Chains\" }\nPlayers are periodically Cursed with Temporal Chains\n{ Prefix Modifier \"Profane\" }\nMonsters deal 18(15-22)% of Damage as Extra Chaos\n{ Suffix Modifier \"of Evasion\" }\nMonsters are Evasive\n{ Suffix Modifier \"of Stasis\" }\nPlayers have 26(20-30)% less Cooldown Recovery Rate",
+      "expectedMods": [
+        { "statId": "explicit.stat_1629357380", "value": null },
+        { "statId": "explicit.stat_2200661314", "value": 18 },
+        { "statId": "explicit.stat_2570249991", "value": null },
+        { "statId": "explicit.stat_941368244", "value": -26, "negated": true }
+      ]
+    }
+  ],
+  "waystonePublicRegressions": {
+    "barrenResolveT15": "Item Class: Waystones\nRarity: Rare\nBarren Resolve\nWaystone (Tier 15)\n--------\nRevives Available: 0\nItem Rarity: +26% (augmented)\nPack Size: +22% (augmented)\nMonster Effectiveness: +42% (augmented)\nWaystone Drop Chance: +100% (augmented)\n--------\nItem Level: 79\n--------\n20% more Monster Life\nMonsters are Evasive",
+    "barrenFrontierT15": "Item Class: Waystones\nRarity: Rare\nBarren Frontier\nWaystone (Tier 15)\n--------\nRevives Available: 0\nItem Rarity: +40% (augmented)\nMonster Rarity: +103% (augmented)\nWaystone Drop Chance: +120% (augmented)\n--------\nItem Level: 79\n--------\nMonsters are Armoured",
+    "map8ModDestructive": "Item Class: Waystones\nRarity: Rare\nFoul Reach\nWaystone (Tier 15)\n--------\nRevives Available: 0\nItem Rarity: +32% (augmented)\nPack Size: +18% (augmented)\nMonster Rarity: +30% (augmented)\nMonster Effectiveness: +20% (augmented)\nWaystone Drop Chance: +110% (augmented)\n--------\nItem Level: 80\n--------\n{ Prefix Modifier \"Destructive\" (Tier: 1) }\nMonsters have 29(30-25)% increased Critical Hit Chance\nMonsters have +22(20-25)% Critical Damage Bonus",
+    "legacyT1ForsakenBearings": "Item Class: Waystones\nRarity: Rare\nForsaken Bearings\nWaystone (Tier 1)\n--------\nWaystone Tier: 1\nMonster Pack Size: +12% (augmented)\nMagic Monsters: +30% (augmented)\nRare Monsters: +28% (augmented)\nWaystone Drop Chance: +40% (augmented)\n--------\nItem Level: 65\n--------\n15% increased Monster Damage",
+    "abyssTabletNegative": "Item Class: Tablet\nRarity: Magic\nUnforeseen Consequences\nAbyss Precursor Tablet\n--------\nRemaining Uses: 8\n--------\nItem Level: 79\n--------\nMap is overrun by the Abyssal\nMap contains 2 additional Abysses"
+  },
+  "uniques": [
+    {
+      "id": "04b39652",
+      "name": "Headhunter",
+      "baseType": "Heavy Belt",
+      "provenance": "live_listing_projected",
+      "corrupted": true,
+      "loreCount": 4,
+      "flavourLines": [
+        "\"A man's soul rules from a myriad of small kingdoms.",
+        "I take them one by one, and become their king.\"",
+        "- Lavianga, Advisor to Kaom",
+        "Blood remembers every conquered crown."
+      ],
+      "clipboard": "Item Class: Belts\nRarity: Unique\nHeadhunter\nHeavy Belt\n--------\nItem Level: 82\n--------\nHas 1 Charm Slot (implicit)\n21% increased Stun Threshold (implicit)\n--------\n+53 to maximum Life\n+17 to Strength\n+10 to Dexterity\nWhen you kill a Rare monster, you gain its Modifiers for 60 seconds\n--------\n\"A man's soul rules from a myriad of small kingdoms.\nI take them one by one, and become their king.\"\n- Lavianga, Advisor to Kaom\nBlood remembers every conquered crown.\n--------\nCorrupted",
+      "expectedMods": [
+        { "statId": "implicit.stat_1416292992", "group": "implicit", "value": 1 },
+        { "statId": "implicit.stat_680068163", "group": "implicit", "value": 21 },
+        { "statId": "explicit.stat_3299347043", "group": "explicit", "value": 53 },
+        { "statId": "explicit.stat_4080418644", "group": "explicit", "value": 17 },
+        { "statId": "explicit.stat_3261801346", "group": "explicit", "value": 10 },
+        { "statId": "explicit.stat_2913235441", "group": "explicit", "value": null }
+      ]
+    },
+    {
+      "id": "a12ca833",
+      "name": "Ingenuity",
+      "baseType": "Utility Belt",
+      "provenance": "live_listing_projected",
+      "corrupted": false,
+      "loreCount": 2,
+      "flavourLines": [
+        "Every problem yields to the right lever.",
+        "Even the gods fear a patient artisan."
+      ],
+      "clipboard": "Item Class: Belts\nRarity: Unique\nIngenuity\nUtility Belt\n--------\nItem Level: 81\n--------\nHas 2 Charm Slots (implicit)\n20% of Flask Recovery applied Instantly (implicit)\n--------\n2% reduced Charm Charges gained\n2% reduced Charm Charges used\n24% increased bonuses gained from left Equipped Ring\n22% increased bonuses gained from right Equipped Ring\n--------\nEvery problem yields to the right lever.\nEven the gods fear a patient artisan.",
+      "expectedMods": [
+        { "statId": "implicit.stat_1416292992", "group": "implicit", "value": 2 },
+        { "statId": "implicit.stat_462041840", "group": "implicit", "value": 20 },
+        { "statId": "explicit.stat_3585532255", "group": "explicit", "value": -2, "negated": true },
+        { "statId": "explicit.stat_1570770415", "group": "explicit", "value": 2 },
+        { "statId": "explicit.stat_513747733", "group": "explicit", "value": 24 },
+        { "statId": "explicit.stat_3885501357", "group": "explicit", "value": 22 }
+      ]
+    },
+    {
+      "id": "4cad3543",
+      "name": "Astramentis",
+      "baseType": "Stellar Amulet",
+      "provenance": "live_listing_projected",
+      "corrupted": false,
+      "loreCount": 4,
+      "flavourLines": [
+        "If you wish to study the stars,",
+        "first steady the hand that holds the lens.",
+        "Greatness demands balance.",
+        "The heavens reward those who endure."
+      ],
+      "clipboard": "Item Class: Amulets\nRarity: Unique\nAstramentis\nStellar Amulet\n--------\nItem Level: 80\n--------\n+7 to all Attributes (implicit)\n--------\n+52 to all Attributes\n-4 Physical Damage taken from Attack Hits\n--------\nIf you wish to study the stars,\nfirst steady the hand that holds the lens.\nGreatness demands balance.\nThe heavens reward those who endure.",
+      "expectedMods": [
+        { "statId": "implicit.stat_1379411836", "group": "implicit", "value": 7 },
+        { "statId": "explicit.stat_1379411836", "group": "explicit", "value": 52 },
+        { "statId": "explicit.stat_3441651621", "group": "explicit", "value": -4 }
+      ]
+    },
+    {
+      "id": "d9c8f624",
+      "name": "Morior Invictus",
+      "baseType": "Grand Regalia",
+      "provenance": "live_listing_projected",
+      "corrupted": true,
+      "loreCount": 2,
+      "flavourLines": [
+        "Victory is etched in iron and blood.",
+        "None who wore this cloak fell on their knees."
+      ],
+      "clipboard": "Item Class: Body Armours\nRarity: Unique\nMorior Invictus\nGrand Regalia\n--------\nSockets: S S S S\n--------\nItem Level: 82\n--------\n327% increased Armour, Evasion and Energy Shield\n+10 to Spirit per Socket filled\n+42 to maximum Life per Socket filled\n+81 to Stun Threshold per Socket filled\n--------\nVictory is etched in iron and blood.\nNone who wore this cloak fell on their knees.\n--------\nCorrupted",
+      "expectedMods": [
+        { "statId": "explicit.stat_3523867985", "group": "explicit", "value": 327 },
+        { "statId": "explicit.stat_4163415912", "group": "explicit", "value": 10 },
+        { "statId": "explicit.stat_150391334", "group": "explicit", "value": 42 },
+        { "statId": "explicit.stat_3679769182", "group": "explicit", "value": 81 }
+      ]
+    },
+    {
+      "id": "c355ad82",
+      "name": "Tangletongue",
+      "baseType": "Forked Spear",
+      "provenance": "live_listing_projected",
+      "corrupted": false,
+      "loreCount": 2,
+      "flavourLines": [
+        "A forked tongue speaks twice before the first lie dies.",
+        "- Proverb of the Jungle"
+      ],
+      "grantedSkillUnlevelled": "Spear Throw",
+      "clipboard": "Item Class: Spears\nRarity: Unique\nTangletongue\nForked Spear\n--------\nPhysical Damage: 35-65 (augmented)\nCritical Hit Chance: 9.24% (augmented)\nAttacks per Second: 1.50\n--------\nItem Level: 78\n--------\nGrants Skill: Spear Throw\n--------\nFinal Strikes can be performed twice in succession (implicit)\n--------\nAdds 17 to 31 Physical Damage\n+4.24% to Critical Hit Chance\n+22 to Intelligence\nBifurcates Critical Hits\n10% of Skill Mana Costs Converted to Life Costs\n--------\nA forked tongue speaks twice before the first lie dies.\n- Proverb of the Jungle",
+      "expectedMods": [
+        { "statId": "implicit.stat_2880620593", "group": "implicit", "value": null },
+        { "statId": "explicit.stat_1940865751", "group": "explicit", "value": 24 },
+        { "statId": "explicit.stat_518292764", "group": "explicit", "value": 4.24 },
+        { "statId": "explicit.stat_328541901", "group": "explicit", "value": 22 },
+        { "statId": "explicit.stat_1451444093", "group": "explicit", "value": null },
+        { "statId": "explicit.stat_2480498143", "group": "explicit", "value": 10 }
+      ]
+    },
+    {
+      "id": "3777ebfc",
+      "name": "From Nothing",
+      "baseType": "Diamond",
+      "provenance": "live_listing_projected",
+      "corrupted": true,
+      "loreCount": 2,
+      "flavourLines": [
+        "Out of silence came the first shape.",
+        "Out of nothing comes the sharpest thought."
+      ],
+      "clipboard": "Item Class: Jewels\nRarity: Unique\nFrom Nothing\nDiamond\n--------\nItem Level: 82\n--------\nPassives in Radius of Whispers of Doom can be Allocated\nwithout being connected to your tree\n--------\nOut of silence came the first shape.\nOut of nothing comes the sharpest thought.\n--------\nCorrupted",
+      "expectedMods": [
+        { "statId": "explicit.stat_2422708892|47759", "group": "explicit", "value": null }
+      ]
+    },
+    {
+      "id": "b483331f",
+      "name": "Prism of Belief",
+      "baseType": "Diamond",
+      "provenance": "live_listing_projected",
+      "corrupted": true,
+      "loreCount": 1,
+      "flavourLines": [
+        "Faith splits a single beam into a storm."
+      ],
+      "clipboard": "Item Class: Jewels\nRarity: Unique\nPrism of Belief\nDiamond\n--------\nItem Level: 82\n--------\n+1 to Level of all Wolf Pack Skills\n--------\nFaith splits a single beam into a storm.\n--------\nCorrupted",
+      "expectedMods": [
+        { "statId": "explicit.stat_448592698|220", "group": "explicit", "value": 1 }
+      ]
+    },
+    {
+      "id": "8d86751c",
+      "name": "Heart of the Well",
+      "baseType": "Diamond",
+      "provenance": "live_listing_projected",
+      "corrupted": false,
+      "loreCount": 2,
+      "flavourLines": [
+        "Listen beneath the stone where dark waters turn.",
+        "Every wish costs a drop of light."
+      ],
+      "clipboard": "Item Class: Jewels\nRarity: Unique\nHeart of the Well\nDiamond\n--------\nItem Level: 81\n--------\n1% increased Movement Speed (desecrated)\nGain 10% of Damage as Extra Chaos Damage (desecrated)\n+1% to Maximum Cold Resistance (desecrated)\n21% chance for Lightning Damage with Hits to be Lucky (desecrated)\n--------\nListen beneath the stone where dark waters turn.\nEvery wish costs a drop of light.",
+      "expectedMods": [
+        { "statId": "desecrated.stat_2250533757", "group": "desecrated", "value": 1 },
+        { "statId": "desecrated.stat_3398787959", "group": "desecrated", "value": 10 },
+        { "statId": "desecrated.stat_3676141501", "group": "desecrated", "value": 1 },
+        { "statId": "desecrated.stat_2466011626", "group": "desecrated", "value": 21 }
+      ]
+    },
+    {
+      "id": "c40ebea0",
+      "name": "Megalomaniac",
+      "baseType": "Diamond",
+      "provenance": "live_listing_projected",
+      "corrupted": true,
+      "loreCount": 2,
+      "flavourLines": [
+        "Why settle for one crown when every road leads to yours?",
+        "Ambition knows no ceiling."
+      ],
+      "clipboard": "Item Class: Jewels\nRarity: Unique\nMegalomaniac\nDiamond\n--------\nItem Level: 82\n--------\nAllocates Empowering Remnants (enchant)\nAllocates Storm Surge (enchant)\n--------\nWhy settle for one crown when every road leads to yours?\nAmbition knows no ceiling.\n--------\nCorrupted",
+      "expectedMods": [
+        { "statId": "enchant.stat_2954116742|40985", "group": "enchant", "value": null },
+        { "statId": "enchant.stat_2954116742|61921", "group": "enchant", "value": null }
+      ]
+    },
+    {
+      "id": "d36aefdc",
+      "name": "Against the Darkness",
+      "baseType": "Time-Lost Diamond",
+      "provenance": "live_listing_projected",
+      "corrupted": false,
+      "loreCount": 1,
+      "flavourLines": [
+        "A single ember endures the longest winter."
+      ],
+      "clipboard": "Item Class: Jewels\nRarity: Unique\nAgainst the Darkness\nTime-Lost Diamond\n--------\nRadius: Large\n--------\nItem Level: 82\n--------\nSmall Passive Skills in Radius also grant +2% to Chaos Resistance\nNotable Passive Skills in Radius also grant +1% to Maximum Fire Resistance\n--------\nA single ember endures the longest winter.",
+      "expectedMods": [
+        { "statId": "explicit.stat_2264240911", "group": "explicit", "value": 2 },
+        { "statId": "explicit.stat_4151994709", "group": "explicit", "value": 1 }
+      ]
+    },
+    {
+      "id": "93e86069",
+      "name": "Dream Fragments",
+      "baseType": "Sapphire Ring",
+      "provenance": "live_listing_projected",
+      "corrupted": false,
+      "loreCount": 2,
+      "flavourLines": [
+        "Even frost cannot hold a waking mind.",
+        "Slumber breaks where crystal sings."
+      ],
+      "clipboard": "Item Class: Rings\nRarity: Unique\nDream Fragments\nSapphire Ring\n--------\nItem Level: 79\n--------\n+26% to Cold Resistance (implicit)\n--------\n13% increased maximum Mana\n50% increased Mana Regeneration Rate\nYou cannot be Chilled or Frozen\n--------\nEven frost cannot hold a waking mind.\nSlumber breaks where crystal sings.",
+      "expectedMods": [
+        { "statId": "implicit.stat_4220027924", "group": "implicit", "value": 26 },
+        { "statId": "explicit.stat_2748665614", "group": "explicit", "value": 13 },
+        { "statId": "explicit.stat_789117908", "group": "explicit", "value": 50 },
+        { "statId": "explicit.stat_2996245527", "group": "explicit", "value": null }
+      ]
+    },
+    {
+      "id": "ea972a4d",
+      "name": "Kalandra's Touch",
+      "baseType": "Ring",
+      "provenance": "live_listing_projected",
+      "corrupted": false,
+      "loreCount": 1,
+      "flavourLines": [
+        "What is real, and what is merely reflected?"
+      ],
+      "clipboard": "Item Class: Rings\nRarity: Unique\nKalandra's Touch\nRing\n--------\nItem Level: 82\n--------\nReflects opposite Ring\n--------\nWhat is real, and what is merely reflected?",
+      "expectedMods": [
+        { "statId": "explicit.stat_746505085", "group": "explicit", "value": null }
+      ]
+    },
+    {
+      "id": "a4225afe",
+      "name": "Ventor's Gamble",
+      "baseType": "Gold Ring",
+      "provenance": "live_listing_projected",
+      "corrupted": false,
+      "loreCount": 4,
+      "flavourLines": [
+        "In a blaze of glory,",
+        "an anomaly defying all odds",
+        "the \"lucky\" man walked away",
+        "with his life and little else."
+      ],
+      "clipboard": "Item Class: Rings\nRarity: Unique\nVentor's Gamble\nGold Ring\n--------\nItem Level: 80\n--------\n6% increased Rarity of Items found (implicit)\n--------\n+1 to maximum Life\n+9 to Spirit\n6% increased Rarity of Items found\n+14% to Fire Resistance\n-16% to Lightning Resistance\n--------\nIn a blaze of glory,\nan anomaly defying all odds\nthe \"lucky\" man walked away\nwith his life and little else.",
+      "expectedMods": [
+        { "statId": "implicit.stat_3917489142", "group": "implicit", "value": 6 },
+        { "statId": "explicit.stat_3299347043", "group": "explicit", "value": 1 },
+        { "statId": "explicit.stat_3981240776", "group": "explicit", "value": 9 },
+        { "statId": "explicit.stat_3917489142", "group": "explicit", "value": 6 },
+        { "statId": "explicit.stat_3372524247", "group": "explicit", "value": 14 },
+        { "statId": "explicit.stat_1671376347", "group": "explicit", "value": -16 }
+      ]
+    },
+    {
+      "id": "cf4ac1cd",
+      "name": "Pillar of the Caged God",
+      "baseType": "Long Quarterstaff",
+      "provenance": "live_listing_projected",
+      "corrupted": false,
+      "loreCount": 4,
+      "flavourLines": [
+        "The iron bends before the spirit breaks.",
+        "Strength shapes the blow.",
+        "Speed guides the strike.",
+        "Wisdom widens the reach."
+      ],
+      "clipboard": "Item Class: Quarterstaves\nRarity: Unique\nPillar of the Caged God\nLong Quarterstaff\n--------\nItem Level: 75\n--------\n16% increased Melee Strike Range with this weapon (implicit)\n--------\n1% increased Area of Effect for Attacks per 10 Intelligence\n1% increased Attack Speed per 10 Dexterity\n10% increased Weapon Damage per 10 Strength\n--------\nThe iron bends before the spirit breaks.\nStrength shapes the blow.\nSpeed guides the strike.\nWisdom widens the reach.",
+      "expectedMods": [
+        { "statId": "implicit.stat_548198834", "group": "implicit", "value": 16 },
+        { "statId": "explicit.stat_434750362", "group": "explicit", "value": 1 },
+        { "statId": "explicit.stat_889691035", "group": "explicit", "value": 1 },
+        { "statId": "explicit.stat_1791136590", "group": "explicit", "value": 10 }
+      ]
+    },
+    {
+      "id": "103eddea",
+      "name": "Widowhail",
+      "baseType": "Crude Bow",
+      "provenance": "live_listing_projected",
+      "corrupted": false,
+      "loreCount": 3,
+      "flavourLines": [
+        "One shaft carries a thousand griefs.",
+        "Drawn tight across quiet reeds.",
+        "Never waste a fletched promise."
+      ],
+      "clipboard": "Item Class: Bows\nRarity: Unique\nWidowhail\nCrude Bow\n--------\nItem Level: 74\n--------\n172% increased bonuses gained from Equipped Quiver\n--------\nOne shaft carries a thousand griefs.\nDrawn tight across quiet reeds.\nNever waste a fletched promise.",
+      "expectedMods": [
+        { "statId": "explicit.stat_1200678966", "group": "explicit", "value": 172 }
+      ]
+    },
+    {
+      "id": "64a6fde0",
+      "name": "Chober Chaber",
+      "baseType": "Leaden Greathammer",
+      "provenance": "live_listing_projected",
+      "corrupted": false,
+      "loreCount": 1,
+      "flavourLines": [
+        "Lead remembers the weight of a faithful vow."
+      ],
+      "clipboard": "Item Class: Two Hand Maces\nRarity: Unique\nChober Chaber\nLeaden Greathammer\n--------\nItem Level: 77\n--------\n+100 Intelligence Requirement\nAdds 58 to 109 Physical Damage\n+97 to maximum Mana\n+50 to Spirit\n+2 to Level of all Minion Skills\nIncreases and Reductions to Minion Damage also affect you\n--------\nLead remembers the weight of a faithful vow.",
+      "expectedMods": [
+        { "statId": "explicit.stat_2153364323", "group": "explicit", "value": 100 },
+        { "statId": "explicit.stat_1940865751", "group": "explicit", "value": 83.5 },
+        { "statId": "explicit.stat_1050105434", "group": "explicit", "value": 97 },
+        { "statId": "explicit.stat_3981240776", "group": "explicit", "value": 50 },
+        { "statId": "explicit.stat_2162097452", "group": "explicit", "value": 2 },
+        { "statId": "explicit.stat_1631928082", "group": "explicit", "value": null }
+      ]
+    },
+    {
+      "id": "6ad768ba",
+      "name": "Sacred Flame",
+      "baseType": "Shrine Sceptre",
+      "provenance": "live_listing_projected",
+      "corrupted": true,
+      "loreCount": 2,
+      "flavourLines": [
+        "Hold the brazier steady against the ash.",
+        "Its warmth spares the righteous alone."
+      ],
+      "grantedSkillId": "skill.purity_of_fire",
+      "grantedSkillLevel": 19,
+      "clipboard": "Item Class: Sceptres\nRarity: Unique\nSacred Flame\nShrine Sceptre\n--------\nSpirit: 45 (augmented)\n--------\nItem Level: 82\n--------\nGrants Skill: Level 19 Purity of Fire\n--------\n55% reduced Spirit\nGain 38% of Damage as Extra Fire Damage\nAllies in your Presence Regenerate 2.2% of their Maximum Life per second\nAllies in your Presence Gain 25% of Damage as Extra Fire Damage\nEnemies in your Presence Resist Elemental Damage based on their Lowest Resistance\n--------\nHold the brazier steady against the ash.\nIts warmth spares the righteous alone.\n--------\nCorrupted",
+      "expectedMods": [
+        { "statId": "explicit.stat_3984865854", "group": "explicit", "value": -55, "negated": true },
+        { "statId": "explicit.stat_3015669065", "group": "explicit", "value": 38 },
+        { "statId": "explicit.stat_3081479811", "group": "explicit", "value": 2.2 },
+        { "statId": "explicit.stat_2173791158", "group": "explicit", "value": 25 },
+        { "statId": "explicit.stat_2786852525", "group": "explicit", "value": null }
+      ]
+    }
+  ]
+}

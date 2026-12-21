@@ -12,7 +12,8 @@ import {
 import { PoEItemTooltip, rarityTextClass } from "@/components/items/PoEItemTooltip";
 import { AssetImage } from "@/components/ui/AssetImage";
 import { CurrencyGlyph } from "@/components/ui/CurrencyPill";
-import { extractRawTextFromHistoryJson } from "@/lib/clipboardParser";
+import { getLocaleProfile, normalizeGameLanguageSetting } from "@/lib/clipboardLocales";
+import { extractHistorySourceLocale, extractRawTextFromHistoryJson } from "@/lib/clipboardParser";
 import { formatCompactNumber, formatSyncTimestamp } from "@/lib/formatPrice";
 import { openTradeUrlExternal } from "@/lib/priceCheck";
 import { useAppStore } from "@/store/useAppStore";
@@ -70,10 +71,18 @@ export function PriceCheckHistoryPanel({
       onReopenItem(raw);
       return;
     }
-    // Minimal clean fallback reconstruction if older row lacks rawText
-    const lines = [`Rarity: ${row.rarity}`, row.itemName];
+    // Reconstruct minimal fallback header using the item's recorded sourceLocale (never force
+    // English headers onto a localized item).
+    const savedLoc = normalizeGameLanguageSetting(extractHistorySourceLocale(row.parsedItemJson));
+    const locale = savedLoc === "auto" ? "en" : savedLoc;
+    const cb = getLocaleProfile(locale).clipboard;
+    const rarityLabel = cb.rarityLabels[0] ?? "Rarity";
+    const ilvlLabel = cb.itemLevelLabels[0] ?? "Item Level";
+    const rKey = row.rarity.toLowerCase() as keyof typeof cb.rarities;
+    const localizedRarity = cb.rarities[rKey]?.[0] ?? row.rarity;
+    const lines = [`${rarityLabel}: ${localizedRarity}`, row.itemName];
     if (row.baseType && row.baseType !== row.itemName) lines.push(row.baseType);
-    if (row.itemLevel) lines.push("--------", `Item Level: ${row.itemLevel}`);
+    if (row.itemLevel) lines.push("--------", `${ilvlLabel}: ${row.itemLevel}`);
     onReopenItem(lines.join("\n"));
   };
 
@@ -296,9 +305,13 @@ export function PriceCheckHistoryPanel({
                           row.baseType && row.baseType !== row.itemName
                             ? `${row.itemName} (${row.baseType})`
                             : row.itemName;
+                        const savedLoc = normalizeGameLanguageSetting(
+                          extractHistorySourceLocale(row.parsedItemJson),
+                        );
                         void loadFromTradeJson(row.queryJson, {
                           name: suggestedName,
                           sourceLabel: "Price Check History",
+                          sourceLocale: savedLoc === "auto" ? "en" : savedLoc,
                         })
                           .then(() => setActiveRoute("query"))
                           .catch(() => {});

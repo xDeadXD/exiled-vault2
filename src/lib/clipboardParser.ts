@@ -1,11 +1,28 @@
+import {
+  canonicalRarityForLocale,
+  detectClipboardLocale,
+  getLocaleProfile,
+  labelMatchesAny,
+  normalizeNumericToken,
+  splitLocalizedKv,
+  trimUnicodeSpaces,
+  type ClientLocale,
+  type ClientLocaleProfile,
+} from "@/lib/clipboardLocales";
 import type {
   DefenseStats,
   ModRollRange,
+  ParsedItemMod,
   ParsedPoe2Item,
   RichItemMetadata,
   WaystoneStats,
   WeaponCombatStats,
 } from "@/types/app";
+
+type ClipboardPack = ClientLocaleProfile["clipboard"];
+
+const MAX_REMINDER_LINES = 32;
+const MAX_REMINDER_BYTES = 8192;
 
 export interface TsBaseInfo {
   baseType: string;
@@ -140,58 +157,135 @@ export function isValueBearingBaseType(item: ParsedPoe2Item): boolean {
   return false;
 }
 
+export function waystoneStatsHasAny(w: WaystoneStats): boolean {
+  return (
+    w.tier !== null ||
+    w.revives !== null ||
+    w.itemRarity !== null ||
+    w.packSize !== null ||
+    (w.monsterRarity !== null && w.monsterRarity !== undefined) ||
+    (w.monsterEffectiveness !== null && w.monsterEffectiveness !== undefined) ||
+    w.waystoneDropChance !== null ||
+    (w.monsterLevel !== null && w.monsterLevel !== undefined) ||
+    w.magicMonsters !== null ||
+    w.rareMonsters !== null ||
+    (w.monsterMagicPackSize !== null && w.monsterMagicPackSize !== undefined) ||
+    (w.delirious !== null && w.delirious !== undefined) ||
+    w.remainingUses !== null ||
+    Boolean(w.ambiguousFields && w.ambiguousFields.length > 0)
+  );
+}
+
 /**
- * Full TypeScript mirror of `src-tauri/src/clipboard/parser.rs` for instant Vite browser QA
- * and client-side preview (handles Ctrl+C and Ctrl+Alt+C PoE 2 items, Twice Corrupted,
- * Runic Ward, Catalyst Quality, Bonded runes, single-line Requires, Charms/Flasks, Waystones).
+ * Full TypeScript mirror of `src-tauri/src/clipboard/parser.rs` for Vite browser QA,
+ * regression testing, and client-side preview (locale-aware, bounded balanced reminder scanner,
+ * per-line property parsing, 12-field Waystone stats, and positive Unique flavour finalization).
  */
 export function parseFullPoe2ClipboardText(
   raw: string,
   resolver?: TsItemBaseResolver | null,
+  explicitLocale?: ClientLocale,
 ): ParsedPoe2Item | null {
-  const normalized = raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+  const det = explicitLocale ? null : detectClipboardLocale(raw, "auto");
+  if (det && (det.kind === "ambiguousOrMixed" || det.kind === "overrideMismatch")) {
+    return null;
+  }
+  const locale: ClientLocale =
+    explicitLocale ?? (det && det.kind === "resolved" ? det.locale : "en");
+  const pack = getLocaleProfile(locale).clipboard;
+  const decComma = pack.decimalComma;
+
+  const normalized = raw
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .trim();
   if (!normalized) return null;
 
-  const sections = splitSections(normalized);
-  if (sections.length === 0) return null;
+  const rawSections = splitSectionsPreservingBlanks(normalized);
+  if (rawSections.length === 0) return null;
 
+  const header = rawSections[0].map((l) => trimUnicodeSpaces(l)).filter(Boolean);
   let itemClass = "";
   let rarity = "";
+  let seenItemClass = false;
+  let seenRarity = false;
   const headerNames: string[] = [];
 
-  for (const line of sections[0]) {
-    if (line.startsWith("Item Class:")) {
-      itemClass = line.slice("Item Class:".length).trim();
-    } else if (line.startsWith("Rarity:")) {
-      rarity = normalizeRarity(line.slice("Rarity:".length).trim());
-    } else {
-      headerNames.push(line);
+  for (const line of header) {
+    const kv = splitLocalizedKv(line);
+    if (kv) {
+      const [k, v] = kv;
+      if (labelMatchesAny(k, pack.itemClassLabels) || k.toLowerCase() === "item class") {
+        if (seenItemClass && itemClass.toLowerCase() !== v.toLowerCase()) {
+          return null;
+        }
+        seenItemClass = true;
+        itemClass = v;
+        continue;
+      }
+      if (labelMatchesAny(k, pack.rarityLabels) || k.toLowerCase() === "rarity") {
+        const parsedRarity =
+          canonicalRarityForLocale(locale, v) ??
+          (locale === "en" ? tryNormalizeRarity(v) : null);
+        if (!parsedRarity) return null;
+        if (seenRarity && rarity.toLowerCase() !== parsedRarity.toLowerCase()) {
+          return null;
+        }
+        seenRarity = true;
+        rarity = parsedRarity;
+        continue;
+      }
     }
+    headerNames.push(line);
   }
 
   if (!rarity && !itemClass) return null;
   if (!rarity) {
     const low = itemClass.toLowerCase();
-    rarity = low.includes("currency") ? "Currency" : low.includes("gem") ? "Gem" : "Normal";
+    rarity =
+      low.includes("currency") ||
+      low.includes("währung") ||
+      low.includes("monétaire") ||
+      low.includes("валюта") ||
+      low.includes("화폐") ||
+      low.includes("カレンシー") ||
+      low.includes("通貨") ||
+      low.includes("通货")
+        ? "Currency"
+        : low.includes("gem") ||
+            low.includes("gemme") ||
+            low.includes("камни") ||
+            low.includes("젬") ||
+            low.includes("ジェム") ||
+            low.includes("寶石") ||
+            low.includes("宝石")
+          ? "Gem"
+          : "Normal";
   }
 
   const singleHeaderLine = headerNames.length === 1;
   const name = headerNames[0]?.trim() || "Unknown Item";
   let baseType = headerNames[1]?.trim() || name;
   if (singleHeaderLine && rarity === "Magic") {
-    baseType = extractMagicBase(name, resolver);
+    baseType = extractMagicBaseLocale(name, resolver, locale);
+  } else if (singleHeaderLine && rarity === "Normal") {
+    baseType = extractNormalBaseLocale(name, resolver, pack);
   }
 
   const resolved =
     resolver?.resolveBase(baseType) ??
-    (rarity === "Magic" ? resolver?.extractMagicBase(name) ?? null : null);
+    (rarity === "Magic" ? (resolver?.extractMagicBase(name) ?? null) : null);
   if (resolved) {
     if (rarity === "Magic" && resolved.baseType) baseType = resolved.baseType;
     if (!itemClass && resolved.itemClass) itemClass = resolved.itemClass;
   }
 
-  let tradeCategory: string | null =
-    resolved?.tradeCategory ?? inferTradeCategory(itemClass, rarity, name, baseType);
+  let tradeCategory: string | null = pickMoreSpecificTradeCategory(
+    inferTradeCategory(itemClass, rarity, name, baseType),
+    resolved?.tradeCategory ?? null,
+    itemClass.trim().length > 0,
+  );
   if (!itemClass && tradeCategory) {
     itemClass = itemClassFromTradeCategory(tradeCategory);
   }
@@ -199,7 +293,7 @@ export function parseFullPoe2ClipboardText(
   const uiCategory =
     rarity === "Unique"
       ? "Uniques"
-      : resolved?.uiCategory ?? inferCategory(itemClass, rarity, name, baseType);
+      : (resolved?.uiCategory ?? inferCategory(itemClass, rarity, name, baseType));
 
   const item: ParsedPoe2Item = {
     rawText: normalized,
@@ -212,6 +306,7 @@ export function parseFullPoe2ClipboardText(
     stackSize: 1,
     maxStackSize: null,
     itemLevel: null,
+    requiresLevel: null,
     areaLevel: null,
     quality: null,
     qualityType: null,
@@ -257,6 +352,8 @@ export function parseFullPoe2ClipboardText(
       flavourText: [],
       note: null,
     },
+    _pendingParenthesizedCandidates: [],
+    _tentativeFlavourMods: [],
   };
 
   const physRanges: [number, number][] = [];
@@ -278,232 +375,384 @@ export function parseFullPoe2ClipboardText(
     revives: null,
     itemRarity: null,
     packSize: null,
+    monsterRarity: null,
+    monsterEffectiveness: null,
     waystoneDropChance: null,
+    monsterLevel: null,
     magicMonsters: null,
     rareMonsters: null,
+    monsterMagicPackSize: null,
+    delirious: null,
     remainingUses: null,
+    ambiguousFields: [],
+  };
+  let explicitWaystoneLabelSeen = false;
+  let seenAnyMechanicalSection = false;
+  let headerSeqCounter = 0;
+
+  const isStackableExchange =
+    item.rarity === "Currency" ||
+    item.itemClass.toLowerCase().includes("currency") ||
+    item.category === "Verisium & Alloys" ||
+    item.category === "Forgemarks";
+
+  const recordWaystoneNum = (
+    field: keyof WaystoneStats,
+    fieldKey: string,
+    val: number,
+  ) => {
+    if (!Number.isFinite(val)) return;
+    const amb = waystone.ambiguousFields!;
+    if (amb.includes(fieldKey)) {
+      (waystone as unknown as Record<string, unknown>)[field] = null;
+      return;
+    }
+    const prev = waystone[field] as number | null | undefined;
+    if (prev === null || prev === undefined) {
+      (waystone as unknown as Record<string, unknown>)[field] = val;
+    } else if (Math.abs(prev - val) > 1e-6) {
+      (waystone as unknown as Record<string, unknown>)[field] = null;
+      amb.push(fieldKey);
+    }
   };
 
-  let seenExplicit = false;
+  for (let secIdx = 1; secIdx < rawSections.length; secIdx++) {
+    const rawSection = rawSections[secIdx];
+    const { cleanedLines, singleLineCandidates } = stripBalancedRemindersFromSection(
+      rawSection,
+      secIdx,
+      pack,
+      item.rarity,
+    );
 
-  for (const section of sections.slice(1)) {
-    if (section.length === 0) continue;
-
-    if (section.length === 1) {
-      const line = section[0];
-      const low = line.toLowerCase();
-      if (low === "corrupted") {
-        item.corrupted = true;
-        continue;
-      }
-      if (low === "twice corrupted") {
-        item.corrupted = true;
-        item.twiceCorrupted = true;
-        continue;
-      }
-      const unid = parseUnidentifiedLine(line);
-      if (unid !== null) {
-        item.unidentified = true;
-        if (unid.tier !== null) item.unidentifiedTier = unid.tier;
-        item.properties.push(line);
-        continue;
-      }
-      if (low === "mirrored") {
-        item.mirrored = true;
-        item.properties.push("Mirrored");
-        continue;
-      }
-      if (low === "fractured item" || low === "sanctified") {
-        item.properties.push(line);
-        continue;
-      }
-      if (line.startsWith("Note:")) {
-        item.note = line.slice("Note:".length).trim();
-        continue;
-      }
-      if (line.startsWith("Item Level:")) {
-        const n = parseIntLeading(line.slice("Item Level:".length));
-        if (n !== null) item.itemLevel = n;
-        continue;
-      }
-      if (line.startsWith("Area Level:")) {
-        const n = parseIntLeading(line.slice("Area Level:".length));
-        if (n !== null) item.areaLevel = n;
-        item.properties.push(line);
-        continue;
-      }
-      if (line.startsWith("Sockets:")) {
-        const count = countSockets(line.slice("Sockets:".length));
-        if (count > 0) {
-          if (item.rarity === "Gem") item.gemSockets ??= count;
-          else item.sockets = count;
-        }
-        item.properties.push(line);
-        continue;
-      }
-    }
-
-    if (section[0].startsWith("Requirements:")) {
-      item.requirements.push(...section.slice(1));
-      continue;
-    }
-    if (section.length === 1 && section[0].startsWith("Requires:")) {
-      const rest = section[0].slice("Requires:".length);
-      item.requirements.push(
-        ...rest
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean),
-      );
-      continue;
-    }
-
-    if (section.every((l) => l.startsWith("Grants Skill:"))) {
-      for (const line of section) {
-        item.grantedSkills.push(line);
-        item.properties.push(line);
-        const vals = extractNumbers(line);
-        item.mods.push({
-          key: `m${item.mods.length}`,
-          text: line,
-          rawText: line,
-          group: "skill",
-          isBonded: false,
-          affixKind: null,
-          tier: null,
-          modName: null,
-          tags: [],
-          values: vals,
-          primaryValue: vals[0] ?? null,
-          rollRanges: [],
-          statId: null,
-          explicitStatId: null,
-          statText: null,
-          negated: false,
+    if (cleanedLines.length === 0) {
+      for (const sc of singleLineCandidates) {
+        item._pendingParenthesizedCandidates!.push({
+          sectionIndex: secIdx,
+          insertBeforeModCount: item.mods.length,
+          group: "explicit",
+          headerSeq: headerSeqCounter,
+          rawLine: sc,
         });
       }
       continue;
     }
 
-    if (isInstructionalSection(section)) continue;
+    const section = cleanedLines.map((l) => l.text);
 
-    if (isPropertySection(section)) {
-      for (const line of section) {
-        if (line.startsWith("Stack Size:")) {
-          const cleaned = line.slice("Stack Size:".length).replace(/,/g, "").trim();
-          const [curStr, maxStr] = cleaned.split("/");
-          const cur = Number.parseInt(curStr ?? "1", 10);
-          const max = maxStr ? Number.parseInt(maxStr, 10) : null;
-          item.stackSize = Number.isFinite(cur) && cur > 0 ? cur : 1;
-          item.maxStackSize = max && Number.isFinite(max) ? max : null;
-        } else if (line.startsWith("Quality:") || line.startsWith("Quality (")) {
-          const q = parseQualityLine(line);
-          if (q) {
-            item.quality = q.value;
-            if (q.type) item.qualityType = q.type;
-          }
-        } else if (line.startsWith("Item Level:")) {
-          const n = parseIntLeading(line.slice("Item Level:".length));
-          if (n !== null) item.itemLevel = n;
-        } else if (line.startsWith("Area Level:")) {
-          const n = parseIntLeading(line.slice("Area Level:".length));
-          if (n !== null) item.areaLevel = n;
-        } else if (line.startsWith("Sockets:")) {
-          const c = countSockets(line.slice("Sockets:".length));
-          if (c > 0) {
-            if (item.rarity === "Gem") item.gemSockets ??= c;
-            else item.sockets = c;
-          }
-        } else if (line.startsWith("Level:")) {
-          const n = parseIntLeading(line.slice("Level:".length));
-          if (n !== null) item.gemLevel = Math.max(0, n);
-        } else if (line.startsWith("Gem Sockets:") || line.startsWith("Support Gem Sockets:")) {
-          const n = parseIntLeading(line.split(":")[1] ?? "");
-          if (item.rarity === "Gem" && n !== null) item.gemSockets = Math.max(0, n);
-        } else if (line.startsWith("Physical Damage:")) {
-          physRanges.push(...extractDamageRanges(line.slice("Physical Damage:".length)));
-        } else if (
-          line.startsWith("Elemental Damage:") ||
-          line.startsWith("Fire Damage:") ||
-          line.startsWith("Cold Damage:") ||
-          line.startsWith("Lightning Damage:")
-        ) {
-          eleRanges.push(...extractDamageRanges(line.split(":")[1] ?? ""));
-        } else if (line.startsWith("Chaos Damage:")) {
-          chaosRanges.push(...extractDamageRanges(line.slice("Chaos Damage:".length)));
-        } else if (line.startsWith("Attacks per Second:")) {
-          aps = extractNumbers(line.slice("Attacks per Second:".length))[0] ?? aps;
-        } else if (line.startsWith("Critical Hit Chance:")) {
-          critChance = extractNumbers(line.slice("Critical Hit Chance:".length))[0] ?? critChance;
-        } else if (line.startsWith("Reload Time:")) {
-          reloadTime = extractNumbers(line.slice("Reload Time:".length))[0] ?? reloadTime;
-        } else if (line.startsWith("Armour:")) {
-          defense.armour = extractNumbers(line.slice("Armour:".length))[0] ?? defense.armour;
-        } else if (line.startsWith("Evasion Rating:")) {
-          defense.evasion =
-            extractNumbers(line.slice("Evasion Rating:".length))[0] ?? defense.evasion;
-        } else if (line.startsWith("Energy Shield:")) {
-          defense.energyShield =
-            extractNumbers(line.slice("Energy Shield:".length))[0] ?? defense.energyShield;
-        } else if (line.startsWith("Runic Ward:")) {
-          defense.runicWard =
-            extractNumbers(line.slice("Runic Ward:".length))[0] ?? defense.runicWard;
-        } else if (/^block chance:/i.test(line)) {
-          defense.blockChance =
-            extractNumbers(line.slice("Block chance:".length))[0] ?? defense.blockChance;
-        } else if (line.startsWith("Spirit:")) {
-          defense.spirit = extractNumbers(line.slice("Spirit:".length))[0] ?? defense.spirit;
-        } else if (line.startsWith("Waystone Tier:")) {
-          const n = parseIntLeading(line.slice("Waystone Tier:".length));
-          if (n !== null) waystone.tier = Math.max(0, n);
-        } else if (line.startsWith("Revives Available:") || line.startsWith("Waystone Revives:")) {
-          const n = parseIntLeading(line.split(":")[1] ?? "");
-          if (n !== null) waystone.revives = Math.max(0, n);
-        } else if (line.startsWith("Item Rarity:")) {
-          waystone.itemRarity =
-            extractNumbers(line.slice("Item Rarity:".length))[0] ?? waystone.itemRarity;
-        } else if (line.startsWith("Monster Pack Size:")) {
-          waystone.packSize =
-            extractNumbers(line.slice("Monster Pack Size:".length))[0] ?? waystone.packSize;
-        } else if (line.startsWith("Waystone Drop Chance:")) {
-          waystone.waystoneDropChance =
-            extractNumbers(line.slice("Waystone Drop Chance:".length))[0] ??
-            waystone.waystoneDropChance;
-        } else if (line.startsWith("Magic Monsters:")) {
-          waystone.magicMonsters =
-            extractNumbers(line.slice("Magic Monsters:".length))[0] ?? waystone.magicMonsters;
-        } else if (line.startsWith("Rare Monsters:")) {
-          waystone.rareMonsters =
-            extractNumbers(line.slice("Rare Monsters:".length))[0] ?? waystone.rareMonsters;
-        } else if (line.startsWith("Remaining Uses:")) {
-          const n = parseIntLeading(line.slice("Remaining Uses:".length));
-          if (n !== null) waystone.remainingUses = Math.max(0, n);
-        } else if (line.startsWith("Limited to:") || line.startsWith("Limit:")) {
-          const n = parseIntLeading(line.split(":")[1] ?? "");
-          if (n !== null) item.limitedTo = Math.max(0, n);
-        } else if (parseUnidentifiedLine(line) !== null) {
-          const unid = parseUnidentifiedLine(line)!;
-          item.unidentified = true;
-          if (unid.tier !== null) item.unidentifiedTier = unid.tier;
-        } else if (line.startsWith("Radius:")) {
-          item.radius = line
-            .slice("Radius:".length)
-            .replace(/\(augmented\)/gi, "")
-            .trim();
+    // 1. Requirements section
+    if (isRequirementsHeaderLine(section[0], pack) && section.length > 1) {
+      for (const req of section.slice(1)) {
+        if (item.requiresLevel === null || item.requiresLevel === undefined) {
+          const lvl = extractRequiresLevelToken(req, pack);
+          if (lvl !== null) item.requiresLevel = lvl;
         }
-        item.properties.push(line);
+        item.requirements.push(req);
+      }
+      continue;
+    }
+    if (section.length === 1) {
+      const reqInline = stripRequiresInlinePrefix(section[0], pack);
+      if (reqInline !== null) {
+        for (const part of reqInline.split(/[,、]/)) {
+          const clean = part.trim();
+          if (!clean) continue;
+          if (item.requiresLevel === null || item.requiresLevel === undefined) {
+            const lvl = extractRequiresLevelToken(clean, pack);
+            if (lvl !== null) item.requiresLevel = lvl;
+          }
+          item.requirements.push(clean);
+        }
+        continue;
+      }
+    }
+
+    // 2. Pure status/footer section
+    if (section.every((l) => isStatusOrFooterLine(l, pack))) {
+      for (const line of section) consumeStatusOrFooterLine(line, pack, item);
+      continue;
+    }
+
+    // 3. Grants Skill section (untagged only — tagged e.g. `(fractured)` flows to mod matcher)
+    if (section.every((l) => isUntaggedGrantsSkillLine(l, pack))) {
+      seenAnyMechanicalSection = true;
+      for (const line of section) {
+        pushGrantedSkillLine(line, secIdx, headerSeqCounter, decComma, item);
       }
       continue;
     }
 
-    const isStackableExchange =
-      item.rarity === "Currency" ||
-      item.itemClass.toLowerCase().includes("currency") ||
-      item.category === "Verisium & Alloys" ||
-      item.category === "Forgemarks";
+    // 4. Instructional section
+    if (isInstructionalSection(section)) continue;
+
+    // 5. Property region (per-line recognition so one unknown label NEVER demotes the section!)
+    const isGem = item.rarity === "Gem";
+    const knownPropCount = section.filter(
+      (l) =>
+        isPropertyLineLocale(l, isGem, pack) ||
+        isStatusOrFooterLine(l, pack) ||
+        isUntaggedGrantsSkillLine(l, pack),
+    ).length;
+    const hasModSyntax = section.some((l) => {
+      if (parseAdvancedHeaderLocale(l, pack) !== null) return true;
+      const tg = stripKnownModTagLocale(l, pack).tagGroup;
+      return (
+        tg === "implicit" ||
+        tg === "enchant" ||
+        tg === "rune" ||
+        tg === "fractured" ||
+        tg === "desecrated" ||
+        tg === "crafted"
+      );
+    });
+    const isPropBlock =
+      !hasModSyntax &&
+      (knownPropCount === section.length ||
+        (!seenAnyMechanicalSection &&
+          (knownPropCount > 0 || section.every((l) => isUnknownPropertyShapedLine(l)))));
+
+    if (isPropBlock) {
+      for (const line of section) {
+        if (isStatusOrFooterLine(line, pack)) {
+          consumeStatusOrFooterLine(line, pack, item);
+          continue;
+        }
+        if (isUntaggedGrantsSkillLine(line, pack)) {
+          seenAnyMechanicalSection = true;
+          pushGrantedSkillLine(line, secIdx, headerSeqCounter, decComma, item);
+          continue;
+        }
+        if (isInstructionalLine(line)) continue;
+
+        const q = parseQualityLineLocale(line, pack);
+        if (q) {
+          item.quality = q.value;
+          if (q.type) item.qualityType = q.type;
+          item.properties.push(line);
+          continue;
+        }
+
+        if (isPropertyLineLocale(line, isGem, pack)) {
+          const kv = splitLocalizedKv(line);
+          if (kv) {
+            const [k, vRaw] = kv;
+            const v = stripAugmentedTokens(vRaw, pack);
+            const kLow = k.toLowerCase();
+            if (labelMatchesAny(k, pack.stackSizeLabels) || kLow === "stack size") {
+              const cleaned = normalizeNumericToken(v, false).replace(/,/g, "").trim();
+              const [curStr, maxStr] = cleaned.split("/");
+              const cur = Number.parseInt(curStr ?? "1", 10);
+              const max = maxStr ? Number.parseInt(maxStr, 10) : null;
+              item.stackSize = Number.isFinite(cur) && cur > 0 ? cur : 1;
+              item.maxStackSize = max !== null && Number.isFinite(max) ? max : null;
+            } else if (labelMatchesAny(k, pack.itemLevelLabels) || kLow === "item level") {
+              const n = parseIntLeading(v);
+              if (n !== null) item.itemLevel = n;
+            } else if (
+              labelMatchesAny(k, pack.waystoneMonsterLevelLabels) ||
+              kLow === "monster level" ||
+              kLow === "waystone area level"
+            ) {
+              const n = parseIntLeading(v);
+              if (n !== null && n >= 0) {
+                recordWaystoneNum("monsterLevel", "monsterLevel", n);
+                item.areaLevel = waystone.monsterLevel ?? null;
+              }
+            } else if (labelMatchesAny(k, pack.areaLevelLabels) || kLow === "area level") {
+              const n = parseIntLeading(v);
+              if (n !== null) item.areaLevel = n;
+            } else if (labelMatchesAny(k, pack.socketsLabels) || kLow === "sockets") {
+              const c = countSockets(v);
+              if (c > 0) {
+                if (isGem) item.gemSockets ??= c;
+                else item.sockets = c;
+              }
+            } else if (labelMatchesAny(k, pack.levelLabels) || kLow === "level") {
+              const n = parseIntLeading(v);
+              if (n !== null) item.gemLevel = Math.max(0, n);
+            } else if (
+              isGem &&
+              (kLow === "gem sockets" || kLow === "support gem sockets")
+            ) {
+              const n = parseIntLeading(v);
+              if (n !== null) item.gemSockets = Math.max(0, n);
+            } else if (
+              labelMatchesAny(k, pack.physicalDamageLabels) ||
+              kLow === "physical damage"
+            ) {
+              physRanges.push(...extractDamageRanges(v, decComma));
+            } else if (
+              labelMatchesAny(k, pack.elementalDamageLabels) ||
+              labelMatchesAny(k, pack.fireDamageLabels) ||
+              labelMatchesAny(k, pack.coldDamageLabels) ||
+              labelMatchesAny(k, pack.lightningDamageLabels) ||
+              kLow === "elemental damage" ||
+              kLow === "fire damage" ||
+              kLow === "cold damage" ||
+              kLow === "lightning damage"
+            ) {
+              eleRanges.push(...extractDamageRanges(v, decComma));
+            } else if (labelMatchesAny(k, pack.chaosDamageLabels) || kLow === "chaos damage") {
+              chaosRanges.push(...extractDamageRanges(v, decComma));
+            } else if (
+              labelMatchesAny(k, pack.attacksPerSecondLabels) ||
+              kLow === "attacks per second"
+            ) {
+              aps = extractNumbers(v, decComma)[0] ?? aps;
+            } else if (
+              labelMatchesAny(k, pack.critChanceLabels) ||
+              kLow === "critical hit chance"
+            ) {
+              critChance = extractNumbers(v, decComma)[0] ?? critChance;
+            } else if (labelMatchesAny(k, pack.reloadTimeLabels) || kLow === "reload time") {
+              reloadTime = extractNumbers(v, decComma)[0] ?? reloadTime;
+            } else if (labelMatchesAny(k, pack.armourLabels) || kLow === "armour") {
+              defense.armour = extractNumbers(v, decComma)[0] ?? defense.armour;
+            } else if (labelMatchesAny(k, pack.evasionLabels) || kLow === "evasion rating") {
+              defense.evasion = extractNumbers(v, decComma)[0] ?? defense.evasion;
+            } else if (labelMatchesAny(k, pack.energyShieldLabels) || kLow === "energy shield") {
+              defense.energyShield = extractNumbers(v, decComma)[0] ?? defense.energyShield;
+            } else if (labelMatchesAny(k, pack.wardLabels) || kLow === "runic ward") {
+              defense.runicWard = extractNumbers(v, decComma)[0] ?? defense.runicWard;
+            } else if (labelMatchesAny(k, pack.blockLabels) || kLow === "block chance") {
+              defense.blockChance = extractNumbers(v, decComma)[0] ?? defense.blockChance;
+            } else if (labelMatchesAny(k, pack.spiritLabels) || kLow === "spirit") {
+              defense.spirit = extractNumbers(v, decComma)[0] ?? defense.spirit;
+            } else if (
+              labelMatchesAny(k, pack.waystoneTierLabels) ||
+              kLow === "waystone tier"
+            ) {
+              explicitWaystoneLabelSeen = true;
+              const n = parseIntLeading(v);
+              if (n !== null && n >= 0) recordWaystoneNum("tier", "tier", n);
+            } else if (
+              labelMatchesAny(k, pack.waystoneRevivesLabels) ||
+              kLow === "revives available" ||
+              kLow === "waystone revives"
+            ) {
+              const n = parseIntLeading(v);
+              if (n !== null && n >= 0) recordWaystoneNum("revives", "revives", n);
+            } else if (
+              labelMatchesAny(k, pack.waystoneItemRarityLabels) ||
+              kLow === "item rarity"
+            ) {
+              const n = extractNumbers(v, decComma)[0];
+              if (n !== undefined) recordWaystoneNum("itemRarity", "itemRarity", n);
+            } else if (
+              labelMatchesAny(k, pack.waystoneMagicPackSizeLabels) ||
+              kLow === "monster magic pack size"
+            ) {
+              const n = extractNumbers(v, decComma)[0];
+              if (n !== undefined) {
+                recordWaystoneNum("monsterMagicPackSize", "monsterMagicPackSize", n);
+              }
+            } else if (
+              labelMatchesAny(k, pack.waystonePackSizeLabels) ||
+              kLow === "monster pack size" ||
+              kLow === "pack size"
+            ) {
+              const n = extractNumbers(v, decComma)[0];
+              if (n !== undefined) recordWaystoneNum("packSize", "packSize", n);
+            } else if (
+              labelMatchesAny(k, pack.waystoneMonsterRarityLabels) ||
+              kLow === "monster rarity"
+            ) {
+              const n = extractNumbers(v, decComma)[0];
+              if (n !== undefined) recordWaystoneNum("monsterRarity", "monsterRarity", n);
+            } else if (
+              labelMatchesAny(k, pack.waystoneMonsterEffectivenessLabels) ||
+              kLow === "monster effectiveness"
+            ) {
+              const n = extractNumbers(v, decComma)[0];
+              if (n !== undefined) {
+                recordWaystoneNum("monsterEffectiveness", "monsterEffectiveness", n);
+              }
+            } else if (
+              labelMatchesAny(k, pack.waystoneDropChanceLabels) ||
+              kLow === "waystone drop chance"
+            ) {
+              const n = extractNumbers(v, decComma)[0];
+              if (n !== undefined) {
+                recordWaystoneNum("waystoneDropChance", "waystoneDropChance", n);
+              }
+            } else if (
+              labelMatchesAny(k, pack.waystoneMagicMonstersLabels) ||
+              kLow === "magic monsters"
+            ) {
+              const n = extractNumbers(v, decComma)[0];
+              if (n !== undefined) recordWaystoneNum("magicMonsters", "magicMonsters", n);
+            } else if (
+              labelMatchesAny(k, pack.waystoneRareMonstersLabels) ||
+              kLow === "rare monsters"
+            ) {
+              const n = extractNumbers(v, decComma)[0];
+              if (n !== undefined) recordWaystoneNum("rareMonsters", "rareMonsters", n);
+            } else if (
+              labelMatchesAny(k, pack.waystoneDeliriousLabels) ||
+              kLow === "delirious"
+            ) {
+              const n = extractNumbers(v, decComma)[0];
+              if (n !== undefined) recordWaystoneNum("delirious", "delirious", n);
+            } else if (
+              labelMatchesAny(k, pack.remainingUsesLabels) ||
+              kLow === "remaining uses"
+            ) {
+              const n = parseIntLeading(v);
+              if (n !== null && n >= 0) recordWaystoneNum("remainingUses", "remainingUses", n);
+            } else if (
+              labelMatchesAny(k, pack.limitedToLabels) ||
+              kLow === "limited to" ||
+              kLow === "limit"
+            ) {
+              const n = parseIntLeading(v);
+              if (n !== null) item.limitedTo = Math.max(0, n);
+            } else if (labelMatchesAny(k, pack.radiusLabels) || kLow === "radius") {
+              item.radius = v.trim();
+            } else {
+              const unid = parseUnidentifiedLineLocale(line, pack);
+              if (unid) {
+                item.unidentified = true;
+                if (unid.tier !== null) item.unidentifiedTier = unid.tier;
+              }
+            }
+          } else {
+            const unid = parseUnidentifiedLineLocale(line, pack);
+            if (unid) {
+              item.unidentified = true;
+              if (unid.tier !== null) item.unidentifiedTier = unid.tier;
+            }
+          }
+          item.properties.push(line);
+          continue;
+        }
+
+        if (isUnknownPropertyShapedLine(line) || (isGem && looksLikeGemTagLine(line))) {
+          item.properties.push(line);
+        } else {
+          seenAnyMechanicalSection = true;
+          item.mods.push(
+            buildParsedModFromLine(
+              line,
+              "explicit",
+              null,
+              secIdx,
+              headerSeqCounter,
+              false,
+              pack,
+              decComma,
+              waystone,
+            ),
+          );
+        }
+      }
+      continue;
+    }
+
+    // 5B. Stackable exchange descriptive prose
     if (isStackableExchange) {
       const hasExplicitModTag = section.some((l) => {
-        const tag = stripKnownModTag(l).tagGroup;
+        const { clean: pre } = stripUnscalableSuffixLocale(l, pack);
+        const tag = stripKnownModTagLocale(pre, pack).tagGroup;
         return (
           tag === "implicit" ||
           tag === "enchant" ||
@@ -519,105 +768,108 @@ export function parseFullPoe2ClipboardText(
       }
     }
 
-    if (looksLikeFlavour(item.rarity, seenExplicit, section)) {
-      item.flavourText.push(...section);
+    // 6. Conservative Unique flavour/lore check (after ANY mechanical section)
+    if (
+      item.rarity === "Unique" &&
+      seenAnyMechanicalSection &&
+      !hasModSyntax &&
+      sectionIsPositiveUniqueFlavour(section)
+    ) {
+      for (const line of section) {
+        item.flavourText.push(line);
+        item._tentativeFlavourMods!.push(
+          buildParsedModFromLine(
+            line,
+            "explicit",
+            null,
+            secIdx,
+            headerSeqCounter,
+            false,
+            pack,
+            decComma,
+            waystone,
+          ),
+        );
+      }
       continue;
     }
 
-    let pendingHdr: {
-      affixKind: string | null;
-      tier: number | null;
-      modName: string | null;
-      tags: string[];
-      group: string | null;
-    } | null = null;
-    let hadExplicit = false;
+    // 7. Modifier section
+    const propagatedGroup = detectDedicatedSectionGroupLocale(section, pack);
+    let pendingHdr: ReturnType<typeof parseAdvancedHeaderLocale> = null;
+    let sectionHadAnyMod = false;
 
-    for (const line of section) {
-      const adv = parseAdvancedHeader(line);
-      if (adv) {
-        pendingHdr = adv;
-        continue;
-      }
-      const low = line.toLowerCase();
-      if (low === "corrupted") {
-        item.corrupted = true;
-        continue;
-      }
-      if (low === "twice corrupted") {
-        item.corrupted = true;
-        item.twiceCorrupted = true;
-        continue;
-      }
-      if (low === "mirrored") {
-        item.mirrored = true;
-        continue;
-      }
-      const unidModLine = parseUnidentifiedLine(line);
-      if (unidModLine !== null) {
-        item.unidentified = true;
-        if (unidModLine.tier !== null) item.unidentifiedTier = unidModLine.tier;
-        if (!item.properties.some((p) => p.toLowerCase() === low)) {
-          item.properties.push(line);
-        }
-        continue;
-      }
-      if (line.startsWith("(") && line.endsWith(")") && line.length > 24) {
-        continue;
-      }
-
-      const { clean, tagGroup } = stripKnownModTag(line);
-      const group = tagGroup ?? pendingHdr?.group ?? "explicit";
-      if (["explicit", "fractured", "desecrated", "crafted"].includes(group)) {
-        hadExplicit = true;
-      }
-      const isBonded = group === "rune" && clean.toLowerCase().startsWith("bonded:");
-      const { text: canonical, ranges } = stripInlineRollRanges(clean);
-      const values = extractNumbers(canonical);
-      const primaryValue =
-        values.length >= 2 && canonical.toLowerCase().includes(" to ")
-          ? Math.round(((values[0] + values[1]) / 2) * 100) / 100
-          : (values[0] ?? null);
-
-      item.mods.push({
-        key: `m${item.mods.length}`,
-        text: canonical,
-        rawText: clean,
-        group,
-        isBonded,
-        affixKind: pendingHdr?.affixKind ?? null,
-        tier: pendingHdr?.tier ?? null,
-        modName: pendingHdr?.modName ?? null,
-        tags: pendingHdr?.tags ?? [],
-        values,
-        primaryValue,
-        rollRanges: ranges,
-        statId: null,
-        explicitStatId: null,
-        statText: null,
-        negated: false,
+    for (const sc of singleLineCandidates) {
+      item._pendingParenthesizedCandidates!.push({
+        sectionIndex: secIdx,
+        insertBeforeModCount: item.mods.length,
+        group: propagatedGroup ?? "explicit",
+        headerSeq: headerSeqCounter,
+        rawLine: sc,
       });
     }
 
-    if (hadExplicit) seenExplicit = true;
+    for (const cl of cleanedLines) {
+      const line = cl.text;
+      const adv = parseAdvancedHeaderLocale(line, pack);
+      if (adv) {
+        headerSeqCounter += 1;
+        pendingHdr = adv;
+        continue;
+      }
+      if (isStatusOrFooterLine(line, pack)) {
+        consumeStatusOrFooterLine(line, pack, item);
+        continue;
+      }
+      if (isInstructionalLine(line)) continue;
+      if (isUntaggedGrantsSkillLine(line, pack)) {
+        seenAnyMechanicalSection = true;
+        pushGrantedSkillLine(line, secIdx, headerSeqCounter, decComma, item);
+        continue;
+      }
+      if (isVeiledPlaceholderLine(line, pack)) {
+        item.properties.push(line);
+        continue;
+      }
+
+      item.mods.push(
+        buildParsedModFromLine(
+          line,
+          propagatedGroup ?? "explicit",
+          pendingHdr,
+          secIdx,
+          headerSeqCounter,
+          cl.hadReminderBefore,
+          pack,
+          decComma,
+          waystone,
+        ),
+      );
+      sectionHadAnyMod = true;
+    }
+
+    if (sectionHadAnyMod) seenAnyMechanicalSection = true;
   }
 
+  // Unidentified base normalization
   if (item.unidentified) {
     if (singleHeaderLine) {
       const rawHdr = (headerNames[0] ?? "").trim();
-      if (!rawHdr.toLowerCase().includes("waystone")) {
+      if (!isWaystoneText(rawHdr, item.itemClass, tradeCategory)) {
         const { base: cleanBase, tier: hdrTier } = stripTrailingItemTier(rawHdr);
         if (hdrTier !== null && item.unidentifiedTier === null) {
           item.unidentifiedTier = hdrTier;
         }
         item.baseType =
-          item.rarity === "Normal"
-            ? cleanBase.replace(/^(?:exceptional|superior)\s+/i, "").trim()
-            : cleanBase;
+          item.rarity === "Normal" ? extractNormalBaseLocale(cleanBase, resolver, pack) : cleanBase;
         const resolvedUnid = resolver?.resolveBase(item.baseType) ?? null;
         if (resolvedUnid) {
           if (!item.itemClass && resolvedUnid.itemClass) item.itemClass = resolvedUnid.itemClass;
-          tradeCategory = resolvedUnid.tradeCategory;
+          tradeCategory = pickMoreSpecificTradeCategory(
+            inferTradeCategory(item.itemClass, item.rarity, item.name, item.baseType),
+            resolvedUnid.tradeCategory,
+            item.itemClass.trim().length > 0,
+          );
           item.tradeCategory = tradeCategory;
           if (item.rarity !== "Unique") item.category = resolvedUnid.uiCategory;
         } else if (!tradeCategory) {
@@ -628,7 +880,7 @@ export function parseFullPoe2ClipboardText(
       if (item.rarity === "Unique") {
         item.name = "";
       }
-    } else if (!item.baseType.toLowerCase().includes("waystone")) {
+    } else if (!isWaystoneText(item.baseType, item.itemClass, tradeCategory)) {
       const { base: cleanBase, tier: hdrTier } = stripTrailingItemTier(item.baseType);
       if (hdrTier !== null) {
         if (item.unidentifiedTier === null) item.unidentifiedTier = hdrTier;
@@ -637,6 +889,7 @@ export function parseFullPoe2ClipboardText(
     }
   }
 
+  // Weapon combat stats
   if (physRanges.length > 0 || eleRanges.length > 0 || chaosRanges.length > 0 || aps !== null) {
     const effAps = aps ?? 1.0;
     const avg = (arr: [number, number][]) =>
@@ -683,6 +936,7 @@ export function parseFullPoe2ClipboardText(
     item.weaponStats = ws;
   }
 
+  // Defense stats
   if (
     defense.armour !== null ||
     defense.evasion !== null ||
@@ -728,12 +982,12 @@ export function parseFullPoe2ClipboardText(
       const evasionQ20 = proj(defense.evasion);
       const energyShieldQ20 = proj(defense.energyShield);
       const runicWardQ20 = proj(defense.runicWard);
-      const applied =
+      if (
         armourQ20 !== null ||
         evasionQ20 !== null ||
         energyShieldQ20 !== null ||
-        runicWardQ20 !== null;
-      if (applied) {
+        runicWardQ20 !== null
+      ) {
         defense.armourQ20 = armourQ20;
         defense.evasionQ20 = evasionQ20;
         defense.energyShieldQ20 = energyShieldQ20;
@@ -744,23 +998,55 @@ export function parseFullPoe2ClipboardText(
     item.defenseStats = defense;
   }
 
+  // Waystone tier inference strictly for confirmed Waystones (never tablets, never ilvl, never clamping > 80)
+  const isTablet = isTabletText(item.baseType, item.itemClass, tradeCategory);
+  const isWaystoneItem =
+    !isTablet &&
+    (explicitWaystoneLabelSeen || isWaystoneText(item.baseType, item.itemClass, tradeCategory));
   if (
-    waystone.tier !== null ||
-    waystone.revives !== null ||
-    waystone.itemRarity !== null ||
-    waystone.packSize !== null ||
-    waystone.waystoneDropChance !== null ||
-    waystone.remainingUses !== null
+    isWaystoneItem &&
+    waystone.tier === null &&
+    !(waystone.ambiguousFields ?? []).includes("tier")
   ) {
-    if (!tradeCategory && waystone.tier !== null) {
-      tradeCategory = "map.waystone";
-      item.tradeCategory = tradeCategory;
-      if (!item.itemClass) item.itemClass = "Waystones";
-      item.category = "Waystones";
+    const { tier: baseTier } = stripTrailingItemTier(item.baseType);
+    if (baseTier !== null) {
+      waystone.tier = baseTier;
+    } else {
+      const alvl =
+        waystone.monsterLevel !== null && waystone.monsterLevel !== undefined
+          ? waystone.monsterLevel
+          : item.areaLevel !== null && item.areaLevel > 0
+            ? item.areaLevel
+            : null;
+      if (alvl !== null && alvl >= 65 && alvl <= 80) {
+        waystone.tier = alvl - 64;
+      }
+    }
+  }
+
+  if (waystone.monsterLevel !== null && waystone.monsterLevel !== undefined && item.areaLevel === null) {
+    item.areaLevel = waystone.monsterLevel;
+  }
+
+  // Promote coarse `map` or unset category to `map.waystone` for confirmed localized Waystones
+  // (e.g. German `Wegsteine` / `Wegstein (Stufe 15)`), NEVER promoting Tablets.
+  if (isWaystoneItem && (!tradeCategory || tradeCategory === "map")) {
+    tradeCategory = "map.waystone";
+    item.tradeCategory = tradeCategory;
+    if (!item.itemClass) item.itemClass = "Waystones";
+    item.category = "Waystones";
+  }
+
+  if (waystoneStatsHasAny(waystone)) {
+    if (waystone.ambiguousFields && waystone.ambiguousFields.length === 0) {
+      delete waystone.ambiguousFields;
     }
     item.waystoneStats = waystone;
   }
 
+  item.mods.forEach((m, idx) => {
+    m.key = `m${idx}`;
+  });
   item.richMeta = buildRichMeta(item);
   return item;
 }
@@ -771,6 +1057,58 @@ export function parseFullPoe2ClipboardText(
  */
 export function parsePoe2ClipboardText(raw: string): RichItemMetadata | null {
   return parseFullPoe2ClipboardText(raw)?.richMeta ?? null;
+}
+
+export function rebuildRichMeta(item: ParsedPoe2Item): void {
+  item.richMeta = buildRichMeta(item);
+}
+
+/**
+ * Mirrors Rust `ParsedPoe2Item::finalize_unique_flavour_after_matching`:
+ * after `StatMatcher` has annotated all real mechanics, moves an unmatched, positively
+ * prose-evidenced terminal Unique section into `flavourText` and rebuilds `richMeta`.
+ */
+export function finalizeUniqueFlavourAfterMatching(item: ParsedPoe2Item): void {
+  if (item.rarity !== "Unique" || item.mods.length === 0) return;
+  let lastSec = -1;
+  for (const m of item.mods) {
+    const s = m._sectionIndex ?? 0;
+    if (s > lastSec) lastSec = s;
+  }
+  if (lastSec <= 0) return;
+  const hasEarlierMechanics =
+    item.grantedSkills.length > 0 ||
+    item.mods.some((m) => (m._sectionIndex ?? 0) < lastSec);
+  if (!hasEarlierMechanics) return;
+
+  const tailMods = item.mods.filter((m) => (m._sectionIndex ?? 0) === lastSec);
+  if (tailMods.length === 0) return;
+  if (
+    tailMods.some(
+      (m) =>
+        m.statId !== null ||
+        m.group !== "explicit" ||
+        m.affixKind !== null ||
+        m.tier !== null ||
+        m.modName !== null ||
+        m.tags.length > 0 ||
+        m.rollRanges.length > 0 ||
+        Boolean(m.unscalable),
+    )
+  ) {
+    return;
+  }
+
+  const lines = tailMods.map((m) => m.rawText);
+  if (sectionIsPositiveUniqueFlavour(lines)) {
+    for (const line of lines) {
+      if (!item.flavourText.includes(line)) item.flavourText.push(line);
+    }
+    item.mods = item.mods
+      .filter((m) => (m._sectionIndex ?? 0) !== lastSec)
+      .map((m, idx) => ({ ...m, key: `m${idx}` }));
+    rebuildRichMeta(item);
+  }
 }
 
 function buildRichMeta(item: ParsedPoe2Item): RichItemMetadata {
@@ -840,28 +1178,481 @@ function buildRichMeta(item: ParsedPoe2Item): RichItemMetadata {
   };
 }
 
-function splitSections(trimmed: string): string[][] {
+function splitSectionsPreservingBlanks(trimmed: string): string[][] {
   const sections: string[][] = [];
   let cur: string[] = [];
   for (const rawLine of trimmed.split("\n")) {
-    const line = rawLine.trim();
-    if (!line) continue;
+    const line = trimUnicodeSpaces(rawLine);
     if (/^-{4,}$/.test(line)) {
-      if (cur.length > 0) {
+      if (cur.some((l) => l.length > 0)) {
         sections.push(cur);
-        cur = [];
       }
+      cur = [];
       continue;
     }
     cur.push(line);
   }
-  if (cur.length > 0) sections.push(cur);
+  if (cur.some((l) => l.length > 0)) sections.push(cur);
   return sections;
 }
 
-function extractMagicBase(fullName: string, resolver?: TsItemBaseResolver | null): string {
+function lineStartsWithSignedNumber(line: string): boolean {
+  return /^[+\-−–＋－][0-9０-９]/.test(line.trimStart());
+}
+
+function stripBalancedRemindersFromSection(
+  rawLines: string[],
+  sectionIndex: number,
+  pack: ClipboardPack,
+  rarity: string,
+): {
+  cleanedLines: { text: string; hadReminderBefore: boolean }[];
+  singleLineCandidates: string[];
+} {
+  const isGem = rarity === "Gem";
+  const cleanedLines: { text: string; hadReminderBefore: boolean }[] = [];
+  const singleLineCandidates: string[] = [];
+  let pendingBoundary = false;
+  let i = 0;
+
+  while (i < rawLines.length) {
+    const line = rawLines[i];
+    if (!line) {
+      i += 1;
+      continue;
+    }
+    if (sectionIndex >= 1 && (line.startsWith("(") || line.startsWith("（"))) {
+      const scan = tryScanBalancedReminder(rawLines, i, pack, isGem);
+      if (scan) {
+        if (scan.isSingleLine && line.length <= 256) {
+          singleLineCandidates.push(line);
+        }
+        pendingBoundary = true;
+        i = scan.endIdx + 1;
+        continue;
+      }
+    }
+    cleanedLines.push({ text: line, hadReminderBefore: pendingBoundary });
+    pendingBoundary = false;
+    i += 1;
+  }
+
+  return { cleanedLines, singleLineCandidates };
+}
+
+function tryScanBalancedReminder(
+  rawLines: string[],
+  start: number,
+  pack: ClipboardPack,
+  isGem: boolean,
+): { endIdx: number; isSingleLine: boolean } | null {
+  const first = rawLines[start];
+  if (!(first.startsWith("(") || first.startsWith("（"))) return null;
+  if (stripKnownModTagLocale(first, pack).tagGroup !== null) return null;
+  if (pack.augmentedTokens.some((t) => t.toLowerCase() === first.toLowerCase())) return null;
+
+  let depth = 0;
+  let totalBytes = 0;
+  let nonEmpty = 0;
+
+  for (let offset = 0; offset < MAX_REMINDER_LINES; offset++) {
+    const idx = start + offset;
+    if (idx >= rawLines.length) return null;
+    const line = rawLines[idx];
+    totalBytes += line.length * 2 + 1;
+    if (totalBytes > MAX_REMINDER_BYTES) return null;
+    if (!line) continue;
+    nonEmpty += 1;
+
+    if (offset > 0) {
+      if (
+        /^-{4,}$/.test(line) ||
+        parseAdvancedHeaderLocale(line, pack) !== null ||
+        isStatusOrFooterLine(line, pack) ||
+        isRequirementsHeaderLine(line, pack) ||
+        stripRequiresInlinePrefix(line, pack) !== null ||
+        isGrantsSkillLine(line, pack) ||
+        isPropertyLineLocale(line, isGem, pack) ||
+        stripKnownModTagLocale(line, pack).tagGroup !== null ||
+        lineStartsWithSignedNumber(line) ||
+        stripInlineRollRanges(line, pack.decimalComma).ranges.length > 0
+      ) {
+        return null;
+      }
+    }
+
+    let closedAtZero = false;
+    let trailingNonWs = false;
+    for (const ch of line) {
+      if (closedAtZero) {
+        if (!/\s/.test(ch)) {
+          trailingNonWs = true;
+          break;
+        }
+        continue;
+      }
+      if (ch === "(" || ch === "（") {
+        depth += 1;
+      } else if (ch === ")" || ch === "）") {
+        depth -= 1;
+        if (depth < 0) return null;
+        if (depth === 0) closedAtZero = true;
+      }
+    }
+    if (trailingNonWs) return null;
+    if (closedAtZero && depth === 0) {
+      return { endIdx: idx, isSingleLine: offset === 0 && nonEmpty === 1 };
+    }
+  }
+  return null;
+}
+
+function isTabletText(baseOrHdr: string, itemClass: string, tradeCategory: string | null): boolean {
+  if (tradeCategory === "map.tablet") return true;
+  const combined = `${itemClass} ${baseOrHdr}`.toLowerCase();
+  return (
+    combined.includes("tablet") ||
+    combined.includes("tafel") ||
+    combined.includes("tablette") ||
+    combined.includes("tablilla") ||
+    combined.includes("tabuleta") ||
+    combined.includes("скрижаль") ||
+    combined.includes("石板") ||
+    combined.includes("석판") ||
+    combined.includes("タブレット") ||
+    combined.includes("แท็บเล็ต")
+  );
+}
+
+function isWaystoneText(baseOrHdr: string, itemClass: string, tradeCategory: string | null): boolean {
+  if (isTabletText(baseOrHdr, itemClass, tradeCategory)) return false;
+  if (tradeCategory === "map.waystone") return true;
+  const combined = `${itemClass} ${baseOrHdr}`.toLowerCase();
+  return (
+    combined.includes("waystone") ||
+    combined.includes("wegstein") ||
+    combined.includes("pierre de téléportation") ||
+    combined.includes("piedra guía") ||
+    combined.includes("pedra de guia") ||
+    combined.includes("путевой камень") ||
+    combined.includes("путевые камни") ||
+    combined.includes("ウェイストーン") ||
+    combined.includes("ศิลาวิถี") ||
+    combined.includes("경로석") ||
+    combined.includes("換界石") ||
+    combined.includes("引路石") ||
+    combined.includes("yoltaş")
+  );
+}
+
+function isRequirementsHeaderLine(line: string, pack: ClipboardPack): boolean {
+  const kv = splitLocalizedKv(line);
+  if (!kv || kv[1].length > 0) return false;
+  return labelMatchesAny(kv[0], pack.requirementsHeaders) || kv[0].toLowerCase() === "requirements";
+}
+
+function stripRequiresInlinePrefix(line: string, pack: ClipboardPack): string | null {
+  const kv = splitLocalizedKv(line);
+  if (!kv || !kv[1]) return null;
+  if (labelMatchesAny(kv[0], pack.requiresLabels) || kv[0].toLowerCase() === "requires") {
+    return kv[1];
+  }
+  return null;
+}
+
+function extractRequiresLevelToken(token: string, pack: ClipboardPack): number | null {
+  const trimmed = trimUnicodeSpaces(token);
+  const kv = splitLocalizedKv(trimmed);
+  if (kv && (labelMatchesAny(kv[0], pack.levelLabels) || kv[0].toLowerCase() === "level")) {
+    return parseIntLeading(kv[1]);
+  }
+  const low = trimmed.toLowerCase();
+  for (const lbl of [...pack.levelLabels, "Level"]) {
+    const pref = `${lbl.toLowerCase()} `;
+    if (low.startsWith(pref)) {
+      return parseIntLeading(trimmed.slice(lbl.length));
+    }
+  }
+  return null;
+}
+
+function isGrantsSkillLine(line: string, pack: ClipboardPack): boolean {
+  const kv = splitLocalizedKv(line);
+  if (!kv || !kv[1]) return false;
+  return labelMatchesAny(kv[0], pack.grantsSkillLabels) || kv[0].toLowerCase() === "grants skill";
+}
+
+function isUntaggedGrantsSkillLine(line: string, pack: ClipboardPack): boolean {
+  if (!isGrantsSkillLine(line, pack)) return false;
+  const { clean } = stripUnscalableSuffixLocale(line, pack);
+  return stripKnownModTagLocale(clean, pack).tagGroup === null;
+}
+
+function pushGrantedSkillLine(
+  line: string,
+  sectionIndex: number,
+  headerSeq: number,
+  decimalComma: boolean,
+  item: ParsedPoe2Item,
+) {
+  if (!item.grantedSkills.includes(line)) item.grantedSkills.push(line);
+  if (!item.properties.includes(line)) item.properties.push(line);
+  const vals = extractNumbers(line, decimalComma);
+  item.mods.push({
+    key: `m${item.mods.length}`,
+    text: line,
+    rawText: line,
+    group: "skill",
+    isBonded: false,
+    affixKind: null,
+    tier: null,
+    modName: null,
+    tags: [],
+    values: vals,
+    primaryValue: vals[0] ?? null,
+    rollRanges: [],
+    statId: null,
+    explicitStatId: null,
+    statText: null,
+    negated: false,
+    _sectionIndex: sectionIndex,
+    _headerSeq: headerSeq,
+    _hadReminderBefore: false,
+  });
+}
+
+function isStatusOrFooterLine(line: string, pack: ClipboardPack): boolean {
+  const t = trimUnicodeSpaces(line);
+  if (!t) return false;
+  const low = t.toLowerCase();
+  if (
+    labelMatchesAny(t, pack.corruptedLabels) ||
+    low === "corrupted" ||
+    labelMatchesAny(t, pack.twiceCorruptedLabels) ||
+    low === "twice corrupted" ||
+    labelMatchesAny(t, pack.mirroredLabels) ||
+    low === "mirrored" ||
+    labelMatchesAny(t, pack.sanctifiedLabels) ||
+    low === "sanctified" ||
+    labelMatchesAny(t, pack.fracturedItemLabels) ||
+    low === "fractured item" ||
+    labelMatchesAny(t, pack.foilUniqueLabels) ||
+    low === "foil unique" ||
+    labelMatchesAny(t, pack.unmodifiableLabels) ||
+    low === "unmodifiable" ||
+    parseUnidentifiedLineLocale(t, pack) !== null
+  ) {
+    return true;
+  }
+  if (pack.cannotUsePrefix && low.startsWith(pack.cannotUsePrefix.toLowerCase())) return true;
+  if (low.startsWith("you cannot use this item")) return true;
+  const kv = splitLocalizedKv(t);
+  if (kv && (labelMatchesAny(kv[0], pack.noteLabels) || kv[0].toLowerCase() === "note")) {
+    return true;
+  }
+  return false;
+}
+
+function consumeStatusOrFooterLine(line: string, pack: ClipboardPack, item: ParsedPoe2Item) {
+  const t = trimUnicodeSpaces(line);
+  const low = t.toLowerCase();
+  if (labelMatchesAny(t, pack.twiceCorruptedLabels) || low === "twice corrupted") {
+    item.corrupted = true;
+    item.twiceCorrupted = true;
+    return;
+  }
+  if (labelMatchesAny(t, pack.corruptedLabels) || low === "corrupted") {
+    item.corrupted = true;
+    return;
+  }
+  const unid = parseUnidentifiedLineLocale(t, pack);
+  if (unid !== null) {
+    item.unidentified = true;
+    if (unid.tier !== null) item.unidentifiedTier = unid.tier;
+    if (!item.properties.some((p) => p.toLowerCase() === low)) item.properties.push(t);
+    return;
+  }
+  if (labelMatchesAny(t, pack.mirroredLabels) || low === "mirrored") {
+    item.mirrored = true;
+    if (!item.properties.includes(t)) item.properties.push(t);
+    return;
+  }
+  if (
+    labelMatchesAny(t, pack.fracturedItemLabels) ||
+    low === "fractured item" ||
+    labelMatchesAny(t, pack.sanctifiedLabels) ||
+    low === "sanctified" ||
+    labelMatchesAny(t, pack.foilUniqueLabels) ||
+    low === "foil unique" ||
+    labelMatchesAny(t, pack.unmodifiableLabels) ||
+    low === "unmodifiable"
+  ) {
+    if (!item.properties.includes(t)) item.properties.push(t);
+    return;
+  }
+  const kv = splitLocalizedKv(t);
+  if (kv && (labelMatchesAny(kv[0], pack.noteLabels) || kv[0].toLowerCase() === "note")) {
+    item.note = kv[1];
+  }
+}
+
+function isVeiledPlaceholderLine(line: string, pack: ClipboardPack): boolean {
+  const t = trimUnicodeSpaces(line);
+  const low = t.toLowerCase();
+  return (
+    labelMatchesAny(t, pack.veiledPrefixLabels) ||
+    labelMatchesAny(t, pack.veiledSuffixLabels) ||
+    low === "desecrated prefix" ||
+    low === "desecrated suffix"
+  );
+}
+
+function isUnknownPropertyShapedLine(line: string): boolean {
+  const kv = splitLocalizedKv(line);
+  if (!kv || !kv[1] || kv[0].length > 48) return false;
+  const kLow = kv[0].toLowerCase();
+  const vLow = kv[1].toLowerCase();
+  if (
+    kLow === "bonded" ||
+    kLow.includes("ring slot") ||
+    kLow.includes("weapon set") ||
+    kLow.includes("socketed") ||
+    kLow.includes("equipped") ||
+    kLow.startsWith("triggers ") ||
+    kLow.startsWith("when ") ||
+    kLow.startsWith("while ") ||
+    kLow.startsWith("if ") ||
+    kLow.includes("skills ") ||
+    kLow.includes("attacks ") ||
+    kLow.includes("spells ") ||
+    kLow.includes("hits ") ||
+    vLow.includes("projectiles ") ||
+    vLow.includes("cannot ") ||
+    vLow.includes("for 20 seconds")
+  ) {
+    return false;
+  }
+  if (/\((implicit|enchant|rune|fractured|desecrated|crafted)\)$/i.test(line.trim())) {
+    return false;
+  }
+  return true;
+}
+
+function buildParsedModFromLine(
+  line: string,
+  defaultGroup: string,
+  pendingHdr: ReturnType<typeof parseAdvancedHeaderLocale>,
+  sectionIndex: number,
+  headerSeq: number,
+  hadReminderBefore: boolean,
+  pack: ClipboardPack,
+  decimalComma: boolean,
+  waystone: WaystoneStats,
+): ParsedItemMod {
+  const pre = stripUnscalableSuffixLocale(line, pack);
+  const tagged = stripKnownModTagLocale(pre.clean, pack);
+  const post = stripUnscalableSuffixLocale(tagged.clean, pack);
+  const unscalable = pre.unscalable || post.unscalable;
+  const rawWithoutTag = post.clean;
+  const group = tagged.tagGroup ?? pendingHdr?.group ?? defaultGroup;
+
+  if (waystone.remainingUses === null) {
+    const lowLine = rawWithoutTag.toLowerCase();
+    if (lowLine.endsWith("uses remaining") || lowLine.endsWith("use remaining")) {
+      const uses = parseIntLeading(rawWithoutTag);
+      if (uses !== null && uses > 0) waystone.remainingUses = uses;
+    }
+  }
+
+  const isBonded = group === "rune" && rawWithoutTag.toLowerCase().startsWith("bonded:");
+  const { text: canonical, ranges } = stripInlineRollRanges(rawWithoutTag, decimalComma);
+  const values = extractNumbers(canonical, decimalComma);
+  const primaryValue =
+    values.length >= 2 && canonical.toLowerCase().includes(" to ")
+      ? Math.round(((values[0] + values[1]) / 2) * 100) / 100
+      : (values[0] ?? null);
+  const rollPercentile = computeRollPercentileTs(values, ranges);
+
+  return {
+    key: "",
+    text: canonical,
+    rawText: rawWithoutTag,
+    group,
+    isBonded,
+    unscalable,
+    affixKind: pendingHdr?.affixKind ?? null,
+    tier: pendingHdr?.tier ?? null,
+    modLevel: pendingHdr?.modLevel ?? null,
+    modName: pendingHdr?.modName ?? null,
+    tags: pendingHdr?.tags ?? [],
+    values,
+    primaryValue,
+    rollRanges: ranges,
+    rollPercentile,
+    statId: null,
+    explicitStatId: null,
+    statText: null,
+    negated: false,
+    _sectionIndex: sectionIndex,
+    _headerSeq: headerSeq,
+    _hadReminderBefore: hadReminderBefore,
+  };
+}
+
+export function computeRollPercentileTs(values: number[], ranges: ModRollRange[]): number | null {
+  if (values.length === 0 || ranges.length === 0) return null;
+  const count = Math.min(values.length, ranges.length);
+  let sum = 0;
+  for (let i = 0; i < count; i++) {
+    const lo = Math.min(ranges[i].min, ranges[i].max);
+    const hi = Math.max(ranges[i].min, ranges[i].max);
+    const v = lo >= 0 && hi >= 0 ? Math.abs(values[i]) : values[i];
+    const pct =
+      Math.abs(hi - lo) < 1e-6 ? 100 : Math.max(0, Math.min(100, ((v - lo) / (hi - lo)) * 100));
+    sum += pct;
+  }
+  return Math.round((sum / count) * 10) / 10;
+}
+
+function extractNormalBaseLocale(
+  fullName: string,
+  resolver: TsItemBaseResolver | null | undefined,
+  pack: ClipboardPack,
+): string {
+  const trimmed = fullName.trim();
+  if (resolver?.resolveBase(trimmed)) return resolver.resolveBase(trimmed)!.baseType;
+  let cur = trimmed;
+  for (;;) {
+    const low = cur.toLowerCase();
+    let changed = false;
+    for (const pref of [...pack.exceptionalPrefixes, ...pack.superiorPrefixes]) {
+      if (pref && low.startsWith(pref.toLowerCase())) {
+        cur = cur.slice(pref.length).trim();
+        changed = true;
+        break;
+      }
+    }
+    if (changed) continue;
+    for (const suf of [...pack.exceptionalSuffixes, ...pack.superiorSuffixes]) {
+      if (suf && low.endsWith(suf.toLowerCase())) {
+        cur = cur.slice(0, cur.length - suf.length).trim();
+        changed = true;
+        break;
+      }
+    }
+    if (!changed) break;
+  }
+  return resolver?.resolveBase(cur)?.baseType ?? cur;
+}
+
+function extractMagicBaseLocale(
+  fullName: string,
+  resolver: TsItemBaseResolver | null | undefined,
+  locale: ClientLocale,
+): string {
   const hit = resolver?.extractMagicBase(fullName);
   if (hit?.baseType) return hit.baseType;
+  if (locale !== "en") return fullName.trim();
   let candidate = fullName.trim();
   const ofIdx = candidate.indexOf(" of ");
   if (ofIdx > 0) candidate = candidate.slice(0, ofIdx).trim();
@@ -871,66 +1662,311 @@ function extractMagicBase(fullName: string, resolver?: TsItemBaseResolver | null
   return candidate;
 }
 
+function isInstructionalLine(line: string): boolean {
+  return /^(right click|shift click|place into|can be used in|can only be equipped|travel to |randomises the numeric|augments a |upgrades a |removes a random|corrupts an item|creates a mirrored)/i.test(
+    line,
+  );
+}
+
 function isInstructionalSection(section: string[]): boolean {
-  return section.some((l) =>
-    /^(right click|shift click|place into|can be used in|can only be equipped|travel to |randomises the numeric|augments a |upgrades a |removes a random|corrupts an item|creates a mirrored)/i.test(
-      l,
-    ),
-  );
+  return section.length > 0 && section.every((l) => isInstructionalLine(l));
 }
 
-function isPropertySection(section: string[]): boolean {
-  return section.every((l) =>
-    /^(Stack Size:|Quality:|Quality \(|Sockets:|Item Level:|Area Level:|Level:|Gem Sockets:|Support Gem Sockets:|Armour:|Evasion Rating:|Energy Shield:|Runic Ward:|Physical Damage:|Elemental Damage:|Fire Damage:|Cold Damage:|Lightning Damage:|Chaos Damage:|Critical Hit Chance:|Attacks per Second:|Reload Time:|Weapon Range:|Block chance:|Spirit:|Charm Slots:|Waystone Tier:|Waystone Drop Chance:|Revives Available:|Waystone Revives:|Item Rarity:|Monster Pack Size:|Magic Monsters:|Rare Monsters:|Remaining Uses:|Maps in Range:|Limited to:|Limit:|Radius:|Lasts |Consumes |Currently has |Recovers |Cost:|Mana Cost:|Reservation:|Cast Time:|Cooldown Time:|Attack Speed:|Attack Damage:|Experience:|Tier:|Unidentified Tier:)/i.test(
-      l,
-    ),
-  );
+function detectDedicatedSectionGroupLocale(
+  section: string[],
+  pack: ClipboardPack,
+): string | null {
+  if (section.length < 2) return null;
+  if (section.some((l) => parseAdvancedHeaderLocale(l, pack) !== null)) return null;
+  let found: string | null = null;
+  let hasUntagged = false;
+  for (const line of section) {
+    const { clean: pre } = stripUnscalableSuffixLocale(line, pack);
+    const { tagGroup } = stripKnownModTagLocale(pre, pack);
+    if (tagGroup === "implicit" || tagGroup === "enchant" || tagGroup === "rune") {
+      if (found && found !== tagGroup) return null;
+      found = tagGroup;
+    } else if (tagGroup !== null) {
+      return null;
+    } else {
+      hasUntagged = true;
+    }
+  }
+  return hasUntagged ? found : null;
 }
 
-function parseUnidentifiedLine(line: string): { tier: number | null } | null {
+function looksLikeGemTagLine(line: string): boolean {
+  const t = line.trim();
+  if (!t || t.includes(":") || t.includes("：") || t.includes("%") || /\d/.test(t)) return false;
+  const parts = t
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return false;
+  return parts.every((part) => {
+    const words = part.split(/\s+/);
+    return (
+      words.length > 0 &&
+      words.length <= 3 &&
+      words.every((w) => (/^[A-Z]/.test(w) || w === "of") && /^[A-Za-z-]+$/.test(w))
+    );
+  });
+}
+
+function isFlaskDurationOrChargeProperty(line: string): boolean {
   const trimmed = line.trim();
+  if (trimmed.startsWith("Consumes ")) {
+    const rest = trimmed.slice("Consumes ".length);
+    return /^\d/.test(rest) && rest.toLowerCase().includes(" of ") && rest.toLowerCase().includes("charge");
+  }
+  if (trimmed.startsWith("Lasts ")) {
+    return /^\d/.test(trimmed.slice("Lasts ".length));
+  }
+  if (trimmed.startsWith("Currently has ")) {
+    return /^\d/.test(trimmed.slice("Currently has ".length));
+  }
+  if (trimmed.startsWith("Recovers ")) {
+    const rest = trimmed.slice("Recovers ".length);
+    return /^\d/.test(rest) && rest.toLowerCase().includes(" over ");
+  }
+  return false;
+}
+
+function isPropertyLineLocale(line: string, isGem: boolean, pack: ClipboardPack): boolean {
+  const low = line.toLowerCase();
+  if (isGem && looksLikeGemTagLine(line)) return true;
+  if (
+    [
+      "soul core",
+      "rune",
+      "idol",
+      "talisman",
+      "channelled",
+      "support",
+      "meta",
+      "skill gem",
+      "spirit gem",
+    ].includes(low)
+  ) {
+    return true;
+  }
+  if (parseQualityLineLocale(line, pack) !== null || parseUnidentifiedLineLocale(line, pack) !== null) {
+    return true;
+  }
+  if (isFlaskDurationOrChargeProperty(line)) return true;
+  const kv = splitLocalizedKv(line);
+  if (!kv) return false;
+  const k = kv[0];
+  const kLow = k.toLowerCase();
+  return (
+    labelMatchesAny(k, pack.stackSizeLabels) ||
+    labelMatchesAny(k, pack.qualityLabels) ||
+    labelMatchesAny(k, pack.socketsLabels) ||
+    labelMatchesAny(k, pack.itemLevelLabels) ||
+    labelMatchesAny(k, pack.areaLevelLabels) ||
+    labelMatchesAny(k, pack.waystoneMonsterLevelLabels) ||
+    labelMatchesAny(k, pack.levelLabels) ||
+    labelMatchesAny(k, pack.armourLabels) ||
+    labelMatchesAny(k, pack.evasionLabels) ||
+    labelMatchesAny(k, pack.energyShieldLabels) ||
+    labelMatchesAny(k, pack.wardLabels) ||
+    labelMatchesAny(k, pack.blockLabels) ||
+    labelMatchesAny(k, pack.spiritLabels) ||
+    labelMatchesAny(k, pack.charmSlotsLabels) ||
+    labelMatchesAny(k, pack.physicalDamageLabels) ||
+    labelMatchesAny(k, pack.elementalDamageLabels) ||
+    labelMatchesAny(k, pack.fireDamageLabels) ||
+    labelMatchesAny(k, pack.coldDamageLabels) ||
+    labelMatchesAny(k, pack.lightningDamageLabels) ||
+    labelMatchesAny(k, pack.chaosDamageLabels) ||
+    labelMatchesAny(k, pack.critChanceLabels) ||
+    labelMatchesAny(k, pack.attacksPerSecondLabels) ||
+    labelMatchesAny(k, pack.reloadTimeLabels) ||
+    labelMatchesAny(k, pack.waystoneTierLabels) ||
+    labelMatchesAny(k, pack.waystoneRevivesLabels) ||
+    labelMatchesAny(k, pack.waystoneItemRarityLabels) ||
+    labelMatchesAny(k, pack.waystonePackSizeLabels) ||
+    labelMatchesAny(k, pack.waystoneMonsterRarityLabels) ||
+    labelMatchesAny(k, pack.waystoneMonsterEffectivenessLabels) ||
+    labelMatchesAny(k, pack.waystoneDropChanceLabels) ||
+    labelMatchesAny(k, pack.waystoneMagicMonstersLabels) ||
+    labelMatchesAny(k, pack.waystoneRareMonstersLabels) ||
+    labelMatchesAny(k, pack.waystoneMagicPackSizeLabels) ||
+    labelMatchesAny(k, pack.waystoneDeliriousLabels) ||
+    labelMatchesAny(k, pack.remainingUsesLabels) ||
+    labelMatchesAny(k, pack.limitedToLabels) ||
+    labelMatchesAny(k, pack.radiusLabels) ||
+    KNOWN_EN_PROP_KEYS.has(kLow)
+  );
+}
+
+const KNOWN_EN_PROP_KEYS = new Set([
+  "stack size",
+  "quality",
+  "sockets",
+  "item level",
+  "area level",
+  "monster level",
+  "waystone area level",
+  "minimum modifier level",
+  "level",
+  "gem sockets",
+  "support gem sockets",
+  "armour",
+  "evasion rating",
+  "energy shield",
+  "runic ward",
+  "physical damage",
+  "elemental damage",
+  "fire damage",
+  "cold damage",
+  "lightning damage",
+  "chaos damage",
+  "critical hit chance",
+  "attacks per second",
+  "reload time",
+  "weapon range",
+  "block chance",
+  "spirit",
+  "charm slots",
+  "waystone tier",
+  "waystone drop chance",
+  "revives available",
+  "waystone revives",
+  "item rarity",
+  "item quantity",
+  "monster rarity",
+  "monster effectiveness",
+  "monster pack size",
+  "pack size",
+  "monster magic pack size",
+  "delirious",
+  "gold",
+  "magic monsters",
+  "rare monsters",
+  "remaining uses",
+  "maps in range",
+  "limited to",
+  "limit",
+  "radius",
+  "cost",
+  "mana cost",
+  "reservation",
+  "cast time",
+  "cooldown time",
+  "attack speed",
+  "attack damage",
+  "attack time",
+  "effectiveness of added damage",
+  "projectile speed",
+  "experience",
+  "tier",
+  "unidentified tier",
+]);
+
+function parseUnidentifiedLineLocale(
+  line: string,
+  pack: ClipboardPack,
+): { tier: number | null } | null {
+  const trimmed = trimUnicodeSpaces(line);
+  if (labelMatchesAny(trimmed, pack.unidentifiedLabels)) return { tier: null };
   const low = trimmed.toLowerCase();
   if (low === "unidentified") return { tier: null };
   if (low.startsWith("unidentified tier:")) {
     const n = parseIntLeading(trimmed.slice("unidentified tier:".length));
     return { tier: n !== null && n > 0 ? n : null };
   }
-  const tierMatch = trimmed.match(/^unidentified\s*(?:\(\s*tier\s*:?\s*(\d+)\s*\)|tier\s*:?\s*(\d+))$/i);
+  const tierMatch = trimmed.match(
+    /^unidentified\s*(?:\(\s*tier\s*:?\s*(\d+)\s*\)|tier\s*:?\s*(\d+))$/i,
+  );
   if (tierMatch) {
     const n = Number.parseInt(tierMatch[1] ?? tierMatch[2] ?? "", 10);
     return { tier: Number.isFinite(n) && n > 0 ? n : null };
+  }
+  for (const lbl of pack.unidentifiedLabels) {
+    if (lbl && low.startsWith(lbl.toLowerCase())) {
+      const rest = trimmed.slice(lbl.length).trim();
+      if (rest.startsWith("(") && rest.endsWith(")")) {
+        const n = parseIntLeading(rest);
+        if (n !== null && n > 0) return { tier: n };
+      }
+    }
   }
   return null;
 }
 
 function stripTrailingItemTier(input: string): { base: string; tier: number | null } {
   const trimmed = input.trim();
-  const m = trimmed.match(/^(.*?)\s*\(\s*tier\s*:?\s*(\d+)\s*\)$/i);
+  const m = trimmed.match(
+    /^(.*?)\s*[（(]\s*(?:[^)）]*?(?:tier|stufe|palier|grado|grau|уровень|ティア|ระดับ|등급|階級|阶级|kademe)[^)）]*?)[)）]$/i,
+  );
   if (m && m[1].trim()) {
-    const n = Number.parseInt(m[2], 10);
-    if (Number.isFinite(n) && n > 0) {
+    const inner = trimmed.slice(m[1].length);
+    const n = parseIntLeading(inner);
+    if (n !== null && n > 0) {
       return { base: m[1].trim(), tier: n };
     }
   }
   return { base: trimmed, tier: null };
 }
 
-function looksLikeFlavour(rarity: string, seenExplicit: boolean, section: string[]): boolean {
-  if (rarity !== "Unique" || !seenExplicit) return false;
-  if (section.some((l) => /^\{.*\}$/.test(l) || stripKnownModTag(l).tagGroup !== null)) return false;
-  if (
-    section.some((l) =>
-      /(^[+-]|%|Radius|Passive|Damage|Resistance|Skills|Flask|Charges|Enemies|Allies|Possessed by|Grants Skill)/.test(
-        l,
-      ),
-    )
-  ) {
-    return false;
+export function sectionIsPositiveUniqueFlavour(section: string[]): boolean {
+  if (section.length === 0) return false;
+  let hasQuotes = false;
+  let hasAttribution = false;
+  let hasSentencePunct = false;
+
+  for (const rawLine of section) {
+    const line = trimUnicodeSpaces(rawLine);
+    if (!line) continue;
+    if (lineStartsWithSignedNumber(line) || stripInlineRollRanges(line, false).ranges.length > 0) {
+      return false;
+    }
+    if (/^[0-9０-９]/.test(line)) return false;
+    if (/[0-9０-９][%％]/.test(line)) return false;
+    const low = line.toLowerCase();
+    if (
+      low.startsWith("grants skill:") ||
+      low.startsWith("allocates ") ||
+      low.startsWith("passives in radius") ||
+      low.startsWith("bonded:") ||
+      low.startsWith("adds ") ||
+      low.includes(" per 10 ") ||
+      low.includes(" for 60 seconds")
+    ) {
+      return false;
+    }
+    if (/^["“«「『]|["”»」』]$/.test(line)) hasQuotes = true;
+    if (/^[-—–]\s+/.test(line)) hasAttribution = true;
+    if (/[.!?,;。！？…]$/.test(line)) hasSentencePunct = true;
   }
-  return true;
+
+  if (hasQuotes || hasAttribution) return true;
+  if (hasSentencePunct) {
+    const firstLow = trimUnicodeSpaces(section[0]).toLowerCase();
+    const mechPrefixes = [
+      "your ",
+      "skills ",
+      "attacks ",
+      "spells ",
+      "hits ",
+      "modifiers to ",
+      "players ",
+      "monsters ",
+      "minions ",
+      "allies ",
+      "enemies ",
+      "socketed ",
+    ];
+    if (section.length === 1 && mechPrefixes.some((p) => firstLow.startsWith(p))) {
+      return false;
+    }
+    return true;
+  }
+  return false;
 }
 
-function parseAdvancedHeader(line: string) {
+function parseAdvancedHeaderLocale(line: string, pack: ClipboardPack) {
   if (!(line.startsWith("{") && line.endsWith("}"))) return null;
   const inner = line.slice(1, -1).trim();
   if (!inner) return null;
@@ -938,56 +1974,147 @@ function parseAdvancedHeader(line: string) {
   const left = dashSplit[0]?.trim() ?? "";
   const tagsPart = dashSplit[1]?.trim() ?? "";
   const low = left.toLowerCase();
-  const affixKind = low.includes("prefix")
-    ? "Prefix"
-    : low.includes("suffix")
-      ? "Suffix"
-      : null;
-  const group = low.includes("implicit")
-    ? "implicit"
-    : low.includes("enchant")
-      ? "enchant"
-      : low.includes("rune") || low.includes("augment")
-        ? "rune"
-        : low.includes("fractured")
-          ? "fractured"
-          : low.includes("desecrated")
-            ? "desecrated"
-            : low.includes("crafted")
-              ? "crafted"
-              : low.includes("modifier")
-                ? "explicit"
-                : null;
-  const nameMatch = left.match(/"([^"]+)"/);
-  const tierMatch = left.match(/tier:\s*(\d+)/i);
+  const hasAny = (labels: readonly string[]) =>
+    labels.some((l) => l && low.includes(l.toLowerCase()));
+
+  const affixKind =
+    low.includes("prefix") || hasAny(pack.prefixModifierLabels)
+      ? "Prefix"
+      : low.includes("suffix") || hasAny(pack.suffixModifierLabels)
+        ? "Suffix"
+        : null;
+
+  const group =
+    low.includes("implicit") || hasAny(pack.implicitModifierLabels)
+      ? "implicit"
+      : low.includes("enchant") ||
+          low.includes("enhancement") ||
+          hasAny(pack.enchantModifierLabels) ||
+          hasAny(pack.corruptedModifierLabels)
+        ? "enchant"
+        : low.includes("rune") || low.includes("augment")
+          ? "rune"
+          : low.includes("fractured") || hasAny(pack.fracturedModifierLabels)
+            ? "fractured"
+            : low.includes("desecrated") || hasAny(pack.desecratedModifierLabels)
+              ? "desecrated"
+              : low.includes("crafted")
+                ? "crafted"
+                : low.includes("forgemark") ||
+                    low.includes("bloodforged") ||
+                    low.includes("bloodmark") ||
+                    low.includes("sanctified") ||
+                    low.includes("mutated") ||
+                    low.includes("modifier") ||
+                    affixKind !== null ||
+                    hasAny(pack.uniqueModifierLabels)
+                  ? "explicit"
+                  : null;
+
+  const nameMatch = left.match(/"([^"]+)"|«([^»]+)»|「([^」]+)」/);
+  const tierMatch = left.match(
+    /(?:tier|stufe|palier|grado|grau|уровень|ティア|ระดับ|등급|階級|阶级|kademe)\s*[:：]?\s*(\d+)/i,
+  );
+  const lvlMatch = left.match(/(?:level|ilvl)\s*[:：]\s*(\d+)/i);
   const tags = tagsPart
     ? tagsPart
-        .split(",")
+        .split(/[,、]/)
         .map((t) => t.trim())
         .filter(Boolean)
     : [];
+
   return {
     affixKind,
     tier: tierMatch ? Number.parseInt(tierMatch[1], 10) : null,
-    modName: nameMatch ? nameMatch[1] : null,
+    modLevel: lvlMatch ? Number.parseInt(lvlMatch[1], 10) : null,
+    modName: nameMatch ? (nameMatch[1] ?? nameMatch[2] ?? nameMatch[3] ?? null) : null,
     tags,
     group,
   };
 }
 
-function stripKnownModTag(line: string): { clean: string; tagGroup: string | null } {
+function stripUnscalableSuffixLocale(
+  line: string,
+  pack: ClipboardPack,
+): { clean: string; unscalable: boolean } {
+  const trimmed = line.trim();
+  const low = trimmed.toLowerCase();
+  const markers = [
+    "— unscalable value",
+    "– unscalable value",
+    "- unscalable value",
+    "(unscalable value)",
+    ...pack.unscalableMarkers,
+  ];
+  for (const m of markers) {
+    const mLow = m.toLowerCase();
+    if (!mLow) continue;
+    const pos = low.indexOf(mLow);
+    if (pos >= 0) {
+      const before = trimmed
+        .slice(0, pos)
+        .replace(/[\s—–-]+$/g, "");
+      const after = trimmed.slice(pos + m.length).trimStart();
+      return { clean: after ? `${before} ${after}` : before, unscalable: true };
+    }
+  }
+  return { clean: trimmed, unscalable: false };
+}
+
+function stripAugmentedTokens(val: string, pack: ClipboardPack): string {
+  let out = val;
+  for (const tok of [...pack.augmentedTokens, "(augmented)"]) {
+    if (!tok) continue;
+    const pos = out.toLowerCase().indexOf(tok.toLowerCase());
+    if (pos >= 0) {
+      out = `${out.slice(0, pos).trimEnd()}${out.slice(pos + tok.length)}`;
+    }
+  }
+  return out.trim();
+}
+
+function stripKnownModTagLocale(
+  line: string,
+  pack: ClipboardPack,
+): { clean: string; tagGroup: string | null } {
   let current = line.trim();
   let tagGroup: string | null = null;
+  const localeGroups: [readonly string[], string][] = [
+    [pack.groupSuffixes.implicit, "implicit"],
+    [pack.groupSuffixes.enchant, "enchant"],
+    [pack.groupSuffixes.rune, "rune"],
+    [pack.groupSuffixes.fractured, "fractured"],
+    [pack.groupSuffixes.desecrated, "desecrated"],
+    [pack.groupSuffixes.crafted, "crafted"],
+  ];
+
   for (;;) {
+    let stripped = false;
     const grpMatch = current.match(
       /\((implicit|crafted|fractured|desecrated|enchant|rune|augment)\)$/i,
     );
     if (grpMatch) {
-      const normalized = grpMatch[1].toLowerCase() === "augment" ? "rune" : grpMatch[1].toLowerCase();
+      const normalized =
+        grpMatch[1].toLowerCase() === "augment" ? "rune" : grpMatch[1].toLowerCase();
       if (!tagGroup || tagGroup === "explicit") tagGroup = normalized;
       current = current.slice(0, current.length - grpMatch[0].length).trim();
       continue;
     }
+
+    const low = current.toLowerCase();
+    for (const [suffixes, grp] of localeGroups) {
+      for (const suf of suffixes) {
+        if (suf && low.endsWith(suf.toLowerCase())) {
+          if (!tagGroup || tagGroup === "explicit") tagGroup = grp;
+          current = current.slice(0, current.length - suf.length).trim();
+          stripped = true;
+          break;
+        }
+      }
+      if (stripped) break;
+    }
+    if (stripped) continue;
+
     const auxMatch = current.match(
       /\((forgemark|bloodmark|bloodforged|sanctified|mutated|augmented)\)$/i,
     );
@@ -996,28 +2123,67 @@ function stripKnownModTag(line: string): { clean: string; tagGroup: string | nul
       current = current.slice(0, current.length - auxMatch[0].length).trim();
       continue;
     }
-    break;
+
+    for (const aug of pack.augmentedTokens) {
+      if (aug && low.endsWith(aug.toLowerCase())) {
+        if (!tagGroup) tagGroup = "explicit";
+        current = current.slice(0, current.length - aug.length).trim();
+        stripped = true;
+        break;
+      }
+    }
+    if (!stripped) break;
   }
+
   return { clean: current, tagGroup };
 }
 
-function stripInlineRollRanges(input: string): { text: string; ranges: ModRollRange[] } {
+export function stripInlineRollRanges(
+  input: string,
+  decimalComma = false,
+): { text: string; ranges: ModRollRange[] } {
   const ranges: ModRollRange[] = [];
   const norm = input.replace(/−/g, "-");
-  const text = norm.replace(/\((-?\d+(?:\.\d+)?)\s*-\s*(-?\d+(?:\.\d+)?)\)/g, (_, a, b) => {
-    const min = Number.parseFloat(a);
-    const max = Number.parseFloat(b);
-    if (Number.isFinite(min) && Number.isFinite(max)) {
-      ranges.push({ min, max });
+  let out = "";
+  let i = 0;
+  while (i < norm.length) {
+    if (norm[i] === "(") {
+      const closeIdx = norm.indexOf(")", i + 1);
+      if (closeIdx > i + 1) {
+        const inside = normalizeNumericToken(norm.slice(i + 1, closeIdx).trim(), decimalComma);
+        const pair = parseRollRangePairTs(inside);
+        if (pair) {
+          ranges.push({ min: Math.min(pair[0], pair[1]), max: Math.max(pair[0], pair[1]) });
+          i = closeIdx + 1;
+          continue;
+        }
+      }
     }
-    return "";
-  });
-  return { text, ranges };
+    out += norm[i];
+    i += 1;
+  }
+  return { text: out, ranges };
 }
 
-export function extractNumbers(text: string): number[] {
+function parseRollRangePairTs(s: string): [number, number] | null {
+  if (!s) return null;
+  for (let idx = 1; idx < s.length; idx++) {
+    if (s[idx] === "-") {
+      const left = s.slice(0, idx).trim();
+      const right = s.slice(idx + 1).trim();
+      if (/^[+-]?\d+(?:\.\d+)?$/.test(left) && /^[+-]?\d+(?:\.\d+)?$/.test(right)) {
+        const a = Number.parseFloat(left);
+        const b = Number.parseFloat(right);
+        if (Number.isFinite(a) && Number.isFinite(b)) return [a, b];
+      }
+    }
+  }
+  return null;
+}
+
+export function extractNumbers(text: string, decimalComma = false): number[] {
   const out: number[] = [];
-  const norm = text.replace(/−/g, "-");
+  const norm = normalizeNumericToken(text, decimalComma);
   const re = /(?:^|[^A-Za-z0-9])([+-]?\d+(?:\.\d+)?)/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(norm)) !== null) {
@@ -1027,16 +2193,33 @@ export function extractNumbers(text: string): number[] {
   return out;
 }
 
-function parseQualityLine(line: string): { type: string | null; value: number } | null {
-  const mCat = line.match(/^Quality \(([^)]+)\):\s*\+?(\d+)%/i);
-  if (mCat) return { type: mCat[1].trim(), value: Number.parseInt(mCat[2], 10) };
-  const mPlain = line.match(/^Quality:\s*\+?(\d+)%/i);
-  if (mPlain) return { type: null, value: Number.parseInt(mPlain[1], 10) };
+function parseQualityLineLocale(
+  line: string,
+  pack: ClipboardPack,
+): { type: string | null; value: number } | null {
+  const kv = splitLocalizedKv(line);
+  if (!kv) return null;
+  const [k, v] = kv;
+  const kTrim = trimUnicodeSpaces(k);
+  if (labelMatchesAny(kTrim, pack.qualityLabels) || kTrim.toLowerCase() === "quality") {
+    const n = parseIntLeading(v);
+    return n !== null ? { type: null, value: Math.abs(n) } : null;
+  }
+  const openIdx = kTrim.indexOf("(");
+  if (openIdx > 0 && kTrim.endsWith(")")) {
+    const baseK = trimUnicodeSpaces(kTrim.slice(0, openIdx));
+    if (labelMatchesAny(baseK, pack.qualityLabels) || baseK.toLowerCase() === "quality") {
+      const qType = kTrim.slice(openIdx + 1, -1).trim();
+      const n = parseIntLeading(v);
+      return n !== null ? { type: qType || null, value: Math.abs(n) } : null;
+    }
+  }
   return null;
 }
 
 function parseIntLeading(rest: string): number | null {
-  const m = rest.match(/-?\d+/);
+  const norm = normalizeNumericToken(rest, false);
+  const m = norm.match(/-?\d+/);
   return m ? Number.parseInt(m[0], 10) : null;
 }
 
@@ -1047,10 +2230,11 @@ function countSockets(rest: string): number {
     .filter((t) => /^[A-Za-z]+$/.test(t)).length;
 }
 
-function extractDamageRanges(rest: string): [number, number][] {
+function extractDamageRanges(rest: string, decimalComma = false): [number, number][] {
   const out: [number, number][] = [];
   for (const seg of rest.split(",")) {
-    const m = seg.match(/(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)/);
+    const cleaned = normalizeNumericToken(seg, decimalComma);
+    const m = cleaned.match(/(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)/);
     if (m) {
       const a = Number.parseFloat(m[1]);
       const b = Number.parseFloat(m[2]);
@@ -1064,7 +2248,7 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
-function normalizeRarity(raw: string): string {
+function tryNormalizeRarity(raw: string): string | null {
   switch (raw.trim().toLowerCase()) {
     case "currency":
     case "stackable currency":
@@ -1079,9 +2263,32 @@ function normalizeRarity(raw: string): string {
     case "skill gem":
     case "support gem":
       return "Gem";
-    default:
+    case "normal":
       return "Normal";
+    default:
+      return null;
   }
+}
+
+function isSpecificTradeCategory(tc: string): boolean {
+  const t = tc.trim();
+  return t.length > 0 && (t.includes(".") || t.toLowerCase() === "jewel");
+}
+
+function pickMoreSpecificTradeCategory(
+  inferred: string | null,
+  resolved: string | null,
+  hasItemClass: boolean,
+): string | null {
+  if (inferred && resolved) {
+    const infSpec = isSpecificTradeCategory(inferred);
+    const resSpec = isSpecificTradeCategory(resolved);
+    if (infSpec && !resSpec) return inferred;
+    if (resSpec && !infSpec) return resolved;
+    if (hasItemClass && infSpec) return inferred;
+    return resolved;
+  }
+  return inferred ?? resolved ?? null;
 }
 
 function inferTradeCategory(cls: string, rarity: string, name: string, base: string): string | null {
@@ -1109,14 +2316,21 @@ function inferTradeCategory(cls: string, rarity: string, name: string, base: str
   if (c.includes("flask") || b.includes("flask")) return "flask";
   if (
     c.includes("jewel") ||
-    ["diamond", "ruby", "emerald", "sapphire", "time-lost emerald", "time-lost ruby", "time-lost sapphire", "time-lost diamond"].includes(
-      b,
-    )
+    [
+      "diamond",
+      "ruby",
+      "emerald",
+      "sapphire",
+      "time-lost emerald",
+      "time-lost ruby",
+      "time-lost sapphire",
+      "time-lost diamond",
+    ].includes(b)
   ) {
     return "jewel";
   }
-  if (c.includes("waystone") || b.includes("waystone")) return "map.waystone";
-  if (c.includes("tablet") || b.includes("tablet")) return "map.tablet";
+  if (isTabletText(base, cls, null)) return "map.tablet";
+  if (isWaystoneText(base, cls, null)) return "map.waystone";
   if (c.includes("helmet") || b.includes("tiara") || b.includes("helm") || b.includes("hood")) {
     return "armour.helmet";
   }
@@ -1204,7 +2418,7 @@ function inferCategory(cls: string, rarity: string, name: string, base: string):
   ) {
     return "Armour";
   }
-  if (c.includes("waystone") || n.includes("waystone") || n.includes("tablet")) {
+  if (isWaystoneText(base, cls, null) || n.includes("tablet")) {
     return "Waystones";
   }
   if (c.includes("gem") || rarity === "Gem" || n.includes("uncut ")) return "Gems";
@@ -1300,6 +2514,18 @@ export function extractRawTextFromHistoryJson(rawJson: string): string | null {
     const parsed = JSON.parse(rawJson) as { rawText?: string };
     return typeof parsed?.rawText === "string" && parsed.rawText.trim().length > 0
       ? parsed.rawText
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function extractHistorySourceLocale(rawJson: string): string | null {
+  if (!rawJson || rawJson === "{}") return null;
+  try {
+    const parsed = JSON.parse(rawJson) as { sourceLocale?: string };
+    return typeof parsed?.sourceLocale === "string" && parsed.sourceLocale.trim().length > 0
+      ? parsed.sourceLocale.trim()
       : null;
   } catch {
     return null;

@@ -25,7 +25,7 @@ import { HomeScreen } from "@/screens/HomeScreen";
 import { SettingsScreen } from "@/screens/SettingsScreen";
 import { StashTrackerScreen } from "@/screens/StashTrackerScreen";
 import { TradeHubScreen } from "@/screens/TradeHubScreen";
-import { useAppStore } from "@/store/useAppStore";
+import { subscribeSettingsChanges, useAppStore } from "@/store/useAppStore";
 import { useAuthStore } from "@/store/useAuthStore";
 import { useCampaignStore } from "@/store/useCampaignStore";
 import { useComplexQueryStore } from "@/store/useComplexQueryStore";
@@ -141,6 +141,12 @@ export function App() {
         }, 3500)
       : null;
 
+    const unsubSettings = subscribeSettingsChanges((next, prev) => {
+      if (next.gameLanguage !== prev.gameLanguage) {
+        usePriceCheckStore.getState().onGameLanguageChanged(next.league);
+      }
+    });
+
     const onDevWarmed = (event: Event) => {
       useEconomyStore.getState().refreshWarmedLeague((event as CustomEvent<string>).detail);
     };
@@ -158,7 +164,9 @@ export function App() {
       listenTauriEvent<string>("economy-search-cache-warmed", (league) => {
         useEconomyStore.getState().refreshWarmedLeague(league);
       }),
-      listenTauriEvent<AppSettings>("settings-updated", (s) => setSettingsDirect(s)),
+      listenTauriEvent<AppSettings>("settings-updated", (s) => {
+        setSettingsDirect(s);
+      }),
       listenTauriEvent<HudWidgetLayout[]>("hud-layouts-updated", (layouts) =>
         setHudLayoutsDirect(layouts),
       ),
@@ -198,6 +206,12 @@ export function App() {
       listenTauriEvent<PriceCheckHistoryRecord>("price-check-history-updated", (record) => {
         usePriceCheckStore.getState().prependHistoryDirect(record);
       }),
+      listenTauriEvent<import("@/types/app").PriceCheckCandidatesUpdatedPayload>(
+        "price-check-candidates-updated",
+        (payload) => {
+          usePriceCheckStore.getState().applyCandidatesUpdate(payload);
+        },
+      ),
       listenTauriEvent<LiveSearchSubscriptionState>("live-search-status", (status) => {
         useComplexQueryStore.getState().onLiveStatusEvent(status);
       }),
@@ -210,6 +224,7 @@ export function App() {
           .loadFromTradeJson(payload.queryJson, {
             name: payload.suggestedName ?? null,
             sourceLabel: "Price Check",
+            sourceLocale: payload.sourceLocale ?? undefined,
           })
           .then(() => {
             useAppStore.getState().setActiveRoute("query");
@@ -271,6 +286,7 @@ export function App() {
       window.removeEventListener("ev-dev-economy-search-warmed", onDevWarmed);
       if (updateTimer !== null) window.clearTimeout(updateTimer);
       unsubDevLive?.();
+      unsubSettings();
       unsubSaleMode();
       for (const unlisten of unlisteners) unlisten();
       unlisteners.length = 0;

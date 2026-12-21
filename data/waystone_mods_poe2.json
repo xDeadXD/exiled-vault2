@@ -518,6 +518,50 @@
       "description": "Monsters have #% chance to steal Power, Frenzy and Endurance charges on Hit."
     },
     {
+      "id": "monster_evasive",
+      "label": "Monsters are Evasive",
+      "statIds": ["explicit.stat_2570249991"],
+      "matchPatterns": ["monsters are evasive"],
+      "regexToken": "are evasive",
+      "kind": "avoid",
+      "severity": "Annoying",
+      "category": "Survivability",
+      "description": "Monsters are Evasive — attack builds without high Accuracy lose reliable hit chance."
+    },
+    {
+      "id": "monster_armoured",
+      "label": "Monsters are Armoured",
+      "statIds": ["explicit.stat_2539290279"],
+      "matchPatterns": ["monsters are armoured"],
+      "regexToken": "are armoured",
+      "kind": "avoid",
+      "severity": "Annoying",
+      "category": "Survivability",
+      "description": "Monsters are Armoured — mitigates small Physical hits significantly."
+    },
+    {
+      "id": "elemental_ailment_application",
+      "label": "Monster Elemental Ailment Chance",
+      "statIds": ["explicit.stat_3877264671"],
+      "matchPatterns": ["increased chance to inflict elemental ailments", "chance to inflict elemental ailments"],
+      "regexToken": "inflict elemental ailments",
+      "kind": "avoid",
+      "severity": "Caution",
+      "category": "Damage",
+      "description": "Monsters have #% increased chance to inflict Elemental Ailments — spikes Ignite, Chill, Freeze, and Shock uptime."
+    },
+    {
+      "id": "less_cooldown_recovery",
+      "label": "Less Cooldown Recovery Rate",
+      "statIds": ["explicit.stat_941368244"],
+      "matchPatterns": ["less cooldown recovery rate"],
+      "regexToken": "less cooldown",
+      "kind": "avoid",
+      "severity": "Caution",
+      "category": "Recovery",
+      "description": "Players have #% less Cooldown Recovery Rate — slows defensive, movement, and trigger cooldowns."
+    },
+    {
       "id": "overrun_abyssal",
       "label": "Overrun by the Abyssal",
       "statIds": ["explicit.stat_2741291867"],

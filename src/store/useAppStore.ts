@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import campaignSeed from "../../data/campaign_poe2.json";
+import { normalizeGameLanguageSetting } from "@/lib/clipboardLocales";
 import { setErrorDeveloperMode } from "@/lib/errors";
 import {
   DEFAULT_HUD_LAYOUTS,
@@ -71,6 +72,31 @@ const defaultZone =
   initialAct?.zones[0]?.id ??
   "";
 
+type SettingsChangeListener = (next: AppSettings, prev: AppSettings) => void;
+const settingsChangeListeners = new Set<SettingsChangeListener>();
+let lastNotifiedGameLanguage = DEFAULT_SETTINGS.gameLanguage;
+
+export function subscribeSettingsChanges(listener: SettingsChangeListener): () => void {
+  settingsChangeListeners.add(listener);
+  return () => {
+    settingsChangeListeners.delete(listener);
+  };
+}
+
+function notifySettingsListeners(next: AppSettings, prev: AppSettings) {
+  const prevEffective = { ...prev, gameLanguage: lastNotifiedGameLanguage };
+  if (next.gameLanguage !== lastNotifiedGameLanguage || next.league !== prev.league) {
+    lastNotifiedGameLanguage = next.gameLanguage;
+    for (const listener of settingsChangeListeners) {
+      try {
+        listener(next, prevEffective);
+      } catch {
+        // ignore listener errors
+      }
+    }
+  }
+}
+
 export const useAppStore = create<AppStoreState>((set, get) => ({
   initialized: false,
   activeRoute: "home",
@@ -105,11 +131,16 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   hydrate: async () => {
     try {
-      const [settings, hudLayouts, overlayStatus] = await Promise.all([
+      const [rawSettings, hudLayouts, overlayStatus] = await Promise.all([
         loadSettings().catch(() => DEFAULT_SETTINGS),
         loadHudLayouts().catch(() => DEFAULT_HUD_LAYOUTS),
         fetchOverlayStatus().catch(() => get().overlayStatus),
       ]);
+      const settings: AppSettings = {
+        ...rawSettings,
+        gameLanguage: normalizeGameLanguageSetting(rawSettings.gameLanguage),
+      };
+      lastNotifiedGameLanguage = settings.gameLanguage;
       setErrorDeveloperMode(Boolean(settings.developerMode));
       set({
         initialized: true,
@@ -130,6 +161,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const merged: AppSettings = {
       ...prev,
       ...patch,
+      gameLanguage: normalizeGameLanguageSetting(patch.gameLanguage ?? prev.gameLanguage),
       hotkeys: {
         ...prev.hotkeys,
         ...(patch.hotkeys ?? {}),
@@ -139,8 +171,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set({ settings: merged });
     try {
       const saved = await persistSettings(merged);
-      setErrorDeveloperMode(Boolean(saved.developerMode));
-      set({ settings: saved });
+      const normalizedSaved: AppSettings = {
+        ...saved,
+        gameLanguage: normalizeGameLanguageSetting(saved.gameLanguage),
+      };
+      setErrorDeveloperMode(Boolean(normalizedSaved.developerMode));
+      set({ settings: normalizedSaved });
+      notifySettingsListeners(normalizedSaved, prev);
     } catch (err) {
       setErrorDeveloperMode(Boolean(prev.developerMode));
       set({ settings: prev });
@@ -151,8 +188,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   setSettingsDirect: (settings) => {
-    setErrorDeveloperMode(Boolean(settings.developerMode));
-    set({ settings });
+    const prev = get().settings;
+    const normalized: AppSettings = {
+      ...settings,
+      gameLanguage: normalizeGameLanguageSetting(settings.gameLanguage),
+    };
+    setErrorDeveloperMode(Boolean(normalized.developerMode));
+    set({ settings: normalized });
+    notifySettingsListeners(normalized, prev);
   },
 
   updateHudLayout: async (layout) => {

@@ -8,6 +8,7 @@ use tokio::sync::broadcast;
 use tracing::{debug, warn};
 
 use crate::client_log::parser::ClientLogEvent;
+use crate::client_log::transitions::{TransitionIdentity, ZoneTransition};
 use crate::db::{unix_timestamp, Database};
 use crate::error::{AppError, AppResult};
 
@@ -134,6 +135,7 @@ struct CampaignRuntimeState {
     last_auto_advanced_at: Option<i64>,
     visited_zone_ids: HashSet<String>,
     pending_area_code: Option<(String, i64)>,
+    last_advanced_transition: Option<TransitionIdentity>,
 }
 
 pub struct CampaignService {
@@ -184,6 +186,7 @@ impl CampaignService {
                         state.current_zone_name.as_deref(),
                         state.last_event_timestamp.unwrap_or_else(unix_timestamp),
                     ),
+                    ClientLogEvent::ZoneTransition(tr) => camp.on_zone_transition(&db, &tr),
                     ClientLogEvent::AreaGenerated {
                         area_code,
                         timestamp,
@@ -265,16 +268,13 @@ impl CampaignService {
         area_code: &str,
         timestamp: i64,
     ) -> AppResult<bool> {
-        {
+        let settings = db.get_settings()?;
+        if !settings.campaign_auto_advance {
             let mut rt = self
                 .runtime
                 .lock()
                 .map_err(|e| AppError::StateLock(e.to_string()))?;
             rt.pending_area_code = Some((area_code.trim().to_string(), timestamp));
-        }
-
-        let settings = db.get_settings()?;
-        if !settings.campaign_auto_advance {
             return Ok(false);
         }
 
@@ -283,8 +283,23 @@ impl CampaignService {
         let Some((matched_act_id, matched_zone_id, matched_zone_name)) =
             match_zone_by_area_code(&data, area_code)
         else {
+            let mut rt = self
+                .runtime
+                .lock()
+                .map_err(|e| AppError::StateLock(e.to_string()))?;
+            rt.pending_area_code = Some((area_code.trim().to_string(), timestamp));
             return Ok(false);
         };
+
+        {
+            let mut rt = self
+                .runtime
+                .lock()
+                .map_err(|e| AppError::StateLock(e.to_string()))?;
+            // Already matched this area code immediately; clear pending_area_code so a subsequent
+            // unpaired `on_zone_entered` does not get overwritten by this already-applied code.
+            rt.pending_area_code = None;
+        }
 
         self.apply_zone_match(
             db,
@@ -297,6 +312,62 @@ impl CampaignService {
         )
     }
 
+    /// Handles a canonical `ZoneTransition` code-first (`area_code` before `display_label`),
+    /// deduplicating by `tr.identity` so label enrichment never advances twice while still
+    /// matching fallback zones without `areaCodes` (e.g., Lost Catacombs) when their label arrives.
+    pub fn on_zone_transition(
+        &self,
+        db: &Database,
+        tr: &ZoneTransition,
+    ) -> AppResult<bool> {
+        let settings = db.get_settings()?;
+        if !settings.campaign_auto_advance {
+            return Ok(false);
+        }
+
+        if tr.is_enrichment {
+            let already_handled = self
+                .runtime
+                .lock()
+                .map_err(|e| AppError::StateLock(e.to_string()))?
+                .last_advanced_transition
+                == Some(tr.identity);
+            if already_handled {
+                return Ok(false);
+            }
+        }
+
+        let route_id = self.resolve_route_id(&settings.active_campaign_route_id);
+        let data = self.load_route_data(&route_id)?;
+        let matched = tr
+            .area_code
+            .as_deref()
+            .and_then(|c| match_zone_by_area_code(&data, c))
+            .or_else(|| match_zone_in_route(&data, &tr.display_label));
+
+        let Some((matched_act_id, matched_zone_id, matched_zone_name)) = matched else {
+            return Ok(false);
+        };
+
+        let advanced = self.apply_zone_match(
+            db,
+            &route_id,
+            &data,
+            matched_act_id,
+            matched_zone_id,
+            matched_zone_name,
+            tr.timestamp,
+        )?;
+        if advanced {
+            let mut rt = self
+                .runtime
+                .lock()
+                .map_err(|e| AppError::StateLock(e.to_string()))?;
+            rt.last_advanced_transition = Some(tr.identity);
+        }
+        Ok(advanced)
+    }
+
     /// Safeguard 2: Silent historical replay for "Import Today's Log".
     /// Advances visited zones & latest campaign location without per-line event spam.
     pub fn replay_historical_events(
@@ -307,6 +378,7 @@ impl CampaignService {
         let mut matched_any = false;
         for ev in events {
             let matched = match ev {
+                ClientLogEvent::ZoneTransition(tr) => self.on_zone_transition(db, tr)?,
                 ClientLogEvent::AreaGenerated {
                     area_code,
                     timestamp,
@@ -545,14 +617,12 @@ impl CampaignService {
 
         let route_id = self.resolve_route_id(&settings.active_campaign_route_id);
         let data = self.load_route_data(&route_id)?;
-        let Some((matched_act_id, matched_zone_id, matched_zone_name)) = match_zone_in_route(
-            &data, zone_name,
-        )
-        .or_else(|| {
-            pending_code
-                .as_deref()
-                .and_then(|c| match_zone_by_area_code(&data, c))
-        }) else {
+        // Code-first: prefer verified `pending_code` before falling back to localized/English zone name.
+        let Some((matched_act_id, matched_zone_id, matched_zone_name)) = pending_code
+            .as_deref()
+            .and_then(|c| match_zone_by_area_code(&data, c))
+            .or_else(|| match_zone_in_route(&data, zone_name))
+        else {
             return Ok(false);
         };
 

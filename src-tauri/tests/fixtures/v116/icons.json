@@ -1,0 +1,136 @@
+{
+  "version": "1.1.6",
+  "provenance": "audited_trade2_items_and_poe2scout_snapshot_2026_12_20",
+  "census": {
+    "rawUniqueRows": 846,
+    "rawMultiBases": 78,
+    "rawMultiPairs": 201,
+    "noSentinelBases": 71,
+    "noSentinelPairs": 187,
+    "eligibleCurrentLeagueBases": 68,
+    "eligibleCurrentLeaguePairs": 178
+  },
+  "perBaseEligibleCounts": {
+    "Diamond": 8,
+    "Stellar Amulet": 6,
+    "Shrine Sceptre": 5,
+    "Amethyst Ring": 4,
+    "Iron Ring": 4,
+    "Ring": 4,
+    "Lapis Amulet": 4,
+    "Knight Armour": 4,
+    "Runemastered Knight Armour": 4,
+    "Gold Ring": 3,
+    "Solar Amulet": 3,
+    "Two-Stone Ring": 3,
+    "Wide Belt": 3,
+    "Gold Amulet": 3,
+    "Topaz Ring": 3,
+    "Amber Amulet": 3,
+    "Utility Belt": 3,
+    "Jade Amulet": 3,
+    "Emerald Ring": 3,
+    "Lazuli Ring": 3,
+    "Bloodstone Amulet": 3,
+    "Sapphire Ring": 3,
+    "Pearl Ring": 3,
+    "Plate Belt": 3,
+    "Heavy Belt": 3,
+    "Irradiated Tablet": 3,
+    "Ruby Ring": 2,
+    "Fine Belt": 2,
+    "Prismatic Ring": 2,
+    "Crimson Amulet": 2,
+    "Lunar Amulet": 2,
+    "Ornate Belt": 2,
+    "Azure Amulet": 2,
+    "Closed Helm": 2,
+    "Moulded Mitts": 2,
+    "Silk Robe": 2,
+    "Garment": 2,
+    "Ultimate Life Flask": 2,
+    "Ruby": 2,
+    "Timeless Jewel": 2,
+    "Shortsword": 2,
+    "Rattling Sceptre": 2,
+    "Torment Club": 2,
+    "Chiming Staff": 2,
+    "Linen Belt": 2,
+    "Rawhide Belt": 2,
+    "Sapphire": 2,
+    "Runemastered Moulded Mitts": 2,
+    "Runemastered Explorer Armour": 2,
+    "Runemastered Silk Robe": 2,
+    "Runeforged Garment": 2,
+    "Overseer Tablet": 2,
+    "Runemastered Torment Club": 2,
+    "Threaded Shoes": 2,
+    "Runemastered Threaded Shoes": 2,
+    "Runemastered Rusted Greathelm": 2,
+    "Leather Vest": 2,
+    "Tribal Mask": 2,
+    "Titan Mitts": 2,
+    "Penetrating Quiver": 2,
+    "Revered Vestments": 2,
+    "Rusted Greathelm": 2,
+    "Omen Crest Shield": 2,
+    "Arced Blade": 2,
+    "Spiral Wraps": 2,
+    "Chain Tiara": 2,
+    "Spiritbone Crown": 2,
+    "Runemastered Tribal Mask": 2
+  },
+  "singletonsAndEmpty": {
+    "Emerald": 1,
+    "Leather Belt": 0,
+    "Onyx Amulet": 0
+  },
+  "sentinelExcludedBases": [
+    "Vampiric Longsword",
+    "Sanctuary Sword",
+    "Bastard Sword",
+    "Crone Knife",
+    "Hunting Spear",
+    "War Spear",
+    "Ironhead Spear"
+  ],
+  "grandSpectrumPins": {
+    "Ruby": "https://cdn.poe2db.tw/image/Art/2DItems/Jewels/Uniques/GrandSpectrum_Ruby.webp",
+    "Sapphire": "https://cdn.poe2db.tw/image/Art/2DItems/Jewels/Uniques/GrandSpectrum_Sapphire.webp",
+    "Emerald": "https://cdn.poe2db.tw/image/Art/2DItems/Jewels/Uniques/GrandSpectrum_Emerald.webp"
+  },
+  "inconsistentUpstreamScoutRow": {
+    "name": "Grand Spectrum",
+    "baseType": "Ruby",
+    "iconUrl": "https://web.poecdn.com/gen/image/WzI1LDE0LHsiZiI6IjJESXRlbXMvSmV3ZWxzL1VuaXF1ZXMvR3JhbmRTcGVjdHJ1bV9FbWVyYWxkIn1d/bad/GrandSpectrum_Emerald.png"
+  },
+  "missingFromScoutFallbackNames": [
+    {
+      "name": "Forbidden Gaze",
+      "baseType": "Chain Tiara",
+      "expectedUrl": "https://cdn.poe2db.tw/image/Art/2DItems/Armours/Helmets/Uniques/ForbiddenGaze.webp"
+    },
+    {
+      "name": "The Deepest Tower",
+      "baseType": "Spiritbone Crown",
+      "expectedUrl": "https://cdn.poe2db.tw/image/Art/2DItems/Armours/Helmets/Uniques/TheDeepestTower.webp"
+    },
+    {
+      "name": "Palm of the Dreamer",
+      "baseType": "Shrine Sceptre",
+      "expectedUrl": "https://cdn.poe2db.tw/image/Art/2DItems/Weapons/OneHandWeapons/Scepters/Uniques/OpenPalmOfTheDreamer.webp"
+    },
+    {
+      "name": "Blessed Bonds",
+      "baseType": "Linen Wraps",
+      "expectedUrl": "https://cdn.poe2db.tw/image/Art/2DItems/Armours/Gloves/Uniques/BlessedBonds.webp"
+    }
+  ],
+  "artAliasCases": [
+    { "input": "Runemastered Knight Armour", "expectedAlias": "knight armour" },
+    { "input": "Runeforged Garment", "expectedAlias": "garment" },
+    { "input": "Threaded Shoes", "expectedAlias": "velour shoes" },
+    { "input": "Knight Armour", "expectedAlias": "vagabond armour" },
+    { "input": "Overseer Tablet", "expectedAlias": "overseer precursor tablet" }
+  ]
+}

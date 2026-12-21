@@ -524,12 +524,54 @@ pub fn validate_image_payload(
         ));
     }
 
-    // Verify magic bytes directly so HTML error pages or SVG scripts are never cached
+    // Verify magic bytes AND structural chunk headers so truncated 12-byte stubs, HTML error
+    // pages, or SVG scripts are never accepted or cached.
     let detected = if bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+        if bytes.len() < 20 {
+            return Err(AppError::AssetBlocked(
+                "Truncated WebP header".to_string(),
+            ));
+        }
+        let riff_size = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize;
+        if riff_size < 12 || riff_size.saturating_add(8) > bytes.len() {
+            return Err(AppError::AssetBlocked(
+                "Invalid or truncated WebP RIFF container size".to_string(),
+            ));
+        }
+        let chunk_tag = &bytes[12..16];
+        if !matches!(chunk_tag, b"VP8 " | b"VP8L" | b"VP8X") {
+            return Err(AppError::AssetBlocked(
+                "Invalid WebP chunk signature".to_string(),
+            ));
+        }
+        let chunk_size = u32::from_le_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]) as usize;
+        if chunk_size == 0 || 20usize.saturating_add(chunk_size) > bytes.len() {
+            return Err(AppError::AssetBlocked(
+                "Truncated WebP chunk payload".to_string(),
+            ));
+        }
         ("webp", "image/webp")
     } else if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        if bytes.len() < 33 || &bytes[12..16] != b"IHDR" {
+            return Err(AppError::AssetBlocked(
+                "Truncated or invalid PNG IHDR header".to_string(),
+            ));
+        }
+        let ihdr_len = u32::from_be_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
+        let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+        let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+        if ihdr_len != 13 || width == 0 || height == 0 {
+            return Err(AppError::AssetBlocked(
+                "Invalid PNG IHDR dimensions".to_string(),
+            ));
+        }
         ("png", "image/png")
     } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        if bytes.len() < 16 {
+            return Err(AppError::AssetBlocked(
+                "Truncated JPEG payload".to_string(),
+            ));
+        }
         ("jpg", "image/jpeg")
     } else {
         return Err(AppError::AssetBlocked(
@@ -708,19 +750,37 @@ mod tests {
 
     #[test]
     fn validates_magic_bytes_and_rejects_html_or_svg() {
-        let png = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 1];
+        // Minimal valid 1x1 PNG with proper IHDR
+        let png: [u8; 33] = [
+            0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, // signature
+            0, 0, 0, 13, // IHDR length
+            b'I', b'H', b'D', b'R', // IHDR type
+            0, 0, 0, 1, // width = 1
+            0, 0, 0, 1, // height = 1
+            8, 6, 0, 0, 0, // bit depth, RGBA, compression, filter, interlace
+            0x1F, 0x15, 0xC4, 0x89, // CRC
+        ];
         assert_eq!(
             validate_image_payload(&png, Some("image/png; charset=binary")).unwrap(),
             ("png", "image/png")
         );
 
-        let webp = b"RIFF\x24\x00\x00\x00WEBPextra";
+        // Minimal valid 1x1 lossless VP8L WebP (34 bytes)
+        let webp: [u8; 34] = [
+            b'R', b'I', b'F', b'F', 26, 0, 0, 0, b'W', b'E', b'B', b'P', b'V', b'P', b'8', b'L',
+            13, 0, 0, 0, 0x2F, 0x00, 0x00, 0x00, 0x10, 0x07, 0x10, 0x11, 0x11, 0x88, 0x88, 0xFE,
+            0x07, 0x00,
+        ];
         assert_eq!(
-            validate_image_payload(webp, Some("image/webp")).unwrap(),
+            validate_image_payload(&webp, Some("image/webp")).unwrap(),
             ("webp", "image/webp")
         );
 
-        let jpg = [0xFF, 0xD8, 0xFF, 0xE0, 0, 0, 0, 0, 0, 0, 0, 0];
+        // Truncated 12-byte WebP & PNG stubs MUST be rejected!
+        assert!(validate_image_payload(b"RIFF\x04\x00\x00\x00WEBP", Some("image/webp")).is_err());
+        assert!(validate_image_payload(&png[..12], Some("image/png")).is_err());
+
+        let jpg = [0xFF, 0xD8, 0xFF, 0xE0, 0, 16, b'J', b'F', b'I', b'F', 0, 1, 1, 0, 0xFF, 0xD9];
         assert_eq!(
             validate_image_payload(&jpg, Some("image/jpeg")).unwrap(),
             ("jpg", "image/jpeg")
@@ -751,7 +811,11 @@ mod tests {
 
         let url = "https://cdn.poe2db.tw/image/unit_test_sample.webp";
         let hash = sha256_hex(url);
-        let payload = b"RIFF\x24\x00\x00\x00WEBPunit_test_bytes";
+        let payload: &[u8] = &[
+            b'R', b'I', b'F', b'F', 26, 0, 0, 0, b'W', b'E', b'B', b'P', b'V', b'P', b'8', b'L',
+            13, 0, 0, 0, 0x2F, 0x00, 0x00, 0x00, 0x10, 0x07, 0x10, 0x11, 0x11, 0x88, 0x88, 0xFE,
+            0x07, 0x00,
+        ];
 
         write_cached_file_atomic(svc.cache_dir(), &hash, "webp", payload)
             .await

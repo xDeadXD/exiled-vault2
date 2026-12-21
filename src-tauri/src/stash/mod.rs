@@ -16,6 +16,7 @@ use tracing::{debug, info, warn};
 
 use crate::auth::AuthService;
 use crate::client_log::parser::ClientLogEvent;
+use crate::client_log::transitions::TransitionSource;
 use crate::clipboard::parse_poe2_clipboard_item;
 use crate::db::{
     normalize_preset_name, preset_allows_kind, unix_timestamp, Database, StashClipboardItemRecord,
@@ -969,17 +970,25 @@ pub fn spawn_stash_zone_subscriber(
                 Err(broadcast::error::RecvError::Closed) => break,
             };
 
-            let ClientLogEvent::ZoneEntered {
-                zone_name,
-                from_scene_fallback,
-                ..
-            } = event
-            else {
-                continue;
+            let zone_name = match event {
+                ClientLogEvent::ZoneTransition(tr) => {
+                    if tr.is_enrichment || tr.source == TransitionSource::SceneFallback {
+                        continue;
+                    }
+                    tr.display_label
+                }
+                ClientLogEvent::ZoneEntered {
+                    zone_name,
+                    from_scene_fallback,
+                    ..
+                } => {
+                    if from_scene_fallback {
+                        continue;
+                    }
+                    zone_name
+                }
+                _ => continue,
             };
-            if from_scene_fallback {
-                continue;
-            }
 
             let league = match app.try_state::<Database>().and_then(|db| db.get_settings().ok()) {
                 Some(s) => s.league,

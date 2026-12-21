@@ -228,8 +228,8 @@ fn default_overlay_price_basis() -> String {
     "unit".to_string()
 }
 
-fn default_true() -> bool {
-    true
+fn default_false() -> bool {
+    false
 }
 
 fn default_stash_kind() -> String {
@@ -255,7 +255,7 @@ pub struct StashSetupConfig {
     pub overlay_currency_mode: String, // "auto" | "divine" | "exalt"
     #[serde(default = "default_overlay_price_basis")]
     pub overlay_price_basis: String, // "unit" | "stack"
-    #[serde(default = "default_true")]
+    #[serde(default = "default_false")]
     pub stash_auto_detect: bool,
     pub auto_refresh_on_zone: bool,
     pub use_poe2scout_uniques: bool,
@@ -278,7 +278,7 @@ impl StashSetupConfig {
             tab_configs: default_specialty_tab_configs(league),
             overlay_currency_mode: "auto".to_string(),
             overlay_price_basis: "unit".to_string(),
-            stash_auto_detect: true,
+            stash_auto_detect: false,
             auto_refresh_on_zone: true,
             use_poe2scout_uniques: true,
             use_listed_price_fallback: false,
@@ -2166,9 +2166,11 @@ mod tests {
         assert_eq!(setup.tab_configs[0].tab_key, "abyss");
         assert_eq!(setup.tab_configs[0].sentinel_tag, "~price 99 waystone-1");
         assert_eq!(setup.tab_configs[9].sentinel_tag, "~price 99 waystone-10");
-        assert!(setup.stash_auto_detect);
+        // Option A: new installs default safely to Manual Hotkey Only; opting in persists cleanly
+        assert!(!setup.stash_auto_detect);
 
-        // Customize a tab and skip another
+        // Customize a tab, opt into Auto-detect in Hideout, and skip another
+        setup.stash_auto_detect = true;
         setup.tab_configs[0].sentinel_tag = "~price 99 waystone-11".to_string();
         setup.tab_configs[6].skipped = true;
         setup.tab_configs[6].enabled = false;
@@ -2179,6 +2181,7 @@ mod tests {
         let reloaded = db
             .get_stash_setup_config("Forbidden Rites")
             .expect("reload setup");
+        assert!(reloaded.stash_auto_detect);
         assert_eq!(reloaded.tab_configs[0].sentinel_tag, "~price 99 waystone-11");
         assert!(reloaded.tab_configs[6].skipped);
         assert!(!reloaded.tab_configs[6].enabled);

@@ -31,7 +31,7 @@ import {
   type HudInteractiveRect,
 } from "@/lib/tauri";
 import { subscribeSaleModeStorage } from "@/lib/tradePrefs";
-import { useAppStore } from "@/store/useAppStore";
+import { subscribeSettingsChanges, useAppStore } from "@/store/useAppStore";
 import { useCampaignStore } from "@/store/useCampaignStore";
 import { useComplexQueryStore } from "@/store/useComplexQueryStore";
 import { useEconomyStore } from "@/store/useEconomyStore";
@@ -123,7 +123,13 @@ export function HudApp() {
       .catch(() => {});
 
     let disposed = false;
+    const unsubSettings = subscribeSettingsChanges((next, prev) => {
+      if (next.gameLanguage !== prev.gameLanguage) {
+        usePriceCheckStore.getState().onGameLanguageChanged(next.league);
+      }
+    });
     const unlisteners: (() => void)[] = [];
+    unlisteners.push(unsubSettings);
     void Promise.allSettled([
       listenTauriEvent<string>("economy-search-cache-warmed", (league) => {
         useEconomyStore.getState().refreshWarmedLeague(league);
@@ -172,6 +178,12 @@ export function HudApp() {
           setHudToast(null);
         }, Math.max(800, payload.durationMs || 1500));
       }),
+      listenTauriEvent<import("@/types/app").PriceCheckCandidatesUpdatedPayload>(
+        "price-check-candidates-updated",
+        (payload) => {
+          usePriceCheckStore.getState().applyCandidatesUpdate(payload);
+        },
+      ),
       listenTauriEvent<StashOverlayPayload>("stash-overlay-updated", (payload) => {
         setStashOverlay(payload);
       }),

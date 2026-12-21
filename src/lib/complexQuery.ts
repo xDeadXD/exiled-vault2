@@ -1,4 +1,20 @@
+import {
+  getLocaleProfile,
+  globalTrade2SearchOriginForLocale,
+  normalizeGameLanguageSetting,
+  unsupportedSearchMessage,
+  type ClientLocale,
+} from "@/lib/clipboardLocales";
 import { extractNumbers, relaxFilterMax, relaxFilterMin } from "@/lib/clipboardParser";
+import {
+  buildSafeTradeSiteUrlForLocale,
+  extractDevScalarForStatId,
+  getDevCachedStatsIndex,
+  isDevStatSupportedForWeightedScore,
+  isHeadhunterStealingEnchantId,
+  isInternalDntStatText,
+  type DevStatsIndex,
+} from "@/lib/priceCheck";
 import { isTauriRuntime } from "@/lib/tauri";
 import { loadSavedSaleMode } from "@/lib/tradePrefs";
 import { categoryCacheKey, useEconomyStore } from "@/store/useEconomyStore";
@@ -62,11 +78,194 @@ export function createEmptyComplexQuery(): ComplexQueryDocument {
 // Public API (Tauri Native + Standalone Vite Dev Preview Live Bridge)
 // ---------------------------------------------------------------------------
 
-export async function fetchTradeCatalog(force = false): Promise<TradeCatalogPayload> {
-  if (isTauriRuntime()) {
-    return tauriInvoke<TradeCatalogPayload>("trade_get_catalog", { force });
+export const LOCAL_QUERY_ENVELOPE_VERSION = 1;
+
+export interface LocalQueryOriginMeta {
+  sourceLocale: ClientLocale;
+  market: string;
+  realm: string;
+  league?: string | null;
+  origin?: string | null;
+  catalogGeneration?: number;
+  legacyUnscoped?: boolean;
+}
+
+export function wrapLocalQueryEnvelope(
+  doc: ComplexQueryDocument,
+  meta: LocalQueryOriginMeta,
+): string {
+  const payload = serializeComplexQueryLocal(doc);
+  const origin =
+    meta.origin ?? globalTrade2SearchOriginForLocale(meta.sourceLocale) ?? null;
+  return JSON.stringify({
+    __exilevaultEnvelope: LOCAL_QUERY_ENVELOPE_VERSION,
+    sourceLocale: meta.sourceLocale,
+    market: meta.market || getLocaleProfile(meta.sourceLocale).market,
+    realm: meta.realm || "poe2",
+    league: meta.league ?? null,
+    origin,
+    catalogGeneration: meta.catalogGeneration ?? 0,
+    payload,
+  });
+}
+
+export function unwrapLocalQueryEnvelope(raw: string): {
+  doc: ComplexQueryDocument;
+  meta: LocalQueryOriginMeta;
+} {
+  const trimmed = raw.trim();
+  if (!trimmed) throw new Error("Trade JSON payload is empty.");
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(trimmed) as Record<string, unknown>;
+  } catch (err) {
+    throw new Error(`Invalid JSON syntax: ${err instanceof Error ? err.message : String(err)}`);
   }
-  return ensureDevCatalog(force);
+  if (
+    parsed &&
+    typeof parsed === "object" &&
+    !Array.isArray(parsed) &&
+    typeof parsed.__exilevaultEnvelope === "number" &&
+    parsed.payload &&
+    typeof parsed.payload === "object"
+  ) {
+    const rawLoc = normalizeGameLanguageSetting(
+      typeof parsed.sourceLocale === "string" ? parsed.sourceLocale : "en",
+    );
+    const sourceLocale: ClientLocale = rawLoc === "auto" ? "en" : rawLoc;
+    const doc = parseTrade2RawJsonInner(JSON.stringify(parsed.payload));
+    return {
+      doc,
+      meta: {
+        sourceLocale,
+        market:
+          typeof parsed.market === "string" && parsed.market.trim()
+            ? parsed.market.trim()
+            : getLocaleProfile(sourceLocale).market,
+        realm:
+          typeof parsed.realm === "string" && parsed.realm.trim()
+            ? parsed.realm.trim()
+            : "poe2",
+        league: typeof parsed.league === "string" ? parsed.league : null,
+        origin:
+          typeof parsed.origin === "string"
+            ? parsed.origin
+            : globalTrade2SearchOriginForLocale(sourceLocale),
+        catalogGeneration:
+          typeof parsed.catalogGeneration === "number" && Number.isFinite(parsed.catalogGeneration)
+            ? parsed.catalogGeneration
+            : 0,
+        legacyUnscoped: false,
+      },
+    };
+  }
+  return {
+    doc: parseTrade2RawJsonInner(trimmed),
+    meta: {
+      sourceLocale: "en",
+      market: "global",
+      realm: "poe2",
+      league: null,
+      origin: "https://www.pathofexile.com",
+      catalogGeneration: 0,
+      legacyUnscoped: true,
+    },
+  };
+}
+
+export function validateComplexQueryDocumentLocal(
+  doc: ComplexQueryDocument,
+  statById?: Record<string, TradeCatalogStat>,
+): void {
+  for (let gIdx = 0; gIdx < (doc.stats ?? []).length; gIdx += 1) {
+    const g = doc.stats[gIdx];
+    if (g.disabled) continue;
+    if (
+      g.min !== null &&
+      g.min !== undefined &&
+      g.max !== null &&
+      g.max !== undefined &&
+      (!Number.isFinite(g.min) || !Number.isFinite(g.max) || g.min > g.max)
+    ) {
+      throw new Error(`Invalid range on stat group #${gIdx + 1}: min cannot exceed max.`);
+    }
+    const isWeight = g.type === "weight" || g.type === "weight2";
+    for (const r of g.filters ?? []) {
+      if (r.disabled) continue;
+      const sid = r.id.trim();
+      if (!sid) continue;
+      if (r.min !== null && r.min !== undefined && !Number.isFinite(r.min)) {
+        throw new Error("Invalid modifier minimum bound.");
+      }
+      if (r.max !== null && r.max !== undefined && !Number.isFinite(r.max)) {
+        throw new Error("Invalid modifier maximum bound.");
+      }
+      if (
+        r.min !== null &&
+        r.min !== undefined &&
+        r.max !== null &&
+        r.max !== undefined &&
+        r.min > r.max
+      ) {
+        throw new Error(`Invalid modifier range: min (${r.min}) cannot exceed max (${r.max}).`);
+      }
+      if (r.option !== null && r.option !== undefined) {
+        const validScalar =
+          (typeof r.option === "number" && Number.isFinite(r.option)) ||
+          (typeof r.option === "string" && r.option.trim().length > 0);
+        if (!validScalar) {
+          throw new Error(
+            "Unsupported opaque option value in query; remove or edit it before searching.",
+          );
+        }
+      }
+      const cat = statById?.[sid];
+      if (isWeight) {
+        if (
+          isHeadhunterStealingEnchantId(sid) ||
+          cat?.valueCapability === "presenceOnly" ||
+          cat?.valueCapability === "optionOnly"
+        ) {
+          throw new Error(
+            "Presence-only or non-scalar modifiers cannot be used in a Weighted Sum group.",
+          );
+        }
+      }
+    }
+  }
+}
+
+export function buildComplexQueryTradeUrl(
+  doc: ComplexQueryDocument,
+  league: string,
+  sourceLocale: ClientLocale = "en",
+  matchingSearchResult?: ComplexQuerySearchResponse | null,
+): string {
+  const queryJson = JSON.stringify(serializeComplexQueryLocal(doc));
+  const origin = (
+    globalTrade2SearchOriginForLocale(sourceLocale) ?? "https://www.pathofexile.com"
+  ).replace(/\/+$/, "");
+  const canReuseQueryId = Boolean(
+    matchingSearchResult &&
+      matchingSearchResult.queryId &&
+      matchingSearchResult.queryJson === queryJson &&
+      matchingSearchResult.league === league &&
+      (matchingSearchResult.sourceLocale ?? "en") === sourceLocale,
+  );
+  const matchingPublicUrl = canReuseQueryId
+    ? `${origin}/trade2/search/poe2/${encodeURIComponent(league)}/${matchingSearchResult!.queryId}`
+    : "";
+  return buildSafeTradeSiteUrlForLocale(league, matchingPublicUrl, queryJson, sourceLocale);
+}
+
+export async function fetchTradeCatalog(
+  force = false,
+  locale: ClientLocale = "en",
+): Promise<TradeCatalogPayload> {
+  if (isTauriRuntime()) {
+    return tauriInvoke<TradeCatalogPayload>("trade_get_catalog", { force, locale });
+  }
+  return ensureDevCatalog(force, locale);
 }
 
 export async function executeComplexQuery(
@@ -108,11 +307,15 @@ export async function exportRawTradeJson(query: ComplexQueryDocument): Promise<s
 export async function openComplexQueryWithJson(
   queryJson: string,
   suggestedName?: string | null,
+  sourceLocale?: ClientLocale | null,
+  league?: string | null,
 ): Promise<void> {
   if (isTauriRuntime()) {
     await tauriInvoke("open_complex_query_with_json", {
       queryJson,
       suggestedName: suggestedName ?? null,
+      sourceLocale: sourceLocale ?? null,
+      league: league ?? null,
     });
     return;
   }
@@ -527,6 +730,10 @@ export function serializeComplexQueryLocal(doc: ComplexQueryDocument): Record<st
 }
 
 export function parseTrade2RawJsonLocal(raw: string): ComplexQueryDocument {
+  return unwrapLocalQueryEnvelope(raw).doc;
+}
+
+function parseTrade2RawJsonInner(raw: string): ComplexQueryDocument {
   const trimmed = raw.trim();
   if (!trimmed) throw new Error("Trade JSON payload is empty.");
   let parsed: Record<string, unknown>;
@@ -611,12 +818,13 @@ export function parseTrade2RawJsonLocal(raw: string): ComplexQueryDocument {
             .filter((r) => typeof r?.id === "string" && r.id.trim().length > 0)
             .map((r) => {
               const rv = r.value as Record<string, unknown> | undefined;
+              const rawOpt = rv && "option" in rv ? rv.option : undefined;
               return {
                 id: (r.id as string).trim(),
                 min: toNum(rv?.min),
                 max: toNum(rv?.max),
                 weight: toNum(rv?.weight),
-                option: rv?.option ?? null,
+                option: rawOpt !== undefined && rawOpt !== null ? rawOpt : undefined,
                 disabled: Boolean(r.disabled),
               };
             })
@@ -775,16 +983,25 @@ export function computeAutoRelaxLocal(
 // Dev Browser Preview Live Bridge (100% Real PoE 2 Schemas & Live Trade2 API)
 // ---------------------------------------------------------------------------
 
-let devCatalogPromise: Promise<TradeCatalogPayload> | null = null;
+const devCatalogPromises = new Map<ClientLocale, Promise<TradeCatalogPayload>>();
 
-function ensureDevCatalog(force = false): Promise<TradeCatalogPayload> {
-  if (devCatalogPromise && !force) return devCatalogPromise;
-  devCatalogPromise = (async () => {
+function ensureDevCatalog(force = false, locale: ClientLocale = "en"): Promise<TradeCatalogPayload> {
+  if (!force) {
+    const existing = devCatalogPromises.get(locale);
+    if (existing) return existing;
+  } else {
+    devCatalogPromises.delete(locale);
+  }
+  const q = `?locale=${encodeURIComponent(locale)}${force ? "&force=1" : ""}`;
+  const promise = (async () => {
     const [filtersRes, statsRes, itemsRes] = await Promise.all([
-      fetch("/ev-dev-trade-static/filters"),
-      fetch("/ev-dev-trade-static/stats"),
-      fetch("/ev-dev-trade-static/items"),
+      fetch(`/ev-dev-trade-static/filters${q}`),
+      fetch(`/ev-dev-trade-static/stats${q}`),
+      fetch(`/ev-dev-trade-static/items${q}`),
     ]);
+    if (!filtersRes.ok || !statsRes.ok || !itemsRes.ok) {
+      throw new Error(`Incomplete trade catalog for '${locale}'.`);
+    }
 
     const filters: TradeFilterGroupSchema[] = [];
     if (filtersRes.ok) {
@@ -822,16 +1039,56 @@ function ensureDevCatalog(force = false): Promise<TradeCatalogPayload> {
     }
 
     const stats: TradeCatalogStat[] = [];
+    const statIndexById = new Map<string, number>();
     if (statsRes.ok) {
       const sj = (await statsRes.json()) as {
-        result?: { id: string; entries?: { id: string; text: string }[] }[];
+        result?: {
+          id: string;
+          entries?: {
+            id: string;
+            text: string;
+            option?: { options?: { id: string | number; text: string }[] };
+          }[];
+        }[];
       };
       for (const grp of sj.result ?? []) {
-        const g = grp.id.toLowerCase();
+        const g = grp.id.toLowerCase() === "augment" ? "rune" : grp.id.toLowerCase();
         for (const e of grp.entries ?? []) {
-          if (e.id && e.text) {
-            stats.push({ id: e.id, text: e.text.replace(/\r\n/g, "\n").trim(), group: g });
+          const id = (e.id ?? "").trim();
+          const text = (e.text ?? "").replace(/\r\n/g, "\n").trim();
+          if (!id || !text) continue;
+          const existingPos = statIndexById.get(id);
+          if (existingPos !== undefined) {
+            const cur = stats[existingPos];
+            if (cur.text !== text && !(cur.aliases ?? []).includes(text)) {
+              cur.aliases = [...(cur.aliases ?? []), text];
+            }
+            continue;
           }
+          const options = (e.option?.options ?? [])
+            .filter((o) => (typeof o.id === "string" || typeof o.id === "number") && typeof o.text === "string")
+            .map((o) => ({ id: o.id, text: o.text }));
+          const hashCount = (text.match(/#/g) ?? []).length;
+          const isTextCapture = isHeadhunterStealingEnchantId(id) && hashCount === 1;
+          const valueCapability = isTextCapture
+            ? "presenceOnly"
+            : options.length > 0
+              ? hashCount > 1
+                ? "numericAndOption"
+                : "optionOnly"
+              : hashCount > 0
+                ? "numeric"
+                : "presenceOnly";
+          statIndexById.set(id, stats.length);
+          stats.push({
+            id,
+            text,
+            group: g,
+            aliases: [],
+            valueCapability,
+            isInternalDnt: isInternalDntStatText(text),
+            options,
+          });
         }
       }
     }
@@ -869,6 +1126,10 @@ function ensureDevCatalog(force = false): Promise<TradeCatalogPayload> {
       }
     }
 
+    if (stats.length === 0 || filters.length === 0 || items.length === 0) {
+      throw new Error(`Empty trade catalog for '${locale}'.`);
+    }
+
     const now = Math.floor(Date.now() / 1000);
     return {
       status: {
@@ -887,8 +1148,14 @@ function ensureDevCatalog(force = false): Promise<TradeCatalogPayload> {
       stats,
       items,
     };
-  })();
-  return devCatalogPromise;
+  })().catch((err) => {
+    if (devCatalogPromises.get(locale) === promise) {
+      devCatalogPromises.delete(locale);
+    }
+    throw err;
+  });
+  devCatalogPromises.set(locale, promise);
+  return promise;
 }
 
 function hasActiveWeight(doc: ComplexQueryDocument): boolean {
@@ -900,20 +1167,25 @@ function hasActiveWeight(doc: ComplexQueryDocument): boolean {
   );
 }
 
-function computeDevWeightedScore(
+export function computeDevWeightedScore(
   entry: Record<string, unknown>,
   doc: ComplexQueryDocument,
+  statsIndex?: DevStatsIndex | null,
+  decimalComma = false,
 ): number | null {
   if (!hasActiveWeight(doc)) return null;
   const item = entry.item as Record<string, unknown> | undefined;
   if (!item) return null;
 
+  // 1. Prefer GGG-returned server sum in pseudoMods (never overwrite server score).
   const pseudo = extractDevModStrings(item.pseudoMods);
   for (const line of pseudo) {
     const idx = line.toLowerCase().indexOf("sum:");
     if (idx >= 0) {
-      const nums = extractNumbers(line.slice(idx + 4));
-      if (nums.length > 0) return Math.round(nums[0] * 100) / 100;
+      const nums = extractNumbers(line.slice(idx + 4), decimalComma);
+      if (nums.length > 0 && Number.isFinite(nums[0])) {
+        return Math.round(nums[0] * 100) / 100;
+      }
     }
   }
 
@@ -922,41 +1194,59 @@ function computeDevWeightedScore(
     if (g.disabled || (g.type !== "weight" && g.type !== "weight2")) continue;
     for (const r of g.filters) {
       if (r.disabled || !r.id.trim()) continue;
-      weights.set(r.id.trim(), (weights.get(r.id.trim()) ?? 0) + (r.weight ?? 1));
+      const w = typeof r.weight === "number" && Number.isFinite(r.weight) ? r.weight : 1;
+      weights.set(r.id.trim(), (weights.get(r.id.trim()) ?? 0) + w);
     }
   }
+  if (weights.size === 0) return null;
+
+  // Reject unsupported requested weighted terms (presence-only, text-capture, pseudo, multi-slot)
+  for (const statId of weights.keys()) {
+    if (isHeadhunterStealingEnchantId(statId) || statId.startsWith("pseudo.")) {
+      return null;
+    }
+    if (statsIndex && !isDevStatSupportedForWeightedScore(statsIndex, statId)) {
+      return null;
+    }
+  }
+
   const hashes = (item.extended as Record<string, unknown> | undefined)?.hashes as
     | Record<string, [string, number[]][]>
     | undefined;
   if (!hashes) return null;
 
-  const modsByGroup: Record<string, string[]> = {
-    explicit: extractDevModStrings(item.explicitMods),
-    implicit: extractDevModStrings(item.implicitMods),
-    enchant: extractDevModStrings(item.enchantMods),
-    rune: extractDevModStrings(item.runeMods),
-    fractured: extractDevModStrings(item.fracturedMods),
-    desecrated: extractDevModStrings(item.desecratedMods),
-    crafted: extractDevModStrings(item.craftedMods),
+  // Preserve exact array holes so extended.hashes indices never shift when an earlier mod is blank!
+  const modsByGroup: Record<string, (string | null)[]> = {
+    explicit: extractIndexedDevModStrings(item.explicitMods),
+    implicit: extractIndexedDevModStrings(item.implicitMods),
+    enchant: extractIndexedDevModStrings(item.enchantMods),
+    rune: extractIndexedDevModStrings(item.runeMods),
+    fractured: extractIndexedDevModStrings(item.fracturedMods),
+    desecrated: extractIndexedDevModStrings(item.desecratedMods),
+    crafted: extractIndexedDevModStrings(item.craftedMods),
+    sanctum: extractIndexedDevModStrings(item.sanctumMods),
+    skill: extractIndexedDevModStrings(item.skillMods),
   };
 
   let sum = 0;
   let matched = false;
   for (const [gk, pairs] of Object.entries(hashes)) {
+    if (!Array.isArray(pairs)) continue;
     const mods = modsByGroup[gk === "augment" ? "rune" : gk];
-    if (!mods || !Array.isArray(pairs)) continue;
     for (const [statId, indices] of pairs) {
       const w = weights.get(statId);
-      if (w === undefined || !Array.isArray(indices)) continue;
+      if (w === undefined) continue;
+      if (!mods || !Array.isArray(indices)) return null;
       for (const idx of indices) {
+        if (typeof idx !== "number" || !Number.isInteger(idx) || idx < 0 || idx >= mods.length) {
+          return null;
+        }
         const txt = mods[idx];
-        if (!txt) continue;
-        const nums = extractNumbers(txt);
-        if (nums.length === 0) continue;
-        const val =
-          nums.length >= 2 && txt.toLowerCase().includes(" to ")
-            ? (nums[0] + nums[1]) / 2
-            : nums[0];
+        if (txt === null) return null;
+        const val = statsIndex
+          ? extractDevScalarForStatId(statsIndex, statId, txt, decimalComma)
+          : extractStrictUnindexedScalarTs(txt, decimalComma);
+        if (val === null || !Number.isFinite(val)) return null;
         sum += val * w;
         matched = true;
       }
@@ -965,19 +1255,59 @@ function computeDevWeightedScore(
   return matched ? Math.round(sum * 100) / 100 : null;
 }
 
+function extractStrictUnindexedScalarTs(txt: string, decimalComma: boolean): number | null {
+  const nums = extractNumbers(txt, decimalComma);
+  if (nums.length === 0) return null;
+  if (nums.length === 1) return nums[0];
+  if (nums.length === 2) {
+    const low = txt.toLowerCase();
+    const re = decimalComma
+      ? /[+-]?\d+(?:[.,]\d+)?%?/g
+      : /[+-]?\d+(?:\.\d+)?%?/g;
+    const matches = [...low.matchAll(re)];
+    if (matches.length === 2 && matches[0].index !== undefined && matches[1].index !== undefined) {
+      const between = low
+        .slice(matches[0].index + matches[0][0].length, matches[1].index)
+        .trim();
+      if (between === "to" || between === "-" || between === "–") {
+        return (nums[0] + nums[1]) / 2;
+      }
+    }
+  }
+  return null;
+}
+
 async function devExecuteComplexQuery(
   req: ComplexQuerySearchRequest,
 ): Promise<ComplexQuerySearchResponse> {
+  const sourceLocale = req.sourceLocale ?? "en";
+  const origin = globalTrade2SearchOriginForLocale(sourceLocale);
+  if (!origin) {
+    throw new Error(
+      unsupportedSearchMessage(sourceLocale) ??
+        "Complex Query cannot search this game language on the global league.",
+    );
+  }
+  validateComplexQueryDocumentLocal(req.query);
+
   const payload = serializeComplexQueryLocal(req.query);
   const queryJson = JSON.stringify(payload);
   const encLeague = encodeURIComponent(req.league);
+  const localeParam = encodeURIComponent(sourceLocale);
   const weighted = hasActiveWeight(req.query);
 
-  const searchResp = await fetch(`/ev-proxy/poe2-trade/api/trade2/search/poe2/${encLeague}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: queryJson,
-  });
+  const searchResp = await fetch(
+    `/ev-proxy/poe2-trade/api/trade2/search/poe2/${encLeague}?locale=${localeParam}`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        "X-ExileVault-Locale": sourceLocale,
+      },
+      body: queryJson,
+    },
+  );
 
   if (!searchResp.ok) {
     const txt = await searchResp.text();
@@ -1012,7 +1342,14 @@ async function devExecuteComplexQuery(
     result?: string[];
     total?: number;
   };
-  const tradeUrl = `https://www.pathofexile.com/trade2/search/poe2/${encLeague}/${searchData.id}`;
+  const cleanOrigin = origin.replace(/\/+$/, "");
+  const publicFallback = `${cleanOrigin}/trade2/search/poe2/${encLeague}/${searchData.id}`;
+  const tradeUrl = buildSafeTradeSiteUrlForLocale(
+    req.league,
+    publicFallback,
+    queryJson,
+    sourceLocale,
+  );
   const ids = (searchData.result ?? []).slice(0, 20);
 
   const econ = useEconomyStore.getState();
@@ -1028,17 +1365,19 @@ async function devExecuteComplexQuery(
     divineToAnnul: null,
   };
 
+  const decComma = getLocaleProfile(sourceLocale).clipboard.decimalComma;
   const listings: TradeListingRow[] = [];
   for (let i = 0; i < ids.length; i += 10) {
     const chunk = ids.slice(i, i + 10).join(",");
     const fetchResp = await fetch(
-      `/ev-proxy/poe2-trade/api/trade2/fetch/${chunk}?query=${encodeURIComponent(searchData.id)}&realm=poe2`,
+      `/ev-proxy/poe2-trade/api/trade2/fetch/${chunk}?query=${encodeURIComponent(searchData.id)}&realm=poe2&locale=${localeParam}`,
+      { headers: { "X-ExileVault-Locale": sourceLocale } },
     );
     if (!fetchResp.ok) break;
     const fetchJson = (await fetchResp.json()) as { result?: (Record<string, unknown> | null)[] };
     for (const entry of fetchJson.result ?? []) {
       if (!entry) continue;
-      const row = parseDevListingEntry(entry, rates, req.query);
+      const row = parseDevListingEntry(entry, rates, req.query, sourceLocale, decComma);
       if (row) listings.push(row);
     }
   }
@@ -1059,6 +1398,7 @@ async function devExecuteComplexQuery(
     hasWeightedGroups: weighted,
     requiresAuthHint: false,
     warning: null,
+    sourceLocale,
   };
 }
 
@@ -1082,6 +1422,11 @@ async function devStartLiveSubscription(queryId: number): Promise<LiveSearchSubs
   const all = loadDevJson<SavedQueryRecord[]>(DEV_QUERIES_KEY, []);
   const q = all.find((r) => r.id === queryId);
   if (!q) throw new Error(`Saved query #${queryId} not found.`);
+  const { doc: parsedLiveDoc, meta: liveMeta } = unwrapLocalQueryEnvelope(q.queryJson);
+  if (liveMeta.sourceLocale !== "en") {
+    throw new Error("Live Search is currently available for English global trade queries only.");
+  }
+  validateComplexQueryDocumentLocal(parsedLiveDoc);
 
   // Mark liveEnabled persisted
   saveDevJson(
@@ -1254,20 +1599,27 @@ function cleanPoe2Markup(raw: string): string {
   return out;
 }
 
-function extractDevModStrings(raw: unknown): string[] {
+export function extractIndexedDevModStrings(raw: unknown): (string | null)[] {
   if (!Array.isArray(raw)) return [];
-  const out: string[] = [];
-  for (const el of raw) {
-    if (typeof el === "string" && el.trim()) {
-      out.push(cleanPoe2Markup(el.trim()));
-    } else if (el && typeof el === "object") {
-      const desc = (el as Record<string, unknown>).description ?? (el as Record<string, unknown>).text;
-      if (typeof desc === "string" && desc.trim()) {
-        out.push(cleanPoe2Markup(desc.trim()));
+  return raw.map((el) => {
+    if (typeof el === "string") {
+      const cleaned = cleanPoe2Markup(el.trim()).trim();
+      return cleaned ? cleaned : null;
+    }
+    if (el && typeof el === "object") {
+      const desc =
+        (el as Record<string, unknown>).description ?? (el as Record<string, unknown>).text;
+      if (typeof desc === "string") {
+        const cleaned = cleanPoe2Markup(desc.trim()).trim();
+        return cleaned ? cleaned : null;
       }
     }
-  }
-  return out;
+    return null;
+  });
+}
+
+function extractDevModStrings(raw: unknown): string[] {
+  return extractIndexedDevModStrings(raw).filter((s): s is string => s !== null);
 }
 
 function formatDevKvArray(raw: unknown): string[] {
@@ -1290,6 +1642,8 @@ function parseDevListingEntry(
   entry: Record<string, unknown>,
   rates: CurrencyRates,
   doc: ComplexQueryDocument,
+  sourceLocale: ClientLocale = "en",
+  decimalComma = false,
 ): TradeListingRow | null {
   const listing = entry.listing as Record<string, unknown> | undefined;
   const item = entry.item as Record<string, unknown> | undefined;
@@ -1403,7 +1757,12 @@ function parseDevListingEntry(
     corrupted: Boolean(item.corrupted || item.twiceCorrupted),
     twiceCorrupted: Boolean(item.twiceCorrupted),
     iconUrl,
-    weightedScore: computeDevWeightedScore(entry, doc),
+    weightedScore: computeDevWeightedScore(
+      entry,
+      doc,
+      getDevCachedStatsIndex(sourceLocale),
+      decimalComma,
+    ),
     itemJson: JSON.stringify(richMeta),
   };
 }

@@ -20,6 +20,14 @@ pub struct GameRect {
     pub height: u32,
 }
 
+/// Immutable identity of a validated foreground PoE 2 game window (`POEWindowClass` + `pathofexile*.exe`)
+/// captured at action initiation and rechecked immediately before every copy, read, capture, or input batch.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct ForegroundGameBinding {
+    pub hwnd_id: usize,
+    pub pid: u32,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct GameWindowState {
@@ -31,11 +39,42 @@ pub struct GameWindowState {
     /// Per-monitor Windows DPI scale percentage for the PoE 2 window (`100`, `125`, `150`, etc.).
     #[serde(default)]
     pub dpi_scale_pct: u32,
+    /// Native HWND handle of the validated PoE 2 window (not serialized to frontend).
+    #[serde(skip)]
+    pub hwnd_id: usize,
+    /// Native OS PID of the validated PoE 2 process (not serialized to frontend).
+    #[serde(skip)]
+    pub pid: u32,
 }
 
 impl GameWindowState {
     pub fn in_foreground(&self) -> bool {
         self.detected && self.focused && !self.minimized
+    }
+
+    /// Returns the bound `(hwnd_id, pid)` identity only when PoE 2 is actively foreground.
+    pub fn foreground_binding(&self) -> Option<ForegroundGameBinding> {
+        if self.in_foreground() && self.hwnd_id != 0 && self.pid != 0 {
+            Some(ForegroundGameBinding {
+                hwnd_id: self.hwnd_id,
+                pid: self.pid,
+            })
+        } else {
+            None
+        }
+    }
+
+    /// Returns the detected non-minimized `(hwnd_id, pid)` identity (used before explicitly
+    /// refocusing a validated game window from an interactive ExileVault control).
+    pub fn detected_binding(&self) -> Option<ForegroundGameBinding> {
+        if self.detected && !self.minimized && self.hwnd_id != 0 && self.pid != 0 {
+            Some(ForegroundGameBinding {
+                hwnd_id: self.hwnd_id,
+                pid: self.pid,
+            })
+        } else {
+            None
+        }
     }
 
     pub fn dpi_scale(&self) -> f64 {
@@ -61,9 +100,8 @@ fn is_non_game_shell_class(class_lower: &str) -> bool {
 }
 
 /// Returns match priority for a Win32 window:
-/// - `2`: Genuine PoE engine class (`POEWindowClass`)
-/// - `1`: Clean non-browser window titled `"Path of Exile 2"`
-/// - `0`: Not Path of Exile 2
+/// - `2`: Genuine PoE engine class (`POEWindowClass`), regardless of localized window title
+/// - `0`: Not Path of Exile 2 (self, browser/shell, or non-PoE class)
 pub fn poe2_window_match_priority(title: &str, class_name: &str) -> u8 {
     let title_lower = title.trim().to_ascii_lowercase();
     let class_lower = class_name.trim().to_ascii_lowercase();
@@ -72,19 +110,12 @@ pub fn poe2_window_match_priority(title: &str, class_name: &str) -> u8 {
         return 0;
     }
 
-    if class_lower == "poewindowclass" {
-        if title_lower.is_empty() || title_lower.contains("path of exile") {
-            return 2;
-        }
-        return 0;
-    }
-
     if is_non_game_shell_class(&class_lower) {
         return 0;
     }
 
-    if title_lower == "path of exile 2" {
-        1
+    if class_lower == "poewindowclass" {
+        2
     } else {
         0
     }
@@ -103,17 +134,129 @@ pub fn is_poe2_executable_name(exe_path_or_name: &str) -> bool {
 }
 
 /// Fail-closed executable verification for candidate PoE 2 windows:
-/// - `priority == 0`: always rejected.
-/// - `priority == 1` (title-only `"Path of Exile 2"` match without `POEWindowClass`):
-///   MUST positively verify `pathofexile*.exe` (returns `false` when `exe` is `None` or non-PoE).
-/// - `priority >= 2` (`POEWindowClass`): rejects any confirmed non-PoE executable (e.g., `cs2.exe`),
-///   allowing `None` only when `OpenProcess` cannot query an elevated genuine `POEWindowClass`.
+/// Requires genuine `POEWindowClass` (`priority >= 2`) AND positively verified `pathofexile*.exe`.
+/// Unknown, elevated, or unqueryable executables (`None`) always fail closed.
 pub fn should_accept_poe2_window_match(priority: u8, exe_path_or_name: Option<&str>) -> bool {
-    match priority {
-        0 => false,
-        1 => exe_path_or_name.is_some_and(is_poe2_executable_name),
-        _ => exe_path_or_name.is_none_or(is_poe2_executable_name),
+    priority >= 2 && exe_path_or_name.is_some_and(is_poe2_executable_name)
+}
+
+/// Pure representation of an enumerated top-level window for deterministic selection & testing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CandidateWindowIdentity<'a> {
+    pub hwnd_id: usize,
+    pub visible: bool,
+    pub pid: u32,
+    pub self_pid: u32,
+    pub title: &'a str,
+    pub class_name: &'a str,
+    pub exe_path_or_name: Option<&'a str>,
+    pub minimized: bool,
+    pub is_foreground_hwnd: bool,
+}
+
+/// Selects the best confirmed PoE 2 window among visible candidates, preferring the actual
+/// foreground PoE 2 instance when multiple instances are running, then non-minimized windows.
+pub fn select_best_poe2_window<'a>(
+    candidates: &[CandidateWindowIdentity<'a>],
+    fg_pid: u32,
+    fg_exe: Option<&str>,
+) -> Option<usize> {
+    let fg_is_verified_poe = fg_pid != 0 && fg_exe.is_some_and(is_poe2_executable_name);
+    let mut best: Option<(u8, usize)> = None;
+
+    for (idx, c) in candidates.iter().enumerate() {
+        if !c.visible || c.pid == 0 || c.pid == c.self_pid {
+            continue;
+        }
+        let prio = poe2_window_match_priority(c.title, c.class_name);
+        if !should_accept_poe2_window_match(prio, c.exe_path_or_name) {
+            continue;
+        }
+        let rank = if c.is_foreground_hwnd && !c.minimized {
+            4
+        } else if fg_is_verified_poe && c.pid == fg_pid && !c.minimized {
+            3
+        } else if !c.minimized {
+            2
+        } else {
+            1
+        };
+        if best.is_none_or(|(best_rank, _)| rank > best_rank) {
+            best = Some((rank, idx));
+        }
     }
+
+    best.map(|(_, idx)| idx)
+}
+
+/// Pure fail-closed foreground identity verifier: requires nonzero equal PIDs (never self),
+/// exact HWND match OR verified same-PID root/owner relationship (`related_by_root_or_owner`),
+/// AND positively confirmed `pathofexile*.exe` on BOTH the foreground and PoE windows.
+/// Rejects unrelated HWNDs even inside the same PID and rejects cross-PID owner links.
+#[allow(clippy::too_many_arguments)]
+pub fn is_foreground_identity_same_game(
+    fg_hwnd_id: usize,
+    fg_pid: u32,
+    fg_exe: Option<&str>,
+    poe_hwnd_id: usize,
+    poe_pid: u32,
+    poe_exe: Option<&str>,
+    related_by_root_or_owner: bool,
+    self_pid: u32,
+) -> bool {
+    if fg_hwnd_id == 0 || poe_hwnd_id == 0 || fg_pid == 0 || poe_pid == 0 {
+        return false;
+    }
+    if fg_pid == self_pid || poe_pid == self_pid {
+        return false;
+    }
+    if fg_pid != poe_pid {
+        return false;
+    }
+    if fg_hwnd_id != poe_hwnd_id && !related_by_root_or_owner {
+        return false;
+    }
+    fg_exe.is_some_and(is_poe2_executable_name) && poe_exe.is_some_and(is_poe2_executable_name)
+}
+
+/// Pure fail-closed re-verification for a previously captured `ForegroundGameBinding`.
+/// Rejects focus switches to a second game instance, unrelated same-PID window, minimized/hidden
+/// game window, missing/unqueryable executable, or self process.
+#[allow(clippy::too_many_arguments)]
+pub fn is_bound_game_still_foreground(
+    binding: ForegroundGameBinding,
+    target_visible: bool,
+    target_minimized: bool,
+    target_title: &str,
+    target_class: &str,
+    target_pid: u32,
+    target_exe: Option<&str>,
+    fg_hwnd_id: usize,
+    fg_pid: u32,
+    fg_exe: Option<&str>,
+    related_by_root_or_owner: bool,
+    self_pid: u32,
+) -> bool {
+    if binding.hwnd_id == 0 || binding.pid == 0 || !target_visible || target_minimized {
+        return false;
+    }
+    if target_pid != binding.pid {
+        return false;
+    }
+    let prio = poe2_window_match_priority(target_title, target_class);
+    if !should_accept_poe2_window_match(prio, target_exe) {
+        return false;
+    }
+    is_foreground_identity_same_game(
+        fg_hwnd_id,
+        fg_pid,
+        fg_exe,
+        binding.hwnd_id,
+        target_pid,
+        target_exe,
+        related_by_root_or_owner,
+        self_pid,
+    )
 }
 
 /// Pure drag-lock liveness guard: a HUD widget pointer drag can only remain active while the
@@ -185,7 +328,9 @@ mod platform {
     use std::ffi::c_void;
 
     use super::{
-        poe2_window_match_priority, should_accept_poe2_window_match, GameRect, GameWindowState,
+        is_bound_game_still_foreground, is_foreground_identity_same_game,
+        poe2_window_match_priority, select_best_poe2_window, should_accept_poe2_window_match,
+        CandidateWindowIdentity, ForegroundGameBinding, GameRect, GameWindowState,
     };
     use windows::core::{PCWSTR, PWSTR};
     use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, POINT, RECT};
@@ -199,15 +344,26 @@ mod platform {
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetAncestor, GetClassNameW, GetClientRect, GetCursorPos, GetForegroundWindow,
-        GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow,
-        SetWindowDisplayAffinity, SetWindowPos, GA_ROOT, GA_ROOTOWNER, HWND_TOPMOST,
-        SWP_NOACTIVATE, SWP_NOOWNERZORDER, SW_SHOWNORMAL, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+        GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
+        SetForegroundWindow, SetWindowDisplayAffinity, SetWindowPos, GA_ROOT, GA_ROOTOWNER,
+        HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SW_SHOWNORMAL, WDA_EXCLUDEFROMCAPTURE,
+        WDA_NONE,
     };
 
+    struct FoundCandidate {
+        hwnd: HWND,
+        pid: u32,
+        title: String,
+        class_name: String,
+        exe_name: Option<String>,
+        minimized: bool,
+        is_foreground_hwnd: bool,
+    }
+
     struct SearchContext {
-        best_priority: u8,
-        found_hwnd: Option<HWND>,
-        found_title: Option<String>,
+        self_pid: u32,
+        fg_hwnd: HWND,
+        candidates: Vec<FoundCandidate>,
     }
 
     unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
@@ -215,13 +371,12 @@ mod platform {
             return BOOL(1);
         }
 
-        let mut title_buf = [0u16; 256];
-        let title_len = GetWindowTextW(hwnd, &mut title_buf);
-        let title = if title_len > 0 {
-            String::from_utf16_lossy(&title_buf[..title_len as usize])
-        } else {
-            String::new()
-        };
+        let ctx = &mut *(lparam.0 as *mut SearchContext);
+        let mut pid = 0u32;
+        let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 || pid == ctx.self_pid {
+            return BOOL(1);
+        }
 
         let mut class_buf = [0u16; 256];
         let class_len = GetClassNameW(hwnd, &mut class_buf);
@@ -231,20 +386,28 @@ mod platform {
             String::new()
         };
 
+        let mut title_buf = [0u16; 256];
+        let title_len = GetWindowTextW(hwnd, &mut title_buf);
+        let title = if title_len > 0 {
+            String::from_utf16_lossy(&title_buf[..title_len as usize])
+        } else {
+            String::new()
+        };
+
         let priority = poe2_window_match_priority(&title, &class_name);
-        if priority > 0 {
+        if priority >= 2 {
             let exe_name = query_hwnd_exe_name(hwnd);
-            if !should_accept_poe2_window_match(priority, exe_name.as_deref()) {
-                return BOOL(1);
-            }
-            let ctx = &mut *(lparam.0 as *mut SearchContext);
-            if priority > ctx.best_priority {
-                ctx.best_priority = priority;
-                ctx.found_hwnd = Some(hwnd);
-                ctx.found_title = Some(title);
-                if priority >= 2 {
-                    return BOOL(0); // Genuine POEWindowClass found — stop immediately
-                }
+            if should_accept_poe2_window_match(priority, exe_name.as_deref()) {
+                let minimized = IsIconic(hwnd).as_bool();
+                ctx.candidates.push(FoundCandidate {
+                    hwnd,
+                    pid,
+                    title,
+                    class_name,
+                    exe_name,
+                    minimized,
+                    is_foreground_hwnd: hwnd == ctx.fg_hwnd,
+                });
             }
         }
 
@@ -252,10 +415,22 @@ mod platform {
     }
 
     fn find_poe2_window() -> Option<(HWND, String)> {
+        let fg_hwnd = unsafe { GetForegroundWindow() };
+        let mut fg_pid = 0u32;
+        let fg_exe = if !fg_hwnd.0.is_null() {
+            unsafe {
+                let _ = GetWindowThreadProcessId(fg_hwnd, Some(&mut fg_pid));
+                query_hwnd_exe_name(fg_hwnd)
+            }
+        } else {
+            None
+        };
+
+        let self_pid = std::process::id();
         let mut ctx = SearchContext {
-            best_priority: 0,
-            found_hwnd: None,
-            found_title: None,
+            self_pid,
+            fg_hwnd,
+            candidates: Vec::new(),
         };
         unsafe {
             let _ = EnumWindows(
@@ -263,8 +438,26 @@ mod platform {
                 LPARAM((&mut ctx as *mut SearchContext) as isize),
             );
         }
-        ctx.found_hwnd
-            .map(|hwnd| (hwnd, ctx.found_title.unwrap_or_default()))
+
+        let views: Vec<CandidateWindowIdentity<'_>> = ctx
+            .candidates
+            .iter()
+            .map(|c| CandidateWindowIdentity {
+                hwnd_id: c.hwnd.0 as usize,
+                visible: true,
+                pid: c.pid,
+                self_pid,
+                title: &c.title,
+                class_name: &c.class_name,
+                exe_path_or_name: c.exe_name.as_deref(),
+                minimized: c.minimized,
+                is_foreground_hwnd: c.is_foreground_hwnd,
+            })
+            .collect();
+
+        let best_idx = select_best_poe2_window(&views, fg_pid, fg_exe.as_deref())?;
+        let chosen = ctx.candidates.swap_remove(best_idx);
+        Some((chosen.hwnd, chosen.title))
     }
 
     unsafe fn query_hwnd_exe_name(hwnd: HWND) -> Option<String> {
@@ -304,20 +497,28 @@ mod platform {
     }
 
     unsafe fn is_foreground_same_game(fg: HWND, poe_hwnd: HWND) -> bool {
-        if fg.0.is_null() {
+        if fg.0.is_null() || poe_hwnd.0.is_null() {
             return false;
-        }
-        if fg == poe_hwnd {
-            return true;
-        }
-        if GetAncestor(fg, GA_ROOT) == poe_hwnd || GetAncestor(fg, GA_ROOTOWNER) == poe_hwnd {
-            return true;
         }
         let mut fg_pid = 0u32;
         let mut poe_pid = 0u32;
         let _ = GetWindowThreadProcessId(fg, Some(&mut fg_pid));
         let _ = GetWindowThreadProcessId(poe_hwnd, Some(&mut poe_pid));
-        fg_pid != 0 && fg_pid == poe_pid
+        let fg_exe = query_hwnd_exe_name(fg);
+        let poe_exe = query_hwnd_exe_name(poe_hwnd);
+        let related = fg == poe_hwnd
+            || GetAncestor(fg, GA_ROOT) == poe_hwnd
+            || GetAncestor(fg, GA_ROOTOWNER) == poe_hwnd;
+        is_foreground_identity_same_game(
+            fg.0 as usize,
+            fg_pid,
+            fg_exe.as_deref(),
+            poe_hwnd.0 as usize,
+            poe_pid,
+            poe_exe.as_deref(),
+            related,
+            std::process::id(),
+        )
     }
 
     pub fn query_game_window_state() -> GameWindowState {
@@ -326,6 +527,8 @@ mod platform {
         };
 
         unsafe {
+            let mut poe_pid = 0u32;
+            let _ = GetWindowThreadProcessId(hwnd, Some(&mut poe_pid));
             let minimized = IsIconic(hwnd).as_bool();
             let fg = GetForegroundWindow();
             let focused = !minimized && is_foreground_same_game(fg, hwnd);
@@ -374,7 +577,111 @@ mod platform {
                 bounds,
                 window_title: Some(title),
                 dpi_scale_pct,
+                hwnd_id: hwnd.0 as usize,
+                pid: poe_pid,
             }
+        }
+    }
+
+    /// Re-verifies that the exact previously bound PoE 2 `(hwnd, pid)` is STILL a valid, visible,
+    /// non-minimized `POEWindowClass` + `pathofexile*.exe` window AND the active foreground window
+    /// (exact HWND or same-PID root/owner). Fails closed on any focus switch or process change.
+    pub fn verify_foreground_game_binding(binding: ForegroundGameBinding) -> bool {
+        if binding.hwnd_id == 0 || binding.pid == 0 {
+            return false;
+        }
+        let target = HWND(binding.hwnd_id as *mut c_void);
+        unsafe {
+            if !IsWindow(target).as_bool() {
+                return false;
+            }
+            let visible = IsWindowVisible(target).as_bool();
+            let minimized = IsIconic(target).as_bool();
+            let mut target_pid = 0u32;
+            let _ = GetWindowThreadProcessId(target, Some(&mut target_pid));
+
+            let mut class_buf = [0u16; 256];
+            let class_len = GetClassNameW(target, &mut class_buf);
+            let class_name = if class_len > 0 {
+                String::from_utf16_lossy(&class_buf[..class_len as usize])
+            } else {
+                String::new()
+            };
+
+            let mut title_buf = [0u16; 256];
+            let title_len = GetWindowTextW(target, &mut title_buf);
+            let title = if title_len > 0 {
+                String::from_utf16_lossy(&title_buf[..title_len as usize])
+            } else {
+                String::new()
+            };
+
+            let target_exe = query_hwnd_exe_name(target);
+            let fg = GetForegroundWindow();
+            if fg.0.is_null() {
+                return false;
+            }
+            let mut fg_pid = 0u32;
+            let _ = GetWindowThreadProcessId(fg, Some(&mut fg_pid));
+            let fg_exe = query_hwnd_exe_name(fg);
+            let related = fg == target
+                || GetAncestor(fg, GA_ROOT) == target
+                || GetAncestor(fg, GA_ROOTOWNER) == target;
+
+            is_bound_game_still_foreground(
+                binding,
+                visible,
+                minimized,
+                &title,
+                &class_name,
+                target_pid,
+                target_exe.as_deref(),
+                fg.0 as usize,
+                fg_pid,
+                fg_exe.as_deref(),
+                related,
+                std::process::id(),
+            )
+        }
+    }
+
+    pub fn focus_bound_game_window(binding: ForegroundGameBinding) -> bool {
+        if binding.hwnd_id == 0 || binding.pid == 0 {
+            return false;
+        }
+        let target = HWND(binding.hwnd_id as *mut c_void);
+        unsafe {
+            if !IsWindow(target).as_bool()
+                || !IsWindowVisible(target).as_bool()
+                || IsIconic(target).as_bool()
+            {
+                return false;
+            }
+            let mut target_pid = 0u32;
+            let _ = GetWindowThreadProcessId(target, Some(&mut target_pid));
+            if target_pid != binding.pid || target_pid == std::process::id() {
+                return false;
+            }
+            let mut class_buf = [0u16; 256];
+            let class_len = GetClassNameW(target, &mut class_buf);
+            let class_name = if class_len > 0 {
+                String::from_utf16_lossy(&class_buf[..class_len as usize])
+            } else {
+                String::new()
+            };
+            let mut title_buf = [0u16; 256];
+            let title_len = GetWindowTextW(target, &mut title_buf);
+            let title = if title_len > 0 {
+                String::from_utf16_lossy(&title_buf[..title_len as usize])
+            } else {
+                String::new()
+            };
+            let target_exe = query_hwnd_exe_name(target);
+            let prio = poe2_window_match_priority(&title, &class_name);
+            if !should_accept_poe2_window_match(prio, target_exe.as_deref()) {
+                return false;
+            }
+            SetForegroundWindow(target).as_bool()
         }
     }
 
@@ -486,10 +793,18 @@ mod platform {
 mod platform {
     use std::ffi::c_void;
 
-    use super::{GameRect, GameWindowState};
+    use super::{ForegroundGameBinding, GameRect, GameWindowState};
 
     pub fn query_game_window_state() -> GameWindowState {
         GameWindowState::default()
+    }
+
+    pub fn verify_foreground_game_binding(_binding: ForegroundGameBinding) -> bool {
+        false
+    }
+
+    pub fn focus_bound_game_window(_binding: ForegroundGameBinding) -> bool {
+        false
     }
 
     pub fn focus_game_window() -> bool {
@@ -526,8 +841,9 @@ mod platform {
 }
 
 pub use platform::{
-    focus_game_window, get_cursor_physical_pos, is_current_process_foreground,
-    open_url_with_shell, query_game_window_state,
+    focus_bound_game_window, focus_game_window, get_cursor_physical_pos,
+    is_current_process_foreground, open_url_with_shell, query_game_window_state,
+    verify_foreground_game_binding,
 };
 
 pub fn is_hud_window_foreground(app: &AppHandle) -> bool {
@@ -1006,7 +1322,12 @@ mod tests {
     #[test]
     fn poe2_window_matcher_identifies_game_and_rejects_self_and_browsers() {
         assert_eq!(poe2_window_match_priority("Path of Exile 2", "POEWindowClass"), 2);
-        assert_eq!(poe2_window_match_priority("Path of Exile 2", "SomeOtherClass"), 1);
+        assert_eq!(poe2_window_match_priority("流放之路：降临", "POEWindowClass"), 2);
+        assert_eq!(poe2_window_match_priority("패스 오브 엑자일 2", "POEWindowClass"), 2);
+        assert_eq!(poe2_window_match_priority("Путь Изгнанника 2", "POEWindowClass"), 2);
+        assert_eq!(poe2_window_match_priority("", "POEWindowClass"), 2);
+        // No title-only fallback for non-POEWindowClass windows
+        assert_eq!(poe2_window_match_priority("Path of Exile 2", "SomeOtherClass"), 0);
         assert_eq!(poe2_window_match_priority("Path of Exile", "POEWindowClass"), 2);
         assert!(is_poe2_window("Path of Exile 2", "POEWindowClass"));
         assert!(!is_poe2_window("ExileVault II", "Chrome_WidgetWin_1"));
@@ -1167,18 +1488,182 @@ mod tests {
     }
 
     #[test]
-    fn poe2_window_match_fails_closed_for_priority_1_and_rejects_cs2() {
-        // P0-3: priority-1 title-only matches MUST positively confirm pathofexile*.exe
+    fn poe2_window_match_fails_closed_for_unverified_and_non_poe_executables() {
+        // Strict fail-closed: priority < 2 or missing/unqueryable exe (`None`) ALWAYS rejected
         assert!(!should_accept_poe2_window_match(1, None));
         assert!(!should_accept_poe2_window_match(1, Some(r"C:\Games\cs2\cs2.exe")));
-        assert!(should_accept_poe2_window_match(
+        assert!(!should_accept_poe2_window_match(
             1,
             Some(r"C:\Program Files (x86)\Steam\steamapps\common\Path of Exile 2\PathOfExileSteam.exe")
         ));
-        // Priority-2 POEWindowClass rejects confirmed non-PoE executables, allows genuine PoE or elevated None
+        // Priority-2 POEWindowClass MUST also positively confirm pathofexile*.exe (no None exception)
         assert!(!should_accept_poe2_window_match(2, Some(r"C:\Games\cs2\cs2.exe")));
+        assert!(!should_accept_poe2_window_match(2, None));
         assert!(should_accept_poe2_window_match(2, Some(r"C:\PoE2\PathOfExile_x64.exe")));
-        assert!(should_accept_poe2_window_match(2, None));
+        assert!(should_accept_poe2_window_match(2, Some(r"C:\Steam\PathOfExileSteam.exe")));
         assert!(!should_accept_poe2_window_match(0, Some(r"C:\PoE2\PathOfExile_x64.exe")));
+
+        // Foreground identity must check nonzero equal PIDs, root/owner/HWND match, and both executables
+        assert!(is_foreground_identity_same_game(
+            10,
+            1000,
+            Some("PathOfExileSteam.exe"),
+            10,
+            1000,
+            Some("PathOfExileSteam.exe"),
+            true,
+            9999,
+        ));
+        // Related same-PID child/owned dialog passes
+        assert!(is_foreground_identity_same_game(
+            12,
+            1000,
+            Some("PathOfExileSteam.exe"),
+            10,
+            1000,
+            Some("PathOfExileSteam.exe"),
+            true,
+            9999,
+        ));
+        // Unrelated HWND in the SAME PID MUST fail closed (Step 1 fix)
+        assert!(!is_foreground_identity_same_game(
+            12,
+            1000,
+            Some("PathOfExileSteam.exe"),
+            10,
+            1000,
+            Some("PathOfExileSteam.exe"),
+            false,
+            9999,
+        ));
+        assert!(!is_foreground_identity_same_game(
+            11,
+            2000,
+            Some("chrome.exe"),
+            10,
+            1000,
+            Some("PathOfExileSteam.exe"),
+            true,
+            9999,
+        ));
+        assert!(!is_foreground_identity_same_game(
+            10,
+            1000,
+            None,
+            10,
+            1000,
+            Some("PathOfExileSteam.exe"),
+            true,
+            9999,
+        ));
+
+        // Bound game verification: second game instance, minimized, hidden, self, or unrelated HWND fail closed
+        let binding = ForegroundGameBinding {
+            hwnd_id: 100,
+            pid: 5000,
+        };
+        assert!(is_bound_game_still_foreground(
+            binding,
+            true,
+            false,
+            "Path of Exile 2",
+            "POEWindowClass",
+            5000,
+            Some("PathOfExileSteam.exe"),
+            100,
+            5000,
+            Some("PathOfExileSteam.exe"),
+            true,
+            9999,
+        ));
+        // Localized or blank title still passes when POEWindowClass + pathofexile*.exe match
+        assert!(is_bound_game_still_foreground(
+            binding,
+            true,
+            false,
+            "",
+            "POEWindowClass",
+            5000,
+            Some("PathOfExile_x64.exe"),
+            100,
+            5000,
+            Some("PathOfExile_x64.exe"),
+            true,
+            9999,
+        ));
+        // Second game instance (different PID/HWND) fails closed
+        assert!(!is_bound_game_still_foreground(
+            binding,
+            true,
+            false,
+            "Path of Exile 2",
+            "POEWindowClass",
+            5000,
+            Some("PathOfExileSteam.exe"),
+            200,
+            6000,
+            Some("PathOfExileSteam.exe"),
+            false,
+            9999,
+        ));
+        // Unrelated same-PID window fails closed
+        assert!(!is_bound_game_still_foreground(
+            binding,
+            true,
+            false,
+            "Path of Exile 2",
+            "POEWindowClass",
+            5000,
+            Some("PathOfExileSteam.exe"),
+            101,
+            5000,
+            Some("PathOfExileSteam.exe"),
+            false,
+            9999,
+        ));
+        // Minimized or hidden fails closed
+        assert!(!is_bound_game_still_foreground(
+            binding,
+            true,
+            true,
+            "Path of Exile 2",
+            "POEWindowClass",
+            5000,
+            Some("PathOfExileSteam.exe"),
+            100,
+            5000,
+            Some("PathOfExileSteam.exe"),
+            true,
+            9999,
+        ));
+        assert!(!is_bound_game_still_foreground(
+            binding,
+            false,
+            false,
+            "Path of Exile 2",
+            "POEWindowClass",
+            5000,
+            Some("PathOfExileSteam.exe"),
+            100,
+            5000,
+            Some("PathOfExileSteam.exe"),
+            true,
+            9999,
+        ));
+        // Self process fails closed
+        assert!(!is_bound_game_still_foreground(
+            ForegroundGameBinding { hwnd_id: 100, pid: 9999 },
+            true,
+            false,
+            "Path of Exile 2",
+            "POEWindowClass",
+            9999,
+            Some("PathOfExileSteam.exe"),
+            100,
+            9999,
+            Some("PathOfExileSteam.exe"),
+            true,
+            9999,
+        ));
     }
 }

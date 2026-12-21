@@ -785,6 +785,10 @@ fn score_unique_item(
         let low = m.text.to_ascii_lowercase();
         let val = m.primary_value.unwrap_or(0.0);
         let is_pipe_variant = m.stat_id.as_deref().map(|s| s.contains('|')).unwrap_or(false);
+        let is_hh_steal_enchant = m
+            .stat_id
+            .as_deref()
+            .is_some_and(crate::trade::stat_matcher::is_headhunter_stealing_enchant_id);
         let is_desecrated = m.group == "desecrated";
         let is_per_socket_variant = low.contains("per socket filled") && m.group != "rune";
         let has_variable_range = m.roll_ranges.iter().any(|r| (r.max - r.min).abs() > 1e-6);
@@ -807,6 +811,10 @@ fn score_unique_item(
             auto_sel = true;
             reason = Some("Variant-defining Unique mod".to_string());
             92.0
+        } else if is_hh_steal_enchant {
+            auto_sel = true;
+            reason = Some("Corrupted Headhunter stealing enchant".to_string());
+            90.0
         } else if is_per_socket_variant && per_socket_selected < 3 {
             auto_sel = true;
             per_socket_selected += 1;

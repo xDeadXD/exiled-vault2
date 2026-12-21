@@ -9,9 +9,11 @@
 
 use std::time::Duration;
 
-use crate::clipboard::{read_clipboard_text, write_clipboard_text};
+use crate::clipboard::{read_clipboard_text, write_clipboard_text, ClipboardOwner};
 use crate::error::{AppError, AppResult};
-use crate::win32::query_game_window_state;
+use crate::win32::{
+    query_game_window_state, verify_foreground_game_binding, ForegroundGameBinding,
+};
 
 const MAX_CHAT_COMMAND_CHARS: usize = 200;
 
@@ -54,14 +56,16 @@ pub fn sanitize_single_chat_command(raw: &str) -> Result<String, String> {
 /// RAII guard guaranteeing the user's original clipboard contents are ALWAYS restored on both
 /// success and early-error exits after a brief settle window so PoE 2 finishes reading `Ctrl+V`.
 struct ClipboardRestoreGuard {
+    owner: ClipboardOwner,
     original: Option<String>,
     modified: bool,
 }
 
 impl ClipboardRestoreGuard {
-    fn snapshot() -> Self {
+    fn snapshot(owner: ClipboardOwner) -> Self {
         let original = read_clipboard_text().ok();
         Self {
+            owner,
             original,
             modified: false,
         }
@@ -79,34 +83,40 @@ impl Drop for ClipboardRestoreGuard {
         }
         std::thread::sleep(Duration::from_millis(80));
         if let Some(ref prev) = self.original {
-            let _ = write_clipboard_text(prev);
+            let _ = write_clipboard_text(self.owner, prev);
         }
     }
 }
 
 /// Dispatches a single validated slash command to Path of Exile 2 via Win32 `SendInput`.
 /// Must be called from a blocking worker thread (never on the UI or shortcut callback thread).
-pub fn send_chat_command_to_poe2(raw_command: &str) -> AppResult<()> {
+pub fn send_chat_command_to_poe2(window: &tauri::Window, raw_command: &str) -> AppResult<()> {
     let command = sanitize_single_chat_command(raw_command)
         .map_err(AppError::InvalidInput)?;
+    let owner = ClipboardOwner::from_window(window)?;
 
-    // Double-check PoE 2 is actively foreground right before sending keystrokes
-    let gw = query_game_window_state();
-    if !(gw.detected && gw.focused && !gw.minimized) {
+    // Bind strictly to the active foreground PoE 2 `(hwnd, pid)` right before touching clipboard or input
+    let Some(binding) = query_game_window_state().foreground_binding() else {
+        return Ok(());
+    };
+    if !verify_foreground_game_binding(binding) {
         return Ok(());
     }
 
-    let mut guard = ClipboardRestoreGuard::snapshot();
-    write_clipboard_text(&command)?;
+    let mut guard = ClipboardRestoreGuard::snapshot(owner);
+    if !verify_foreground_game_binding(binding) {
+        return Ok(());
+    }
+    write_clipboard_text(owner, &command)?;
     guard.mark_modified();
 
-    send_enter_paste_enter_win32()?;
+    send_enter_paste_enter_win32(binding)?;
     // `guard` drops here: sleeps ~80ms and unconditionally restores the user's clipboard
     Ok(())
 }
 
 #[cfg(windows)]
-fn send_enter_paste_enter_win32() -> AppResult<()> {
+fn send_enter_paste_enter_win32(binding: ForegroundGameBinding) -> AppResult<()> {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
         VIRTUAL_KEY, VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_MENU, VK_RCONTROL,
@@ -160,7 +170,7 @@ fn send_enter_paste_enter_win32() -> AppResult<()> {
     ];
     dispatch_chat_batches(
         [&release_inputs, &enter, &paste, &enter],
-        || query_game_window_state().in_foreground(),
+        || verify_foreground_game_binding(binding),
         |inputs| unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) as usize },
     )
 }
@@ -191,7 +201,7 @@ fn dispatch_chat_batches<T>(
 }
 
 #[cfg(not(windows))]
-fn send_enter_paste_enter_win32() -> AppResult<()> {
+fn send_enter_paste_enter_win32(_binding: ForegroundGameBinding) -> AppResult<()> {
     Ok(())
 }
 

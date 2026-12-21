@@ -23,6 +23,8 @@ use crate::trade::TradeService;
 pub struct OpenComplexQueryEventPayload {
     pub query_json: String,
     pub suggested_name: Option<String>,
+    pub source_locale: Option<String>,
+    pub league: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -36,9 +38,14 @@ pub async fn trade_get_catalog(
     ggg_client: State<'_, GggHttpClient>,
     limiter: State<'_, GggRateLimiter>,
     force: Option<bool>,
+    locale: Option<String>,
 ) -> AppResult<TradeCatalogPayload> {
+    let loc = locale
+        .as_deref()
+        .and_then(crate::clipboard::ClientLocale::from_code)
+        .unwrap_or(crate::clipboard::ClientLocale::En);
     trade
-        .get_catalog(&db, &ggg_client, &limiter, force.unwrap_or(false))
+        .get_catalog_for_locale(&db, &ggg_client, &limiter, loc, force.unwrap_or(false))
         .await
 }
 
@@ -84,9 +91,11 @@ pub fn open_complex_query_with_json(
     app: AppHandle,
     query_json: String,
     suggested_name: Option<String>,
+    source_locale: Option<String>,
+    league: Option<String>,
 ) -> AppResult<()> {
-    // Validate JSON before transitioning windows
-    let _ = ComplexQueryDocument::from_trade2_json(&query_json)?;
+    // Validate JSON (plain or versioned local envelope) before transitioning windows
+    let (_, meta) = crate::trade::query_builder::unwrap_local_query_envelope(&query_json)?;
     let _ = close_price_check_in_hud(&app, false);
 
     if let Some(main_win) = app.get_webview_window("main") {
@@ -95,9 +104,14 @@ pub fn open_complex_query_with_json(
         let _ = main_win.set_focus();
     }
 
+    let resolved_locale = source_locale
+        .or_else(|| (!meta.legacy_unscoped).then(|| meta.source_locale.as_str().to_string()));
+    let resolved_league = league.or(meta.league);
     let payload = OpenComplexQueryEventPayload {
         query_json,
         suggested_name,
+        source_locale: resolved_locale,
+        league: resolved_league,
     };
     let _ = app.emit("open-complex-query", &payload);
     Ok(())

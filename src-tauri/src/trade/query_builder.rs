@@ -3,16 +3,238 @@ use std::collections::{BTreeMap, HashMap};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-use crate::clipboard::{extract_numbers, relax_filter_min};
+use crate::clipboard::locales::{
+    get_locale_profile, global_trade2_search_origin_for_locale, unsupported_search_message,
+    ClientLocale,
+};
+use crate::clipboard::parser::extract_numbers_locale;
+use crate::clipboard::relax_filter_min;
 use crate::economy::types::CurrencyRates;
 use crate::error::{AppError, AppResult};
-use crate::merchant::client::extract_str_array;
-use crate::net::ggg_client::GggHttpClient;
+use crate::merchant::client::{extract_indexed_str_array, extract_str_array};
+use crate::net::ggg_client::{is_www_session_origin, GggHttpClient};
 use crate::net::rate_limiter::GggRateLimiter;
 use crate::trade::search::{
-    build_trade2_public_url, compute_price_stats, encode_path_segment, parse_trade2_listing_row,
-    PriceCheckStats, TradeListingRow,
+    build_safe_trade2_url_for_origin, compute_price_stats, encode_path_segment,
+    parse_trade2_listing_row, PriceCheckStats, TradeListingRow,
 };
+use crate::trade::stat_matcher::{is_headhunter_stealing_enchant_id, StatMatcher};
+
+/// Versioned local persistence envelope stored inside v11 `saved_queries.query_json` so
+/// source locale, market, realm, league, origin, and catalog generation survive save/restart
+/// cleanly without changing SQLite schema or ever being transmitted to GGG.
+pub const LOCAL_QUERY_ENVELOPE_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalQueryOriginMeta {
+    #[serde(default)]
+    pub source_locale: ClientLocale,
+    #[serde(default = "default_market")]
+    pub market: String,
+    #[serde(default = "default_realm")]
+    pub realm: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub league: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    #[serde(default)]
+    pub catalog_generation: u64,
+    #[serde(default)]
+    pub legacy_unscoped: bool,
+}
+
+fn default_market() -> String {
+    "global".to_string()
+}
+
+fn default_realm() -> String {
+    "poe2".to_string()
+}
+
+impl Default for LocalQueryOriginMeta {
+    fn default() -> Self {
+        Self {
+            source_locale: ClientLocale::En,
+            market: default_market(),
+            realm: default_realm(),
+            league: None,
+            origin: Some("https://www.pathofexile.com".to_string()),
+            catalog_generation: 0,
+            legacy_unscoped: false,
+        }
+    }
+}
+
+/// Wraps a `ComplexQueryDocument` + origin metadata in the versioned local persistence envelope
+/// (strictly for SQLite/localStorage — NEVER sent to GGG).
+pub fn wrap_local_query_envelope(
+    doc: &ComplexQueryDocument,
+    meta: &LocalQueryOriginMeta,
+) -> AppResult<String> {
+    let payload = doc.to_trade2_payload();
+    let origin = meta.origin.clone().or_else(|| {
+        global_trade2_search_origin_for_locale(meta.source_locale).map(str::to_string)
+    });
+    let envelope = json!({
+        "__exilevaultEnvelope": LOCAL_QUERY_ENVELOPE_VERSION,
+        "sourceLocale": meta.source_locale.as_str(),
+        "market": meta.market,
+        "realm": meta.realm,
+        "league": meta.league,
+        "origin": origin,
+        "catalogGeneration": meta.catalog_generation,
+        "payload": payload,
+    });
+    Ok(serde_json::to_string(&envelope)?)
+}
+
+/// Unwraps either a versioned local persistence envelope or a legacy plain PoE 2 Trade JSON string,
+/// returning both the canonical `ComplexQueryDocument` and its origin metadata.
+pub fn unwrap_local_query_envelope(raw: &str) -> AppResult<(ComplexQueryDocument, LocalQueryOriginMeta)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::InvalidInput(
+            "Trade JSON payload is empty.".to_string(),
+        ));
+    }
+    let root: Value = serde_json::from_str(trimmed)
+        .map_err(|e| AppError::InvalidInput(format!("Invalid JSON syntax: {e}")))?;
+    if let Some(obj) = root.as_object() {
+        if obj.get("__exilevaultEnvelope").and_then(Value::as_u64).is_some() {
+            let payload_val = obj.get("payload").ok_or_else(|| {
+                AppError::InvalidInput("Saved query envelope is missing payload.".to_string())
+            })?;
+            let payload_str = serde_json::to_string(payload_val)?;
+            let doc = ComplexQueryDocument::from_trade2_json_inner(&payload_str)?;
+            let source_locale = obj
+                .get("sourceLocale")
+                .and_then(Value::as_str)
+                .and_then(ClientLocale::from_code)
+                .unwrap_or(ClientLocale::En);
+            let market = obj
+                .get("market")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| get_locale_profile(source_locale).market.as_str().to_string());
+            let realm = obj
+                .get("realm")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(default_realm);
+            let league = obj
+                .get("league")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let origin = obj
+                .get("origin")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .or_else(|| {
+                    global_trade2_search_origin_for_locale(source_locale).map(str::to_string)
+                });
+            let catalog_generation = obj
+                .get("catalogGeneration")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            return Ok((
+                doc,
+                LocalQueryOriginMeta {
+                    source_locale,
+                    market,
+                    realm,
+                    league,
+                    origin,
+                    catalog_generation,
+                    legacy_unscoped: false,
+                },
+            ));
+        }
+    }
+    let doc = ComplexQueryDocument::from_trade2_json_inner(trimmed)?;
+    Ok((
+        doc,
+        LocalQueryOriginMeta {
+            legacy_unscoped: true,
+            ..LocalQueryOriginMeta::default()
+        },
+    ))
+}
+
+/// Validates a `ComplexQueryDocument` before sending to GGG:
+/// - Rejects non-finite or reversed numeric bounds (`min > max`).
+/// - Rejects unsupported opaque `option` types (arrays/objects).
+/// - Rejects presence-only / text-capture stats placed inside enabled `weight`/`weight2` groups.
+pub fn validate_complex_query_document(
+    doc: &ComplexQueryDocument,
+    matcher: Option<&StatMatcher>,
+) -> AppResult<()> {
+    for (g_idx, g) in doc.stats.iter().enumerate() {
+        if g.disabled {
+            continue;
+        }
+        if let (Some(lo), Some(hi)) = (g.min, g.max) {
+            if !lo.is_finite() || !hi.is_finite() || lo > hi {
+                return Err(AppError::InvalidInput(format!(
+                    "Invalid range on stat group #{}: min cannot exceed max.",
+                    g_idx + 1
+                )));
+            }
+        }
+        let is_weight = matches!(g.group_type.as_str(), "weight" | "weight2");
+        for row in &g.filters {
+            if row.disabled {
+                continue;
+            }
+            let sid = row.id.trim();
+            if sid.is_empty() {
+                continue;
+            }
+            if let Some(lo) = row.min {
+                if !lo.is_finite() {
+                    return Err(AppError::InvalidInput(
+                        "Invalid modifier minimum bound.".to_string(),
+                    ));
+                }
+            }
+            if let Some(hi) = row.max {
+                if !hi.is_finite() {
+                    return Err(AppError::InvalidInput(
+                        "Invalid modifier maximum bound.".to_string(),
+                    ));
+                }
+            }
+            if let (Some(lo), Some(hi)) = (row.min, row.max) {
+                if lo > hi {
+                    return Err(AppError::InvalidInput(format!(
+                        "Invalid modifier range: min ({lo}) cannot exceed max ({hi})."
+                    )));
+                }
+            }
+            if let Some(ref opt) = row.option {
+                if !opt.is_null() && !(opt.is_string() || opt.is_number()) {
+                    return Err(AppError::InvalidInput(
+                        "Unsupported opaque option value in query; remove or edit it before searching."
+                            .to_string(),
+                    ));
+                }
+            }
+            if is_weight
+                && (is_headhunter_stealing_enchant_id(sid)
+                    || matcher.is_some_and(|m| {
+                        !m.is_stat_supported_for_local_weighted_score(sid)
+                            && !sid.starts_with("pseudo.")
+                    }))
+            {
+                return Err(AppError::InvalidInput(
+                    "Presence-only or non-scalar modifiers cannot be used in a Weighted Sum group."
+                        .to_string(),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
 
 /// Maximum listings fetched for a Complex Query execution (3 chunks × 10 = polite to GGG limits).
 const MAX_COMPLEX_QUERY_LISTINGS: usize = 30;
@@ -165,6 +387,8 @@ pub struct ComplexQuerySearchRequest {
     pub query: ComplexQueryDocument,
     #[serde(default)]
     pub saved_query_id: Option<i64>,
+    #[serde(default)]
+    pub source_locale: ClientLocale,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -181,6 +405,8 @@ pub struct ComplexQuerySearchResponse {
     pub has_weighted_groups: bool,
     pub requires_auth_hint: bool,
     pub warning: Option<String>,
+    #[serde(default)]
+    pub source_locale: ClientLocale,
 }
 
 #[derive(Debug, Deserialize)]
@@ -387,10 +613,15 @@ impl ComplexQueryDocument {
         })
     }
 
-    /// Parses an official PoE 2 Trade API JSON payload (full `{ "query": ..., "sort": ... }`,
-    /// bare query object `{ "status": ..., "stats": ... }`, or Slice 3 `query_json`) into a
-    /// canonical `ComplexQueryDocument`.
+    /// Parses an official PoE 2 Trade JSON payload (full `{ "query": ..., "sort": ... }`,
+    /// bare query object `{ "status": ..., "stats": ... }`, Slice 3 `query_json`, or a versioned
+    /// local persistence envelope) into a canonical `ComplexQueryDocument`.
     pub fn from_trade2_json(raw: &str) -> AppResult<Self> {
+        let (doc, _) = unwrap_local_query_envelope(raw)?;
+        Ok(doc)
+    }
+
+    fn from_trade2_json_inner(raw: &str) -> AppResult<Self> {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
             return Err(AppError::InvalidInput(
@@ -702,13 +933,16 @@ pub fn auto_relax_query(doc: &ComplexQueryDocument, relax_pct: f64) -> AutoRelax
 
 /// Computes the exact weighted sum score for a fetched PoE 2 trade listing whenever the query
 /// contains at least one enabled `weight` / `weight2` group:
-/// 1. Prefers GGG's own `"Sum: X"` line in `item.pseudoMods` if returned.
-/// 2. Otherwise deterministically matches `item.extended.hashes` stat IDs to the item's mod lines
-///    (`explicitMods`, `implicitMods`, `enchantMods`, `runeMods`, `fracturedMods`, `desecratedMods`,
-///    `craftedMods`), extracts numeric values (averaging `Adds # to #` ranges), and sums `val * weight`.
+/// 1. Prefers GGG's own `"Sum: X"` line in `item.pseudoMods` if returned (never overwritten).
+/// 2. Otherwise deterministically matches `item.extended.hashes` stat IDs against hole-preserving
+///    listing mod arrays (`extract_indexed_str_array`) using ID-aware `StatMatcher` extraction.
+/// 3. Presence-only, text-capture, pseudo, hole-indexed, or multi-slot non-range weighted terms
+///    return `None` (unavailable) instead of scraping prose digits or emitting a partial sum / `0`.
 pub fn compute_listing_weighted_score(
     entry: &Value,
     doc: &ComplexQueryDocument,
+    matcher: Option<&StatMatcher>,
+    decimal_comma: bool,
 ) -> Option<f64> {
     if !doc.has_active_weight_group() {
         return None;
@@ -719,7 +953,7 @@ pub fn compute_listing_weighted_score(
     for pmod in extract_str_array(item.get("pseudoMods")) {
         let lower = pmod.to_ascii_lowercase();
         if let Some(pos) = lower.find("sum:") {
-            let nums = extract_numbers(&pmod[pos + 4..]);
+            let nums = extract_numbers_locale(&pmod[pos + 4..], decimal_comma);
             if let Some(&val) = nums.first() {
                 if val.is_finite() {
                     return Some(round2(val));
@@ -746,21 +980,35 @@ pub fn compute_listing_weighted_score(
         return None;
     }
 
+    // 3. Reject unsupported requested weighted terms (presence-only, text-capture, pseudo, multi-slot)
+    for &stat_id in weights.keys() {
+        if is_headhunter_stealing_enchant_id(stat_id) || stat_id.starts_with("pseudo.") {
+            return None;
+        }
+        if let Some(m) = matcher {
+            if !m.is_stat_supported_for_local_weighted_score(stat_id) {
+                return None;
+            }
+        }
+    }
+
     let hashes_obj = item
         .get("extended")
         .and_then(|e| e.get("hashes"))
         .and_then(Value::as_object)?;
 
-    let mod_arrays: [(&str, Vec<String>); 7] = [
-        ("explicit", extract_str_array(item.get("explicitMods"))),
-        ("implicit", extract_str_array(item.get("implicitMods"))),
-        ("enchant", extract_str_array(item.get("enchantMods"))),
-        ("rune", extract_str_array(item.get("runeMods"))),
-        ("fractured", extract_str_array(item.get("fracturedMods"))),
-        ("desecrated", extract_str_array(item.get("desecratedMods"))),
-        ("crafted", extract_str_array(item.get("craftedMods"))),
+    let mod_arrays: [(&str, Vec<Option<String>>); 9] = [
+        ("explicit", extract_indexed_str_array(item.get("explicitMods"))),
+        ("implicit", extract_indexed_str_array(item.get("implicitMods"))),
+        ("enchant", extract_indexed_str_array(item.get("enchantMods"))),
+        ("rune", extract_indexed_str_array(item.get("runeMods"))),
+        ("fractured", extract_indexed_str_array(item.get("fracturedMods"))),
+        ("desecrated", extract_indexed_str_array(item.get("desecratedMods"))),
+        ("crafted", extract_indexed_str_array(item.get("craftedMods"))),
+        ("sanctum", extract_indexed_str_array(item.get("sanctumMods"))),
+        ("skill", extract_indexed_str_array(item.get("skillMods"))),
     ];
-    let mod_lookup: HashMap<&str, &Vec<String>> =
+    let mod_lookup: HashMap<&str, &Vec<Option<String>>> =
         mod_arrays.iter().map(|(k, v)| (*k, v)).collect();
 
     let mut total_score = 0.0f64;
@@ -775,9 +1023,7 @@ pub fn compute_listing_weighted_score(
         } else {
             group_key.as_str()
         };
-        let Some(mods) = mod_lookup.get(norm_key) else {
-            continue;
-        };
+        let mods_opt = mod_lookup.get(norm_key);
 
         for pair in entries {
             let Some(arr) = pair.as_array() else {
@@ -789,6 +1035,7 @@ pub fn compute_listing_weighted_score(
             let Some(&weight) = weights.get(stat_id) else {
                 continue;
             };
+            let mods = mods_opt?;
             let indices = arr
                 .get(1)
                 .and_then(Value::as_array)
@@ -796,16 +1043,19 @@ pub fn compute_listing_weighted_score(
                 .unwrap_or_default();
 
             for idx_val in indices {
-                let Some(idx) = idx_val.as_u64().map(|v| v as usize) else {
-                    continue;
+                let idx = idx_val.as_u64().map(|v| v as usize)?;
+                let Some(Some(mod_text)) = mods.get(idx) else {
+                    // Missing index or empty hole — refuse to guess or emit a partial sum.
+                    return None;
                 };
-                if let Some(mod_text) = mods.get(idx) {
-                    let nums = extract_numbers(mod_text);
-                    if let Some(val) = primary_mod_numeric_value(mod_text, &nums) {
-                        total_score += val * weight;
-                        matched_any = true;
-                    }
-                }
+                let extracted = if let Some(m) = matcher {
+                    m.extract_scalar_for_stat_id(stat_id, mod_text, decimal_comma)
+                } else {
+                    extract_strict_unindexed_scalar(mod_text, decimal_comma)
+                };
+                let val = extracted?;
+                total_score += val * weight;
+                matched_any = true;
             }
         }
     }
@@ -828,11 +1078,57 @@ pub async fn run_complex_trade2_search(
     req: &ComplexQuerySearchRequest,
     rates: &CurrencyRates,
     extra_currency_exalt: &HashMap<String, f64>,
+    matcher: Option<&StatMatcher>,
+    decimal_comma: bool,
 ) -> AppResult<ComplexQuerySearchResponse> {
+    let (resp, _) = run_complex_trade2_search_with_harvest(
+        ggg_client,
+        limiter,
+        cookie_header,
+        req,
+        rates,
+        extra_currency_exalt,
+        matcher,
+        decimal_comma,
+    )
+    .await?;
+    Ok(resp)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn run_complex_trade2_search_with_harvest(
+    ggg_client: &GggHttpClient,
+    limiter: &GggRateLimiter,
+    cookie_header: Option<&str>,
+    req: &ComplexQuerySearchRequest,
+    rates: &CurrencyRates,
+    extra_currency_exalt: &HashMap<String, f64>,
+    matcher: Option<&StatMatcher>,
+    decimal_comma: bool,
+) -> AppResult<(
+    ComplexQuerySearchResponse,
+    Vec<crate::trade::unique_icons::HarvestedUniqueIcon>,
+)> {
+    let Some(origin) = global_trade2_search_origin_for_locale(req.source_locale) else {
+        return Err(AppError::InvalidInput(
+            unsupported_search_message(req.source_locale).unwrap_or_else(|| {
+                "Complex Query cannot search this game language on the global league.".to_string()
+            }),
+        ));
+    };
+    validate_complex_query_document(&req.query, matcher)?;
+
+    // Exact-origin credential binding: `www` session cookies ONLY go to `https://www.pathofexile.com`!
+    let effective_cookie = if is_www_session_origin(origin) {
+        cookie_header
+    } else {
+        None
+    };
+
     let payload = req.query.to_trade2_payload();
     let query_json = serde_json::to_string(&payload)?;
     let enc_league = encode_path_segment(&req.league);
-    let search_url = format!("https://www.pathofexile.com/api/trade2/search/poe2/{enc_league}");
+    let search_url = format!("{origin}/api/trade2/search/poe2/{enc_league}");
     let has_weighted = req.query.has_active_weight_group();
 
     let interactive_wait = std::time::Duration::from_secs(4);
@@ -841,7 +1137,7 @@ pub async fn run_complex_trade2_search(
             limiter,
             "trade2:search",
             &search_url,
-            cookie_header,
+            effective_cookie,
             &payload,
             interactive_wait,
         )
@@ -852,22 +1148,26 @@ pub async fn run_complex_trade2_search(
             if msg.contains("Logging in will increase this limit")
                 || msg.contains("Query is too complex") =>
         {
-            return Ok(ComplexQuerySearchResponse {
-                league: req.league.clone(),
-                query_id: String::new(),
-                trade_url: String::new(),
-                total_matches: 0,
-                fetched_count: 0,
-                stats: compute_price_stats(&[], rates.divine_to_exalt),
-                listings: Vec::new(),
-                query_json,
-                has_weighted_groups: has_weighted,
-                requires_auth_hint: true,
-                warning: Some(
-                    "Path of Exile 2 Trade requires a connected GGG account (POESESSID) for Weighted Sum and high-complexity queries. Connect your GGG account in Settings and retry."
-                        .to_string(),
-                ),
-            });
+            return Ok((
+                ComplexQuerySearchResponse {
+                    league: req.league.clone(),
+                    query_id: String::new(),
+                    trade_url: build_safe_trade2_url_for_origin(origin, &req.league, None, &query_json),
+                    total_matches: 0,
+                    fetched_count: 0,
+                    stats: compute_price_stats(&[], rates.divine_to_exalt),
+                    listings: Vec::new(),
+                    query_json,
+                    has_weighted_groups: has_weighted,
+                    requires_auth_hint: true,
+                    warning: Some(
+                        "Path of Exile 2 Trade requires a connected GGG account (POESESSID) for Weighted Sum and high-complexity queries. Connect your GGG account in Settings and retry."
+                            .to_string(),
+                    ),
+                    source_locale: req.source_locale,
+                },
+                Vec::new(),
+            ));
         }
         Err(err) => return Err(err),
     };
@@ -875,21 +1175,30 @@ pub async fn run_complex_trade2_search(
     let search_parsed: TradeSearchApiResponse = serde_json::from_str(&search_resp.body)
         .map_err(|e| AppError::Network(format!("Invalid GGG trade2 search JSON: {e}")))?;
 
-    let trade_url = build_trade2_public_url(&req.league, &search_parsed.id);
+    let trade_url = build_safe_trade2_url_for_origin(
+        origin,
+        &req.league,
+        Some(&search_parsed.id),
+        &query_json,
+    );
     if search_parsed.total == 0 || search_parsed.result.is_empty() {
-        return Ok(ComplexQuerySearchResponse {
-            league: req.league.clone(),
-            query_id: search_parsed.id,
-            trade_url,
-            total_matches: 0,
-            fetched_count: 0,
-            stats: compute_price_stats(&[], rates.divine_to_exalt),
-            listings: Vec::new(),
-            query_json,
-            has_weighted_groups: has_weighted,
-            requires_auth_hint: false,
-            warning: None,
-        });
+        return Ok((
+            ComplexQuerySearchResponse {
+                league: req.league.clone(),
+                query_id: search_parsed.id,
+                trade_url,
+                total_matches: 0,
+                fetched_count: 0,
+                stats: compute_price_stats(&[], rates.divine_to_exalt),
+                listings: Vec::new(),
+                query_json,
+                has_weighted_groups: has_weighted,
+                requires_auth_hint: false,
+                warning: None,
+                source_locale: req.source_locale,
+            },
+            Vec::new(),
+        ));
     }
 
     let take_ids: Vec<String> = search_parsed
@@ -899,10 +1208,11 @@ pub async fn run_complex_trade2_search(
         .collect();
 
     let mut listings = Vec::with_capacity(take_ids.len());
+    let mut harvested_icons = Vec::new();
     for chunk in take_ids.chunks(10) {
         let joined = chunk.join(",");
         let fetch_url = format!(
-            "https://www.pathofexile.com/api/trade2/fetch/{joined}?query={}&realm=poe2",
+            "{origin}/api/trade2/fetch/{joined}?query={}&realm=poe2",
             search_parsed.id
         );
         let fetch_resp = match ggg_client
@@ -910,7 +1220,7 @@ pub async fn run_complex_trade2_search(
                 limiter,
                 "trade2:fetch",
                 &fetch_url,
-                cookie_header,
+                effective_cookie,
                 interactive_wait,
             )
             .await
@@ -927,10 +1237,16 @@ pub async fn run_complex_trade2_search(
             let Some(entry) = entry_opt else {
                 continue;
             };
+            if let Some(h) =
+                crate::trade::unique_icons::extract_identified_unique_icon_from_trade_entry(&entry)
+            {
+                harvested_icons.push(h);
+            }
             if let Some(mut row) =
                 parse_trade2_listing_row(&entry, rates, extra_currency_exalt)
             {
-                row.weighted_score = compute_listing_weighted_score(&entry, &req.query);
+                row.weighted_score =
+                    compute_listing_weighted_score(&entry, &req.query, matcher, decimal_comma);
                 listings.push(row);
             }
         }
@@ -942,19 +1258,23 @@ pub async fn run_complex_trade2_search(
         .collect();
     let stats = compute_price_stats(&exalt_values, rates.divine_to_exalt);
 
-    Ok(ComplexQuerySearchResponse {
-        league: req.league.clone(),
-        query_id: search_parsed.id,
-        trade_url,
-        total_matches: search_parsed.total,
-        fetched_count: listings.len(),
-        stats,
-        listings,
-        query_json,
-        has_weighted_groups: has_weighted,
-        requires_auth_hint: false,
-        warning: None,
-    })
+    Ok((
+        ComplexQuerySearchResponse {
+            league: req.league.clone(),
+            query_id: search_parsed.id,
+            trade_url,
+            total_matches: search_parsed.total,
+            fetched_count: listings.len(),
+            stats,
+            listings,
+            query_json,
+            has_weighted_groups: has_weighted,
+            requires_auth_hint: false,
+            warning: None,
+            source_locale: req.source_locale,
+        },
+        harvested_icons,
+    ))
 }
 
 fn normalize_stat_group_type(raw: &str) -> &'static str {
@@ -1073,15 +1393,53 @@ fn relax_stat_min(old: f64, frac: f64) -> f64 {
     }
 }
 
-fn primary_mod_numeric_value(mod_text: &str, nums: &[f64]) -> Option<f64> {
+fn extract_strict_unindexed_scalar(mod_text: &str, decimal_comma: bool) -> Option<f64> {
+    let nums = extract_numbers_locale(mod_text, decimal_comma);
     if nums.is_empty() {
         return None;
     }
-    if nums.len() >= 2 && mod_text.to_ascii_lowercase().contains(" to ") {
-        Some((nums[0] + nums[1]) / 2.0)
-    } else {
-        Some(nums[0])
+    if nums.len() == 1 {
+        return Some(nums[0]);
     }
+    if nums.len() == 2 {
+        // Accept ONLY adjacent range endpoints (`# to #`, `#% to #%`, `# - #`, `#% - #%`),
+        // never non-adjacent prose like `"remove 10% ... to deal 20% more"`.
+        let lower = mod_text.to_ascii_lowercase();
+        let bytes = lower.as_bytes();
+        let mut i = 0usize;
+        let mut spans: Vec<(usize, usize)> = Vec::new();
+        while i < bytes.len() {
+            if bytes[i].is_ascii_digit()
+                || ((bytes[i] == b'+' || bytes[i] == b'-')
+                    && i + 1 < bytes.len()
+                    && bytes[i + 1].is_ascii_digit())
+            {
+                let start = i;
+                i += 1;
+                while i < bytes.len()
+                    && (bytes[i].is_ascii_digit()
+                        || bytes[i] == b'.'
+                        || (decimal_comma && bytes[i] == b','))
+                {
+                    i += 1;
+                }
+                if i < bytes.len() && bytes[i] == b'%' {
+                    i += 1;
+                }
+                spans.push((start, i));
+            } else {
+                i += 1;
+            }
+        }
+        if spans.len() == 2 {
+            let between = &lower[spans[0].1..spans[1].0];
+            let sep = between.trim();
+            if sep == "to" || sep == "-" || sep == "–" {
+                return Some((nums[0] + nums[1]) / 2.0);
+            }
+        }
+    }
+    None
 }
 
 fn humanize_filter_key(key: &str) -> &'static str {
@@ -1481,7 +1839,8 @@ mod tests {
         });
 
         // 74*1.0 + 38*2.0 + 15*1.5 = 74 + 76 + 22.5 = 172.5
-        let score = compute_listing_weighted_score(&entry, &doc).expect("weighted score");
+        let score = compute_listing_weighted_score(&entry, &doc, None, false)
+            .expect("weighted score");
         assert!((score - 172.5).abs() < 1e-6);
 
         // If GGG supplies official pseudoMods Sum, prefer it
@@ -1492,7 +1851,7 @@ mod tests {
             }
         });
         assert_eq!(
-            compute_listing_weighted_score(&entry_with_pseudo, &doc),
+            compute_listing_weighted_score(&entry_with_pseudo, &doc, None, false),
             Some(199.25)
         );
     }

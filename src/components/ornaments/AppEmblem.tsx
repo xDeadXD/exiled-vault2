@@ -1,18 +1,19 @@
-const APP_ICON_URL = new URL("../../../src-tauri/icons/128x128.png", import.meta.url).href;
+import appLogoUrl from "@/assets/poe2-ui/app-logo.webp";
 
 /**
- * Official ExileVault II application icon rendered in the 36px frameless top bar.
+ * Official ExileVault II application emblem rendered in the 36px frameless top bar
+ * and Update dialog header.
  */
 export function AppEmblem({ size = 18 }: { size?: number }) {
   return (
     <img
-      src={APP_ICON_URL}
+      src={appLogoUrl}
       alt="ExileVault II"
       width={size}
       height={size}
       draggable={false}
       style={{ width: `${size}px`, height: `${size}px` }}
-      className="shrink-0 rounded-[3px] object-contain"
+      className="shrink-0 object-contain"
     />
   );
 }

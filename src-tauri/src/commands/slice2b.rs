@@ -228,7 +228,17 @@ pub fn merchant_export_csv(
 pub fn clipboard_parse_current_item(raw_text: Option<String>) -> AppResult<RichItemMetadata> {
     let text = match raw_text.filter(|s| !s.trim().is_empty()) {
         Some(t) => t,
-        None => read_clipboard_text()?,
+        None => {
+            let owned = crate::win32::is_current_process_foreground()
+                || crate::win32::query_game_window_state().in_foreground();
+            if !owned {
+                return Err(AppError::InvalidInput(
+                    "Focus ExileVault II or Path of Exile 2 before reading the clipboard."
+                        .to_string(),
+                ));
+            }
+            read_clipboard_text()?
+        }
     };
     parse_poe2_clipboard_item(&text)
 }
@@ -346,7 +356,17 @@ pub fn stash_scan_clipboard_item(
 ) -> AppResult<StashClipboardItemRecord> {
     let text = match raw_text.filter(|s| !s.trim().is_empty()) {
         Some(t) => t,
-        None => read_clipboard_text()?,
+        None => {
+            let owned = crate::win32::is_current_process_foreground()
+                || crate::win32::query_game_window_state().in_foreground();
+            if !owned {
+                return Err(AppError::InvalidInput(
+                    "Focus ExileVault II or Path of Exile 2 before scanning the clipboard."
+                        .to_string(),
+                ));
+            }
+            read_clipboard_text()?
+        }
     };
     stash.scan_clipboard_text(&db, &league, tab_name.as_deref(), &text)
 }

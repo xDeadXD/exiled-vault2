@@ -181,6 +181,28 @@ const ALLOWED_HOSTS = new Set([
 ]);
 
 /**
+ * Validates that a remote asset URL uses strict HTTPS (no credentials or custom port)
+ * on one of ExileVault II's allowed PoE 2 CDN hosts.
+ */
+export function isAllowedAssetUrl(rawUrl: string | null | undefined): boolean {
+  if (!rawUrl) return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  const canonical = trimmed.startsWith("/gen/image/")
+    ? `https://web.poecdn.com${trimmed}`
+    : trimmed;
+  let parsed: URL;
+  try {
+    parsed = new URL(canonical);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:") return false;
+  if (parsed.username || parsed.password || parsed.port) return false;
+  return ALLOWED_HOSTS.has(parsed.hostname.toLowerCase());
+}
+
+/**
  * Normalizes a raw PoE 2 asset URL and routes it through the hardened Rust `evasset`
  * local disk cache protocol in Tauri runtime, or the Vite dev proxy in browser preview.
  */
@@ -201,6 +223,7 @@ export function resolveAssetUrl(rawUrl: string | null | undefined): string | nul
   }
 
   if (parsed.protocol !== "https:") return null;
+  if (parsed.username || parsed.password || parsed.port) return null;
   const host = parsed.hostname.toLowerCase();
   if (!ALLOWED_HOSTS.has(host)) return null;
 

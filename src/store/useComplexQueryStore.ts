@@ -22,16 +22,20 @@ import {
   renameQueryFolder,
   resumeEnabledLiveSearches,
   saveComplexQuery,
-  serializeComplexQueryLocal,
   setLivePollFallback,
   startLiveSearch,
   stopAllLiveSearches,
   stopLiveSearch,
+  unwrapLocalQueryEnvelope,
+  validateComplexQueryDocumentLocal,
+  wrapLocalQueryEnvelope,
 } from "@/lib/complexQuery";
+import { getLocaleProfile, normalizeGameLanguageSetting } from "@/lib/clipboardLocales";
 import { getTradeRateLimitWait } from "@/lib/priceCheck";
 import { isValidSaleMode, saveSaleMode } from "@/lib/tradePrefs";
 import type {
   AutoRelaxResult,
+  ClientLocale,
   ComplexFilterValue,
   ComplexQueryDocument,
   ComplexQuerySearchResponse,
@@ -51,6 +55,8 @@ interface ComplexQueryStoreState {
   // Live-verified PoE 2 Catalog (`filters`, `stats`, `items`)
   catalog: TradeCatalogPayload | null;
   statById: Record<string, TradeCatalogStat>;
+  catalogLocale: ClientLocale;
+  catalogGeneration: number;
   catalogLoading: boolean;
   catalogError: string | null;
 
@@ -64,6 +70,7 @@ interface ComplexQueryStoreState {
   queryName: string;
   folderId: number | null;
   description: string;
+  sourceLocale: ClientLocale;
   autoRelaxPct: number;
   soundEnabled: boolean;
   pollFallbackEnabled: boolean;
@@ -87,7 +94,8 @@ interface ComplexQueryStoreState {
   liveError: string | null;
 
   // Actions — Bootstrap & Catalog
-  loadCatalog: (force?: boolean) => Promise<void>;
+  loadCatalog: (force?: boolean, locale?: ClientLocale) => Promise<void>;
+  setSourceLocale: (locale: ClientLocale) => void;
   hydrateAll: (league: string) => Promise<void>;
 
   // Actions — Folders & Saved Queries
@@ -132,7 +140,11 @@ interface ComplexQueryStoreState {
   // Actions — Raw JSON & Price Check Handoff
   loadFromTradeJson: (
     rawJson: string,
-    meta?: { name?: string | null; sourceLabel?: string | null },
+    meta?: {
+      name?: string | null;
+      sourceLabel?: string | null;
+      sourceLocale?: ClientLocale | null;
+    },
   ) => Promise<void>;
   exportActiveJson: () => Promise<string>;
   clearHandoffNotice: () => void;
@@ -162,7 +174,24 @@ interface ComplexQueryStoreState {
 function buildStatIndex(catalog: TradeCatalogPayload): Record<string, TradeCatalogStat> {
   const idx: Record<string, TradeCatalogStat> = {};
   for (const s of catalog.stats) {
-    idx[s.id] = s;
+    const existing = idx[s.id];
+    if (!existing) {
+      idx[s.id] = {
+        ...s,
+        aliases: [...(s.aliases ?? [])],
+        options: s.options ? [...s.options] : [],
+      };
+    } else {
+      const mergedAliases = new Set<string>(existing.aliases ?? []);
+      if (s.text && s.text !== existing.text) mergedAliases.add(s.text);
+      for (const a of s.aliases ?? []) {
+        if (a && a !== existing.text) mergedAliases.add(a);
+      }
+      existing.aliases = [...mergedAliases];
+      if ((!existing.options || existing.options.length === 0) && s.options?.length) {
+        existing.options = [...s.options];
+      }
+    }
   }
   return idx;
 }
@@ -179,6 +208,8 @@ function isFilterValueEmpty(v: ComplexFilterValue | null | undefined): boolean {
 export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) => ({
   catalog: null,
   statById: {},
+  catalogLocale: "en",
+  catalogGeneration: 0,
   catalogLoading: false,
   catalogError: null,
 
@@ -190,6 +221,7 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
   queryName: "Untitled Trade Query",
   folderId: null,
   description: "",
+  sourceLocale: "en",
   autoRelaxPct: 10,
   soundEnabled: true,
   pollFallbackEnabled: false,
@@ -209,23 +241,38 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
   alertsMuted: false,
   liveError: null,
 
-  loadCatalog: async (force = false) => {
-    if (get().catalog && !force) return;
+  loadCatalog: async (force = false, locale) => {
+    const targetLocale = locale ?? get().sourceLocale;
+    if (get().catalog && get().catalogLocale === targetLocale && !force) return;
     set({ catalogLoading: true, catalogError: null });
     try {
-      const cat = await fetchTradeCatalog(force);
-      set({
+      const cat = await fetchTradeCatalog(force, targetLocale);
+      set((s) => ({
         catalog: cat,
         statById: buildStatIndex(cat),
+        catalogLocale: targetLocale,
+        catalogGeneration: s.catalogGeneration + 1,
         catalogLoading: false,
         catalogError: null,
-      });
+      }));
     } catch (err) {
       set({
         catalogLoading: false,
         catalogError: sanitizeUserError(err, "Could not sync PoE 2 trade filters."),
       });
     }
+  },
+
+  setSourceLocale: (locale) => {
+    const rawLoc = normalizeGameLanguageSetting(locale);
+    const clean: ClientLocale = rawLoc === "auto" ? "en" : rawLoc;
+    set((s) => ({
+      sourceLocale: clean,
+      searchResult: s.sourceLocale === clean ? s.searchResult : null,
+      searchError: null,
+      dirty: s.sourceLocale === clean ? s.dirty : true,
+    }));
+    void get().loadCatalog(false, clean);
   },
 
   hydrateAll: async (league) => {
@@ -292,12 +339,14 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
     const found = get().savedQueries.find((q) => q.id === id);
     if (!found) return;
     try {
-      const parsed = await importRawTradeJson(found.queryJson);
+      const { doc: parsed, meta } = unwrapLocalQueryEnvelope(found.queryJson);
+      const nextLocale = meta.sourceLocale;
       set({
         activeQueryId: found.id,
         queryName: found.name,
         folderId: found.folderId,
         description: found.description,
+        sourceLocale: nextLocale,
         autoRelaxPct: found.autoRelaxPct,
         soundEnabled: found.soundEnabled,
         pollFallbackEnabled: found.pollFallbackEnabled,
@@ -306,9 +355,13 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
         handoffNotice: null,
         lastRelaxResult: null,
         docBeforeRelax: null,
+        searchResult: null,
         searchError: null,
         liveError: null,
       });
+      if (get().catalogLocale !== nextLocale) {
+        void get().loadCatalog(false, nextLocale);
+      }
     } catch (err) {
       set({ searchError: sanitizeUserError(err, "Could not load saved query.") });
     }
@@ -320,6 +373,7 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
       queryName: "Untitled Trade Query",
       folderId,
       description: "",
+      sourceLocale: "en",
       autoRelaxPct: 10,
       soundEnabled: true,
       pollFallbackEnabled: false,
@@ -335,7 +389,13 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
 
   saveActiveQuery: async (league, saveAsNew = false) => {
     const st = get();
-    const queryJson = JSON.stringify(serializeComplexQueryLocal(st.doc));
+    const queryJson = wrapLocalQueryEnvelope(st.doc, {
+      sourceLocale: st.sourceLocale,
+      market: getLocaleProfile(st.sourceLocale).market,
+      realm: "poe2",
+      league,
+      catalogGeneration: st.catalogGeneration,
+    });
     const existingRecord =
       !saveAsNew && st.activeQueryId
         ? st.savedQueries.find((q) => q.id === st.activeQueryId)
@@ -421,6 +481,7 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
         ...(patch.term !== undefined ? { term: patch.term } : {}),
         ...(patch.sort !== undefined ? { sort: patch.sort } : {}),
       },
+      searchResult: null,
       dirty: true,
     }));
   },
@@ -442,6 +503,7 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
       }
       return {
         doc: { ...s.doc, filters: nextFilters },
+        searchResult: null,
         dirty: true,
       };
     }),
@@ -452,6 +514,7 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
       delete nextFilters[groupId];
       return {
         doc: { ...s.doc, filters: nextFilters },
+        searchResult: null,
         dirty: true,
       };
     }),
@@ -475,6 +538,7 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
       };
       return {
         doc: { ...s.doc, stats: [...s.doc.stats, nextGroup] },
+        searchResult: null,
         dirty: true,
       };
     }),
@@ -501,6 +565,7 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
           return next;
         }),
       },
+      searchResult: null,
       dirty: true,
     })),
 
@@ -515,6 +580,7 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
               ? remaining
               : [{ type: "and", min: null, max: null, disabled: false, filters: [] }],
         },
+        searchResult: null,
         dirty: true,
       };
     }),
@@ -541,6 +607,7 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
             : g,
         ),
       },
+      searchResult: null,
       dirty: true,
     })),
 
@@ -552,11 +619,32 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
           i === groupIndex
             ? {
                 ...g,
-                filters: g.filters.map((r, ri) => (ri === rowIndex ? { ...r, ...patch } : r)),
+                filters: g.filters.map((r, ri) => {
+                  if (ri !== rowIndex) return r;
+                  // Atomically reset bounds, option & incompatible weight whenever stat ID changes
+                  if (patch.id !== undefined && patch.id !== r.id) {
+                    const nextMeta = patch.id ? s.statById[patch.id] : undefined;
+                    const isWeight = g.type === "weight" || g.type === "weight2";
+                    const canWeight =
+                      isWeight &&
+                      nextMeta?.valueCapability !== "presenceOnly" &&
+                      nextMeta?.valueCapability !== "optionOnly";
+                    return {
+                      ...r,
+                      ...patch,
+                      min: null,
+                      max: null,
+                      option: undefined,
+                      weight: canWeight ? (r.weight ?? 1) : null,
+                    };
+                  }
+                  return { ...r, ...patch };
+                }),
               }
             : g,
         ),
       },
+      searchResult: null,
       dirty: true,
     })),
 
@@ -573,11 +661,21 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
             : g,
         ),
       },
+      searchResult: null,
       dirty: true,
     })),
 
   loadFromTradeJson: async (rawJson, meta) => {
-    const parsed = await importRawTradeJson(rawJson);
+    let parsed: ComplexQueryDocument;
+    let envLocale: ClientLocale | null = null;
+    try {
+      const unwrapped = unwrapLocalQueryEnvelope(rawJson);
+      parsed = unwrapped.doc;
+      if (!unwrapped.meta.legacyUnscoped) envLocale = unwrapped.meta.sourceLocale;
+    } catch {
+      parsed = await importRawTradeJson(rawJson);
+    }
+    const nextLocale: ClientLocale = meta?.sourceLocale ?? envLocale ?? "en";
     const derivedName =
       meta?.name?.trim() ||
       (parsed.name && parsed.typeName
@@ -586,6 +684,7 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
     set({
       activeQueryId: null,
       queryName: derivedName,
+      sourceLocale: nextLocale,
       doc: parsed,
       dirty: true,
       handoffNotice: meta?.sourceLabel
@@ -596,6 +695,9 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
       searchResult: null,
       searchError: null,
     });
+    if (get().catalogLocale !== nextLocale) {
+      void get().loadCatalog(false, nextLocale);
+    }
   },
 
   exportActiveJson: async () => {
@@ -613,13 +715,15 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
     }),
 
   runSearch: async (league) => {
-    const { doc, activeQueryId } = get();
+    const { doc, activeQueryId, sourceLocale, statById } = get();
     set({ searching: true, searchError: null });
     try {
+      validateComplexQueryDocumentLocal(doc, statById);
       const resp = await executeComplexQuery({
         league,
         query: doc,
         savedQueryId: activeQueryId,
+        sourceLocale,
       });
       set({
         searchResult: resp,

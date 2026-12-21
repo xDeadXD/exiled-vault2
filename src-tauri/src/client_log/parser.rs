@@ -4,6 +4,12 @@ use chrono::{Local, NaiveDateTime, TimeZone};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
+use crate::client_log::locales::{
+    is_localized_ui_scene_sentinel, match_whisper_direction_prefix,
+    normalize_whisper_currency_exact, parse_localized_system_event,
+};
+use crate::client_log::transitions::{ZoneTransition, ZoneTransitionReducer};
+use crate::client_log::whispers::parse_localized_trade_whisper;
 use crate::db::unix_timestamp;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -82,6 +88,7 @@ pub enum ClientLogEvent {
         from_scene_fallback: bool,
         timestamp: i64,
     },
+    ZoneTransition(ZoneTransition),
     LevelUp {
         character_name: String,
         class_name: Option<String>,
@@ -173,23 +180,26 @@ pub fn parse_log_timestamp(line: &str) -> Option<i64> {
         .or_else(|| Some(naive.and_utc().timestamp()))
 }
 
-/// Extracts the strict payload slice immediately following `[INFO Client <pid>] ` (or `[DEBUG|WARN|CRIT Client <pid>] `).
-/// Strips any leading UTF-8 BOM on fresh or rotated files.
+/// Extracts the strict payload slice immediately following a real PoE 2 `Client.txt` header:
+/// `YYYY/MM/DD HH:MM:SS <uptime> <hex> [INFO|DEBUG|WARN|CRIT Client <pid>] `.
+/// Anchored at line start (after optional UTF-8 BOM) so a chat line containing `[INFO Client 1]`
+/// can NEVER spoof a client log header!
 pub fn extract_client_payload(line: &str) -> Option<(i64, &str)> {
     let cleaned = line.trim_start_matches('\u{feff}').trim_end_matches(['\r', '\n']);
     if cleaned.is_empty() {
         return None;
     }
 
-    let timestamp = parse_log_timestamp(cleaned).unwrap_or_else(unix_timestamp);
-
-    static HEADER_RE: OnceLock<Regex> = OnceLock::new();
-    let header_re = HEADER_RE.get_or_init(|| {
-        Regex::new(r"\[(?:INFO|DEBUG|WARN|CRIT)\s+Client\s+\d+\]\s+")
-            .expect("valid client log header regex")
+    static ANCHORED_HEADER_RE: OnceLock<Regex> = OnceLock::new();
+    let header_re = ANCHORED_HEADER_RE.get_or_init(|| {
+        Regex::new(
+            r"^\d{4}/\d{2}/\d{2}\s+\d{2}:\d{2}:\d{2}\s+\d+\s+[0-9a-fA-F]+\s+\[(?:INFO|DEBUG|WARN|CRIT)\s+Client\s+\d+\]\s+",
+        )
+        .expect("valid anchored client log header regex")
     });
 
     let mat = header_re.find(cleaned)?;
+    let timestamp = parse_log_timestamp(cleaned).unwrap_or_else(unix_timestamp);
     Some((timestamp, &cleaned[mat.end()..]))
 }
 
@@ -379,23 +389,23 @@ pub fn parse_client_log_line(line: &str, custom_regexes: &[Regex]) -> Option<Cli
 
     // 3. System events strictly prefixed with `: ` (or rare direct `You have entered ` lines)
     if let Some(sys_msg) = payload.strip_prefix(": ") {
-        if let Some(ev) = parse_system_event(sys_msg, timestamp) {
-            return Some(ev);
-        }
-        return None;
+        return parse_localized_system_event(sys_msg, timestamp);
     }
     if payload.starts_with("You have entered ") {
-        if let Some(ev) = parse_system_event(payload, timestamp) {
-            return Some(ev);
-        }
+        return parse_localized_system_event(payload, timestamp);
     }
 
-    // 4. Trade Whispers strictly prefixed with `@From ` or `@To `
-    if let Some(rest) = payload.strip_prefix("@From ") {
-        return parse_trade_whisper(WhisperDirection::Incoming, rest, timestamp, custom_regexes);
-    }
-    if let Some(rest) = payload.strip_prefix("@To ") {
-        return parse_trade_whisper(WhisperDirection::Outgoing, rest, timestamp, custom_regexes);
+    // 4. Multi-language Trade Whispers dispatched strictly by longest verified localized
+    // direction prefix (`@From`, `@To`, `@Von`, `@An`, `@De`, `@À`, `@Para`, `@От кого`,
+    // `@Кому`, `@差出人`, `@宛先`, `@จาก`, `@ถึง`, `@수신`, `@발신`, `@來自`, `@向`).
+    if let Some(dir_match) = match_whisper_direction_prefix(payload) {
+        return parse_localized_trade_whisper(
+            dir_match.direction,
+            dir_match.rest,
+            dir_match.locale_hints,
+            timestamp,
+            custom_regexes,
+        );
     }
 
     None
@@ -448,82 +458,53 @@ pub fn hydrate_state_from_tail_bytes(tail_bytes: &[u8], started_mid_file: bool) 
 
     let text = String::from_utf8_lossy(&tail_bytes[start..]);
     let mut state = HydratedLogState::default();
-    let mut pending_area: Option<(u32, String, ZoneKind, i64)> = None;
+    let mut reducer = ZoneTransitionReducer::new();
+    let mut reduced_events: Vec<ClientLogEvent> = Vec::new();
 
     for raw_line in text.lines() {
         let Some(event) = parse_client_log_line(raw_line, &[]) else {
             continue;
         };
-        match event {
-            ClientLogEvent::AreaGenerated {
-                area_level,
-                area_code,
-                zone_kind,
-                timestamp,
-                ..
-            } => {
-                if zone_kind == ZoneKind::Campaign && area_level < 65
-                    && is_confirmed_campaign_area_code(&area_code)
-                {
-                    state.confirmed_campaign = true;
-                    if state.detected_level.is_some_and(|level| level >= 65) {
-                        state.detected_character_name = None;
-                        state.detected_class_name = None;
-                        state.detected_level = None;
-                    }
-                } else if matches!(zone_kind, ZoneKind::Map | ZoneKind::Pinnacle)
-                    || (zone_kind != ZoneKind::Hideout && area_level >= 65)
-                {
-                    state.confirmed_campaign = false;
-                }
-                pending_area = Some((area_level, area_code.clone(), zone_kind, timestamp));
-                state.current_area_code = Some(area_code);
-                state.current_area_level = Some(area_level);
-                state.zone_kind = Some(zone_kind);
-                state.last_event_timestamp = Some(timestamp);
-            }
-            ClientLogEvent::ZoneEntered {
-                zone_name,
-                from_scene_fallback,
-                timestamp,
-            } => {
-                // Skip `[SCENE]` fallback if it repeats the zone we already captured within 3s
-                if from_scene_fallback {
-                    if let (Some(ref prev_zone), Some(prev_ts)) =
-                        (&state.current_zone_name, state.last_event_timestamp)
-                    {
-                        if prev_zone.eq_ignore_ascii_case(&zone_name)
-                            && (timestamp - prev_ts).abs() <= 3
-                        {
-                            continue;
-                        }
-                    }
-                }
+        reduced_events.extend(reducer.push_event(event));
+    }
+    for tr in reducer.flush_all() {
+        reduced_events.push(ClientLogEvent::ZoneTransition(tr));
+    }
 
-                let fresh_area = pending_area
-                    .take()
-                    .filter(|(_, _, _, area_ts)| (-2..=25).contains(&(timestamp - *area_ts)));
-                if let Some((lvl, code, area_kind, _)) = fresh_area {
-                    let name_kind = classify_zone_name(&zone_name, Some(lvl));
-                    let resolved_kind = match name_kind {
-                        ZoneKind::Hideout | ZoneKind::Town => name_kind,
-                        _ => area_kind,
-                    };
-                    state.current_zone_name = Some(zone_name);
-                    state.current_area_code = Some(code);
+    for event in reduced_events {
+        match event {
+            ClientLogEvent::ZoneTransition(tr) => {
+                if let (Some(ref code), Some(lvl)) = (&tr.area_code, tr.area_level) {
+                    if tr.zone_kind == ZoneKind::Campaign
+                        && lvl < 65
+                        && is_confirmed_campaign_area_code(code)
+                    {
+                        state.confirmed_campaign = true;
+                        if state.detected_level.is_some_and(|level| level >= 65) {
+                            state.detected_character_name = None;
+                            state.detected_class_name = None;
+                            state.detected_level = None;
+                        }
+                    } else if matches!(tr.zone_kind, ZoneKind::Map | ZoneKind::Pinnacle)
+                        || (tr.zone_kind != ZoneKind::Hideout && lvl >= 65)
+                    {
+                        state.confirmed_campaign = false;
+                    }
+                    state.current_zone_name = Some(tr.display_label);
+                    state.current_area_code = Some(code.clone());
                     state.current_area_level = Some(lvl);
-                    state.zone_kind = Some(resolved_kind);
+                    state.zone_kind = Some(tr.zone_kind);
                 } else {
-                    let resolved_kind = classify_zone_name(&zone_name, state.current_area_level);
-                    state.current_zone_name = Some(zone_name);
+                    let resolved_kind =
+                        classify_zone_name(&tr.display_label, state.current_area_level);
+                    state.current_zone_name = Some(tr.display_label);
                     state.zone_kind = Some(resolved_kind);
-                    // Clear stale area_code if this zone entered without a paired AreaGenerated
                     if resolved_kind == ZoneKind::Hideout || resolved_kind == ZoneKind::Town {
                         state.current_area_code = None;
                         state.current_area_level = None;
                     }
                 }
-                state.last_event_timestamp = Some(timestamp);
+                state.last_event_timestamp = Some(tr.timestamp);
             }
             ClientLogEvent::LevelUp {
                 character_name,
@@ -670,6 +651,10 @@ pub fn is_ignored_scene_name(raw: &str) -> bool {
         return true;
     }
     let lower = trimmed.to_ascii_lowercase();
+    if is_localized_ui_scene_sentinel(trimmed) {
+        return true;
+    }
+
     matches!(
         lower.as_str(),
         "(null)"
@@ -744,313 +729,8 @@ fn parse_scene_set_source(payload: &str, timestamp: i64) -> Option<ClientLogEven
     })
 }
 
-fn parse_system_event(sys_msg: &str, timestamp: i64) -> Option<ClientLogEvent> {
-    let trimmed = sys_msg.trim();
-
-    // ZoneEntered: `You have entered <Zone>.`
-    if let Some(rest) = trimmed.strip_prefix("You have entered ") {
-        let zone = rest.trim_end_matches('.').trim();
-        if !is_ignored_scene_name(zone) {
-            return Some(ClientLogEvent::ZoneEntered {
-                zone_name: zone.to_string(),
-                from_scene_fallback: false,
-                timestamp,
-            });
-        }
-        return None;
-    }
-
-    // PlayerAreaPresence: `<Player> has joined the area.` / `<Player> has left the area.`
-    if let Some(player) = trimmed.strip_suffix(" has joined the area.") {
-        let player = player.trim();
-        if !player.is_empty() && !player.contains(':') {
-            return Some(ClientLogEvent::PlayerAreaPresence {
-                player_name: player.to_string(),
-                joined: true,
-                timestamp,
-            });
-        }
-        return None;
-    }
-    if let Some(player) = trimmed.strip_suffix(" has left the area.") {
-        let player = player.trim();
-        if !player.is_empty() && !player.contains(':') {
-            return Some(ClientLogEvent::PlayerAreaPresence {
-                player_name: player.to_string(),
-                joined: false,
-                timestamp,
-            });
-        }
-        return None;
-    }
-
-    // PlayerDeath: `<Char> has been slain.` or `<Char> has committed suicide.`
-    if let Some(ch) = trimmed
-        .strip_suffix(" has been slain.")
-        .or_else(|| trimmed.strip_suffix(" has committed suicide."))
-    {
-        let ch = ch.trim();
-        if !ch.is_empty() && !ch.contains(':') {
-            return Some(ClientLogEvent::PlayerDeath {
-                character_name: ch.to_string(),
-                zone_name: None,
-                timestamp,
-            });
-        }
-        return None;
-    }
-
-    // LevelUp: `<Char> (<Class>) is now level <N>` or `<Char> is now level <N>`
-    if trimmed.contains(" is now level ") {
-        static LEVEL_RE: OnceLock<Regex> = OnceLock::new();
-        let re = LEVEL_RE.get_or_init(|| {
-            Regex::new(r"^([^\s:]+)(?:\s+\(([^)]+)\))?\s+is now level\s+(\d+)\.?$")
-                .expect("valid level up regex")
-        });
-        if let Some(caps) = re.captures(trimmed) {
-            let character_name = caps.get(1)?.as_str().trim().to_string();
-            let class_name = caps
-                .get(2)
-                .map(|m| m.as_str().trim().to_string())
-                .filter(|s| !s.is_empty());
-            let level: u32 = caps.get(3)?.as_str().parse().ok()?;
-            return Some(ClientLogEvent::LevelUp {
-                character_name,
-                class_name,
-                level,
-                timestamp,
-            });
-        }
-    }
-
-    None
-}
-
-fn parse_trade_whisper(
-    direction: WhisperDirection,
-    rest: &str,
-    timestamp: i64,
-    custom_regexes: &[Regex],
-) -> Option<ClientLogEvent> {
-    // Parse `<OptionalGuild> PlayerName: <raw_message>`
-    let colon_idx = rest.find(": ")?;
-    let sender_part = rest[..colon_idx].trim();
-    let raw_message = rest[colon_idx + 2..].trim();
-    if sender_part.is_empty() || raw_message.is_empty() {
-        return None;
-    }
-
-    let (guild, player_name) = if sender_part.starts_with('<') {
-        if let Some(end_tag) = sender_part.find("> ") {
-            let g = sender_part[1..end_tag].trim().to_string();
-            let p = sender_part[end_tag + 2..].trim().to_string();
-            (if g.is_empty() { None } else { Some(g) }, p)
-        } else {
-            (None, sender_part.to_string())
-        }
-    } else {
-        (None, sender_part.to_string())
-    };
-
-    if player_name.is_empty() {
-        return None;
-    }
-
-    // 1. Standard PoE 2 Item Buyout with Price (optional stash tab & position)
-    // Example: Hi, I would like to buy your Headhunter Heavy Belt listed for 45 divine in Forbidden Rites (stash tab "Sell"; position: left 3, top 7)
-    static BUYOUT_RE: OnceLock<Regex> = OnceLock::new();
-    let buyout_re = BUYOUT_RE.get_or_init(|| {
-        Regex::new(
-            r#"(?i)^(?:hi,\s*)?i(?:\s+would|'d)\s+like\s+to\s+buy\s+your\s+(.+?)\s+listed\s+for\s+(\d+(?:[.,]\d+)?)\s+(.+?)\s+in\s+([^\(]+?)(?:\s*\(stash\s+tab\s+"([^"]*)";\s*position:\s*left\s+(\d+),\s*top\s+(\d+)\))?\s*\.?$"#,
-        )
-        .expect("valid buyout whisper regex")
-    });
-
-    if let Some(caps) = buyout_re.captures(raw_message) {
-        let item_name = caps.get(1)?.as_str().trim().to_string();
-        let price_amount = caps
-            .get(2)
-            .and_then(|m| m.as_str().replace(',', ".").parse::<f64>().ok());
-        let price_currency = caps
-            .get(3)
-            .map(|m| normalize_whisper_currency(m.as_str()));
-        let league = caps
-            .get(4)
-            .map(|m| m.as_str().trim().to_string())
-            .filter(|s| !s.is_empty());
-        let stash_tab = caps
-            .get(5)
-            .map(|m| m.as_str().trim().to_string())
-            .filter(|s| !s.is_empty());
-        let stash_x = caps.get(6).and_then(|m| m.as_str().parse::<u32>().ok());
-        let stash_y = caps.get(7).and_then(|m| m.as_str().parse::<u32>().ok());
-
-        return Some(ClientLogEvent::TradeWhisper {
-            direction,
-            guild,
-            player_name,
-            item_name,
-            price_amount,
-            price_currency,
-            league,
-            stash_tab,
-            stash_x,
-            stash_y,
-            raw_message: raw_message.to_string(),
-            timestamp,
-        });
-    }
-
-    // 2. Bulk / Currency Exchange Whisper
-    // Example: Hi, I'd like to buy your 10 Divine Orb for my 3920 Exalted Orb in Forbidden Rites.
-    static BULK_RE: OnceLock<Regex> = OnceLock::new();
-    let bulk_re = BULK_RE.get_or_init(|| {
-        Regex::new(
-            r#"(?i)^(?:hi,\s*)?i(?:\s+would|'d)\s+like\s+to\s+buy\s+your\s+(\d+(?:[.,]\d+)?\s+.+?)\s+for\s+my\s+(\d+(?:[.,]\d+)?)\s+(.+?)\s+in\s+([^\(\.]+?)\.?$"#,
-        )
-        .expect("valid bulk whisper regex")
-    });
-
-    if let Some(caps) = bulk_re.captures(raw_message) {
-        let item_name = caps.get(1)?.as_str().trim().to_string();
-        let price_amount = caps
-            .get(2)
-            .and_then(|m| m.as_str().replace(',', ".").parse::<f64>().ok());
-        let price_currency = caps
-            .get(3)
-            .map(|m| normalize_whisper_currency(m.as_str()));
-        let league = caps
-            .get(4)
-            .map(|m| m.as_str().trim().to_string())
-            .filter(|s| !s.is_empty());
-
-        return Some(ClientLogEvent::TradeWhisper {
-            direction,
-            guild,
-            player_name,
-            item_name,
-            price_amount,
-            price_currency,
-            league,
-            stash_tab: None,
-            stash_x: None,
-            stash_y: None,
-            raw_message: raw_message.to_string(),
-            timestamp,
-        });
-    }
-
-    // 3. Unpriced PoE 2 Trade Whisper (with or without stash coords)
-    // Example: Hi, I would like to buy your Breach Ring in Forbidden Rites (stash tab "Dump"; position: left 1, top 4)
-    static UNPRICED_RE: OnceLock<Regex> = OnceLock::new();
-    let unpriced_re = UNPRICED_RE.get_or_init(|| {
-        Regex::new(
-            r#"(?i)^(?:hi,\s*)?i(?:\s+would|'d)\s+like\s+to\s+buy\s+your\s+(.+?)\s+in\s+([^\(]+?)(?:\s*\(stash\s+tab\s+"([^"]*)";\s*position:\s*left\s+(\d+),\s*top\s+(\d+)\))?\s*\.?$"#,
-        )
-        .expect("valid unpriced whisper regex")
-    });
-
-    if let Some(caps) = unpriced_re.captures(raw_message) {
-        let item_name = caps.get(1)?.as_str().trim().to_string();
-        let league = caps
-            .get(2)
-            .map(|m| m.as_str().trim().to_string())
-            .filter(|s| !s.is_empty());
-        let stash_tab = caps
-            .get(3)
-            .map(|m| m.as_str().trim().to_string())
-            .filter(|s| !s.is_empty());
-        let stash_x = caps.get(4).and_then(|m| m.as_str().parse::<u32>().ok());
-        let stash_y = caps.get(5).and_then(|m| m.as_str().parse::<u32>().ok());
-
-        return Some(ClientLogEvent::TradeWhisper {
-            direction,
-            guild,
-            player_name,
-            item_name,
-            price_amount: None,
-            price_currency: None,
-            league,
-            stash_tab,
-            stash_x,
-            stash_y,
-            raw_message: raw_message.to_string(),
-            timestamp,
-        });
-    }
-
-    // 4. User-Configured Custom Regex Patterns (named capture groups optional)
-    for re in custom_regexes {
-        if let Some(caps) = re.captures(raw_message) {
-            let item_name = caps
-                .name("item")
-                .map(|m| m.as_str().trim().to_string())
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| raw_message.chars().take(80).collect());
-            let price_amount = caps
-                .name("price")
-                .and_then(|m| m.as_str().replace(',', ".").parse::<f64>().ok());
-            let price_currency = caps
-                .name("currency")
-                .map(|m| normalize_whisper_currency(m.as_str()))
-                .filter(|s| !s.is_empty());
-            let league = caps
-                .name("league")
-                .map(|m| m.as_str().trim().to_string())
-                .filter(|s| !s.is_empty());
-            let stash_tab = caps
-                .name("tab")
-                .map(|m| m.as_str().trim().to_string())
-                .filter(|s| !s.is_empty());
-            let stash_x = caps
-                .name("left")
-                .and_then(|m| m.as_str().parse::<u32>().ok());
-            let stash_y = caps
-                .name("top")
-                .and_then(|m| m.as_str().parse::<u32>().ok());
-
-            return Some(ClientLogEvent::TradeWhisper {
-                direction,
-                guild,
-                player_name,
-                item_name,
-                price_amount,
-                price_currency,
-                league,
-                stash_tab,
-                stash_x,
-                stash_y,
-                raw_message: raw_message.to_string(),
-                timestamp,
-            });
-        }
-    }
-
-    // Strictly ignore normal non-trade friend DMs
-    None
-}
-
 pub fn normalize_whisper_currency(raw: &str) -> String {
-    let lower = raw.trim().to_ascii_lowercase();
-    if lower.contains("divine") || lower == "div" || lower == "d" {
-        "divine".to_string()
-    } else if lower.contains("exalt") || lower == "ex" || lower == "exa" {
-        "exalt".to_string()
-    } else if lower.contains("chaos") || lower == "c" {
-        "chaos".to_string()
-    } else if lower.contains("annul") {
-        "annul".to_string()
-    } else if lower.contains("mirror") {
-        "mirror".to_string()
-    } else if lower.contains("vaal") {
-        "vaal".to_string()
-    } else if lower.contains("regal") {
-        "regal".to_string()
-    } else if lower.contains("alch") {
-        "alch".to_string()
-    } else {
-        raw.trim().to_string()
-    }
+    normalize_whisper_currency_exact(raw)
 }
 
 #[cfg(test)]

@@ -4,12 +4,147 @@ use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, CONTENT_TYPE, COOKIE, USER
 use reqwest::StatusCode;
 use serde::Serialize;
 
+use crate::clipboard::is_approved_trade2_host;
 use crate::error::{AppError, AppResult};
 use crate::net::rate_limiter::{parse_retry_after, GggRateLimiter};
-use crate::net::{build_http_client_with_timeouts, USER_AGENT};
+use crate::net::USER_AGENT;
 
 const INTERACTIVE_CONNECT_TIMEOUT_SECS: u64 = 5;
 const INTERACTIVE_TOTAL_TIMEOUT_SECS: u64 = 12;
+
+fn build_ggg_reqwest_client(
+    connect_timeout_secs: u64,
+    total_timeout_secs: u64,
+) -> AppResult<reqwest::Client> {
+    let mut default_headers = HeaderMap::new();
+    default_headers.insert(HDR_USER_AGENT, HeaderValue::from_static(USER_AGENT));
+    default_headers.insert(ACCEPT, HeaderValue::from_static("*/*"));
+
+    reqwest::Client::builder()
+        .default_headers(default_headers)
+        .timeout(Duration::from_secs(total_timeout_secs))
+        .connect_timeout(Duration::from_secs(connect_timeout_secs))
+        .pool_max_idle_per_host(6)
+        // Strict no-redirect policy prevents cross-host/English redirect escapes (e.g. tw -> www).
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| AppError::Network(format!("Failed to initialize GGG HTTP client: {e}")))
+}
+
+/// Resolved outbound security policy for an approved GGG / Trade2 URL.
+/// Enforces exact-origin credential binding so `www.pathofexile.com` session cookies (`POESESSID` /
+/// `cf_clearance`) are NEVER sent to localized sibling subdomains (`de.pathofexile.com`,
+/// `fr.pathofexile.com`, `jp.pathofexile.com`, etc.), Kakao, or OAuth API hosts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutboundGggPolicy {
+    pub origin: String,
+    pub host: String,
+    pub allow_www_session_cookie: bool,
+    pub allow_oauth_bearer: bool,
+}
+
+const APPROVED_GGG_PATH_PREFIXES: &[&str] = &[
+    "/api/trade2/data/",
+    "/api/trade2/search/poe2/",
+    "/api/trade2/fetch/",
+    "/api/trade2/history/poe2/",
+    "/my-account",
+    "/api/profile",
+    "/character-window/",
+];
+
+pub fn is_www_session_origin(origin_or_url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(origin_or_url) else {
+        return false;
+    };
+    parsed.scheme() == "https"
+        && parsed.port().is_none()
+        && parsed.port_or_known_default() == Some(443)
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
+        && parsed
+            .host_str()
+            .is_some_and(|h| h.eq_ignore_ascii_case("www.pathofexile.com"))
+}
+
+/// Validates that an outbound Trade/GGG request URL uses strict HTTPS, default port 443 only,
+/// no embedded credentials, an approved compiled host, and an approved API path prefix with no
+/// traversal segments. Returns exact-origin credential permissions.
+pub fn resolve_outbound_ggg_policy(url: &str) -> AppResult<OutboundGggPolicy> {
+    let parsed = url::Url::parse(url)
+        .map_err(|e| AppError::InvalidInput(format!("Invalid Trade request URL: {e}")))?;
+    if parsed.scheme() != "https" {
+        return Err(AppError::InvalidInput(
+            "Only HTTPS Trade endpoints are allowed.".to_string(),
+        ));
+    }
+    if parsed.port().is_some()
+        || parsed.port_or_known_default() != Some(443)
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return Err(AppError::InvalidInput(
+            "Custom ports and embedded credentials are not allowed in Trade URLs.".to_string(),
+        ));
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| AppError::InvalidInput("Trade URL missing host.".to_string()))?
+        .to_ascii_lowercase();
+    let approved = is_approved_trade2_host(&host) || host == "api.pathofexile.com";
+    if !approved {
+        return Err(AppError::InvalidInput(format!(
+            "Blocked unapproved Trade host '{host}'."
+        )));
+    }
+
+    let raw_path = parsed.path();
+    if raw_path.contains("..")
+        || raw_path.contains('\\')
+        || raw_path.bytes().any(|b| b < 0x20 || b == 0x7f)
+    {
+        return Err(AppError::InvalidInput(
+            "Blocked malformed path in Trade request URL.".to_string(),
+        ));
+    }
+    let path_lower = raw_path.to_ascii_lowercase();
+    let path_approved = if host == "api.pathofexile.com" {
+        path_lower.starts_with("/api/profile") || path_lower.starts_with("/character-window/")
+    } else if host == "www.pathofexile.com" {
+        APPROVED_GGG_PATH_PREFIXES
+            .iter()
+            .any(|p| path_lower.starts_with(p))
+    } else {
+        // Non-www approved Trade2 hosts (e.g., de/fr/jp/ko) only allow Trade2 API endpoints
+        path_lower.starts_with("/api/trade2/data/")
+            || path_lower.starts_with("/api/trade2/search/poe2/")
+            || path_lower.starts_with("/api/trade2/fetch/")
+    };
+    if !path_approved {
+        return Err(AppError::InvalidInput(format!(
+            "Blocked unapproved Trade endpoint path '{raw_path}' on '{host}'."
+        )));
+    }
+
+    // Strict exact-origin binding: www session cookies ONLY go to exact `https://www.pathofexile.com`.
+    // Sibling subdomains (`de.pathofexile.com`, `fr.pathofexile.com`, etc.), Kakao, and OAuth API
+    // hosts NEVER receive `www.pathofexile.com` cookies.
+    let allow_www_session_cookie = host == "www.pathofexile.com";
+    let allow_oauth_bearer = host == "api.pathofexile.com";
+
+    Ok(OutboundGggPolicy {
+        origin: format!("https://{host}"),
+        host,
+        allow_www_session_cookie,
+        allow_oauth_bearer,
+    })
+}
+
+/// Validates an outbound Trade/GGG URL and returns whether `https://www.pathofexile.com` session
+/// cookies may be attached to this exact origin.
+pub fn validate_ggg_request_url(url: &str) -> AppResult<bool> {
+    resolve_outbound_ggg_policy(url).map(|p| p.allow_www_session_cookie)
+}
 
 /// Response returned from a rate-limited `pathofexile.com` HTTP request.
 #[derive(Debug, Clone)]
@@ -29,8 +164,8 @@ pub struct GggHttpClient {
 impl GggHttpClient {
     pub fn new() -> AppResult<Self> {
         Ok(Self {
-            client: build_http_client_with_timeouts(5, 20)?,
-            interactive_client: build_http_client_with_timeouts(
+            client: build_ggg_reqwest_client(5, 20)?,
+            interactive_client: build_ggg_reqwest_client(
                 INTERACTIVE_CONNECT_TIMEOUT_SECS,
                 INTERACTIVE_TOTAL_TIMEOUT_SECS,
             )?,
@@ -47,10 +182,11 @@ impl GggHttpClient {
         cookie_header: Option<&str>,
         max_rate_limit_wait: Duration,
     ) -> AppResult<GggHttpResponse> {
+        let allow_cookie = validate_ggg_request_url(url)?;
         if let Err(retry_secs) = limiter.try_acquire_scoped(scope, max_rate_limit_wait).await {
             return Err(AppError::RateLimitedRetry {
                 retry_after_secs: retry_secs,
-                message: format!("Trade API busy — ready in {retry_secs}s"),
+                message: format!("Trade is busy — ready in {retry_secs}s"),
             });
         }
 
@@ -63,10 +199,13 @@ impl GggHttpClient {
                 HeaderValue::from_static("application/json, text/html;q=0.9, */*;q=0.8"),
             );
 
-        if let Some(cookie) = cookie_header.filter(|c| !c.trim().is_empty()) {
-            let val = HeaderValue::from_str(cookie)
-                .map_err(|e| AppError::InvalidInput(format!("Invalid session cookie header: {e}")))?;
-            req = req.header(COOKIE, val);
+        if allow_cookie {
+            if let Some(cookie) = cookie_header.filter(|c| !c.trim().is_empty()) {
+                let val = HeaderValue::from_str(cookie).map_err(|e| {
+                    AppError::InvalidInput(format!("Invalid session cookie header: {e}"))
+                })?;
+                req = req.header(COOKIE, val);
+            }
         }
 
         let io_fut = async {
@@ -108,10 +247,11 @@ impl GggHttpClient {
         payload: &B,
         max_rate_limit_wait: Duration,
     ) -> AppResult<GggHttpResponse> {
+        let allow_cookie = validate_ggg_request_url(url)?;
         if let Err(retry_secs) = limiter.try_acquire_scoped(scope, max_rate_limit_wait).await {
             return Err(AppError::RateLimitedRetry {
                 retry_after_secs: retry_secs,
-                message: format!("Trade API busy — ready in {retry_secs}s"),
+                message: format!("Trade is busy — ready in {retry_secs}s"),
             });
         }
 
@@ -123,10 +263,13 @@ impl GggHttpClient {
             .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
             .json(payload);
 
-        if let Some(cookie) = cookie_header.filter(|c| !c.trim().is_empty()) {
-            let val = HeaderValue::from_str(cookie)
-                .map_err(|e| AppError::InvalidInput(format!("Invalid session cookie header: {e}")))?;
-            req = req.header(COOKIE, val);
+        if allow_cookie {
+            if let Some(cookie) = cookie_header.filter(|c| !c.trim().is_empty()) {
+                let val = HeaderValue::from_str(cookie).map_err(|e| {
+                    AppError::InvalidInput(format!("Invalid session cookie header: {e}"))
+                })?;
+                req = req.header(COOKIE, val);
+            }
         }
 
         let io_fut = async {
@@ -164,6 +307,7 @@ impl GggHttpClient {
         url: &str,
         cookie_header: Option<&str>,
     ) -> AppResult<GggHttpResponse> {
+        let allow_cookie = validate_ggg_request_url(url)?;
         limiter.acquire_scoped(scope).await;
 
         let mut req = self
@@ -172,10 +316,13 @@ impl GggHttpClient {
             .header(HDR_USER_AGENT, HeaderValue::from_static(USER_AGENT))
             .header(ACCEPT, HeaderValue::from_static("application/json, text/html;q=0.9, */*;q=0.8"));
 
-        if let Some(cookie) = cookie_header.filter(|c| !c.trim().is_empty()) {
-            let val = HeaderValue::from_str(cookie)
-                .map_err(|e| AppError::InvalidInput(format!("Invalid session cookie header: {e}")))?;
-            req = req.header(COOKIE, val);
+        if allow_cookie {
+            if let Some(cookie) = cookie_header.filter(|c| !c.trim().is_empty()) {
+                let val = HeaderValue::from_str(cookie).map_err(|e| {
+                    AppError::InvalidInput(format!("Invalid session cookie header: {e}"))
+                })?;
+                req = req.header(COOKIE, val);
+            }
         }
 
         let resp = req
@@ -209,6 +356,7 @@ impl GggHttpClient {
         cookie_header: Option<&str>,
         payload: &B,
     ) -> AppResult<GggHttpResponse> {
+        let allow_cookie = validate_ggg_request_url(url)?;
         limiter.acquire_scoped(scope).await;
 
         let mut req = self
@@ -219,10 +367,13 @@ impl GggHttpClient {
             .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
             .json(payload);
 
-        if let Some(cookie) = cookie_header.filter(|c| !c.trim().is_empty()) {
-            let val = HeaderValue::from_str(cookie)
-                .map_err(|e| AppError::InvalidInput(format!("Invalid session cookie header: {e}")))?;
-            req = req.header(COOKIE, val);
+        if allow_cookie {
+            if let Some(cookie) = cookie_header.filter(|c| !c.trim().is_empty()) {
+                let val = HeaderValue::from_str(cookie).map_err(|e| {
+                    AppError::InvalidInput(format!("Invalid session cookie header: {e}"))
+                })?;
+                req = req.header(COOKIE, val);
+            }
         }
 
         let resp = req
@@ -303,6 +454,13 @@ fn classify_ggg_status(
         ));
     }
 
+    if status.is_redirection() {
+        return Err(AppError::Network(format!(
+            "Trade endpoint returned an unexpected redirect (HTTP {}). Cross-origin redirects are blocked.",
+            status.as_u16()
+        )));
+    }
+
     if !status.is_success() {
         // Check if GGG returned a structured JSON error message
         let api_msg = serde_json::from_str::<serde_json::Value>(body)
@@ -349,8 +507,62 @@ fn classify_ggg_status_interactive(
         let wait_secs = retry_after_secs.unwrap_or(15).max(1);
         return Err(AppError::RateLimitedRetry {
             retry_after_secs: wait_secs,
-            message: format!("Trade API busy — ready in {wait_secs}s"),
+            message: format!("Trade is busy — ready in {wait_secs}s"),
         });
     }
     classify_ggg_status(status, headers, body, retry_after_secs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exact_origin_cookie_binding_blocks_cross_origin_and_subdomain_leaks() {
+        // Exact www.pathofexile.com trade/account paths allow www session cookies
+        assert!(validate_ggg_request_url("https://www.pathofexile.com/api/trade2/search/poe2/Standard").unwrap());
+        assert!(validate_ggg_request_url("https://www.pathofexile.com/api/trade2/fetch/abc?query=q&realm=poe2").unwrap());
+        assert!(validate_ggg_request_url("https://www.pathofexile.com/api/trade2/history/poe2/Standard").unwrap());
+        assert!(validate_ggg_request_url("https://www.pathofexile.com/my-account").unwrap());
+
+        // Localized sibling subdomains MUST NOT receive www.pathofexile.com session cookies!
+        for url in [
+            "https://de.pathofexile.com/api/trade2/search/poe2/Standard",
+            "https://fr.pathofexile.com/api/trade2/data/stats",
+            "https://jp.pathofexile.com/api/trade2/fetch/abc?query=q&realm=poe2",
+            "https://poe.kakaogames.com/api/trade2/search/poe2/Standard",
+        ] {
+            let allow = validate_ggg_request_url(url).expect("approved trade2 origin");
+            assert!(!allow, "must NEVER send www session cookie to {url}");
+        }
+
+        // OAuth API host allows bearer only, never www session cookies
+        let api_pol = resolve_outbound_ggg_policy("https://api.pathofexile.com/api/profile").unwrap();
+        assert!(!api_pol.allow_www_session_cookie);
+        assert!(api_pol.allow_oauth_bearer);
+
+        // Default port :443 on exact www.pathofexile.com normalizes to effective port 443
+        assert!(validate_ggg_request_url("https://www.pathofexile.com:443/api/trade2/data/stats").unwrap());
+
+        // Unapproved hosts, regional hosts, HTTP, non-443 ports,
+        // embedded credentials, path traversal, and unapproved paths are strictly blocked.
+        for blocked in [
+            "http://www.pathofexile.com/api/trade2/data/stats",
+            "https://www.pathofexile.com:8443/api/trade2/data/stats",
+            "https://www.pathofexile.com:80/api/trade2/data/stats",
+            "https://user:pass@www.pathofexile.com/api/trade2/data/stats",
+            "https://www.pathofexile.com/api/trade2/../logout",
+            "https://www.pathofexile.com/logout",
+            "https://de.pathofexile.com/my-account",
+            "https://pathofexile.tw/api/trade2/data/stats",
+            "https://poe.game.qq.com/api/trade2/data/stats",
+            "https://evil.pathofexile.com/api/trade2/data/stats",
+            "https://example.com/api/trade2/data/stats",
+        ] {
+            assert!(
+                validate_ggg_request_url(blocked).is_err(),
+                "expected blocked URL: {blocked}"
+            );
+        }
+    }
 }

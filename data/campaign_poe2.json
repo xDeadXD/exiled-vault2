@@ -994,6 +994,9 @@
             "The Dreadnought Vanguard",
             "Dreadnought Vanguard"
           ],
+          "areaCodes": [
+            "G2_12"
+          ],
           "areaLevel": 32,
           "x": 844,
           "y": 162,

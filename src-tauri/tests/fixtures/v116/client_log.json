@@ -1,0 +1,286 @@
+{
+  "version": "1.1.6",
+  "provenanceNote": "Sanitized Client.txt traces and trade whisper fixtures. Zero real player handles, guilds, or private logs. Turkish and Simplified Chinese client envelopes remain explicitly marked as unavailable evidence deficits.",
+  "whisperGrid": [
+    {
+      "locale": "en",
+      "provenance": "verified_core",
+      "status": "supported",
+      "cases": [
+        {
+          "kind": "priced_with_stash",
+          "direction": "incoming",
+          "line": "2026/12/20 14:01:02 100001 aaa [INFO Client 100] @From <VaultGuild> BuyerOne: Hi, I would like to buy your Headhunter Heavy Belt listed for 45.5 divine in Conquerors of Wraeclast (stash tab \"$Sell, Top!\"; position: left 3, top 7)",
+          "expected": { "direction": "incoming", "guild": "VaultGuild", "playerName": "BuyerOne", "itemName": "Headhunter Heavy Belt", "priceAmount": 45.5, "priceCurrency": "divine", "league": "Conquerors of Wraeclast", "stashTab": "$Sell, Top!", "stashX": 3, "stashY": 7 }
+        },
+        {
+          "kind": "priced_without_stash",
+          "direction": "outgoing",
+          "line": "2026/12/20 14:01:05 100002 aaa [INFO Client 100] @To SellerOne: Hi, I would like to buy your Astramentis listed for 120 exalted in Conquerors of Wraeclast",
+          "expected": { "direction": "outgoing", "guild": "", "playerName": "SellerOne", "itemName": "Astramentis", "priceAmount": 120, "priceCurrency": "exalt", "league": "Conquerors of Wraeclast", "stashTab": "", "stashX": null, "stashY": null }
+        },
+        {
+          "kind": "bulk",
+          "direction": "incoming",
+          "line": "2026/12/20 14:01:09 100003 aaa [INFO Client 100] @From BulkBuyer: Hi, I'd like to buy your 10 Divine Orb for my 1,250 Exalted Orb in Conquerors of Wraeclast.",
+          "expected": { "direction": "incoming", "guild": "", "playerName": "BulkBuyer", "itemName": "10 Divine Orb", "priceAmount": 1250, "priceCurrency": "exalt", "league": "Conquerors of Wraeclast", "stashTab": "", "stashX": null, "stashY": null }
+        },
+        {
+          "kind": "unpriced",
+          "direction": "outgoing",
+          "line": "2026/12/20 14:01:12 100004 aaa [INFO Client 100] @To CrafterNine: Hi, I would like to buy your Waystone (Tier 15) in Conquerors of Wraeclast (stash tab \"Maps\"; position: left 1, top 2)",
+          "expected": { "direction": "outgoing", "guild": "", "playerName": "CrafterNine", "itemName": "Waystone (Tier 15)", "priceAmount": null, "priceCurrency": "", "league": "Conquerors of Wraeclast", "stashTab": "Maps", "stashX": 1, "stashY": 2 }
+        }
+      ]
+    },
+    {
+      "locale": "de",
+      "provenance": "fixture_lead_exiled_exchange_a025aeb",
+      "status": "supported",
+      "cases": [
+        {
+          "kind": "priced_with_stash",
+          "direction": "incoming",
+          "line": "2026/12/20 14:02:01 100010 aaa [INFO Client 100] @Von <GildeDE> SpielerEins: Hallo, ich möchte dein 'Andvarius Goldring' zum angebotenen Preis von 12,5 Göttliche Sphäre in Conquerors of Wraeclast kaufen (Truhenfach \"Handel, #1\"; Position: 4. von links, 8. von oben)",
+          "expected": { "direction": "incoming", "guild": "GildeDE", "playerName": "SpielerEins", "itemName": "Andvarius Goldring", "priceAmount": 12.5, "priceCurrency": "divine", "league": "Conquerors of Wraeclast", "stashTab": "Handel, #1", "stashX": 4, "stashY": 8 }
+        },
+        {
+          "kind": "bulk",
+          "direction": "outgoing",
+          "line": "2026/12/20 14:02:05 100011 aaa [INFO Client 100] @An HaendlerDE: Hallo, ich möchte deine 5 Göttliche Sphäre für meine 600 Erhabene Sphäre in Conquerors of Wraeclast kaufen.",
+          "expected": { "direction": "outgoing", "guild": "", "playerName": "HaendlerDE", "itemName": "5 Göttliche Sphäre", "priceAmount": 600, "priceCurrency": "exalt", "league": "Conquerors of Wraeclast", "stashTab": "", "stashX": null, "stashY": null }
+        }
+      ]
+    },
+    {
+      "locale": "fr",
+      "provenance": "fixture_lead_exiled_exchange_a025aeb",
+      "status": "supported",
+      "cases": [
+        {
+          "kind": "priced_with_stash",
+          "direction": "incoming",
+          "line": "2026/12/20 14:03:01 100020 aaa [INFO Client 100] @De <GuildeFR> JoueurUn: Bonjour, je souhaiterais t'acheter Andvarius Bague en or pour 3 Orbe divin dans la ligue Conquerors of Wraeclast (onglet de réserve \"Vente\"; 2e en partant de la gauche, 5e en partant du haut)",
+          "expected": { "direction": "incoming", "guild": "GuildeFR", "playerName": "JoueurUn", "itemName": "Andvarius Bague en or", "priceAmount": 3, "priceCurrency": "divine", "league": "Conquerors of Wraeclast", "stashTab": "Vente", "stashX": 2, "stashY": 5 }
+        },
+        {
+          "kind": "bulk",
+          "direction": "outgoing",
+          "line": "2026/12/20 14:03:05 100021 aaa [INFO Client 100] @À VendeurFR: Bonjour, je souhaiterais t'acheter 4 Orbe divin contre 480 Orbe exalté dans la ligue Conquerors of Wraeclast.",
+          "expected": { "direction": "outgoing", "guild": "", "playerName": "VendeurFR", "itemName": "4 Orbe divin", "priceAmount": 480, "priceCurrency": "exalt", "league": "Conquerors of Wraeclast", "stashTab": "", "stashX": null, "stashY": null }
+        }
+      ]
+    },
+    {
+      "locale": "es",
+      "provenance": "fixture_lead_exiled_exchange_a025aeb",
+      "status": "supported",
+      "cases": [
+        {
+          "kind": "priced_with_stash",
+          "direction": "incoming",
+          "line": "2026/12/20 14:04:01 100030 aaa [INFO Client 100] @De CompradorES: Hola, me gustaría comprar tu Andvarius listado por 8 Orbe exaltado en Conquerors of Wraeclast (pestaña de alijo \"Tienda\"; posición: izquierda 6, arriba 3)",
+          "expected": { "direction": "incoming", "guild": "", "playerName": "CompradorES", "itemName": "Andvarius", "priceAmount": 8, "priceCurrency": "exalt", "league": "Conquerors of Wraeclast", "stashTab": "Tienda", "stashX": 6, "stashY": 3 }
+        },
+        {
+          "kind": "bulk",
+          "direction": "outgoing",
+          "line": "2026/12/20 14:04:05 100031 aaa [INFO Client 100] @Para VendedorES: Hola, me gustaría comprar tus 2 Orbe divino por mis 240 Orbe exaltado en Conquerors of Wraeclast.",
+          "expected": { "direction": "outgoing", "guild": "", "playerName": "VendedorES", "itemName": "2 Orbe divino", "priceAmount": 240, "priceCurrency": "exalt", "league": "Conquerors of Wraeclast", "stashTab": "", "stashX": null, "stashY": null }
+        }
+      ]
+    },
+    {
+      "locale": "pt-BR",
+      "provenance": "fixture_lead_exiled_exchange_a025aeb",
+      "status": "supported",
+      "cases": [
+        {
+          "kind": "priced_with_stash",
+          "direction": "incoming",
+          "line": "2026/12/20 14:05:01 100040 aaa [INFO Client 100] @De CompradorBR: Olá, eu gostaria de comprar o seu item Andvarius listado por 15 Orbe Exaltado na Conquerors of Wraeclast (aba do baú \"Vendas\"; posição: esquerda 5, topo 9)",
+          "expected": { "direction": "incoming", "guild": "", "playerName": "CompradorBR", "itemName": "Andvarius", "priceAmount": 15, "priceCurrency": "exalt", "league": "Conquerors of Wraeclast", "stashTab": "Vendas", "stashX": 5, "stashY": 9 }
+        },
+        {
+          "kind": "bulk",
+          "direction": "outgoing",
+          "line": "2026/12/20 14:05:05 100041 aaa [INFO Client 100] @Para VendedorBR: Olá, gostaria de comprar seus 3 Orbe Divino pelos meus 360 Orbe Exaltado na Conquerors of Wraeclast.",
+          "expected": { "direction": "outgoing", "guild": "", "playerName": "VendedorBR", "itemName": "3 Orbe Divino", "priceAmount": 360, "priceCurrency": "exalt", "league": "Conquerors of Wraeclast", "stashTab": "", "stashX": null, "stashY": null }
+        }
+      ]
+    },
+    {
+      "locale": "ru",
+      "provenance": "fixture_lead_exiled_exchange_a025aeb",
+      "status": "supported",
+      "cases": [
+        {
+          "kind": "priced_with_stash",
+          "direction": "incoming",
+          "line": "2026/12/20 14:06:01 100050 aaa [INFO Client 100] @От кого <Клана> ПокупательРУ: Здравствуйте, хочу купить у вас Охотник за головами за 50 Божественная сфера в лиге Conquerors of Wraeclast (секция \"Продажа\"; позиция: 9 столбец, 4 ряд)",
+          "expected": { "direction": "incoming", "guild": "Клана", "playerName": "ПокупательРУ", "itemName": "Охотник за головами", "priceAmount": 50, "priceCurrency": "divine", "league": "Conquerors of Wraeclast", "stashTab": "Продажа", "stashX": 9, "stashY": 4 }
+        },
+        {
+          "kind": "bulk",
+          "direction": "outgoing",
+          "line": "2026/12/20 14:06:05 100051 aaa [INFO Client 100] @Кому ПродавецРУ: Здравствуйте, хочу купить у вас 3 Божественная сфера за мои 350 Сфера возвышения в лиге Conquerors of Wraeclast.",
+          "expected": { "direction": "outgoing", "guild": "", "playerName": "ПродавецРУ", "itemName": "3 Божественная сфера", "priceAmount": 350, "priceCurrency": "exalt", "league": "Conquerors of Wraeclast", "stashTab": "", "stashX": null, "stashY": null }
+        }
+      ]
+    },
+    {
+      "locale": "ja",
+      "provenance": "fixture_lead_exiled_exchange_a025aeb",
+      "status": "supported",
+      "cases": [
+        {
+          "kind": "priced_with_stash",
+          "direction": "incoming",
+          "line": "2026/12/20 14:07:01 100060 aaa [INFO Client 100] @差出人 購入者JP: こんにちは、Conquerors of Wraeclast リーグで 4 神のオーブ で出品されている アンドヴァリアス を購入したいです (スタッシュタブ \"販売\"; 位置: 左から 2, 上から 6)",
+          "expected": { "direction": "incoming", "guild": "", "playerName": "購入者JP", "itemName": "アンドヴァリアス", "priceAmount": 4, "priceCurrency": "divine", "league": "Conquerors of Wraeclast", "stashTab": "販売", "stashX": 2, "stashY": 6 }
+        },
+        {
+          "kind": "bulk",
+          "direction": "outgoing",
+          "line": "2026/12/20 14:07:05 100061 aaa [INFO Client 100] @宛先 販売者JP: こんにちは、Conquerors of Wraeclast リーグで 2 神のオーブ を 240 高貴なオーブ で購入したいです。",
+          "expected": { "direction": "outgoing", "guild": "", "playerName": "販売者JP", "itemName": "2 神のオーブ", "priceAmount": 240, "priceCurrency": "exalt", "league": "Conquerors of Wraeclast", "stashTab": "", "stashX": null, "stashY": null }
+        }
+      ]
+    },
+    {
+      "locale": "th",
+      "provenance": "fixture_lead_exiled_exchange_a025aeb",
+      "status": "supported",
+      "cases": [
+        {
+          "kind": "priced_with_stash",
+          "direction": "incoming",
+          "line": "2026/12/20 14:08:01 100070 aaa [INFO Client 100] @จาก ผู้ซื้อTH: สวัสดี, ฉันต้องการซื้อ Andvarius ที่ตั้งราคาไว้ 10 Exalted Orb ในลีก Conquerors of Wraeclast (แท็บคลัง \"ขาย\"; ตำแหน่ง: ซ้าย 3, บน 4)",
+          "expected": { "direction": "incoming", "guild": "", "playerName": "ผู้ซื้อTH", "itemName": "Andvarius", "priceAmount": 10, "priceCurrency": "exalt", "league": "Conquerors of Wraeclast", "stashTab": "ขาย", "stashX": 3, "stashY": 4 }
+        },
+        {
+          "kind": "bulk",
+          "direction": "outgoing",
+          "line": "2026/12/20 14:08:05 100071 aaa [INFO Client 100] @ถึง ผู้ขายTH: สวัสดี, ฉันต้องการซื้อ 5 Divine Orb ของคุณด้วย 600 Exalted Orb ของฉันในลีก Conquerors of Wraeclast.",
+          "expected": { "direction": "outgoing", "guild": "", "playerName": "ผู้ขายTH", "itemName": "5 Divine Orb", "priceAmount": 600, "priceCurrency": "exalt", "league": "Conquerors of Wraeclast", "stashTab": "", "stashX": null, "stashY": null }
+        }
+      ]
+    },
+    {
+      "locale": "ko",
+      "provenance": "fixture_lead_exiled_exchange_a025aeb",
+      "status": "supported",
+      "cases": [
+        {
+          "kind": "priced_with_stash",
+          "direction": "incoming",
+          "line": "2026/12/20 14:09:01 100080 aaa [INFO Client 100] @수신 구매자KR: 안녕하세요, Conquerors of Wraeclast (보관함 탭 \"판매\", 위치: 왼쪽 7, 상단 2) 리그에 5 신성한 오브(으)로 올려놓은 앤드바리우스(을)를 구매하고 싶습니다.",
+          "expected": { "direction": "incoming", "guild": "", "playerName": "구매자KR", "itemName": "앤드바리우스", "priceAmount": 5, "priceCurrency": "divine", "league": "Conquerors of Wraeclast", "stashTab": "판매", "stashX": 7, "stashY": 2 }
+        },
+        {
+          "kind": "bulk",
+          "direction": "outgoing",
+          "line": "2026/12/20 14:09:05 100081 aaa [INFO Client 100] @발신 판매자KR: 안녕하세요, Conquerors of Wraeclast 리그에서 내 240 엑잘티드 오브(으)로 당신의 2 신성한 오브(을)를 구매하고 싶습니다.",
+          "expected": { "direction": "outgoing", "guild": "", "playerName": "판매자KR", "itemName": "2 신성한 오브", "priceAmount": 240, "priceCurrency": "exalt", "league": "Conquerors of Wraeclast", "stashTab": "", "stashX": null, "stashY": null }
+        }
+      ]
+    },
+    {
+      "locale": "zh-TW",
+      "provenance": "fixture_lead_exiled_exchange_a025aeb",
+      "status": "supported",
+      "cases": [
+        {
+          "kind": "priced_with_stash",
+          "direction": "incoming",
+          "line": "2026/12/20 14:10:01 100090 aaa [INFO Client 100] @來自 買家TW: 你好，我想購買 獵首 標價 40 神聖石 在 Conquerors of Wraeclast (倉庫頁 \"交易\"; 位置: 左 1, 上 5)",
+          "expected": { "direction": "incoming", "guild": "", "playerName": "買家TW", "itemName": "獵首", "priceAmount": 40, "priceCurrency": "divine", "league": "Conquerors of Wraeclast", "stashTab": "交易", "stashX": 1, "stashY": 5 }
+        },
+        {
+          "kind": "bulk",
+          "direction": "outgoing",
+          "line": "2026/12/20 14:10:05 100091 aaa [INFO Client 100] @向 賣家TW: 你好，我想用 360 崇高石 購買你的 3 神聖石 在 Conquerors of Wraeclast。",
+          "expected": { "direction": "outgoing", "guild": "", "playerName": "賣家TW", "itemName": "3 神聖石", "priceAmount": 360, "priceCurrency": "exalt", "league": "Conquerors of Wraeclast", "stashTab": "", "stashX": null, "stashY": null }
+        }
+      ]
+    },
+    {
+      "locale": "tr",
+      "provenance": "evidence_deficit_no_verified_1_0_envelope",
+      "status": "unavailable_evidence_deficit",
+      "cases": []
+    },
+    {
+      "locale": "zh-CN",
+      "provenance": "evidence_deficit_no_verified_1_0_envelope",
+      "status": "unavailable_evidence_deficit",
+      "cases": []
+    }
+  ],
+  "crossLocaleWhispers": [
+    {
+      "id": "de_env_en_body",
+      "line": "2026/12/20 14:15:01 100100 aaa [INFO Client 100] @Von GermanBuyer: Hi, I would like to buy your Headhunter Heavy Belt listed for 42 divine in Conquerors of Wraeclast (stash tab \"Vault\"; position: left 1, top 1)",
+      "expected": { "direction": "incoming", "playerName": "GermanBuyer", "itemName": "Headhunter Heavy Belt", "priceAmount": 42, "priceCurrency": "divine", "league": "Conquerors of Wraeclast", "stashTab": "Vault", "stashX": 1, "stashY": 1 }
+    },
+    {
+      "id": "ko_env_en_body",
+      "line": "2026/12/20 14:15:02 100101 aaa [INFO Client 100] @수신 KoreanBuyer: Hi, I would like to buy your Ingenuity listed for 18 divine in Conquerors of Wraeclast (stash tab \"Rings\"; position: left 4, top 6)",
+      "expected": { "direction": "incoming", "playerName": "KoreanBuyer", "itemName": "Ingenuity", "priceAmount": 18, "priceCurrency": "divine", "league": "Conquerors of Wraeclast", "stashTab": "Rings", "stashX": 4, "stashY": 6 }
+    },
+    {
+      "id": "ja_env_en_body",
+      "line": "2026/12/20 14:15:03 100102 aaa [INFO Client 100] @宛先 JapaneseSeller: Hi, I would like to buy your Dream Fragments listed for 25 exalted in Conquerors of Wraeclast",
+      "expected": { "direction": "outgoing", "playerName": "JapaneseSeller", "itemName": "Dream Fragments", "priceAmount": 25, "priceCurrency": "exalt", "league": "Conquerors of Wraeclast", "stashTab": "", "stashX": null, "stashY": null }
+    },
+    {
+      "id": "en_env_de_body",
+      "line": "2026/12/20 14:15:04 100103 aaa [INFO Client 100] @From EnglishEnvBuyer: Hallo, ich möchte dein 'Dream Fragments' zum angebotenen Preis von 20 Erhabene Sphäre in Conquerors of Wraeclast kaufen",
+      "expected": { "direction": "incoming", "playerName": "EnglishEnvBuyer", "itemName": "Dream Fragments", "priceAmount": 20, "priceCurrency": "exalt", "league": "Conquerors of Wraeclast", "stashTab": "", "stashX": null, "stashY": null }
+    },
+    {
+      "id": "en_env_ru_body",
+      "line": "2026/12/20 14:15:05 100104 aaa [INFO Client 100] @To RussianSeller: Здравствуйте, хочу купить у вас Astramentis за 12 Божественная сфера в лиге Conquerors of Wraeclast",
+      "expected": { "direction": "outgoing", "playerName": "RussianSeller", "itemName": "Astramentis", "priceAmount": 12, "priceCurrency": "divine", "league": "Conquerors of Wraeclast", "stashTab": "", "stashX": null, "stashY": null }
+    },
+    {
+      "id": "en_env_zh_cn_body",
+      "line": "2026/12/20 14:15:06 100105 aaa [INFO Client 100] @From CNBuyerInGlobal: 你好，我想用 240 崇高石 购买你的 2 神圣石 在 Conquerors of Wraeclast。",
+      "expected": { "direction": "incoming", "playerName": "CNBuyerInGlobal", "itemName": "2 神圣石", "priceAmount": 240, "priceCurrency": "exalt", "league": "Conquerors of Wraeclast", "stashTab": "", "stashX": null, "stashY": null }
+    }
+  ],
+  "casualChatRejections": [
+    "2026/12/20 14:20:00 200001 aaa [INFO Client 100] @From FriendA: Hey man, how much is a divine orb right now?",
+    "2026/12/20 14:20:01 200002 aaa [INFO Client 100] @From FriendB: I want to buy a new bow later",
+    "2026/12/20 14:20:02 200003 aaa [INFO Client 100] @To FriendC: price check? 10 divine maybe?",
+    "2026/12/20 14:20:03 200004 aaa [INFO Client 100] @From HalfTrade: Hi, I would like to buy your Headhunter listed for divine in Conquerors of Wraeclast",
+    "2026/12/20 14:20:04 200005 aaa [INFO Client 100] @From TruncTab: Hi, I would like to buy your Headhunter listed for 10 divine in Conquerors of Wraeclast (stash tab \"Sell\"; position: left 3",
+    "2026/12/20 14:20:05 200006 aaa [INFO Client 100] @From ZeroCoord: Hi, I would like to buy your Headhunter listed for 10 divine in Conquerors of Wraeclast (stash tab \"Sell\"; position: left 0, top 4)",
+    "2026/12/20 14:20:06 200007 aaa [INFO Client 100] @From Overflow: Hi, I would like to buy your Headhunter listed for 999999999999999 divine in Conquerors of Wraeclast",
+    "2026/12/20 14:20:07 200008 aaa [INFO Client 100] #GlobalPlayer: You have entered MapRiverside.",
+    "2026/12/20 14:20:08 200009 aaa [INFO Client 100] &GuildPlayer: Hero (Monk) is now level 90",
+    "2026/12/20 14:20:09 200010 aaa [INFO Client 100] %PartyPlayer: Hero has been slain.",
+    "2026/12/20 14:20:10 200011 aaa [INFO Client 100] @From Spoofer: : You have entered HideoutSummit.",
+    "2026/12/20 14:20:11 200012 aaa [INFO Client 100] @NoDirection: Hi, I would like to buy your Headhunter listed for 5 divine in Conquerors of Wraeclast",
+    "Not a client log line @From Fake: Hi, I would like to buy your Headhunter listed for 5 divine in Conquerors of Wraeclast",
+    "2026/12/20 14:20:13 200014 aaa [INFO Client 100] @От кого Друг: привет, почем дивайн?",
+    "2026/12/20 14:20:14 200015 aaa [INFO Client 100] @수신 친구: 신성한 오브 시세 얼마인가요?"
+  ],
+  "sharedTransitionTrace": [
+    "2026/12/20 10:00:00 300001 aaa [DEBUG Client 100] Generating level 2 area \"G1_2\" with seed 11111",
+    "2026/12/20 10:00:03 300002 aaa [INFO Client 100] [SCENE] Set Source [Clearfell]",
+    "2026/12/20 10:01:00 300003 aaa [DEBUG Client 100] Generating level 31 area \"G2_12\" with seed 22222",
+    "2026/12/20 10:01:02 300004 aaa [INFO Client 100] [SCENE] Set Source [(null)]",
+    "2026/12/20 10:02:00 300005 aaa [DEBUG Client 100] Generating level 52 area \"G5_1\" with seed 33333",
+    "2026/12/20 10:05:00 300006 aaa [DEBUG Client 100] Generating level 65 area \"G_Endgame_Town\" with seed 44444",
+    "2026/12/20 10:06:00 300007 aaa [DEBUG Client 100] Generating level 65 area \"HideoutSummit\" with seed 55555",
+    "2026/12/20 10:06:01 300008 aaa [INFO Client 100] [SCENE] Set Source [Atlas]",
+    "2026/12/20 10:07:00 300009 aaa [DEBUG Client 100] Generating level 79 area \"MapRiverside\" with seed 77777",
+    "2026/12/20 10:07:02 300010 aaa [INFO Client 100] : You have entered Riverside.",
+    "2026/12/20 10:08:00 300011 aaa [INFO Client 100] : HeroOne has been slain.",
+    "2026/12/20 10:08:30 300012 aaa [DEBUG Client 100] Generating level 65 area \"HideoutSummit\" with seed 55555",
+    "2026/12/20 10:09:00 300013 aaa [DEBUG Client 100] Generating level 79 area \"MapRiverside\" with seed 77777",
+    "2026/12/20 10:11:00 300014 aaa [DEBUG Client 100] Generating level 80 area \"MapRiverside\" with seed 88888",
+    "2026/12/20 10:13:00 300015 aaa [DEBUG Client 100] Generating level 82 area \"Conquerors_Castle_Boss\" with seed 99999"
+  ]
+}

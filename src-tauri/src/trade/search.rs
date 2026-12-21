@@ -4,7 +4,10 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::clipboard::{infer_item_category, ParsedPoe2Item, RichItemMetadata};
+use crate::clipboard::{
+    global_trade2_search_origin_for_locale, infer_item_category, unsupported_search_message,
+    ClientLocale, ParsedPoe2Item, RichItemMetadata,
+};
 use crate::economy::normalize::resolve_icon_url;
 use crate::economy::types::CurrencyRates;
 use crate::error::{AppError, AppResult};
@@ -24,7 +27,7 @@ const MAX_PRICE_CHECK_LISTINGS_UNAUTH: usize = 10;
 /// a clean player-facing countdown instead of holding `"Searching..."` open.
 const INTERACTIVE_MAX_RATE_LIMIT_WAIT: Duration = Duration::from_secs(4);
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PriceCheckModFilter {
     pub stat_id: String,
@@ -35,6 +38,14 @@ pub struct PriceCheckModFilter {
     pub enabled: bool,
     pub min: Option<f64>,
     pub max: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub option: Option<serde_json::Value>,
+    #[serde(default)]
+    pub value_capability: crate::clipboard::StatValueCapability,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ambiguous_matches: Vec<crate::clipboard::StatAlternativeMatch>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stat_options: Vec<crate::clipboard::StatOptionEntry>,
     #[serde(default)]
     pub source_mod_index: Option<usize>,
     #[serde(default)]
@@ -98,12 +109,26 @@ pub struct PriceCheckFilterState {
     #[serde(default)]
     pub max_waystone_tier: Option<u32>,
     pub min_waystone_revives: Option<u32>,
+    #[serde(default)]
+    pub max_waystone_revives: Option<u32>,
     pub min_waystone_iir: Option<f64>,
     #[serde(default)]
     pub max_waystone_iir: Option<f64>,
     pub min_waystone_pack_size: Option<f64>,
     #[serde(default)]
     pub max_waystone_pack_size: Option<f64>,
+    #[serde(default)]
+    pub min_waystone_monster_rarity: Option<f64>,
+    #[serde(default)]
+    pub max_waystone_monster_rarity: Option<f64>,
+    #[serde(default)]
+    pub min_waystone_monster_effectiveness: Option<f64>,
+    #[serde(default)]
+    pub max_waystone_monster_effectiveness: Option<f64>,
+    #[serde(default)]
+    pub min_waystone_drop_chance: Option<f64>,
+    #[serde(default)]
+    pub max_waystone_drop_chance: Option<f64>,
     pub min_gem_level: Option<u32>,
     pub min_gem_sockets: Option<u32>,
     /// `"any" | "no" | "yes"`
@@ -169,10 +194,17 @@ impl Default for PriceCheckFilterState {
             min_waystone_tier: None,
             max_waystone_tier: None,
             min_waystone_revives: None,
+            max_waystone_revives: None,
             min_waystone_iir: None,
             max_waystone_iir: None,
             min_waystone_pack_size: None,
             max_waystone_pack_size: None,
+            min_waystone_monster_rarity: None,
+            max_waystone_monster_rarity: None,
+            min_waystone_monster_effectiveness: None,
+            max_waystone_monster_effectiveness: None,
+            min_waystone_drop_chance: None,
+            max_waystone_drop_chance: None,
             min_gem_level: None,
             min_gem_sockets: None,
             corrupted: "any".to_string(),
@@ -197,6 +229,8 @@ pub struct PriceCheckSearchRequest {
     pub filters: PriceCheckFilterState,
     #[serde(default = "default_save_history")]
     pub save_history: bool,
+    #[serde(default)]
+    pub source_locale: ClientLocale,
 }
 
 fn default_save_history() -> bool {
@@ -292,12 +326,13 @@ struct TradeFetchApiResponse {
     result: Vec<Option<Value>>,
 }
 
-/// Resolved filter keys from live `GET /api/trade2/data/filters` (`misc_filters`).
+/// Resolved filter keys from live `GET /api/trade2/data/filters` (`misc_filters` + `map_filters`).
 #[derive(Debug, Clone, Copy)]
 pub struct MiscFilterSchemaKeys<'a> {
     pub fractured: Option<&'a str>,
     pub identified: Option<&'a str>,
     pub unidentified_tier: Option<&'a str>,
+    pub supported_map_filters: Option<&'a HashSet<String>>,
 }
 
 impl Default for MiscFilterSchemaKeys<'_> {
@@ -306,8 +341,70 @@ impl Default for MiscFilterSchemaKeys<'_> {
             fractured: None,
             identified: Some("identified"),
             unidentified_tier: Some("unidentified_tier"),
+            supported_map_filters: None,
         }
     }
+}
+
+/// Validates all 7 Waystone `map_filters` bounds before search dispatch:
+/// rejects NaN, Infinite, negative percentages, or inverted (`min > max`) ranges.
+/// Explicit `0` (e.g. `max_waystone_revives: Some(0)`) is strictly permitted.
+pub fn validate_waystone_map_filters(f: &PriceCheckFilterState) -> AppResult<()> {
+    let check_u32 = |label: &str, lo: Option<u32>, hi: Option<u32>| -> AppResult<()> {
+        if let (Some(a), Some(b)) = (lo, hi) {
+            if a > b {
+                return Err(AppError::InvalidInput(format!(
+                    "Invalid {label} range: min ({a}) cannot exceed max ({b})."
+                )));
+            }
+        }
+        Ok(())
+    };
+    let check_f64 = |label: &str, lo: Option<f64>, hi: Option<f64>| -> AppResult<()> {
+        if let Some(a) = lo {
+            if !a.is_finite() || a < 0.0 {
+                return Err(AppError::InvalidInput(format!(
+                    "Invalid {label} minimum bound."
+                )));
+            }
+        }
+        if let Some(b) = hi {
+            if !b.is_finite() || b < 0.0 {
+                return Err(AppError::InvalidInput(format!(
+                    "Invalid {label} maximum bound."
+                )));
+            }
+        }
+        if let (Some(a), Some(b)) = (lo, hi) {
+            if a > b {
+                return Err(AppError::InvalidInput(format!(
+                    "Invalid {label} range: min ({a}) cannot exceed max ({b})."
+                )));
+            }
+        }
+        Ok(())
+    };
+
+    check_u32("Waystone Tier", f.min_waystone_tier, f.max_waystone_tier)?;
+    check_u32("Waystone Revives", f.min_waystone_revives, f.max_waystone_revives)?;
+    check_f64("Item Rarity", f.min_waystone_iir, f.max_waystone_iir)?;
+    check_f64("Pack Size", f.min_waystone_pack_size, f.max_waystone_pack_size)?;
+    check_f64(
+        "Monster Rarity",
+        f.min_waystone_monster_rarity,
+        f.max_waystone_monster_rarity,
+    )?;
+    check_f64(
+        "Monster Effectiveness",
+        f.min_waystone_monster_effectiveness,
+        f.max_waystone_monster_effectiveness,
+    )?;
+    check_f64(
+        "Waystone Drop Chance",
+        f.min_waystone_drop_chance,
+        f.max_waystone_drop_chance,
+    )?;
+    Ok(())
 }
 
 /// Builds a live-verified PoE 2 `POST /api/trade2/search/poe2/{league}` JSON payload:
@@ -336,10 +433,222 @@ pub fn build_trade2_search_payload_inner(
     )
 }
 
+/// Validates `PriceCheckFilterState` before any network request or rate-limit spend:
+/// - Rejects non-finite or reversed numeric bounds (including Waystone & equipment ranges).
+/// - Rejects enabled rows with blank/unresolved ambiguous stat IDs.
+/// - Rejects missing or non-scalar `option` values on `OptionOnly` stats.
+/// - Rejects explicitly configured `map_filters` keys absent from the active catalog schema.
+pub fn validate_price_check_filters(
+    f: &PriceCheckFilterState,
+    supported_map_filters: Option<&HashSet<String>>,
+) -> AppResult<()> {
+    validate_waystone_map_filters(f)?;
+
+    if let Some(supported) = supported_map_filters {
+        let map_checks: [(&str, &str, bool); 7] = [
+            (
+                "map_tier",
+                "Waystone Tier",
+                f.min_waystone_tier.is_some() || f.max_waystone_tier.is_some(),
+            ),
+            (
+                "map_revives",
+                "Waystone Revives",
+                f.min_waystone_revives.is_some() || f.max_waystone_revives.is_some(),
+            ),
+            (
+                "map_iir",
+                "Waystone Item Rarity",
+                f.min_waystone_iir.is_some() || f.max_waystone_iir.is_some(),
+            ),
+            (
+                "map_packsize",
+                "Waystone Pack Size",
+                f.min_waystone_pack_size.is_some() || f.max_waystone_pack_size.is_some(),
+            ),
+            (
+                "map_rare_monsters",
+                "Waystone Monster Rarity",
+                f.min_waystone_monster_rarity.is_some() || f.max_waystone_monster_rarity.is_some(),
+            ),
+            (
+                "map_magic_monsters",
+                "Waystone Monster Effectiveness",
+                f.min_waystone_monster_effectiveness.is_some()
+                    || f.max_waystone_monster_effectiveness.is_some(),
+            ),
+            (
+                "map_bonus",
+                "Waystone Drop Chance",
+                f.min_waystone_drop_chance.is_some() || f.max_waystone_drop_chance.is_some(),
+            ),
+        ];
+        for (key, label, is_set) in map_checks {
+            if is_set && !supported.contains(key) {
+                return Err(AppError::InvalidInput(format!(
+                    "{label} filter is unavailable in the active trade catalog."
+                )));
+            }
+        }
+    }
+
+    let covered_members: HashSet<usize> = f
+        .combined_mods
+        .iter()
+        .filter(|cf| cf.enabled && (!cf.stat_entries.is_empty() || cf.pseudo_stat_id.is_some()))
+        .flat_map(|cf| cf.member_mod_indices.iter().copied())
+        .collect();
+
+    for mf in &f.mods {
+        if !mf.enabled {
+            continue;
+        }
+        if let Some(src_idx) = mf.source_mod_index {
+            if covered_members.contains(&src_idx) {
+                continue;
+            }
+        }
+        let chosen_id = if mf.use_explicit_stat {
+            mf.explicit_stat_id
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(mf.stat_id.as_str())
+        } else {
+            mf.stat_id.as_str()
+        };
+        if chosen_id.trim().is_empty() {
+            return Err(AppError::InvalidInput(
+                "Resolve or disable ambiguous modifiers before searching.".to_string(),
+            ));
+        }
+        if let Some(lo) = mf.min {
+            if !lo.is_finite() {
+                return Err(AppError::InvalidInput(
+                    "Invalid modifier minimum bound.".to_string(),
+                ));
+            }
+        }
+        if let Some(hi) = mf.max {
+            if !hi.is_finite() {
+                return Err(AppError::InvalidInput(
+                    "Invalid modifier maximum bound.".to_string(),
+                ));
+            }
+        }
+        if let (Some(lo), Some(hi)) = (mf.min, mf.max) {
+            if lo > hi {
+                return Err(AppError::InvalidInput(format!(
+                    "Invalid modifier range: min ({lo}) cannot exceed max ({hi})."
+                )));
+            }
+        }
+        if let Some(ref opt) = mf.option {
+            if !(opt.is_string() || opt.is_number()) {
+                return Err(AppError::InvalidInput(
+                    "Unsupported modifier option value type.".to_string(),
+                ));
+            }
+            if let Some(s) = opt.as_str() {
+                if s.trim().is_empty() {
+                    return Err(AppError::InvalidInput(
+                        "Select a valid modifier option before searching.".to_string(),
+                    ));
+                }
+            }
+            if !mf.stat_options.is_empty() && !mf.stat_options.iter().any(|o| &o.id == opt) {
+                return Err(AppError::InvalidInput(
+                    "Selected modifier option is not in the active trade catalog.".to_string(),
+                ));
+            }
+        } else if mf.value_capability == crate::clipboard::StatValueCapability::OptionOnly {
+            return Err(AppError::InvalidInput(
+                "Select an option for the enabled modifier before searching.".to_string(),
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+/// Canonical single-source stat-row builder used by BOTH enabled-only live Trade2 searches AND
+/// include-disabled Complex Query exports. Honors `value_capability` strictly:
+/// - `PresenceOnly` omits `value` entirely (no `min`/`max`/`option`).
+/// - `Numeric` emits finite `min`/`max` (preserving `0`).
+/// - `OptionOnly` emits declared scalar `value.option` (preserving original JSON number/string type including `0`).
+/// - `NumericAndOption` emits both `value.option` and finite `min`/`max`.
+pub fn build_price_check_stat_filter_row(
+    mf: &PriceCheckModFilter,
+    effectively_enabled: bool,
+    include_disabled: bool,
+) -> Option<Value> {
+    if !effectively_enabled && !include_disabled {
+        return None;
+    }
+    let chosen_id = if mf.use_explicit_stat {
+        mf.explicit_stat_id
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(mf.stat_id.as_str())
+    } else {
+        mf.stat_id.as_str()
+    }
+    .trim();
+    if chosen_id.is_empty() {
+        return None;
+    }
+
+    let mut val_obj = serde_json::Map::new();
+    let numeric_allowed = matches!(
+        mf.value_capability,
+        crate::clipboard::StatValueCapability::Numeric
+            | crate::clipboard::StatValueCapability::NumericAndOption
+    );
+    let option_allowed = matches!(
+        mf.value_capability,
+        crate::clipboard::StatValueCapability::OptionOnly
+            | crate::clipboard::StatValueCapability::NumericAndOption
+    );
+
+    if numeric_allowed {
+        if let Some(min) = mf.min.filter(|v| v.is_finite()) {
+            val_obj.insert("min".to_string(), json!(min));
+        }
+        if let Some(max) = mf.max.filter(|v| v.is_finite()) {
+            val_obj.insert("max".to_string(), json!(max));
+        }
+    }
+    if option_allowed {
+        if let Some(ref opt) = mf.option {
+            let valid_scalar = opt.is_number()
+                || opt.as_str().is_some_and(|s| !s.trim().is_empty());
+            if valid_scalar {
+                val_obj.insert("option".to_string(), opt.clone());
+            }
+        }
+    }
+
+    let mut entry = serde_json::Map::new();
+    entry.insert("id".to_string(), json!(chosen_id));
+    if !val_obj.is_empty() {
+        entry.insert("value".to_string(), Value::Object(val_obj));
+    }
+    entry.insert("disabled".to_string(), json!(!effectively_enabled));
+    Some(Value::Object(entry))
+}
+
 pub fn build_trade2_search_payload_with_schema(
     req: &PriceCheckSearchRequest,
     force_combined_count_mode: bool,
     misc_keys: MiscFilterSchemaKeys<'_>,
+) -> Value {
+    build_trade2_search_payload_with_options(req, force_combined_count_mode, misc_keys, false)
+}
+
+pub fn build_trade2_search_payload_with_options(
+    req: &PriceCheckSearchRequest,
+    force_combined_count_mode: bool,
+    misc_keys: MiscFilterSchemaKeys<'_>,
+    include_disabled_mods: bool,
 ) -> Value {
     let item = &req.parsed_item;
     let f = &req.filters;
@@ -363,7 +672,14 @@ pub fn build_trade2_search_payload_with_schema(
             query.insert("name".to_string(), json!(item.name.trim()));
         }
         if !item.base_type.trim().is_empty() {
-            query.insert("type".to_string(), json!(item.base_type.trim()));
+            if let Some(disc) = item.disc.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                query.insert(
+                    "type".to_string(),
+                    json!({ "option": item.base_type.trim(), "discriminator": disc }),
+                );
+            } else {
+                query.insert("type".to_string(), json!(item.base_type.trim()));
+            }
         }
     } else if is_currency_or_gem {
         let target = if !item.base_type.trim().is_empty() {
@@ -388,42 +704,18 @@ pub fn build_trade2_search_payload_with_schema(
         .flat_map(|cf| cf.member_mod_indices.iter().copied())
         .collect();
 
-    // Stat filters (`and` group)
+    // Stat filters (`and` group) — single unified row builder for live POST and editor export
     let mut stat_filters: Vec<Value> = Vec::new();
     for mf in &f.mods {
-        if !mf.enabled {
-            continue;
+        let covered = mf
+            .source_mod_index
+            .is_some_and(|src_idx| covered_members.contains(&src_idx));
+        let effectively_enabled = mf.enabled && !covered;
+        if let Some(row) =
+            build_price_check_stat_filter_row(mf, effectively_enabled, include_disabled_mods)
+        {
+            stat_filters.push(row);
         }
-        if let Some(src_idx) = mf.source_mod_index {
-            if covered_members.contains(&src_idx) {
-                continue;
-            }
-        }
-        let chosen_id = if mf.use_explicit_stat {
-            mf.explicit_stat_id
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .unwrap_or(mf.stat_id.as_str())
-        } else {
-            mf.stat_id.as_str()
-        };
-        if chosen_id.trim().is_empty() {
-            continue;
-        }
-        let mut val_obj = serde_json::Map::new();
-        if let Some(min) = mf.min.filter(|v| v.is_finite()) {
-            val_obj.insert("min".to_string(), json!(min));
-        }
-        if let Some(max) = mf.max.filter(|v| v.is_finite()) {
-            val_obj.insert("max".to_string(), json!(max));
-        }
-        let mut entry = serde_json::Map::new();
-        entry.insert("id".to_string(), json!(chosen_id));
-        if !val_obj.is_empty() {
-            entry.insert("value".to_string(), Value::Object(val_obj));
-        }
-        entry.insert("disabled".to_string(), json!(false));
-        stat_filters.push(Value::Object(entry));
     }
 
     // Emit official `pseudo.pseudo_*` totals (and single-group same-stat merges) directly into
@@ -546,19 +838,61 @@ pub fn build_trade2_search_payload_with_schema(
         );
     }
 
-    // 3. map_filters (Waystones)
+    // 3. map_filters (Waystones — exact 7-field live GGG mapping; permits explicit 0 and checks active schema!)
     let mut map_f = serde_json::Map::new();
-    insert_range_u32(&mut map_f, "map_tier", f.min_waystone_tier, f.max_waystone_tier);
-    if let Some(rev) = f.min_waystone_revives {
-        map_f.insert("map_revives".to_string(), json!({ "min": rev }));
+    let map_key_supported = |k: &str| -> bool {
+        misc_keys
+            .supported_map_filters
+            .map(|set| set.contains(k))
+            .unwrap_or(true)
+    };
+    if map_key_supported("map_tier") {
+        insert_map_range_u32(&mut map_f, "map_tier", f.min_waystone_tier, f.max_waystone_tier, false);
     }
-    insert_range_f64(&mut map_f, "map_iir", f.min_waystone_iir, f.max_waystone_iir);
-    insert_range_f64(
-        &mut map_f,
-        "map_packsize",
-        f.min_waystone_pack_size,
-        f.max_waystone_pack_size,
-    );
+    if map_key_supported("map_revives") {
+        insert_map_range_u32(
+            &mut map_f,
+            "map_revives",
+            f.min_waystone_revives,
+            f.max_waystone_revives,
+            true,
+        );
+    }
+    if map_key_supported("map_iir") {
+        insert_map_range_f64(&mut map_f, "map_iir", f.min_waystone_iir, f.max_waystone_iir);
+    }
+    if map_key_supported("map_packsize") {
+        insert_map_range_f64(
+            &mut map_f,
+            "map_packsize",
+            f.min_waystone_pack_size,
+            f.max_waystone_pack_size,
+        );
+    }
+    if map_key_supported("map_rare_monsters") {
+        insert_map_range_f64(
+            &mut map_f,
+            "map_rare_monsters",
+            f.min_waystone_monster_rarity,
+            f.max_waystone_monster_rarity,
+        );
+    }
+    if map_key_supported("map_magic_monsters") {
+        insert_map_range_f64(
+            &mut map_f,
+            "map_magic_monsters",
+            f.min_waystone_monster_effectiveness,
+            f.max_waystone_monster_effectiveness,
+        );
+    }
+    if map_key_supported("map_bonus") {
+        insert_map_range_f64(
+            &mut map_f,
+            "map_bonus",
+            f.min_waystone_drop_chance,
+            f.max_waystone_drop_chance,
+        );
+    }
     if !map_f.is_empty() {
         filters.insert(
             "map_filters".to_string(),
@@ -658,6 +992,66 @@ pub fn build_trade2_search_payload_with_schema(
     })
 }
 
+fn insert_map_range_u32(
+    map: &mut serde_json::Map<String, Value>,
+    key: &str,
+    min_opt: Option<u32>,
+    max_opt: Option<u32>,
+    allow_zero: bool,
+) {
+    let valid_min = min_opt.filter(|v| allow_zero || *v > 0);
+    let valid_max = max_opt.filter(|v| allow_zero || *v > 0);
+    if let (Some(a), Some(b)) = (valid_min, valid_max) {
+        if a > b {
+            return;
+        }
+    }
+    let mut obj = serde_json::Map::new();
+    if let Some(v) = valid_min {
+        obj.insert("min".to_string(), json!(v));
+    }
+    if let Some(v) = valid_max {
+        obj.insert("max".to_string(), json!(v));
+    }
+    if !obj.is_empty() {
+        map.insert(key.to_string(), Value::Object(obj));
+    }
+}
+
+fn insert_map_range_f64(
+    map: &mut serde_json::Map<String, Value>,
+    key: &str,
+    min_opt: Option<f64>,
+    max_opt: Option<f64>,
+) {
+    let valid_min = min_opt.filter(|n| n.is_finite() && *n >= 0.0);
+    let valid_max = max_opt.filter(|n| n.is_finite() && *n >= 0.0);
+    if let (Some(a), Some(b)) = (valid_min, valid_max) {
+        if a > b {
+            return;
+        }
+    }
+    let json_num = |v: f64| -> Value {
+        let rounded = v.round();
+        if (v - rounded).abs() < 1e-9 && rounded >= (i64::MIN as f64) && rounded <= (i64::MAX as f64)
+        {
+            json!(rounded as i64)
+        } else {
+            json!(v)
+        }
+    };
+    let mut obj = serde_json::Map::new();
+    if let Some(v) = valid_min {
+        obj.insert("min".to_string(), json_num(v));
+    }
+    if let Some(v) = valid_max {
+        obj.insert("max".to_string(), json_num(v));
+    }
+    if !obj.is_empty() {
+        map.insert(key.to_string(), Value::Object(obj));
+    }
+}
+
 fn insert_range_f64(
     map: &mut serde_json::Map<String, Value>,
     key: &str,
@@ -712,17 +1106,51 @@ fn insert_range_u32(
     }
 }
 
-pub fn build_trade2_public_url(league: &str, query_id: &str) -> String {
+pub fn build_trade2_public_url_for_origin(origin: &str, league: &str, query_id: &str) -> String {
+    let base = origin.trim_end_matches('/');
     let enc_league = encode_path_segment(league);
-    format!("https://www.pathofexile.com/trade2/search/poe2/{enc_league}/{query_id}")
+    format!("{base}/trade2/search/poe2/{enc_league}/{query_id}")
+}
+
+pub fn build_trade2_public_url(league: &str, query_id: &str) -> String {
+    build_trade2_public_url_for_origin("https://www.pathofexile.com", league, query_id)
+}
+
+/// Builds a durable PoE 2 Trade website URL carrying `?q=<query_json>` on an explicit approved
+/// origin so opening the link in an external browser preserves locale, league, and filters.
+pub fn build_trade2_query_url_for_origin(origin: &str, league: &str, query_json: &str) -> String {
+    let base = origin.trim_end_matches('/');
+    let enc_league = encode_path_segment(league);
+    let enc_q = encode_path_segment(query_json);
+    format!("{base}/trade2/search/poe2/{enc_league}?q={enc_q}")
 }
 
 /// Builds a durable PoE 2 Trade website URL carrying `?q=<query_json>` so opening the link
 /// in an external browser never fails with "The search is no longer valid".
 pub fn build_trade2_query_url(league: &str, query_json: &str) -> String {
-    let enc_league = encode_path_segment(league);
-    let enc_q = encode_path_segment(query_json);
-    format!("https://www.pathofexile.com/trade2/search/poe2/{enc_league}?q={enc_q}")
+    build_trade2_query_url_for_origin("https://www.pathofexile.com", league, query_json)
+}
+
+/// Builds the canonical PoE 2 Trade website URL for an approved origin, encoding `league` and
+/// `query_json` as separate URL components once:
+/// - Always prefers `?q=` when length <= 1,900 chars.
+/// - Over 1,900 chars, reuses `matching_query_id` ONLY when provided (caller guarantees exact
+///   final body + origin + realm + league match); otherwise preserves the full `?q=` without
+///   truncation (including on first empty 429).
+pub fn build_safe_trade2_url_for_origin(
+    origin: &str,
+    league: &str,
+    matching_query_id: Option<&str>,
+    query_json: &str,
+) -> String {
+    let q_url = build_trade2_query_url_for_origin(origin, league, query_json);
+    if q_url.len() <= 1900 {
+        return q_url;
+    }
+    if let Some(qid) = matching_query_id.map(str::trim).filter(|s| !s.is_empty()) {
+        return build_trade2_public_url_for_origin(origin, league, qid);
+    }
+    q_url
 }
 
 pub(crate) fn encode_path_segment(seg: &str) -> String {
@@ -783,6 +1211,7 @@ pub async fn run_live_trade2_search_with_schema(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)]
 pub async fn run_live_trade2_search_with_misc_schema(
     ggg_client: &GggHttpClient,
     limiter: &GggRateLimiter,
@@ -792,6 +1221,32 @@ pub async fn run_live_trade2_search_with_misc_schema(
     extra_currency_exalt: &HashMap<String, f64>,
     misc_keys: MiscFilterSchemaKeys<'_>,
 ) -> AppResult<PriceCheckSearchResponse> {
+    let (resp, _) = run_live_trade2_search_with_misc_schema_and_harvest(
+        ggg_client,
+        limiter,
+        cookie_header,
+        req,
+        rates,
+        extra_currency_exalt,
+        misc_keys,
+    )
+    .await?;
+    Ok(resp)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn run_live_trade2_search_with_misc_schema_and_harvest(
+    ggg_client: &GggHttpClient,
+    limiter: &GggRateLimiter,
+    cookie_header: Option<&str>,
+    req: &PriceCheckSearchRequest,
+    rates: &CurrencyRates,
+    extra_currency_exalt: &HashMap<String, f64>,
+    misc_keys: MiscFilterSchemaKeys<'_>,
+) -> AppResult<(
+    PriceCheckSearchResponse,
+    Vec<crate::trade::unique_icons::HarvestedUniqueIcon>,
+)> {
     let has_active_weight_combined = req.filters.combined_mods.iter().any(|c| {
         if !c.enabled || c.mode.eq_ignore_ascii_case("count") {
             return false;
@@ -807,16 +1262,37 @@ pub async fn run_live_trade2_search_with_misc_schema(
         !uses_direct_stat && !c.stat_entries.is_empty()
     });
 
+    // Short-circuit unsupported locales (`tr`) or separate regional markets (`zh-TW`, `zh-CN`)
+    // BEFORE burning any rate-limit budget or making any outbound network calls.
+    let Some(origin) = global_trade2_search_origin_for_locale(req.source_locale) else {
+        return Err(AppError::InvalidInput(
+            unsupported_search_message(req.source_locale).unwrap_or_else(|| {
+                "Price Check cannot search this game language on the global league.".to_string()
+            }),
+        ));
+    };
+
+    // Exact-origin credential binding: `www.pathofexile.com` session cookies ONLY go to exact
+    // `https://www.pathofexile.com`, NEVER to localized subdomains (`de.`, `fr.`, `jp.`) or Kakao.
+    let effective_cookie = if crate::net::ggg_client::is_www_session_origin(origin) {
+        cookie_header
+    } else {
+        None
+    };
+
+    // Validate Waystone, stat bounds, ambiguous rows, options & active map schema BEFORE spending any quota.
+    validate_price_check_filters(&req.filters, misc_keys.supported_map_filters)?;
+
     let sign_in_error = || AppError::InvalidInput(
         "Sign in to use Weighted Sum or switch to Count and search again.".into(),
     );
-    if has_active_weight_combined && cookie_header.is_none() {
+    if has_active_weight_combined && effective_cookie.is_none() {
         return Err(sign_in_error());
     }
     let payload = build_trade2_search_payload_with_schema(req, false, misc_keys);
     let query_json = serde_json::to_string(&payload)?;
     let enc_league = encode_path_segment(&req.league);
-    let search_url = format!("https://www.pathofexile.com/api/trade2/search/poe2/{enc_league}");
+    let search_url = format!("{origin}/api/trade2/search/poe2/{enc_league}");
 
     let mut fallback_warning: Option<String> = None;
 
@@ -824,21 +1300,24 @@ pub async fn run_live_trade2_search_with_misc_schema(
     // our interactive wait budget — fail fast with a clean countdown before POSTing.
     let fetch_wait = limiter.peek_wait_secs("trade2:fetch").await;
     if fetch_wait > INTERACTIVE_MAX_RATE_LIMIT_WAIT.as_secs() {
-        let trade_url = build_trade2_query_url(&req.league, &query_json);
-        return Ok(PriceCheckSearchResponse {
-            league: req.league.clone(),
-            query_id: String::new(),
-            trade_url,
-            total_matches: 0,
-            fetched_count: 0,
-            stats: compute_price_stats(&[], rates.divine_to_exalt),
-            listings: Vec::new(),
-            resolved_icon_url: String::new(),
-            query_json,
-            warning: Some(format!("Trade API busy — ready in {fetch_wait}s")),
-            rate_limited: true,
-            retry_after_secs: Some(fetch_wait),
-        });
+        let trade_url = build_safe_trade2_url_for_origin(origin, &req.league, None, &query_json);
+        return Ok((
+            PriceCheckSearchResponse {
+                league: req.league.clone(),
+                query_id: String::new(),
+                trade_url,
+                total_matches: 0,
+                fetched_count: 0,
+                stats: compute_price_stats(&[], rates.divine_to_exalt),
+                listings: Vec::new(),
+                resolved_icon_url: String::new(),
+                query_json,
+                warning: Some(format!("Trade is busy — ready in {fetch_wait}s")),
+                rate_limited: true,
+                retry_after_secs: Some(fetch_wait),
+            },
+            Vec::new(),
+        ));
     }
 
     let search_resp = match ggg_client
@@ -846,7 +1325,7 @@ pub async fn run_live_trade2_search_with_misc_schema(
             limiter,
             "trade2:search",
             &search_url,
-            cookie_header,
+            effective_cookie,
             &payload,
             INTERACTIVE_MAX_RATE_LIMIT_WAIT,
         )
@@ -857,21 +1336,24 @@ pub async fn run_live_trade2_search_with_misc_schema(
             retry_after_secs,
             message,
         }) => {
-            let trade_url = build_trade2_query_url(&req.league, &query_json);
-            return Ok(PriceCheckSearchResponse {
-                league: req.league.clone(),
-                query_id: String::new(),
-                trade_url,
-                total_matches: 0,
-                fetched_count: 0,
-                stats: compute_price_stats(&[], rates.divine_to_exalt),
-                listings: Vec::new(),
-                resolved_icon_url: String::new(),
-                query_json,
-                warning: Some(message),
-                rate_limited: true,
-                retry_after_secs: Some(retry_after_secs),
-            });
+            let trade_url = build_trade2_query_url_for_origin(origin, &req.league, &query_json);
+            return Ok((
+                PriceCheckSearchResponse {
+                    league: req.league.clone(),
+                    query_id: String::new(),
+                    trade_url,
+                    total_matches: 0,
+                    fetched_count: 0,
+                    stats: compute_price_stats(&[], rates.divine_to_exalt),
+                    listings: Vec::new(),
+                    resolved_icon_url: String::new(),
+                    query_json,
+                    warning: Some(message),
+                    rate_limited: true,
+                    retry_after_secs: Some(retry_after_secs),
+                },
+                Vec::new(),
+            ));
         }
         Err(err) if has_active_weight_combined && is_unauth_weight_rejection(&err.to_string()) => {
             return Err(sign_in_error());
@@ -891,30 +1373,33 @@ pub async fn run_live_trade2_search_with_misc_schema(
     let search_parsed: TradeSearchApiResponse = serde_json::from_str(&search_resp.body)
         .map_err(|e| AppError::Network(format!("Invalid GGG trade2 search JSON: {e}")))?;
 
-    let candidate_q_url = build_trade2_query_url(&req.league, &query_json);
+    let candidate_q_url = build_trade2_query_url_for_origin(origin, &req.league, &query_json);
     let trade_url = if candidate_q_url.len() <= 1900 {
         candidate_q_url
     } else {
-        build_trade2_public_url(&req.league, &search_parsed.id)
+        build_trade2_public_url_for_origin(origin, &req.league, &search_parsed.id)
     };
     if search_parsed.total == 0 || search_parsed.result.is_empty() {
-        return Ok(PriceCheckSearchResponse {
-            league: req.league.clone(),
-            query_id: search_parsed.id,
-            trade_url,
-            total_matches: 0,
-            fetched_count: 0,
-            stats: compute_price_stats(&[], rates.divine_to_exalt),
-            listings: Vec::new(),
-            resolved_icon_url: String::new(),
-            query_json,
-            warning: fallback_warning,
-            rate_limited: false,
-            retry_after_secs: None,
-        });
+        return Ok((
+            PriceCheckSearchResponse {
+                league: req.league.clone(),
+                query_id: search_parsed.id,
+                trade_url,
+                total_matches: 0,
+                fetched_count: 0,
+                stats: compute_price_stats(&[], rates.divine_to_exalt),
+                listings: Vec::new(),
+                resolved_icon_url: String::new(),
+                query_json,
+                warning: fallback_warning,
+                rate_limited: false,
+                retry_after_secs: None,
+            },
+            Vec::new(),
+        ));
     }
 
-    let max_listings = if cookie_header.is_some() {
+    let max_listings = if effective_cookie.is_some() {
         MAX_PRICE_CHECK_LISTINGS_AUTH
     } else {
         MAX_PRICE_CHECK_LISTINGS_UNAUTH
@@ -926,6 +1411,7 @@ pub async fn run_live_trade2_search_with_misc_schema(
         .collect();
 
     let mut listings = Vec::with_capacity(take_ids.len());
+    let mut harvested_icons = Vec::new();
     let mut resolved_icon_url = String::new();
     let mut fetch_rate_limited = false;
     let mut fetch_retry_secs: Option<u64> = None;
@@ -933,7 +1419,7 @@ pub async fn run_live_trade2_search_with_misc_schema(
     for chunk in take_ids.chunks(10) {
         let joined = chunk.join(",");
         let fetch_url = format!(
-            "https://www.pathofexile.com/api/trade2/fetch/{joined}?query={}&realm=poe2",
+            "{origin}/api/trade2/fetch/{joined}?query={}&realm=poe2",
             search_parsed.id
         );
         let fetch_resp = match ggg_client
@@ -941,7 +1427,7 @@ pub async fn run_live_trade2_search_with_misc_schema(
                 limiter,
                 "trade2:fetch",
                 &fetch_url,
-                cookie_header,
+                effective_cookie,
                 INTERACTIVE_MAX_RATE_LIMIT_WAIT,
             )
             .await
@@ -978,6 +1464,12 @@ pub async fn run_live_trade2_search_with_misc_schema(
             let Some(entry) = entry_opt else {
                 continue;
             };
+            // Harvest validated identified Unique artwork BEFORE price filtering!
+            if let Some(h) =
+                crate::trade::unique_icons::extract_identified_unique_icon_from_trade_entry(&entry)
+            {
+                harvested_icons.push(h);
+            }
             if let Some(row) = parse_trade2_listing_row(&entry, rates, extra_currency_exalt) {
                 if resolved_icon_url.is_empty() && !row.icon_url.is_empty() {
                     resolved_icon_url = row.icon_url.clone();
@@ -1002,20 +1494,23 @@ pub async fn run_live_trade2_search_with_misc_schema(
 
     let stats = compute_price_stats_from_listings(&listings, rates.divine_to_exalt);
 
-    Ok(PriceCheckSearchResponse {
-        league: req.league.clone(),
-        query_id: search_parsed.id,
-        trade_url,
-        total_matches: search_parsed.total,
-        fetched_count: listings.len(),
-        stats,
-        listings,
-        resolved_icon_url,
-        query_json,
-        warning: fallback_warning,
-        rate_limited: fetch_rate_limited,
-        retry_after_secs: fetch_retry_secs,
-    })
+    Ok((
+        PriceCheckSearchResponse {
+            league: req.league.clone(),
+            query_id: search_parsed.id,
+            trade_url,
+            total_matches: search_parsed.total,
+            fetched_count: listings.len(),
+            stats,
+            listings,
+            resolved_icon_url,
+            query_json,
+            warning: fallback_warning,
+            rate_limited: fetch_rate_limited,
+            retry_after_secs: fetch_retry_secs,
+        },
+        harvested_icons,
+    ))
 }
 
 pub fn parse_trade2_listing_row(
@@ -1250,10 +1745,16 @@ fn route_trade_mod_array(
         let raw_text = if let Some(s) = entry.as_str() {
             s
         } else if let Some(obj) = entry.as_object() {
+            let hash_domain = obj
+                .get("hash")
+                .or_else(|| obj.get("id"))
+                .and_then(Value::as_str)
+                .and_then(|s| s.strip_prefix("stat.").unwrap_or(s).split_once('.').map(|(d, _)| d.to_ascii_lowercase()));
             let domain = obj
                 .get("domain")
                 .and_then(Value::as_str)
-                .map(|s| s.trim().to_ascii_lowercase());
+                .map(|s| s.trim().to_ascii_lowercase())
+                .or(hash_domain);
             match domain.as_deref() {
                 Some("fractured") => bucket = "fractured",
                 Some("desecrated") => bucket = "desecrated",
@@ -1360,6 +1861,16 @@ fn build_rich_meta_from_trade_item(item: &Value, item_quality: Option<i32>) -> R
     route_trade_mod_array(item.get("desecratedMods"), "desecrated", &mut mods);
 
     let mut props = format_trade2_properties(item.get("properties"));
+    for skill in format_trade2_properties(item.get("grantedSkills")) {
+        let formatted = if skill.to_ascii_lowercase().starts_with("grants skill:") {
+            skill
+        } else {
+            format!("Grants Skill: {skill}")
+        };
+        if !props.iter().any(|p| p == &formatted) {
+            props.push(formatted);
+        }
+    }
     let twice_corrupted = item
         .get("twiceCorrupted")
         .and_then(Value::as_bool)
@@ -1629,10 +2140,12 @@ mod tests {
                     max: None,
                     source_mod_index: None,
                     is_fractured_twin: false,
+                    ..Default::default()
                 }],
                 ..Default::default()
             },
             save_history: false,
+            source_locale: ClientLocale::En,
         };
 
         let payload = build_trade2_search_payload(&rare_req);
@@ -1704,6 +2217,7 @@ mod tests {
             parsed_item: charm,
             filters: PriceCheckFilterState::default(),
             save_history: false,
+            source_locale: ClientLocale::En,
         };
         let magic_payload = build_trade2_search_payload(&magic_req);
         assert!(magic_payload["query"].get("name").is_none());
@@ -1720,6 +2234,7 @@ mod tests {
             parsed_item: hh,
             filters: PriceCheckFilterState::default(),
             save_history: false,
+            source_locale: ClientLocale::En,
         };
         let uniq_payload = build_trade2_search_payload(&uniq_req);
         assert_eq!(uniq_payload["query"]["name"], "Headhunter");
@@ -1798,12 +2313,14 @@ mod tests {
             max: None,
             source_mod_index: Some(0),
             is_fractured_twin: false,
+            ..Default::default()
         });
         let req = PriceCheckSearchRequest {
             league: "Standard".to_string(),
             parsed_item: parsed,
             filters,
             save_history: false,
+            source_locale: ClientLocale::En,
         };
         let payload = build_trade2_search_payload(&req);
         let stat_entry = &payload["query"]["stats"][0]["filters"][0];
@@ -1854,6 +2371,7 @@ mod tests {
             max: None,
             source_mod_index: Some(0),
             is_fractured_twin: false,
+            ..Default::default()
         });
         filters.mods.push(PriceCheckModFilter {
             stat_id: "explicit.stat_3372524247".to_string(),
@@ -1864,6 +2382,7 @@ mod tests {
             max: None,
             source_mod_index: Some(1),
             is_fractured_twin: false,
+            ..Default::default()
         });
         filters.mods.push(PriceCheckModFilter {
             stat_id: "explicit.stat_3299347043".to_string(),
@@ -1874,6 +2393,7 @@ mod tests {
             max: None,
             source_mod_index: Some(2),
             is_fractured_twin: false,
+            ..Default::default()
         });
 
         let ring_req = PriceCheckSearchRequest {
@@ -1881,6 +2401,7 @@ mod tests {
             parsed_item: ring,
             filters,
             save_history: false,
+            source_locale: ClientLocale::En,
         };
         let ring_payload = build_trade2_search_payload(&ring_req);
         let stats_arr = ring_payload["query"]["stats"].as_array().unwrap();
@@ -1916,6 +2437,7 @@ mod tests {
                 ..Default::default()
             },
             save_history: false,
+            source_locale: ClientLocale::En,
         });
         assert_eq!(belt_payload["query"]["stats"][0]["filters"][0]["id"], PSEUDO_TOTAL_LIFE);
 
@@ -1941,6 +2463,7 @@ mod tests {
                 ..Default::default()
             },
             save_history: false,
+            source_locale: ClientLocale::En,
         };
         let weight_payload = build_trade2_search_payload_inner(&gold_req, false, None);
         assert_eq!(weight_payload["query"]["stats"][0]["filters"].as_array().unwrap().len(), 0);
@@ -2003,10 +2526,12 @@ mod tests {
                     max: None,
                     source_mod_index: Some(0),
                     is_fractured_twin: false,
+                    ..Default::default()
                 }],
                 ..Default::default()
             },
             save_history: false,
+            source_locale: ClientLocale::En,
         };
 
         // Even under force_combined_count_mode = true (unauthenticated retry), pseudo_total_elemental_resistance
@@ -2045,6 +2570,7 @@ mod tests {
                 ..Default::default()
             },
             save_history: false,
+            source_locale: ClientLocale::En,
         });
         let ring_filter = &ring_payload["query"]["stats"][0]["filters"][0];
         assert_eq!(ring_filter["id"], PSEUDO_TOTAL_ELE_RES);
@@ -2070,10 +2596,12 @@ mod tests {
                     max: None,
                     source_mod_index: Some(0),
                     is_fractured_twin: false,
+                    ..Default::default()
                 }],
                 ..Default::default()
             },
             save_history: false,
+            source_locale: ClientLocale::En,
         });
         let manual_filters = manual_payload["query"]["stats"][0]["filters"].as_array().unwrap();
         assert_eq!(manual_filters.len(), 1);
@@ -2100,6 +2628,7 @@ mod tests {
                 ..Default::default()
             },
             save_history: false,
+            source_locale: ClientLocale::En,
         };
         let p1 = build_trade2_search_payload_inner(&disambig_req, false, None);
         assert_eq!(p1["query"]["name"], "From Nothing");
@@ -2128,6 +2657,7 @@ mod tests {
                 ..Default::default()
             },
             save_history: false,
+            source_locale: ClientLocale::En,
         };
         let p2 = build_trade2_search_payload_inner(&any_req, false, None);
         assert!(p2["query"].get("name").is_none());
@@ -2157,6 +2687,7 @@ mod tests {
                     ..Default::default()
                 },
                 save_history: false,
+                source_locale: ClientLocale::En,
             },
             false,
             None,
@@ -2175,6 +2706,7 @@ mod tests {
                     ..Default::default()
                 },
                 save_history: false,
+                source_locale: ClientLocale::En,
             },
             false,
             None,
@@ -2190,6 +2722,7 @@ mod tests {
                     ..Default::default()
                 },
                 save_history: false,
+                source_locale: ClientLocale::En,
             },
             false,
             None,

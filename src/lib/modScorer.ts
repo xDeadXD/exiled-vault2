@@ -389,6 +389,14 @@ export function scoreItemDev(
     };
   }
 
+const HEADHUNTER_STEALING_ENCHANT_ID_SET = new Set([
+  "enchant.stat_1030618737",
+  "enchant.stat_507999380",
+  "enchant.stat_4029996157",
+  "enchant.stat_1263439668",
+  "enchant.stat_3139889462",
+]);
+
   if (item.rarity === "Unique") {
     const selectedModIndices: number[] = [];
     const modScores: ModScoreDetail[] = [];
@@ -396,15 +404,22 @@ export function scoreItemDev(
     let score = 45;
     item.mods.forEach((m, idx) => {
       const isPipe = Boolean(m.statId?.includes("|"));
+      const isHhSteal = Boolean(m.statId && HEADHUNTER_STEALING_ENCHANT_ID_SET.has(m.statId));
       const isDes = m.group === "desecrated";
-      const autoSel = isPipe || (isDes && selectedModIndices.length < 2);
+      const autoSel = isPipe || isHhSteal || (isDes && selectedModIndices.length < 2);
       if (autoSel) selectedModIndices.push(idx);
       modScores.push({
         modIndex: idx,
         filterIndex: filterIdxByMod[idx],
-        weight: isPipe ? 92 : isDes ? 76 : 40,
+        weight: isPipe ? 92 : isHhSteal ? 90 : isDes ? 76 : 40,
         autoSelected: autoSel,
-        reason: isPipe ? "Variant-defining Unique mod" : isDes ? "Desecrated Unique mod" : null,
+        reason: isPipe
+          ? "Variant-defining Unique mod"
+          : isHhSteal
+            ? "Headhunter Corruption Enchant"
+            : isDes
+              ? "Desecrated Unique mod"
+              : null,
         isRedundantWithAggregate: false,
         isDeadMod: false,
         discreteExactMin: false,
@@ -952,7 +967,10 @@ export function applyCouldValueToFiltersTs(
     if (d.filterIndex === null || !next.mods[d.filterIndex]) continue;
     if (d.autoSelected) {
       next.mods[d.filterIndex].enabled = true;
-      const rawVal = item.mods[d.modIndex]?.primaryValue ?? null;
+      const mod = item.mods[d.modIndex];
+      const cap = mod?.valueCapability ?? next.mods[d.filterIndex].valueCapability;
+      const rawVal =
+        cap === "presenceOnly" || cap === "optionOnly" ? null : (mod?.primaryValue ?? null);
       if (rawVal !== null) {
         next.mods[d.filterIndex].min = d.discreteExactMin
           ? rawVal

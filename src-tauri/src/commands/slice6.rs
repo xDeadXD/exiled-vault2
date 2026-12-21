@@ -5,8 +5,8 @@ use crate::db::{Database, UpsertWaystoneRegexPreset, WaystoneRegexPresetRecord};
 use crate::error::AppResult;
 use crate::obs::{ObsRuntimeStatus, ObsService, ObsTestResult};
 use crate::waystone::{
-    compile_waystone_regex, CompiledWaystoneRegex, WaystoneCatalog, WaystoneRegexSelection,
-    WaystoneService,
+    compile_waystone_regex, compile_waystone_regex_for_locale, CompiledWaystoneRegex,
+    WaystoneCatalog, WaystoneRegexSelection, WaystoneService,
 };
 
 #[tauri::command]
@@ -16,11 +16,13 @@ pub fn waystone_get_catalog(waystone: State<'_, WaystoneService>) -> WaystoneCat
 
 #[tauri::command]
 pub fn waystone_compile_regex(
+    db: State<'_, Database>,
     waystone: State<'_, WaystoneService>,
     selection: WaystoneRegexSelection,
 ) -> CompiledWaystoneRegex {
     let catalog = waystone.load_catalog();
-    compile_waystone_regex(&catalog, &selection)
+    let lang = db.get_settings().ok().map(|s| s.game_language);
+    compile_waystone_regex_for_locale(&catalog, &selection, lang.as_deref())
 }
 
 #[tauri::command]

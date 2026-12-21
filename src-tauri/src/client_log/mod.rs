@@ -1,5 +1,8 @@
 pub mod detect;
+pub mod locales;
 pub mod parser;
+pub mod transitions;
+pub mod whispers;
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -18,6 +21,7 @@ use crate::client_log::parser::{
     compile_custom_whisper_regexes, extract_log_date_prefix, hydrate_state_from_tail_bytes,
     parse_client_log_line, parse_ui_scene_overlay_transition, ClientLogEvent, HydratedLogState,
 };
+use crate::client_log::transitions::ZoneTransitionReducer;
 use crate::db::{unix_timestamp, Database};
 use crate::error::{AppError, AppResult};
 
@@ -140,9 +144,39 @@ impl ClientLogService {
             let mut pending_line_bytes: Vec<u8> = Vec::new();
             let mut cached_regex_sources: Vec<String> = Vec::new();
             let mut compiled_regexes = Vec::new();
-            let mut last_scene_fallback: Option<(String, i64)> = None;
-            let mut last_real_zone_entered: Option<(String, i64)> = None;
+            let mut reducer = ZoneTransitionReducer::new();
             let mut last_auto_detect_attempt: Option<std::time::Instant> = None;
+
+            let dispatch_live_event = |app: &AppHandle,
+                                       svc: &ClientLogService,
+                                       event: ClientLogEvent| {
+                if let ClientLogEvent::ZoneTransition(ref tr) = event {
+                    if !tr.is_enrichment {
+                        let _ = app.emit(
+                            "client-zone-entered",
+                            &ZoneEnteredCompatEvent {
+                                zone_name: tr.display_label.clone(),
+                                detected_at: tr.timestamp,
+                            },
+                        );
+                    }
+                    if let Ok(mut st) = svc.status.lock() {
+                        st.last_event_at = Some(unix_timestamp());
+                        st.events_processed = st.events_processed.saturating_add(1);
+                        st.last_zone_name = Some(tr.display_label.clone());
+                    }
+                } else if let Ok(mut st) = svc.status.lock() {
+                    st.last_event_at = Some(unix_timestamp());
+                    st.events_processed = st.events_processed.saturating_add(1);
+                }
+
+                // Never log full DMs, player names, or raw clipboard/whisper bodies even in debug mode.
+                debug!(
+                    "ClientLogService live event kind={}",
+                    redacted_event_summary(&event)
+                );
+                let _ = svc.tx.send(event);
+            };
 
             loop {
                 let game_detected = app
@@ -231,6 +265,7 @@ impl ClientLogService {
                 if tracked_path.as_ref() != Some(&path) {
                     offset = meta_len;
                     pending_line_bytes.clear();
+                    reducer.reset_stream();
                     tracked_path = Some(path.clone());
 
                     let path_for_hydrate = path.clone();
@@ -274,6 +309,19 @@ impl ClientLogService {
                     st.file_exists = true;
                     st.file_size_bytes = meta_len;
                     st.watching = true;
+                }
+
+                // Check truncation/rotation BEFORE flushing expired provisional entries so stale
+                // state from the previous log stream is reset and never leaks into the new stream!
+                let truncated = meta_len < offset;
+                if truncated {
+                    reducer.reset_stream();
+                    pending_line_bytes.clear();
+                } else {
+                    // Flush any expired 2s provisional zone transition even when no new bytes arrived.
+                    for tr in reducer.flush_expired(unix_timestamp()) {
+                        dispatch_live_event(&app, &svc, ClientLogEvent::ZoneTransition(tr));
+                    }
                 }
 
                 // Short-circuit without opening the file when nothing has been appended or truncated
@@ -332,56 +380,13 @@ impl ClientLogService {
                         }
                     }
 
-                    let Some(event) = parse_client_log_line(&line, &compiled_regexes) else {
+                    let Some(raw_event) = parse_client_log_line(&line, &compiled_regexes) else {
                         continue;
                     };
 
-                    // Dedup `[SCENE] Set Source` fallback against primary `You have entered` within 2s
-                    if let ClientLogEvent::ZoneEntered {
-                        ref zone_name,
-                        from_scene_fallback,
-                        timestamp,
-                    } = event
-                    {
-                        if from_scene_fallback {
-                            if let Some((ref prev_z, prev_ts)) = last_real_zone_entered {
-                                if prev_z.eq_ignore_ascii_case(zone_name)
-                                    && (timestamp - prev_ts).abs() <= 2
-                                {
-                                    continue;
-                                }
-                            }
-                            if let Some((ref prev_z, prev_ts)) = last_scene_fallback {
-                                if prev_z.eq_ignore_ascii_case(zone_name)
-                                    && (timestamp - prev_ts).abs() <= 2
-                                {
-                                    continue;
-                                }
-                            }
-                            last_scene_fallback = Some((zone_name.clone(), timestamp));
-                        } else {
-                            last_real_zone_entered = Some((zone_name.clone(), timestamp));
-                        }
-
-                        let _ = app.emit(
-                            "client-zone-entered",
-                            &ZoneEnteredCompatEvent {
-                                zone_name: zone_name.clone(),
-                                detected_at: timestamp,
-                            },
-                        );
+                    for reduced in reducer.push_event(raw_event) {
+                        dispatch_live_event(&app, &svc, reduced);
                     }
-
-                    if let Ok(mut st) = svc.status.lock() {
-                        st.last_event_at = Some(unix_timestamp());
-                        st.events_processed = st.events_processed.saturating_add(1);
-                        if let ClientLogEvent::ZoneEntered { ref zone_name, .. } = event {
-                            st.last_zone_name = Some(zone_name.clone());
-                        }
-                    }
-
-                    debug!("ClientLogService live event: {:?}", event);
-                    let _ = svc.tx.send(event);
                 }
             }
         });
@@ -420,34 +425,65 @@ impl ClientLogService {
         )?;
         let lines_scanned = lines.len();
 
+        let mut reducer = ZoneTransitionReducer::new();
         let mut events = Vec::new();
-        let mut last_real_zone: Option<(String, i64)> = None;
 
         for line in &lines {
             if let Some(ev) = parse_client_log_line(line, &compiled_regexes) {
-                if let ClientLogEvent::ZoneEntered {
-                    ref zone_name,
-                    from_scene_fallback,
-                    timestamp,
-                } = ev
-                {
-                    if from_scene_fallback {
-                        if let Some((ref prev_z, prev_ts)) = last_real_zone {
-                            if prev_z.eq_ignore_ascii_case(zone_name)
-                                && (timestamp - prev_ts).abs() <= 2
-                            {
-                                continue;
-                            }
-                        }
-                    } else {
-                        last_real_zone = Some((zone_name.clone(), timestamp));
-                    }
-                }
-                events.push(ev);
+                events.extend(reducer.push_event(ev));
             }
+        }
+        for tr in reducer.flush_all() {
+            events.push(ClientLogEvent::ZoneTransition(tr));
         }
 
         Ok((today_prefix, lines_scanned, events, truncated_by_cap))
+    }
+}
+
+/// Returns a redacted structural summary of a `ClientLogEvent` safe for diagnostic logs
+/// (never includes whisper body, player names, guild tags, or account identifiers).
+pub fn redacted_event_summary(event: &ClientLogEvent) -> String {
+    match event {
+        ClientLogEvent::Hydrated(st) => format!(
+            "hydrated(kind={:?},has_code={},has_lvl={})",
+            st.zone_kind,
+            st.current_area_code.is_some(),
+            st.detected_level.is_some()
+        ),
+        ClientLogEvent::AreaGenerated {
+            area_level,
+            zone_kind,
+            ..
+        } => format!("area_generated(kind={:?},lvl={area_level})", zone_kind),
+        ClientLogEvent::ZoneEntered {
+            from_scene_fallback,
+            ..
+        } => format!("zone_entered(scene={from_scene_fallback})"),
+        ClientLogEvent::ZoneTransition(tr) => format!(
+            "zone_transition(id={}:{},kind={:?},src={:?},enrich={})",
+            tr.identity.stream_epoch,
+            tr.identity.sequence,
+            tr.zone_kind,
+            tr.source,
+            tr.is_enrichment
+        ),
+        ClientLogEvent::LevelUp { level, .. } => format!("level_up(lvl={level})"),
+        ClientLogEvent::PlayerDeath { .. } => "player_death".to_string(),
+        ClientLogEvent::PlayerAreaPresence { joined, .. } => {
+            format!("player_presence(joined={joined})")
+        }
+        ClientLogEvent::TradeWhisper {
+            direction,
+            price_currency,
+            stash_x,
+            ..
+        } => format!(
+            "trade_whisper(dir={},has_cur={},has_pos={})",
+            direction.as_str(),
+            price_currency.is_some(),
+            stash_x.is_some()
+        ),
     }
 }
 

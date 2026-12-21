@@ -2,9 +2,83 @@ use std::collections::{HashMap, HashSet};
 
 use serde::Deserialize;
 
-use crate::clipboard::{ParsedItemMod, ParsedPoe2Item};
-#[cfg(test)]
+use crate::clipboard::locales::{get_locale_profile, normalize_numeric_token, ClientLocale};
+use crate::clipboard::parser::compute_roll_percentile;
+use crate::clipboard::{
+    ParsedItemMod, ParsedPoe2Item, StatAlternativeMatch, StatOptionEntry, StatValueCapability,
+};
 use crate::error::{AppError, AppResult};
+
+/// The five live-verified PoE 2 `1.0` Headhunter `"When stealing #..."` corruption enchant IDs.
+/// Each template is compiled directly from the active locale's own `trade2/data/stats` feed
+/// around its single `#` text-capture slot and serialized as presence-only (plain full enchant ID,
+/// no `value`, no numeric bounds, no pipe suffix, no `value.option`).
+pub const HEADHUNTER_STEALING_ENCHANT_IDS: [&str; 5] = [
+    "enchant.stat_1030618737",
+    "enchant.stat_507999380",
+    "enchant.stat_4029996157",
+    "enchant.stat_1263439668",
+    "enchant.stat_3139889462",
+];
+
+pub fn is_headhunter_stealing_enchant_id(id: &str) -> bool {
+    HEADHUNTER_STEALING_ENCHANT_IDS.contains(&id.trim())
+}
+
+/// Returns true for internal GGG `"DNT"` / `"DNT-UNUSED"` / `"[DNT]"` placeholder stat templates
+/// (e.g. `explicit.stat_3614871769`, `skill.poison_coating`) that should be suppressed from normal
+/// player-facing search UI without destroying imported raw IDs.
+pub fn is_internal_dnt_stat_text(text: &str) -> bool {
+    let upper = text.to_ascii_uppercase();
+    upper.contains("DNT-UNUSED")
+        || upper.contains("[DNT]")
+        || upper
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|tok| tok == "DNT")
+}
+
+/// Normalizes balanced PoE 2 listing/clipboard markup (`[Key|Display]` -> `Display`,
+/// `[Display]` -> `Display`). Returns `None` on unbalanced, nested, or malformed brackets so
+/// broken markup fails closed instead of silently matching.
+pub fn normalize_poe2_bracket_markup(raw: &str) -> Option<String> {
+    if !raw.contains('[') && !raw.contains(']') {
+        return Some(raw.to_string());
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '[' => {
+                let mut inner = String::new();
+                let mut closed = false;
+                for ic in chars.by_ref() {
+                    if ic == '[' {
+                        return None;
+                    }
+                    if ic == ']' {
+                        closed = true;
+                        break;
+                    }
+                    inner.push(ic);
+                }
+                if !closed || inner.trim().is_empty() {
+                    return None;
+                }
+                if let Some((key, display)) = inner.split_once('|') {
+                    if key.trim().is_empty() || display.trim().is_empty() || display.contains('|') {
+                        return None;
+                    }
+                    out.push_str(display.trim());
+                } else {
+                    out.push_str(inner.trim());
+                }
+            }
+            ']' => return None,
+            other => out.push(other),
+        }
+    }
+    Some(out)
+}
 
 #[derive(Debug, Deserialize)]
 pub struct TradeStatsResponse {
@@ -19,10 +93,18 @@ pub struct TradeStatGroup {
     pub entries: Vec<TradeStatEntry>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct RawTradeStatOption {
+    #[serde(default)]
+    pub options: Vec<StatOptionEntry>,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct TradeStatEntry {
     pub id: String,
     pub text: String,
+    #[serde(default)]
+    pub option: Option<RawTradeStatOption>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,17 +122,44 @@ pub enum StatScope {
     GoldPiles,
 }
 
+impl StatScope {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Default => "",
+            Self::Local => "Local",
+            Self::Global => "Global",
+            Self::Jewel => "Jewel",
+            Self::Tablets => "Tablets",
+            Self::Flask => "Flask",
+            Self::Charm => "Charm",
+            Self::Weapons => "Weapons",
+            Self::Armour => "Armour",
+            Self::Jewellery => "Jewellery",
+            Self::GoldPiles => "Gold Piles",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 struct CompiledStat {
     id: String,
+    group: String,
     text: String,
     scope: StatScope,
-    /// One entry per `#` slot in `skeleton`: `true` if that slot came from a template `#`
-    /// placeholder (rollable value), `false` if it came from a fixed literal digit in the template
-    /// (e.g., `per 10 Dexterity`, `for 60 seconds`, `Every 3 seconds`, `+100%`).
     placeholder_slots: Vec<bool>,
-    /// `(slot_index, exact_literal_value)` pairs that MUST match strictly on the concrete item mod.
     literal_numbers: Vec<(usize, f64)>,
+    is_single_numeric_range: bool,
+    value_capability: StatValueCapability,
+    options: Vec<StatOptionEntry>,
+    is_text_capture: bool,
+}
+
+#[derive(Debug, Clone)]
+struct TextCaptureTemplate {
+    stat_idx: usize,
+    group: String,
+    prefix_lower: String,
+    suffix_lower: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -61,26 +170,44 @@ pub struct MatchedStat {
     pub values: Vec<f64>,
     pub primary_value: Option<f64>,
     pub negated: bool,
+    pub value_capability: StatValueCapability,
+    pub captured_text: Option<String>,
+    pub stat_options: Vec<StatOptionEntry>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub enum StatMatchOutcome {
+    Matched(MatchedStat),
+    Ambiguous(Vec<StatAlternativeMatch>),
+    Unmatched,
+}
+
+enum CandidateSelection<'a> {
+    Unique(&'a CompiledStat),
+    Ambiguous(Vec<StatAlternativeMatch>),
+    None,
+}
+
+const MAX_CATALOG_JOIN_LINES: usize = 32;
+const MAX_CATALOG_JOIN_BYTES: usize = 8 * 1024;
+const MAX_TEXT_CAPTURE_CHARS: usize = 160;
+
 /// Deterministic O(1) skeleton-indexed matcher compiled from live `trade2/data/stats`.
-/// Supports all 10 PoE 2 groups (`explicit`, `implicit`, `enchant`, `rune`, `fractured`,
-/// `desecrated`, `crafted`, `skill`, `sanctum`, `pseudo`), pipe-ID variants (`Allocates ...`,
-/// `Passives in Radius of ...`), 2/3/4-line multi-line stats, strict literal-digit templates
-/// (`per 10 Dexterity`, `for 60 seconds`, `Every 3 seconds`, `+100%`), `Bonded:` runes,
-/// `Adds # to #` midpoints, `increased`/`reduced` & `more`/`less` polarity inversion,
-/// singular/plural normalization, and all live PoE 2 `1.0` scope suffixes.
+/// Supports all 10 PoE 2 groups, pipe-ID variants, catalog-derived multi-line joins (up to
+/// 32 lines / 8 KiB), locale-agnostic Headhunter stealing text-capture enchants, strict
+/// literal-digit & slot-arity verification, order-independent ambiguity surfacing, and ID-aware
+/// weighted scalar extraction.
 pub struct StatMatcher {
     stats: Vec<CompiledStat>,
     known_stat_ids: HashSet<String>,
-    /// Key: `(group, canonical_skeleton)` -> indices into `stats`
+    by_id: HashMap<String, Vec<usize>>,
     by_group_skeleton: HashMap<(String, String), Vec<usize>>,
-    /// Key: `(group, single_line_collapsed_skeleton)` for resilient multi-line matching
     by_group_collapsed: HashMap<(String, String), Vec<usize>>,
+    text_capture_templates: Vec<TextCaptureTemplate>,
+    max_line_span: usize,
 }
 
 impl StatMatcher {
-    #[cfg(test)]
     pub fn from_json(raw_json: &str) -> AppResult<Self> {
         let parsed: TradeStatsResponse = serde_json::from_str(raw_json)
             .map_err(|e| AppError::Network(format!("Invalid trade2/data/stats JSON: {e}")))?;
@@ -90,8 +217,11 @@ impl StatMatcher {
     pub fn from_response(resp: TradeStatsResponse) -> Self {
         let mut stats = Vec::new();
         let mut known_stat_ids: HashSet<String> = HashSet::new();
+        let mut by_id: HashMap<String, Vec<usize>> = HashMap::new();
         let mut by_group_skeleton: HashMap<(String, String), Vec<usize>> = HashMap::new();
         let mut by_group_collapsed: HashMap<(String, String), Vec<usize>> = HashMap::new();
+        let mut text_capture_templates: Vec<TextCaptureTemplate> = Vec::new();
+        let mut max_line_span: usize = 1;
 
         for group in resp.result {
             let group_id = normalize_stat_group(&group.id);
@@ -100,45 +230,98 @@ impl StatMatcher {
                     known_stat_ids.insert(entry.id.clone());
                 }
                 let raw_text = entry.text.replace("\r\n", "\n").replace('\r', "\n");
-                let cleaned_unscalable = strip_unscalable_marker(raw_text.trim());
+                let trimmed = raw_text.trim();
+                let cleaned_unscalable = strip_unscalable_marker(trimmed);
                 let (clean_text, scope) = split_scope_suffix(&cleaned_unscalable);
-                let (skeleton, placeholder_slots, literal_numbers) =
-                    compile_template_skeleton(clean_text);
+                let (skeleton, placeholder_slots, literal_numbers, is_single_numeric_range) =
+                    compile_template_skeleton_detailed(clean_text);
                 if skeleton.is_empty() {
                     continue;
                 }
+                let line_count = clean_text.lines().count().clamp(1, MAX_CATALOG_JOIN_LINES);
+                if line_count > max_line_span {
+                    max_line_span = line_count;
+                }
                 let collapsed = skeleton.replace('\n', " ");
 
+                let options = entry.option.map(|o| o.options).unwrap_or_default();
+                let is_text_capture = is_headhunter_stealing_enchant_id(&entry.id)
+                    && clean_text.matches('#').count() == 1;
+                let placeholder_count = placeholder_slots.iter().filter(|&&b| b).count();
+                let value_capability = if is_text_capture {
+                    StatValueCapability::PresenceOnly
+                } else if !options.is_empty() {
+                    if placeholder_count > 1 {
+                        StatValueCapability::NumericAndOption
+                    } else {
+                        StatValueCapability::OptionOnly
+                    }
+                } else if placeholder_count > 0 {
+                    StatValueCapability::Numeric
+                } else {
+                    StatValueCapability::PresenceOnly
+                };
+
                 let idx = stats.len();
+                let id_clone = entry.id.clone();
                 stats.push(CompiledStat {
                     id: entry.id,
-                    text: raw_text.trim().to_string(),
+                    group: group_id.clone(),
+                    text: trimmed.to_string(),
                     scope,
                     placeholder_slots,
                     literal_numbers,
+                    is_single_numeric_range,
+                    value_capability,
+                    options,
+                    is_text_capture,
                 });
 
-                by_group_skeleton
-                    .entry((group_id.clone(), skeleton))
-                    .or_default()
-                    .push(idx);
-                by_group_collapsed
-                    .entry((group_id.clone(), collapsed))
-                    .or_default()
-                    .push(idx);
+                by_id.entry(id_clone).or_default().push(idx);
+
+                if is_text_capture {
+                    if let Some((pref, suf)) = clean_text.split_once('#') {
+                        let prefix_lower = collapse_ws_lower(pref);
+                        let suffix_lower = collapse_ws_lower(suf);
+                        if !prefix_lower.is_empty() && !suffix_lower.is_empty() {
+                            text_capture_templates.push(TextCaptureTemplate {
+                                stat_idx: idx,
+                                group: group_id.clone(),
+                                prefix_lower,
+                                suffix_lower,
+                            });
+                        }
+                    }
+                } else {
+                    by_group_skeleton
+                        .entry((group_id.clone(), skeleton))
+                        .or_default()
+                        .push(idx);
+                    by_group_collapsed
+                        .entry((group_id.clone(), collapsed))
+                        .or_default()
+                        .push(idx);
+                }
             }
         }
 
         Self {
             stats,
             known_stat_ids,
+            by_id,
             by_group_skeleton,
             by_group_collapsed,
+            text_capture_templates,
+            max_line_span,
         }
     }
 
     pub fn stat_count(&self) -> usize {
         self.stats.len()
+    }
+
+    pub fn max_line_span(&self) -> usize {
+        self.max_line_span
     }
 
     pub fn known_stat_ids(&self) -> &HashSet<String> {
@@ -150,74 +333,467 @@ impl StatMatcher {
         self.known_stat_ids.contains(id)
     }
 
-    /// Annotates every modifier on a `ParsedPoe2Item` with official PoE 2 `trade2` stat IDs,
-    /// merging adjacent 2-, 3-, and 4-line PoE 2 modifiers whenever the multi-line join matches
-    /// an official multi-line stat template.
+    /// Direct catalog resolution for `pseudo.*` stats by exact full ID (pseudos are derived query
+    /// controls and never inferred from raw clipboard lines).
+    pub fn resolve_pseudo_by_id(&self, id: &str) -> Option<&str> {
+        let indices = self.by_id.get(id.trim())?;
+        indices
+            .iter()
+            .filter_map(|&idx| self.stats.get(idx))
+            .find(|s| s.group == "pseudo")
+            .map(|s| s.text.as_str())
+    }
+
+    /// Returns `true` iff `stat_id` can produce a deterministic local numeric scalar from a
+    /// listing's mod line (one numeric placeholder or a proven single numeric range; never
+    /// presence-only, text-capture, option-only, pseudo, or multi-slot non-range stats).
+    pub fn is_stat_supported_for_local_weighted_score(&self, stat_id: &str) -> bool {
+        let Some(indices) = self.by_id.get(stat_id.trim()) else {
+            return false;
+        };
+        indices.iter().any(|&idx| {
+            let stat = &self.stats[idx];
+            if stat.group == "pseudo"
+                || stat.is_text_capture
+                || matches!(
+                    stat.value_capability,
+                    StatValueCapability::PresenceOnly | StatValueCapability::OptionOnly
+                )
+            {
+                return false;
+            }
+            let placeholder_count = stat.placeholder_slots.iter().filter(|&&b| b).count();
+            placeholder_count == 1 || stat.is_single_numeric_range
+        })
+    }
+
+    /// ID-aware scalar extraction for weighted scoring on listing mod text:
+    /// looks up the exact `stat_id`'s template(s), normalizes `[Key|Display]` markup, verifies
+    /// literal digits & slot arity, and derives a scalar ONLY from 1 placeholder roll or a proven
+    /// single numeric range (`# to #`, `#% to #%`, `# - #`, `#% - #%`). Returns `None` for
+    /// presence-only stats (including Headhunter 20s enchants & 60s explicit), multi-slot
+    /// non-range stats, or unmatched text — never scraping prose digits!
+    pub fn extract_scalar_for_stat_id(
+        &self,
+        stat_id: &str,
+        mod_text: &str,
+        decimal_comma: bool,
+    ) -> Option<f64> {
+        let indices = self.by_id.get(stat_id.trim())?;
+        let unbracketed = normalize_poe2_bracket_markup(mod_text)?;
+        let clean_mod = strip_unscalable_marker(&unbracketed);
+        let (skeleton, mod_numbers) =
+            compile_mod_skeleton_and_numbers_locale(&clean_mod, decimal_comma);
+        if skeleton.is_empty() {
+            return None;
+        }
+        let collapsed = skeleton.replace('\n', " ");
+
+        for &idx in indices {
+            let stat = &self.stats[idx];
+            if stat.group == "pseudo"
+                || stat.is_text_capture
+                || matches!(
+                    stat.value_capability,
+                    StatValueCapability::PresenceOnly | StatValueCapability::OptionOnly
+                )
+            {
+                return None;
+            }
+            let stat_unscalable = strip_unscalable_marker(&stat.text);
+            let (stat_clean, _) = split_scope_suffix(&stat_unscalable);
+            let (stat_skel, _, _, _) = compile_template_skeleton_detailed(stat_clean);
+            let stat_collapsed = stat_skel.replace('\n', " ");
+
+            let mut matched_negated: Option<bool> = None;
+            if stat_skel == skeleton
+                || stat_collapsed == collapsed
+                || singular_plural_variants(&skeleton)
+                    .iter()
+                    .any(|v| v == &stat_skel || v.replace('\n', " ") == stat_collapsed)
+            {
+                matched_negated = Some(false);
+            } else if let Some(flipped) = flip_polarity_skeleton(&skeleton) {
+                if flipped == stat_skel
+                    || flipped.replace('\n', " ") == stat_collapsed
+                    || singular_plural_variants(&flipped)
+                        .iter()
+                        .any(|v| v == &stat_skel || v.replace('\n', " ") == stat_collapsed)
+                {
+                    matched_negated = Some(true);
+                }
+            }
+
+            let Some(negated) = matched_negated else {
+                continue;
+            };
+            if !slot_arity_and_literals_match(stat, &mod_numbers) {
+                continue;
+            }
+            let placeholder_vals =
+                extract_placeholder_values(&stat.placeholder_slots, &mod_numbers);
+            let (_, primary) = finalize_matched_values_strict(
+                &placeholder_vals,
+                stat.is_single_numeric_range,
+                negated,
+            );
+            return primary;
+        }
+        None
+    }
+
+    /// Annotates every modifier on a `ParsedPoe2Item` with official PoE 2 `trade2` stat IDs
+    /// (English locale default), using catalog-derived longest multi-line spans bounded by
+    /// 32 lines / 8 KiB strictly within section, domain, header, and reminder boundaries.
     pub fn annotate_item(&self, item: &mut ParsedPoe2Item) {
-        let trade_cat = item.trade_category.as_deref().unwrap_or("");
+        self.annotate_item_with_locale(item, ClientLocale::En);
+    }
+
+    pub fn annotate_item_with_locale(&self, item: &mut ParsedPoe2Item, locale: ClientLocale) {
+        let trade_cat = item.trade_category.as_deref().unwrap_or("").to_string();
+        let dec_comma = get_locale_profile(locale).clipboard.decimal_comma;
+        let max_span = self.max_line_span.clamp(1, MAX_CATALOG_JOIN_LINES);
+
+        // 1. Verify tentative Unique flavour sections BEFORE discarding them.
+        let tentative = std::mem::take(&mut item.tentative_flavour_mods);
+        if !tentative.is_empty() {
+            let mut tentative_matched = false;
+            'outer: for i in 0..tentative.len() {
+                let top = max_span.min(tentative.len() - i);
+                for span in (1..=top).rev() {
+                    if !tentative[i..i + span]
+                        .iter()
+                        .all(|m| m.section_index == tentative[i].section_index)
+                    {
+                        continue;
+                    }
+                    let comb = tentative[i..i + span]
+                        .iter()
+                        .map(|m| m.text.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    if comb.len() > MAX_CATALOG_JOIN_BYTES {
+                        continue;
+                    }
+                    if !matches!(
+                        self.match_mod_text_detailed(&comb, &tentative[i].group, &trade_cat, dec_comma),
+                        StatMatchOutcome::Unmatched
+                    ) {
+                        tentative_matched = true;
+                        break 'outer;
+                    }
+                }
+            }
+            if tentative_matched {
+                let restored_raws: HashSet<String> =
+                    tentative.iter().map(|m| m.raw_text.clone()).collect();
+                item.flavour_text.retain(|l| !restored_raws.contains(l));
+                item.mods.extend(tentative);
+            }
+        }
+
+        // 2. Restore any single-line balanced `(...)` candidate that directly matches an official
+        //    catalog stat template (otherwise discard cleanly as a reminder).
+        let paren_cands = std::mem::take(&mut item.pending_parenthesized_candidates);
+        if !paren_cands.is_empty() {
+            let mut offset = 0usize;
+            for cand in paren_cands {
+                if !matches!(
+                    self.match_mod_text_detailed(&cand.raw_line, &cand.group, &trade_cat, dec_comma),
+                    StatMatchOutcome::Unmatched
+                ) {
+                    let pos = (cand.insert_before_mod_count + offset).min(item.mods.len());
+                    item.mods.insert(
+                        pos,
+                        ParsedItemMod {
+                            key: String::new(),
+                            text: cand.raw_line.clone(),
+                            raw_text: cand.raw_line,
+                            group: cand.group,
+                            section_index: cand.section_index,
+                            header_seq: cand.header_seq,
+                            ..Default::default()
+                        },
+                    );
+                    offset += 1;
+                }
+            }
+        }
+
         let old_mods = std::mem::take(&mut item.mods);
         let mut merged: Vec<ParsedItemMod> = Vec::with_capacity(old_mods.len());
 
         let mut i = 0usize;
         while i < old_mods.len() {
-            let mut matched_span: Option<(usize, String, String, MatchedStat)> = None;
+            let mut matched_span: Option<(usize, String, String, StatMatchOutcome)> = None;
 
-            // Try 4-line -> 3-line -> 2-line multi-line joins (same stat group)
-            for span in [4usize, 3, 2] {
-                if i + span <= old_mods.len() {
-                    let grp = &old_mods[i].group;
-                    if old_mods[i..i + span].iter().all(|m| &m.group == grp) {
-                        let combined_text = old_mods[i..i + span]
+            // Catalog-derived longest multi-line joins (bounded by 32 lines / 8 KiB) strictly
+            // within ONE section, compatible group, same advanced header, never crossing reminders.
+            let top_span = max_span.min(old_mods.len() - i);
+            if top_span >= 2 {
+                for span in (2..=top_span).rev() {
+                    let first = &old_mods[i];
+                    let slice = &old_mods[i..i + span];
+                    let boundary_ok = slice.iter().all(|m| {
+                        m.group == first.group
+                            && m.section_index == first.section_index
+                            && m.header_seq == first.header_seq
+                    }) && slice[1..].iter().all(|m| !m.had_reminder_before);
+                    if !boundary_ok {
+                        continue;
+                    }
+                    let combined_text = slice
+                        .iter()
+                        .map(|m| m.text.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    if combined_text.len() > MAX_CATALOG_JOIN_BYTES {
+                        continue;
+                    }
+                    let outcome = self.match_mod_text_detailed(
+                        &combined_text,
+                        &first.group,
+                        &trade_cat,
+                        dec_comma,
+                    );
+                    if !matches!(outcome, StatMatchOutcome::Unmatched) {
+                        let combined_raw = slice
                             .iter()
-                            .map(|m| m.text.as_str())
+                            .map(|m| m.raw_text.as_str())
                             .collect::<Vec<_>>()
                             .join("\n");
-                        if let Some(hit) = self.match_mod_text(&combined_text, grp, trade_cat) {
-                            let combined_raw = old_mods[i..i + span]
-                                .iter()
-                                .map(|m| m.raw_text.as_str())
-                                .collect::<Vec<_>>()
-                                .join("\n");
-                            matched_span = Some((span, combined_text, combined_raw, hit));
-                            break;
-                        }
+                        matched_span = Some((span, combined_text, combined_raw, outcome));
+                        break;
                     }
                 }
             }
 
-            if let Some((span, combined_text, combined_raw, hit)) = matched_span {
-                let mut m = old_mods[i].clone();
+            if let Some((span, combined_text, combined_raw, outcome)) = matched_span {
+                let slice = &old_mods[i..i + span];
+                let mut m = slice[0].clone();
                 m.raw_text = combined_raw;
                 m.text = combined_text;
-                m.values = hit.values;
-                m.primary_value = hit.primary_value;
-                m.stat_id = Some(hit.stat_id);
-                m.explicit_stat_id = hit.explicit_stat_id;
-                m.stat_text = Some(hit.stat_text);
-                m.negated = hit.negated;
+                m.unscalable = slice.iter().any(|x| x.unscalable);
+                m.roll_ranges = slice
+                    .iter()
+                    .flat_map(|x| x.roll_ranges.iter().cloned())
+                    .collect();
+                let mut seen_tags: HashSet<String> = HashSet::new();
+                m.tags = slice
+                    .iter()
+                    .flat_map(|x| x.tags.iter().cloned())
+                    .filter(|t| seen_tags.insert(t.clone()))
+                    .collect();
+                if m.affix_kind.is_none() {
+                    m.affix_kind = slice.iter().find_map(|x| x.affix_kind.clone());
+                }
+                if m.tier.is_none() {
+                    m.tier = slice.iter().find_map(|x| x.tier);
+                }
+                if m.mod_level.is_none() {
+                    m.mod_level = slice.iter().find_map(|x| x.mod_level);
+                }
+                if m.mod_name.is_none() {
+                    m.mod_name = slice.iter().find_map(|x| x.mod_name.clone());
+                }
+                apply_match_outcome_to_mod(&mut m, outcome);
                 merged.push(m);
                 i += span;
                 continue;
             }
 
             let mut m = old_mods[i].clone();
-            if let Some(hit) = self.match_mod_text(&m.text, &m.group, trade_cat) {
-                m.values = hit.values;
-                m.primary_value = hit.primary_value;
-                m.stat_id = Some(hit.stat_id);
-                m.explicit_stat_id = hit.explicit_stat_id;
-                m.stat_text = Some(hit.stat_text);
-                m.negated = hit.negated;
+            let mut outcome =
+                self.match_mod_text_detailed(&m.text, &m.group, &trade_cat, dec_comma);
+
+            if matches!(outcome, StatMatchOutcome::Unmatched) && m.group == "enchant" {
+                let candidate_text = if m.unscalable {
+                    strip_trailing_empty_parens(&m.text).unwrap_or(&m.text)
+                } else {
+                    m.text.as_str()
+                };
+                if let Some(unique_hit) =
+                    self.lookup_unique_enchant_option(candidate_text, &trade_cat, dec_comma)
+                {
+                    m.text = candidate_text.to_string();
+                    outcome = StatMatchOutcome::Matched(unique_hit);
+                }
             }
+
+            if matches!(outcome, StatMatchOutcome::Unmatched) {
+                if let Some(prefix) = split_proven_inline_reminder(&m.text) {
+                    let prefix_out =
+                        self.match_mod_text_detailed(prefix, &m.group, &trade_cat, dec_comma);
+                    if !matches!(prefix_out, StatMatchOutcome::Unmatched) {
+                        m.text = prefix.to_string();
+                        outcome = prefix_out;
+                    }
+                }
+            }
+
+            apply_match_outcome_to_mod(&mut m, outcome);
+
+            if m.group == "skill"
+                && m.stat_id.is_none()
+                && m.ambiguous_matches.is_empty()
+                && m.values.is_empty()
+            {
+                i += 1;
+                continue;
+            }
+
             merged.push(m);
             i += 1;
         }
 
-        // Re-assign stable keys
         for (idx, m) in merged.iter_mut().enumerate() {
             m.key = format!("m{idx}");
         }
         item.mods = merged;
+
+        item.finalize_unique_flavour_after_matching();
+        item.rebuild_rich_metadata();
+    }
+
+    fn lookup_unique_enchant_option(
+        &self,
+        stripped_text: &str,
+        trade_category: &str,
+        decimal_comma: bool,
+    ) -> Option<MatchedStat> {
+        if let Some(hh_hit) = self.match_text_capture_enchant(stripped_text) {
+            return Some(hh_hit);
+        }
+
+        let unbracketed = normalize_poe2_bracket_markup(stripped_text)?;
+        let (skeleton, mod_numbers) =
+            compile_mod_skeleton_and_numbers_locale(&unbracketed, decimal_comma);
+        if skeleton.is_empty() {
+            return None;
+        }
+        let key = ("enchant".to_string(), skeleton.clone());
+        let indices = self.by_group_skeleton.get(&key).or_else(|| {
+            let collapsed = skeleton.replace('\n', " ");
+            self.by_group_collapsed
+                .get(&("enchant".to_string(), collapsed))
+        })?;
+        let valid: Vec<usize> = indices
+            .iter()
+            .copied()
+            .filter(|&i| slot_arity_and_literals_match(&self.stats[i], &mod_numbers))
+            .collect();
+        let distinct_ids: HashSet<&str> =
+            valid.iter().map(|&i| self.stats[i].id.as_str()).collect();
+        if distinct_ids.len() != 1 {
+            return None;
+        }
+        let stat = self.stats.get(valid[0])?;
+        let placeholder_values = extract_placeholder_values(&stat.placeholder_slots, &mod_numbers);
+        let (values, primary) = finalize_matched_values_strict(
+            &placeholder_values,
+            stat.is_single_numeric_range,
+            false,
+        );
+        let explicit_eq =
+            self.resolve_explicit_equivalent(stat, &skeleton, &mod_numbers, trade_category);
+        Some(MatchedStat {
+            stat_id: stat.id.clone(),
+            explicit_stat_id: explicit_eq,
+            stat_text: stat.text.clone(),
+            values,
+            primary_value: primary,
+            negated: false,
+            value_capability: stat.value_capability,
+            captured_text: None,
+            stat_options: stat.options.clone(),
+        })
+    }
+
+    fn match_text_capture_enchant(&self, mod_text: &str) -> Option<MatchedStat> {
+        if self.text_capture_templates.is_empty() {
+            return None;
+        }
+        let unbracketed = normalize_poe2_bracket_markup(mod_text)?;
+        let clean = strip_unscalable_marker(&unbracketed);
+        let clean = strip_trailing_empty_parens(&clean).unwrap_or(&clean);
+        if clean.contains('\n') || clean.contains('\r') || clean.contains("--------") {
+            return None;
+        }
+        let collapsed_display = collapse_ws_preserve_case(clean);
+        let collapsed_lower = collapsed_display.to_lowercase();
+
+        let mut matches: Vec<(&CompiledStat, String)> = Vec::new();
+        for tmpl in &self.text_capture_templates {
+            if tmpl.group != "enchant" {
+                continue;
+            }
+            if !collapsed_lower.starts_with(&tmpl.prefix_lower)
+                || !collapsed_lower.ends_with(&tmpl.suffix_lower)
+            {
+                continue;
+            }
+            let pref_chars = tmpl.prefix_lower.chars().count();
+            let suf_chars = tmpl.suffix_lower.chars().count();
+            let disp_chars: Vec<char> = collapsed_display.chars().collect();
+            if pref_chars + suf_chars >= disp_chars.len() {
+                continue;
+            }
+            let captured: String = disp_chars[pref_chars..disp_chars.len() - suf_chars]
+                .iter()
+                .collect();
+            let captured = captured.trim().to_string();
+            if !is_valid_text_capture(&captured) {
+                continue;
+            }
+            if let Some(stat) = self.stats.get(tmpl.stat_idx) {
+                if !matches.iter().any(|(s, _)| s.id == stat.id) {
+                    matches.push((stat, captured));
+                }
+            }
+        }
+        if matches.len() != 1 {
+            return None;
+        }
+        let (stat, captured) = matches.remove(0);
+        Some(MatchedStat {
+            stat_id: stat.id.clone(),
+            explicit_stat_id: None,
+            stat_text: stat.text.clone(),
+            values: Vec::new(),
+            primary_value: None,
+            negated: false,
+            value_capability: StatValueCapability::PresenceOnly,
+            captured_text: Some(captured),
+            stat_options: Vec::new(),
+        })
+    }
+
+    fn resolve_explicit_equivalent(
+        &self,
+        stat: &CompiledStat,
+        skeleton: &str,
+        mod_numbers: &[f64],
+        trade_category: &str,
+    ) -> Option<String> {
+        if stat.is_text_capture {
+            return None;
+        }
+        let exact_suffix_explicit = stat
+            .id
+            .split_once('.')
+            .map(|(_, suf)| format!("explicit.{suf}"))
+            .filter(|cand| self.known_stat_ids.contains(cand));
+        if exact_suffix_explicit.is_some() {
+            return exact_suffix_explicit;
+        }
+        if stat.id.contains('|') {
+            return None;
+        }
+        match self.lookup_with_variants_detailed("explicit", skeleton, mod_numbers, trade_category)
+        {
+            VariantLookup::Unique(s, _) => Some(s.id.clone()),
+            VariantLookup::Ambiguous(_) | VariantLookup::None => None,
+        }
     }
 
     /// Matches a single canonical modifier line against the compiled PoE 2 stat index.
@@ -227,117 +803,162 @@ impl StatMatcher {
         mod_group: &str,
         trade_category: &str,
     ) -> Option<MatchedStat> {
+        self.match_mod_text_locale(mod_text, mod_group, trade_category, false)
+    }
+
+    pub fn match_mod_text_locale(
+        &self,
+        mod_text: &str,
+        mod_group: &str,
+        trade_category: &str,
+        decimal_comma: bool,
+    ) -> Option<MatchedStat> {
+        match self.match_mod_text_detailed(mod_text, mod_group, trade_category, decimal_comma) {
+            StatMatchOutcome::Matched(m) => Some(m),
+            StatMatchOutcome::Ambiguous(_) | StatMatchOutcome::Unmatched => None,
+        }
+    }
+
+    pub fn match_mod_text_detailed(
+        &self,
+        mod_text: &str,
+        mod_group: &str,
+        trade_category: &str,
+        decimal_comma: bool,
+    ) -> StatMatchOutcome {
         let group = normalize_stat_group(mod_group);
-        let clean_mod = strip_unscalable_marker(mod_text);
-        let (skeleton, mod_numbers) = compile_mod_skeleton_and_numbers(&clean_mod);
-        if skeleton.is_empty() {
-            return None;
+        if group == "pseudo" {
+            return StatMatchOutcome::Unmatched;
         }
 
-        // 1. Try exact group first, then clean fallbacks (`fractured`/`desecrated`/`crafted`/`implicit`/`enchant`/`rune`/`sanctum` -> `explicit`)
+        let Some(unbracketed) = normalize_poe2_bracket_markup(mod_text) else {
+            return StatMatchOutcome::Unmatched;
+        };
+
+        if group == "enchant" {
+            if let Some(hh_hit) = self.match_text_capture_enchant(&unbracketed) {
+                return StatMatchOutcome::Matched(hh_hit);
+            }
+        }
+
+        let clean_mod = strip_unscalable_marker(&unbracketed);
+        let (skeleton, mod_numbers) =
+            compile_mod_skeleton_and_numbers_locale(&clean_mod, decimal_comma);
+        if skeleton.is_empty() {
+            return StatMatchOutcome::Unmatched;
+        }
+
         let candidate_groups = candidate_group_order(&group, trade_category);
         for grp in &candidate_groups {
-            if let Some((stat, negated)) =
-                self.lookup_with_variants(grp, &skeleton, &mod_numbers, trade_category)
-            {
-                let placeholder_values =
-                    extract_placeholder_values(&stat.placeholder_slots, &mod_numbers);
-                let (values, primary) =
-                    finalize_matched_values(&clean_mod, &placeholder_values, negated);
+            match self.lookup_with_variants_detailed(grp, &skeleton, &mod_numbers, trade_category) {
+                VariantLookup::Unique(stat, negated) => {
+                    if stat.is_text_capture {
+                        continue;
+                    }
+                    let placeholder_values =
+                        extract_placeholder_values(&stat.placeholder_slots, &mod_numbers);
+                    let (values, primary) = finalize_matched_values_strict(
+                        &placeholder_values,
+                        stat.is_single_numeric_range,
+                        negated,
+                    );
 
-                let explicit_eq = if *grp != "explicit"
-                    && matches!(
-                        group.as_str(),
-                        "fractured" | "desecrated" | "crafted" | "implicit" | "enchant"
-                    )
-                {
-                    let exact_suffix_explicit = stat
-                        .id
-                        .split_once('.')
-                        .map(|(_, suf)| format!("explicit.{suf}"))
-                        .filter(|cand| self.known_stat_ids.contains(cand));
-                    exact_suffix_explicit.or_else(|| {
-                        self.lookup_with_variants("explicit", &skeleton, &mod_numbers, trade_category)
-                            .map(|(s, _)| s.id.clone())
-                    })
-                } else {
-                    None
-                };
+                    let explicit_eq = if *grp != "explicit"
+                        && matches!(
+                            group.as_str(),
+                            "fractured" | "desecrated" | "crafted" | "implicit" | "enchant"
+                        ) {
+                        self.resolve_explicit_equivalent(stat, &skeleton, &mod_numbers, trade_category)
+                    } else {
+                        None
+                    };
 
-                return Some(MatchedStat {
-                    stat_id: stat.id.clone(),
-                    explicit_stat_id: explicit_eq,
-                    stat_text: stat.text.clone(),
-                    values,
-                    primary_value: primary,
-                    negated,
-                });
+                    return StatMatchOutcome::Matched(MatchedStat {
+                        stat_id: stat.id.clone(),
+                        explicit_stat_id: explicit_eq,
+                        stat_text: stat.text.clone(),
+                        values,
+                        primary_value: primary,
+                        negated,
+                        value_capability: stat.value_capability,
+                        captured_text: None,
+                        stat_options: stat.options.clone(),
+                    });
+                }
+                VariantLookup::Ambiguous(alts) => {
+                    return StatMatchOutcome::Ambiguous(alts);
+                }
+                VariantLookup::None => {}
             }
         }
 
-        None
+        StatMatchOutcome::Unmatched
     }
 
-    fn lookup_with_variants(
+    fn lookup_with_variants_detailed(
         &self,
         group: &str,
         skeleton: &str,
         mod_numbers: &[f64],
         trade_category: &str,
-    ) -> Option<(&CompiledStat, bool)> {
-        // A. Direct skeleton match (exact or newline-collapsed)
-        if let Some(stat) = self.lookup_direct(group, skeleton, mod_numbers, trade_category) {
-            return Some((stat, false));
+    ) -> VariantLookup<'_> {
+        match self.lookup_direct_detailed(group, skeleton, mod_numbers, trade_category) {
+            CandidateSelection::Unique(stat) => return VariantLookup::Unique(stat, false),
+            CandidateSelection::Ambiguous(alts) => return VariantLookup::Ambiguous(alts),
+            CandidateSelection::None => {}
         }
 
-        // B. Singular/plural normalization (e.g. "1 second" <-> "# seconds", "1 charge" <-> "# charges")
         for variant in singular_plural_variants(skeleton) {
-            if let Some(stat) = self.lookup_direct(group, &variant, mod_numbers, trade_category) {
-                return Some((stat, false));
+            match self.lookup_direct_detailed(group, &variant, mod_numbers, trade_category) {
+                CandidateSelection::Unique(stat) => return VariantLookup::Unique(stat, false),
+                CandidateSelection::Ambiguous(alts) => return VariantLookup::Ambiguous(alts),
+                CandidateSelection::None => {}
             }
         }
 
-        // C. Polarity inversion (`reduced` <-> `increased`, `less` <-> `more`)
         if let Some(flipped) = flip_polarity_skeleton(skeleton) {
-            if let Some(stat) = self.lookup_direct(group, &flipped, mod_numbers, trade_category) {
-                return Some((stat, true));
+            match self.lookup_direct_detailed(group, &flipped, mod_numbers, trade_category) {
+                CandidateSelection::Unique(stat) => return VariantLookup::Unique(stat, true),
+                CandidateSelection::Ambiguous(alts) => return VariantLookup::Ambiguous(alts),
+                CandidateSelection::None => {}
             }
             for variant in singular_plural_variants(&flipped) {
-                if let Some(stat) = self.lookup_direct(group, &variant, mod_numbers, trade_category)
-                {
-                    return Some((stat, true));
+                match self.lookup_direct_detailed(group, &variant, mod_numbers, trade_category) {
+                    CandidateSelection::Unique(stat) => return VariantLookup::Unique(stat, true),
+                    CandidateSelection::Ambiguous(alts) => return VariantLookup::Ambiguous(alts),
+                    CandidateSelection::None => {}
                 }
             }
         }
 
-        // D. `Bonded:` rune fallback: if a bonded rune lacks a dedicated `Bonded:` stat in `rune`,
-        // try stripping `"bonded: "` while keeping it inside the `rune` group.
         if group == "rune" {
             if let Some(stripped) = skeleton.strip_prefix("bonded: ") {
-                if let Some(stat) =
-                    self.lookup_direct(group, stripped, mod_numbers, trade_category)
-                {
-                    return Some((stat, false));
+                match self.lookup_direct_detailed(group, stripped, mod_numbers, trade_category) {
+                    CandidateSelection::Unique(stat) => return VariantLookup::Unique(stat, false),
+                    CandidateSelection::Ambiguous(alts) => return VariantLookup::Ambiguous(alts),
+                    CandidateSelection::None => {}
                 }
             }
         }
 
-        None
+        VariantLookup::None
     }
 
-    fn lookup_direct(
+    fn lookup_direct_detailed(
         &self,
         group: &str,
         skeleton: &str,
         mod_numbers: &[f64],
         trade_category: &str,
-    ) -> Option<&CompiledStat> {
+    ) -> CandidateSelection<'_> {
         let key = (group.to_string(), skeleton.to_string());
-        let indices = self.by_group_skeleton.get(&key).or_else(|| {
+        let Some(indices) = self.by_group_skeleton.get(&key).or_else(|| {
             let collapsed = skeleton.replace('\n', " ");
             self.by_group_collapsed
                 .get(&(group.to_string(), collapsed))
-        })?;
+        }) else {
+            return CandidateSelection::None;
+        };
         self.select_best_candidate(indices, skeleton, mod_numbers, trade_category)
     }
 
@@ -347,23 +968,22 @@ impl StatMatcher {
         skeleton: &str,
         mod_numbers: &[f64],
         trade_category: &str,
-    ) -> Option<&CompiledStat> {
-        // Strict literal-digit precision: reject ANY template whose fixed literal digits do not
-        // match the item mod's numbers at the exact same slot indices!
-        let valid: Vec<usize> = indices
-            .iter()
-            .copied()
-            .filter(|&i| literal_numbers_match(&self.stats[i], mod_numbers))
-            .collect();
+    ) -> CandidateSelection<'_> {
+        let mut dedup_by_id: HashMap<&str, usize> = HashMap::new();
+        for &i in indices {
+            if !slot_arity_and_literals_match(&self.stats[i], mod_numbers) {
+                continue;
+            }
+            dedup_by_id.entry(self.stats[i].id.as_str()).or_insert(i);
+        }
+        let valid: Vec<usize> = dedup_by_id.into_values().collect();
         if valid.is_empty() {
-            return None;
+            return CandidateSelection::None;
         }
         if valid.len() == 1 {
-            return self.stats.get(valid[0]);
+            return CandidateSelection::Unique(&self.stats[valid[0]]);
         }
 
-        // Prefer templates that strictly matched literal digits over looser generic matches when
-        // both match (e.g. a specific literal constant vs a wildcard) before scope tie-breaking.
         let max_literals = valid
             .iter()
             .map(|&i| self.stats[i].literal_numbers.len())
@@ -374,7 +994,7 @@ impl StatMatcher {
             .filter(|&i| self.stats[i].literal_numbers.len() == max_literals)
             .collect();
         if top_literal.len() == 1 {
-            return self.stats.get(top_literal[0]);
+            return CandidateSelection::Unique(&self.stats[top_literal[0]]);
         }
 
         let pref = preferred_scopes_for_stat(skeleton, trade_category);
@@ -388,7 +1008,7 @@ impl StatMatcher {
                 continue;
             }
             if matching_scope.len() == 1 {
-                return self.stats.get(matching_scope[0]);
+                return CandidateSelection::Unique(&self.stats[matching_scope[0]]);
             }
             if let Some(chosen) = disambiguate_unlabelled_duplicate_stat(
                 &self.stats,
@@ -396,9 +1016,12 @@ impl StatMatcher {
                 skeleton,
                 trade_category,
             ) {
-                return Some(chosen);
+                return CandidateSelection::Unique(chosen);
             }
-            return self.stats.get(matching_scope[0]);
+            return CandidateSelection::Ambiguous(build_sorted_alternatives(
+                &self.stats,
+                &matching_scope,
+            ));
         }
         if let Some(chosen) = disambiguate_unlabelled_duplicate_stat(
             &self.stats,
@@ -406,10 +1029,88 @@ impl StatMatcher {
             skeleton,
             trade_category,
         ) {
-            return Some(chosen);
+            return CandidateSelection::Unique(chosen);
         }
-        self.stats.get(top_literal[0])
+        CandidateSelection::Ambiguous(build_sorted_alternatives(&self.stats, &top_literal))
     }
+}
+
+enum VariantLookup<'a> {
+    Unique(&'a CompiledStat, bool),
+    Ambiguous(Vec<StatAlternativeMatch>),
+    None,
+}
+
+fn build_sorted_alternatives(
+    stats: &[CompiledStat],
+    indices: &[usize],
+) -> Vec<StatAlternativeMatch> {
+    let mut alts: Vec<StatAlternativeMatch> = indices
+        .iter()
+        .filter_map(|&i| stats.get(i))
+        .map(|s| StatAlternativeMatch {
+            stat_id: s.id.clone(),
+            stat_text: s.text.clone(),
+            scope: s.scope.label().to_string(),
+        })
+        .collect();
+    alts.sort_by(|a, b| a.stat_id.cmp(&b.stat_id));
+    alts.dedup_by(|a, b| a.stat_id == b.stat_id);
+    alts
+}
+
+fn apply_match_outcome_to_mod(m: &mut ParsedItemMod, outcome: StatMatchOutcome) {
+    match outcome {
+        StatMatchOutcome::Matched(hit) => {
+            m.values = hit.values;
+            m.primary_value = hit.primary_value;
+            m.roll_percentile = compute_roll_percentile(&m.values, &m.roll_ranges);
+            m.stat_id = Some(hit.stat_id);
+            m.explicit_stat_id = hit.explicit_stat_id;
+            m.stat_text = Some(hit.stat_text);
+            m.negated = hit.negated;
+            m.value_capability = hit.value_capability;
+            m.captured_text = hit.captured_text;
+            m.ambiguous_matches.clear();
+            m.stat_options = hit.stat_options;
+        }
+        StatMatchOutcome::Ambiguous(alts) => {
+            m.stat_id = None;
+            m.explicit_stat_id = None;
+            m.stat_text = None;
+            m.ambiguous_matches = alts;
+        }
+        StatMatchOutcome::Unmatched => {}
+    }
+}
+
+fn collapse_ws_preserve_case(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn collapse_ws_lower(s: &str) -> String {
+    collapse_ws_preserve_case(s).to_lowercase()
+}
+
+fn is_valid_text_capture(captured: &str) -> bool {
+    let trimmed = captured.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let char_len = trimmed.chars().count();
+    if char_len > MAX_TEXT_CAPTURE_CHARS {
+        return false;
+    }
+    if trimmed.contains("--------") {
+        return false;
+    }
+    if trimmed
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '[' | ']' | '{' | '}'))
+    {
+        return false;
+    }
+    trimmed.chars().any(char::is_alphabetic)
 }
 
 /// Resolves live PoE 2 `1.0` `trade2/data/stats` entries that share identical display text
@@ -482,10 +1183,7 @@ fn disambiguate_unlabelled_duplicate_stat<'a>(
     None
 }
 
-fn literal_numbers_match(stat: &CompiledStat, mod_numbers: &[f64]) -> bool {
-    if stat.literal_numbers.is_empty() {
-        return true;
-    }
+fn slot_arity_and_literals_match(stat: &CompiledStat, mod_numbers: &[f64]) -> bool {
     if mod_numbers.len() != stat.placeholder_slots.len() {
         return false;
     }
@@ -737,14 +1435,19 @@ fn split_scope_suffix(text: &str) -> (&str, StatScope) {
 }
 
 /// Compiles a `trade2/data/stats` template into:
-/// - `skeleton`: lowercase canonical string where both `#` placeholders and literal digits become `#`
+/// - `skeleton`: Unicode lowercase canonical string where both `#` placeholders and literal digits become `#`
 /// - `placeholder_slots`: `true` for `#` placeholder slots, `false` for fixed literal digits
 /// - `literal_numbers`: `(slot_index, value)` pairs for strict verification on match
-fn compile_template_skeleton(template: &str) -> (String, Vec<bool>, Vec<(usize, f64)>) {
+/// - `is_single_numeric_range`: `true` ONLY when there are exactly 2 `#` placeholder slots
+///   separated directly by `" to "`, `"% to "`, `" - "`, or `"% - "` (never prose `"to deal"`).
+fn compile_template_skeleton_detailed(
+    template: &str,
+) -> (String, Vec<bool>, Vec<(usize, f64)>, bool) {
     let clean = strip_unscalable_marker(template).replace('−', "-");
     let mut out = String::with_capacity(clean.len());
     let mut placeholder_slots = Vec::new();
     let mut literal_numbers = Vec::new();
+    let mut placeholder_byte_positions: Vec<usize> = Vec::new();
     let chars: Vec<char> = clean.chars().collect();
     let mut i = 0usize;
     let mut last_was_space = false;
@@ -761,27 +1464,26 @@ fn compile_template_skeleton(template: &str) -> (String, Vec<bool>, Vec<(usize, 
             continue;
         }
         if ch.is_whitespace() {
-            if !last_was_space && !out.is_empty() {
+            if !last_was_space && !out.is_empty() && !out.ends_with('\n') {
                 out.push(' ');
                 last_was_space = true;
             }
             i += 1;
             continue;
         }
-        // Normalize optional sign immediately preceding `#` (`+#` / `-#` -> `#`)
         if (ch == '+' || ch == '-') && i + 1 < chars.len() && chars[i + 1] == '#' {
             i += 1;
             continue;
         }
         if ch == '#' {
             placeholder_slots.push(true);
+            placeholder_byte_positions.push(out.len());
             out.push('#');
             last_was_space = false;
             i += 1;
             continue;
         }
 
-        // Literal digit inside template (e.g. `per 10 Dexterity`, `for 60 seconds`, `+100%`)
         let is_signed_num = (ch == '+' || ch == '-')
             && i + 1 < chars.len()
             && chars[i + 1].is_ascii_digit()
@@ -817,30 +1519,49 @@ fn compile_template_skeleton(template: &str) -> (String, Vec<bool>, Vec<(usize, 
                 }
             }
             for c in token.chars() {
-                out.push(c.to_ascii_lowercase());
+                for lc in c.to_lowercase() {
+                    out.push(lc);
+                }
             }
             last_was_space = false;
             continue;
         }
 
-        out.push(ch.to_ascii_lowercase());
+        for lc in ch.to_lowercase() {
+            out.push(lc);
+        }
         last_was_space = false;
         i += 1;
     }
 
-    (out.trim().to_string(), placeholder_slots, literal_numbers)
+    let is_single_numeric_range = if placeholder_byte_positions.len() == 2 {
+        let between = &out[placeholder_byte_positions[0] + 1..placeholder_byte_positions[1]];
+        matches!(between, " to " | "% to " | " - " | "% - ")
+    } else {
+        false
+    };
+
+    (
+        out.trim().to_string(),
+        placeholder_slots,
+        literal_numbers,
+        is_single_numeric_range,
+    )
 }
 
 /// Converts a `trade2/data/stats` template into its canonical `#` skeleton.
 #[allow(dead_code)]
 pub fn canonical_template_skeleton(template: &str) -> String {
-    compile_template_skeleton(template).0
+    compile_template_skeleton_detailed(template).0
 }
 
 /// Converts a concrete clipboard mod line into the exact same canonical `#` skeleton as
 /// `compile_template_skeleton`, returning every numeric token in exact slot order.
-fn compile_mod_skeleton_and_numbers(mod_text: &str) -> (String, Vec<f64>) {
-    let clean = strip_unscalable_marker(mod_text).replace('−', "-");
+fn compile_mod_skeleton_and_numbers_locale(
+    mod_text: &str,
+    decimal_comma: bool,
+) -> (String, Vec<f64>) {
+    let clean = normalize_numeric_token(&strip_unscalable_marker(mod_text), decimal_comma);
     let mut out = String::with_capacity(clean.len());
     let mut numbers = Vec::new();
     let chars: Vec<char> = clean.chars().collect();
@@ -859,7 +1580,7 @@ fn compile_mod_skeleton_and_numbers(mod_text: &str) -> (String, Vec<f64>) {
             continue;
         }
         if ch.is_whitespace() {
-            if !last_was_space && !out.is_empty() {
+            if !last_was_space && !out.is_empty() && !out.ends_with('\n') {
                 out.push(' ');
                 last_was_space = true;
             }
@@ -900,13 +1621,17 @@ fn compile_mod_skeleton_and_numbers(mod_text: &str) -> (String, Vec<f64>) {
                 }
             }
             for c in token.chars() {
-                out.push(c.to_ascii_lowercase());
+                for lc in c.to_lowercase() {
+                    out.push(lc);
+                }
             }
             last_was_space = false;
             continue;
         }
 
-        out.push(ch.to_ascii_lowercase());
+        for lc in ch.to_lowercase() {
+            out.push(lc);
+        }
         last_was_space = false;
         i += 1;
     }
@@ -916,7 +1641,78 @@ fn compile_mod_skeleton_and_numbers(mod_text: &str) -> (String, Vec<f64>) {
 
 #[allow(dead_code)]
 pub fn canonical_mod_skeleton(mod_text: &str) -> String {
-    compile_mod_skeleton_and_numbers(mod_text).0
+    compile_mod_skeleton_and_numbers_locale(mod_text, false).0
+}
+
+fn strip_trailing_empty_parens(text: &str) -> Option<&str> {
+    let trimmed = text.trim_end();
+    for suffix in ["()", "( )", "（）"] {
+        if let Some(before) = trimmed.strip_suffix(suffix) {
+            let clean = before.trim_end();
+            if !clean.is_empty() {
+                return Some(clean);
+            }
+        }
+    }
+    None
+}
+
+fn split_proven_inline_reminder(text: &str) -> Option<&str> {
+    let trimmed = text.trim();
+    let (open_ch, close_ch) = if trimmed.ends_with(')') {
+        ('(', ')')
+    } else if trimmed.ends_with('）') {
+        ('（', '）')
+    } else {
+        return None;
+    };
+    let mut depth = 0i32;
+    let mut open_idx = None;
+    for (idx, ch) in trimmed.char_indices().rev() {
+        if ch == close_ch {
+            depth += 1;
+        } else if ch == open_ch {
+            depth -= 1;
+            if depth == 0 {
+                open_idx = Some(idx);
+                break;
+            }
+        }
+    }
+    let start = open_idx?;
+    if start == 0 {
+        return None;
+    }
+    let prefix = trimmed[..start].trim_end();
+    if prefix.is_empty() {
+        return None;
+    }
+    let inside = trimmed[start + open_ch.len_utf8()..trimmed.len() - close_ch.len_utf8()].trim();
+    // Require genuine explanatory prose (at least 3 words or sentence punctuation) and never strip
+    // known scopes `(Local)` / `(Gold Piles)` or roll ranges `(10-20)`.
+    let low_in = inside.to_ascii_lowercase();
+    if matches!(
+        low_in.as_str(),
+        "local"
+            | "global"
+            | "jewel"
+            | "tablets"
+            | "flask"
+            | "charm"
+            | "weapons"
+            | "armour"
+            | "jewellery"
+            | "gold piles"
+    ) {
+        return None;
+    }
+    let word_count = inside.split_whitespace().count();
+    let has_prose_punct = inside.contains('.') || inside.contains(',') || inside.contains(':');
+    if word_count >= 3 || (word_count >= 2 && has_prose_punct) {
+        Some(prefix)
+    } else {
+        None
+    }
 }
 
 fn flip_polarity_skeleton(skeleton: &str) -> Option<String> {
@@ -1024,7 +1820,8 @@ fn singular_plural_variants(skeleton: &str) -> Vec<String> {
             &mut push_unique,
         );
 
-        // Also check 2nd word after `# <adjective> <noun>` (e.g. `# additional arrow`, `# nearby enemy`)
+        // Also check 2nd and 3rd words after `# <adj> [<adj2>] <noun>`
+        // (e.g. `# additional arrow`, `# extra abyssal modifiers`)
         if w1_end < bytes.len() && bytes[w1_end] == b' ' {
             let w2_start = w1_end + 1;
             let mut w2_end = w2_start;
@@ -1038,6 +1835,21 @@ fn singular_plural_variants(skeleton: &str) -> Vec<String> {
                 &skeleton[w2_end..],
                 &mut push_unique,
             );
+
+            if w2_end < bytes.len() && bytes[w2_end] == b' ' {
+                let w3_start = w2_end + 1;
+                let mut w3_end = w3_start;
+                while w3_end < bytes.len() && bytes[w3_end].is_ascii_lowercase() {
+                    w3_end += 1;
+                }
+                let word3 = &skeleton[w3_start..w3_end];
+                flip_word(
+                    &skeleton[..w3_start],
+                    word3,
+                    &skeleton[w3_end..],
+                    &mut push_unique,
+                );
+            }
         }
 
         search_from = w1_end.max(w1_start);
@@ -1046,9 +1858,12 @@ fn singular_plural_variants(skeleton: &str) -> Vec<String> {
     out
 }
 
-fn finalize_matched_values(
-    mod_text: &str,
+/// Derives a scalar strictly from ONE placeholder roll OR a proven single adjacent numeric range
+/// (`# to #`, `#% to #%`, `# - #`, `#% - #%`). Never averages independent slots separated by prose
+/// (e.g. `"remove #% ... to deal #% more"` or 3-slot / 2-range stats).
+fn finalize_matched_values_strict(
     placeholder_values: &[f64],
+    is_single_numeric_range: bool,
     negated: bool,
 ) -> (Vec<f64>, Option<f64>) {
     let vals: Vec<f64> = if negated {
@@ -1059,13 +1874,8 @@ fn finalize_matched_values(
     let primary = match vals.as_slice() {
         [] => None,
         [single] => Some(*single),
-        [a, b, ..] => {
-            if mod_text.to_ascii_lowercase().contains(" to ") {
-                Some(((a + b) * 50.0).round() / 100.0)
-            } else {
-                Some(*a)
-            }
-        }
+        [a, b] if is_single_numeric_range => Some(((a + b) * 50.0).round() / 100.0),
+        _ => None,
     };
     (vals, primary)
 }

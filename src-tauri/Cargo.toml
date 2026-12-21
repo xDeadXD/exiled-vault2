@@ -1,6 +1,6 @@
 [package]
 name = "exile-vault-2"
-version = "1.1.5"
+version = "1.1.6"
 description = "ExileVault II — Path of Exile 2 Native Overlay & Companion"
 authors = ["ExileVault Contributors"]
 edition = "2021"
@@ -47,7 +47,7 @@ windows = { version = "0.58", features = [
 ] }
 
 [dev-dependencies]
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 
 [lints.clippy]
 all = "warn"

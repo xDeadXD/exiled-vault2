@@ -4,6 +4,7 @@ use tauri::{AppHandle, Emitter, State};
 use crate::campaign::{CampaignService, CampaignStatePayload};
 use crate::client_log::parser::validate_custom_whisper_regex;
 use crate::client_log::{ClientLogService, ClientLogStatus, ImportTodayResult};
+use crate::clipboard::ClipboardOwner;
 use crate::db::{unix_timestamp, Database, TradeWhisperFilter, TradeWhisperRecord};
 use crate::error::AppResult;
 use crate::mapping::{MappingDashboardPayload, MappingService};
@@ -273,12 +274,13 @@ pub fn trade_companion_list_whispers(
 
 #[tauri::command]
 pub fn trade_companion_copy_action(
+    window: tauri::Window,
     db: State<'_, Database>,
     trade_companion: State<'_, TradeCompanionService>,
     whisper_id: i64,
     action: TradeWhisperAction,
 ) -> AppResult<TradeActionCopyResult> {
-    trade_companion.copy_single_action(&db, whisper_id, action)
+    trade_companion.copy_single_action(&db, ClipboardOwner::from_window(&window)?, whisper_id, action)
 }
 
 #[tauri::command]

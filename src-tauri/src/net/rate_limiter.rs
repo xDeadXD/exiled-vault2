@@ -202,7 +202,8 @@ impl GggRateLimiter {
     }
 }
 
-/// Parses `X-Rate-Limit-Rules`, `X-Rate-Limit-{Rule}`, and `X-Rate-Limit-{Rule}-State`.
+/// Parses `X-Rate-Limit-Policy`, `X-Rate-Limit-Rules`, `X-Rate-Limit-{Rule}`,
+/// and `X-Rate-Limit-{Rule}-State` headers dynamically.
 pub fn parse_ggg_rate_limit_headers(headers: &HeaderMap) -> HashMap<String, Vec<RateLimitWindow>> {
     let mut out = HashMap::new();
     let Some(rules_raw) = headers
@@ -211,6 +212,11 @@ pub fn parse_ggg_rate_limit_headers(headers: &HeaderMap) -> HashMap<String, Vec<
     else {
         return out;
     };
+    let policy_prefix = headers
+        .get("x-rate-limit-policy")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
 
     for rule in rules_raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
         let lower = rule.to_ascii_lowercase();
@@ -249,7 +255,11 @@ pub fn parse_ggg_rate_limit_headers(headers: &HeaderMap) -> HashMap<String, Vec<
         }
 
         if !windows.is_empty() {
-            out.insert(lower, windows);
+            let bucket_key = match &policy_prefix {
+                Some(pol) => format!("{pol}:{lower}"),
+                None => lower,
+            };
+            out.insert(bucket_key, windows);
         }
     }
 

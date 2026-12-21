@@ -21,7 +21,8 @@ use crate::stash::StashService;
 use crate::state::{emit_overlay_status, sync_hud_interactivity, OverlayRuntimeState};
 use crate::win32::{
     align_hud_to_physical_rect, compute_capture_physical_rect, exclude_window_from_capture,
-    query_game_window_state, GameRect,
+    focus_bound_game_window, is_current_process_foreground, query_game_window_state,
+    verify_foreground_game_binding, ForegroundGameBinding, GameRect, GameWindowState,
 };
 
 /// Active normalized similarity threshold (`0.0..=1.0`) displayed in Live Diagnostics.
@@ -412,7 +413,7 @@ impl Default for TabDetectorDiagnostics {
             poe_detected: false,
             poe_foreground: false,
             poe_window_title: None,
-            auto_detect_enabled: true,
+            auto_detect_enabled: false,
             auto_detect_running: false,
             hud_excluded_from_capture: false,
             capture_exclusion_warning: None,
@@ -1997,8 +1998,43 @@ pub fn auto_calibrate_from_region(
 /// rectangle to SQLite for `{W}x{H}@{dpi}`, and broadcasting updates to `main` & `hud`.
 ///
 /// Obeys User Safeguard #2: validates `poe_detected && !poe_minimized && bounds.is_some()`
-/// (using `WDA_EXCLUDEFROMCAPTURE` to exclude `hud`) so clicking Auto-Calibrate from
-/// Diagnostics or Calibration Mode works seamlessly even while ExileVault II has focus.
+/// Strictly verifies that a validated `POEWindowClass` + `pathofexile*.exe` instance is in the
+/// foreground right before a deliberate manual capture action (Auto-Calibrate / Capture Live Tab
+/// Fingerprint / Mark Regular). If ExileVault II itself currently holds focus (user just clicked
+/// an interactive button in Calibration/Diagnostics), focuses the bound PoE 2 HWND and re-verifies
+/// `verify_foreground_game_binding(binding)` before allowing capture. Never captures if a browser,
+/// another game, or unrelated app is in the foreground.
+fn bind_poe2_foreground_for_manual_capture(
+    action_label: &str,
+) -> AppResult<(GameWindowState, ForegroundGameBinding)> {
+    let gw = query_game_window_state();
+    if !gw.detected || gw.minimized {
+        return Err(AppError::InvalidInput(format!(
+            "Path of Exile 2 must be open and visible (not minimized) to {action_label}."
+        )));
+    }
+    let Some(binding) = gw.detected_binding() else {
+        return Err(AppError::InvalidInput(format!(
+            "Could not verify the active Path of Exile 2 window before {action_label}."
+        )));
+    };
+    if verify_foreground_game_binding(binding) {
+        return Ok((gw, binding));
+    }
+    if is_current_process_foreground() && focus_bound_game_window(binding) {
+        thread::sleep(Duration::from_millis(45));
+        let refreshed = query_game_window_state();
+        if verify_foreground_game_binding(binding) && refreshed.bounds.is_some() {
+            return Ok((refreshed, binding));
+        }
+    }
+    Err(AppError::InvalidInput(format!(
+        "Switch focus to Path of Exile 2 before running {action_label}."
+    )))
+}
+
+/// Captures a single validated PoE 2 foreground region and converges the canonical Stash Inner
+/// Pane calibration rect (`0.90..1.10` scale × `±6% H` shift -> `±1px`).
 pub async fn auto_calibrate_stash_pane(
     app: AppHandle,
     league: String,
@@ -2006,13 +2042,11 @@ pub async fn auto_calibrate_stash_pane(
     let started = Instant::now();
     let _ = exclude_window_from_capture(&app, "hud");
 
-    let gw = query_game_window_state();
-    if !gw.detected || gw.minimized {
-        return Err(AppError::InvalidInput(
-            "Path of Exile 2 must be open and visible (not minimized) to run Auto-Calibrate."
-                .to_string(),
-        ));
-    }
+    let (gw, binding) = tokio::task::spawn_blocking(|| {
+        bind_poe2_foreground_for_manual_capture("run Auto-Calibrate")
+    })
+    .await
+    .map_err(|e| AppError::InvalidInput(format!("Auto-Calibration task failed: {e}")))??;
     let bounds = gw.bounds.ok_or_else(|| {
         AppError::InvalidInput("Could not read Path of Exile 2 client bounds.".to_string())
     })?;
@@ -2025,7 +2059,7 @@ pub async fn auto_calibrate_stash_pane(
     let (custom_map, _) = load_custom_fingerprints_map(&db, &res_key);
     let user_negatives = load_negative_fingerprints(&db, &res_key);
 
-    // Capture the left 56% x middle 84% of PoE 2's client rect ONCE via read-only BitBlt
+    // Capture the left 56% x middle 84% of PoE 2's client rect ONCE after re-verifying bound foreground
     let region_origin_x = 0u32;
     let region_origin_y = ((f64::from(bounds.height) * 0.03).round() as u32).min(bounds.height / 4);
     let cap_w = ((f64::from(bounds.width) * 0.56).round() as u32)
@@ -2035,6 +2069,9 @@ pub async fn auto_calibrate_stash_pane(
         .min(((f64::from(bounds.height) * 0.84).round() as u32).max(128));
 
     let locked = tokio::task::spawn_blocking(move || -> Result<AutoCalibrationLocked, String> {
+        if !verify_foreground_game_binding(binding) {
+            return Err("Path of Exile 2 lost foreground focus before capture.".to_string());
+        }
         let region = capture_screen_rect_bgra(
             bounds.x + region_origin_x as i32,
             bounds.y + region_origin_y as i32,
@@ -2042,8 +2079,7 @@ pub async fn auto_calibrate_stash_pane(
             cap_h,
         )
         .ok_or_else(|| {
-            "Win32 BitBlt capture failed — switch Path of Exile 2 to Windowed Fullscreen."
-                .to_string()
+            "Screen capture failed — switch Path of Exile 2 to Windowed Fullscreen.".to_string()
         })?;
 
         auto_calibrate_from_region(
@@ -4222,10 +4258,9 @@ pub fn evaluate_diagnostics_snapshot(
     };
 
     let manual_remaining = (manual_until - now).max(0) as u32;
+    let fg_binding = gw.foreground_binding();
     let auto_detect_running = setup.stash_auto_detect
-        && gw.detected
-        && !gw.minimized
-        && (gw.focused || calibration_mode)
+        && fg_binding.is_some_and(verify_foreground_game_binding)
         && gw.bounds.is_some();
 
     let Some(bounds) = gw.bounds else {
@@ -4300,6 +4335,62 @@ pub fn evaluate_diagnostics_snapshot(
         .list_stash_negative_fingerprints(Some(&res_key))
         .map(|v| v.len())
         .unwrap_or(0);
+
+    // Strictly refuse live screen capture whenever validated PoE 2 is NOT the active foreground window
+    // (never capture ExileVault, browsers, or other desktop apps behind Diagnostics/Calibration).
+    let Some(binding) = fg_binding.filter(|b| verify_foreground_game_binding(*b)) else {
+        let cached_prev = overlay_state
+            .latest_diagnostics
+            .lock()
+            .ok()
+            .map(|g| g.clone());
+        let diag = TabDetectorDiagnostics {
+            poe_detected: gw.detected,
+            poe_foreground: false,
+            poe_window_title: gw.window_title,
+            auto_detect_enabled: setup.stash_auto_detect,
+            auto_detect_running: false,
+            hud_excluded_from_capture: hud_excluded,
+            capture_exclusion_warning: build_capture_exclusion_warning(hud_excluded),
+            resolution_key: res_key,
+            is_calibrated,
+            captured_rect: Some(rect),
+            mean_luma: cached_prev.as_ref().map_or(0.0, |p| p.mean_luma),
+            luma_std: cached_prev.as_ref().map_or(0.0, |p| p.luma_std),
+            is_black_frame: false,
+            frame_warning: Some(
+                "Switch focus to Path of Exile 2 to inspect live stash frames.".to_string(),
+            ),
+            thumbnail_data_url: cached_prev.and_then(|p| p.thumbnail_data_url),
+            active_threshold: ACTIVE_SIMILARITY_THRESHOLD,
+            frame_classification: "non_stash".to_string(),
+            regular_empty_score: 0.0,
+            regular_grid_score: 0.0,
+            negative_fp_score: 0.0,
+            suppression_reason: Some("poe_not_foreground".to_string()),
+            negative_sample_count: neg_count,
+            top_candidates: Vec::new(),
+            matched_tab_key: None,
+            matched_sub_tab_key: None,
+            chrome_pass: false,
+            chrome_reason: Some("poe_not_foreground".to_string()),
+            hysteresis_state: if cached_hyst.is_empty() {
+                "Paused (PoE 2 not focused)".to_string()
+            } else {
+                cached_hyst
+            },
+            manual_override_remaining_secs: manual_remaining,
+            custom_fingerprint_tabs: custom_tabs,
+            updated_at: now,
+        };
+        return Ok(diag);
+    };
+
+    if !verify_foreground_game_binding(binding) {
+        return Err(AppError::InvalidInput(
+            "Switch focus to Path of Exile 2 to inspect live stash frames.".to_string(),
+        ));
+    }
 
     let Some(expanded) = capture_screen_rect_bgra(
         plan.capture_rect.x,
@@ -4449,12 +4540,7 @@ pub fn capture_live_tab_fingerprint(
 
     let _ = exclude_window_from_capture(app, "hud");
 
-    let gw = query_game_window_state();
-    if !gw.detected || gw.minimized {
-        return Err(AppError::InvalidInput(
-            "Path of Exile 2 must be open and visible (not minimized) to capture a live tab fingerprint.".to_string(),
-        ));
-    }
+    let (gw, binding) = bind_poe2_foreground_for_manual_capture("capture a live tab fingerprint")?;
     let bounds = gw.bounds.ok_or_else(|| {
         AppError::InvalidInput("Could not read Path of Exile 2 client bounds.".to_string())
     })?;
@@ -4473,9 +4559,15 @@ pub fn capture_live_tab_fingerprint(
     });
 
     let rect = compute_capture_physical_rect(bounds, &cal);
+    if !verify_foreground_game_binding(binding) {
+        return Err(AppError::InvalidInput(
+            "Path of Exile 2 lost foreground focus before capture.".to_string(),
+        ));
+    }
     let frame = capture_screen_rect_bgra(rect.x, rect.y, rect.width, rect.height).ok_or_else(|| {
         AppError::InvalidInput(
-            "Win32 BitBlt capture failed — switch Path of Exile 2 to Windowed Fullscreen (Borderless).".to_string(),
+            "Screen capture failed — switch Path of Exile 2 to Windowed Fullscreen (Borderless)."
+                .to_string(),
         )
     })?;
 
@@ -4548,13 +4640,7 @@ pub fn capture_negative_stash_fingerprint(
 ) -> AppResult<CapturedNegativeFingerprintResult> {
     let _ = exclude_window_from_capture(app, "hud");
 
-    let gw = query_game_window_state();
-    if !gw.detected || gw.minimized {
-        return Err(AppError::InvalidInput(
-            "Path of Exile 2 must be open and visible (not minimized) to mark a Regular / Empty tab."
-                .to_string(),
-        ));
-    }
+    let (gw, binding) = bind_poe2_foreground_for_manual_capture("mark a Regular / Empty tab")?;
     let bounds = gw.bounds.ok_or_else(|| {
         AppError::InvalidInput("Could not read Path of Exile 2 client bounds.".to_string())
     })?;
@@ -4572,10 +4658,14 @@ pub fn capture_negative_stash_fingerprint(
     });
 
     let rect = compute_capture_physical_rect(bounds, &cal);
+    if !verify_foreground_game_binding(binding) {
+        return Err(AppError::InvalidInput(
+            "Path of Exile 2 lost foreground focus before capture.".to_string(),
+        ));
+    }
     let frame = capture_screen_rect_bgra(rect.x, rect.y, rect.width, rect.height).ok_or_else(|| {
         AppError::InvalidInput(
-            "Win32 BitBlt capture failed — switch Path of Exile 2 to Windowed Fullscreen."
-                .to_string(),
+            "Screen capture failed — switch Path of Exile 2 to Windowed Fullscreen.".to_string(),
         )
     })?;
 
@@ -4891,10 +4981,10 @@ pub fn spawn_stash_tab_detector(app: AppHandle) {
                 let now = unix_timestamp();
                 let tick_instant = Instant::now();
                 let manual_remaining = (manual_until - now).max(0) as u32;
-                let poe2_ready = gw.detected
-                    && !gw.minimized
-                    && (gw.focused || calibration_mode)
-                    && gw.bounds.is_some();
+                // Strict PoE-only foreground binding: never capture when ExileVault or any other
+                // app is foreground (even during Calibration Mode).
+                let poe2_binding = gw.foreground_binding();
+                let poe2_ready = poe2_binding.is_some() && gw.bounds.is_some();
 
                 // Strictly gate BitBlt capture on Hideout AND no active full-screen UI scene
                 // (`Atlas` / `Act 1..6` / `WorldMap`) unless calibrating.
@@ -4939,7 +5029,7 @@ pub fn spawn_stash_tab_detector(app: AppHandle) {
                     continue;
                 }
 
-                let Some(bounds) = gw.bounds else {
+                let (Some(bounds), Some(binding)) = (gw.bounds, poe2_binding) else {
                     next_sleep = scheduler.on_paused();
                     continue;
                 };
@@ -4961,6 +5051,14 @@ pub fn spawn_stash_tab_detector(app: AppHandle) {
 
                 let rect = compute_capture_physical_rect(bounds, &cal);
                 let plan = compute_expanded_stash_capture_rect(bounds, rect);
+                // Live Win32 exact-(hwnd, pid) foreground verification right before BitBlt capture
+                // so an intervening Alt-Tab to another app, browser, or ExileVault NEVER captures.
+                if !verify_foreground_game_binding(binding) {
+                    input_watcher.reset();
+                    last_cal_or_diag = false;
+                    next_sleep = scheduler.on_paused();
+                    continue;
+                }
                 let Some(expanded_frame) = capturer.capture(
                     plan.capture_rect.x,
                     plan.capture_rect.y,

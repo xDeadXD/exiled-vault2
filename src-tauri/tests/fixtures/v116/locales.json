@@ -1,0 +1,184 @@
+{
+  "version": "1.1.6",
+  "provenance": "live_static_sentinels_2026_12_20_and_exiled_exchange_a025aeb",
+  "clipboardHeaderSamples": [
+    {
+      "locale": "en",
+      "market": "global",
+      "searchSupported": true,
+      "full": "Item Class: Rings\nRarity: Unique\nAndvarius\nGold Ring\n--------\nItem Level: 75",
+      "rarityOnly": "Rarity: Unique\nAndvarius\nGold Ring\n--------\nItem Level: 75"
+    },
+    {
+      "locale": "de",
+      "market": "global",
+      "searchSupported": true,
+      "full": "﻿Gegenstandsklasse: Ringe\r\nSeltenheit: Einzigartig\r\nAndvarius\r\nGoldring\r\n--------\r\nGegenstandsstufe: 75\r\n--------\r\n+4,24% Kritische Trefferchance",
+      "rarityOnly": "Seltenheit: Einzigartig\nAndvarius\nGoldring\n--------\nGegenstandsstufe: 75"
+    },
+    {
+      "locale": "fr",
+      "market": "global",
+      "searchSupported": false,
+      "full": "Classe d'objet : Bagues\nRareté : Unique\nAndvarius\nBague en or\n--------\nNiveau de l'objet : 75",
+      "rarityOnly": "Rareté : Unique\nAndvarius\nBague en or\n--------\nNiveau de l'objet : 75"
+    },
+    {
+      "locale": "es",
+      "market": "global",
+      "searchSupported": false,
+      "full": "Clase de objeto: Anillos\nRareza: Único\nAndvarius\nAnillo de oro\n--------\nNivel de objeto: 75",
+      "rarityOnly": "Rareza: Único\nAndvarius\nAnillo de oro\n--------\nNivel de objeto: 75"
+    },
+    {
+      "locale": "pt-BR",
+      "market": "global",
+      "searchSupported": false,
+      "full": "Classe do Item: Anéis\nRaridade: Único\nAndvarius\nAnel de Ouro\n--------\nNível do Item: 75",
+      "rarityOnly": "Raridade: Único\nAndvarius\nAnel de Ouro\n--------\nNível do Item: 75"
+    },
+    {
+      "locale": "ru",
+      "market": "global",
+      "searchSupported": false,
+      "full": "Класс предмета: Кольца\nРедкость: Уникальный\nАндвариус\nЗолотое кольцо\n--------\nУровень предмета: 75",
+      "rarityOnly": "Редкость: Уникальный\nАндвариус\nЗолотое кольцо\n--------\nУровень предмета: 75"
+    },
+    {
+      "locale": "ja",
+      "market": "global",
+      "searchSupported": true,
+      "full": "アイテムクラス：指輪\nレアリティ：ユニーク\nアンドヴァリアス\n金の指輪\n--------\nアイテムレベル：75",
+      "rarityOnly": "レアリティ：ユニーク\nアンドヴァリアス\n金の指輪\n--------\nアイテムレベル：75"
+    },
+    {
+      "locale": "th",
+      "market": "global",
+      "searchSupported": false,
+      "full": "ชนิดไอเทม: แหวน\nความหายาก: ยูนิค\nAndvarius\nGold Ring\n--------\nเลเวลไอเทม: 75",
+      "rarityOnly": "ความหายาก: ยูนิค\nAndvarius\nGold Ring\n--------\nเลเวลไอเทม: 75"
+    },
+    {
+      "locale": "ko",
+      "market": "global",
+      "searchSupported": true,
+      "full": "아이템 종류: 반지\n아이템 희귀도: 고유\n앤드바리우스\n황금 반지\n--------\n아이템 레벨: 75",
+      "rarityOnly": "아이템 희귀도: 고유\n앤드바리우스\n황금 반지\n--------\n아이템 레벨: 75"
+    },
+    {
+      "locale": "zh-TW",
+      "market": "taiwan",
+      "searchSupported": false,
+      "full": "物品種類: 戒指\n稀有度: 傳奇\n安德瓦里烏斯\n金光戒指\n--------\n物品等級: 75",
+      "rarityOnly": "稀有度: 傳奇\n安德瓦里烏斯\n金光戒指\n--------\n物品等級: 75"
+    },
+    {
+      "locale": "tr",
+      "market": "none",
+      "searchSupported": false,
+      "full": "Eşya Sınıfı: Kemerler\nNadirlik: Eşsiz\nKelle Avcısı\nAğır Kemeri\n--------\nEşya Seviyesi: 82",
+      "rarityOnly": "Nadirlik: Eşsiz\nKelle Avcısı\nAğır Kemeri\n--------\nEşya Seviyesi: 82"
+    },
+    {
+      "locale": "zh-CN",
+      "market": "tencent",
+      "searchSupported": false,
+      "full": "物品类别: 腰带\n稀 有 度: 传奇\n猎首\n重革腰带\n--------\n物品等级: 82",
+      "rarityOnly": "稀 有 度: 传奇\n猎首\n重革腰带\n--------\n物品等级: 82"
+    }
+  ],
+  "positiveStaticOrigins": [
+    {
+      "locale": "en",
+      "origin": "https://www.pathofexile.com",
+      "sentinel": "Monster Effectiveness",
+      "globalSearch": true
+    },
+    {
+      "locale": "de",
+      "origin": "https://de.pathofexile.com",
+      "sentinel": "Monster-Schlagkraft",
+      "globalSearch": true
+    },
+    {
+      "locale": "fr",
+      "origin": "https://fr.pathofexile.com",
+      "sentinel": "Efficacité des Monstres",
+      "globalSearch": false
+    },
+    {
+      "locale": "es",
+      "origin": "https://es.pathofexile.com",
+      "sentinel": "Efectividad de los monstruos",
+      "globalSearch": false
+    },
+    {
+      "locale": "pt-BR",
+      "origin": "https://br.pathofexile.com",
+      "sentinel": "Eficiência do Monstro",
+      "globalSearch": false
+    },
+    {
+      "locale": "ru",
+      "origin": "https://ru.pathofexile.com",
+      "sentinel": "Эффективность монстров",
+      "globalSearch": false
+    },
+    {
+      "locale": "ja",
+      "origin": "https://jp.pathofexile.com",
+      "sentinel": "モンスターエフェクティブ",
+      "globalSearch": true
+    },
+    {
+      "locale": "th",
+      "origin": "https://th.pathofexile.com",
+      "sentinel": "ประสิทธิภาพมอนสเตอร์",
+      "globalSearch": false
+    },
+    {
+      "locale": "ko",
+      "origin": "https://poe.kakaogames.com",
+      "sentinel": "몬스터 효율",
+      "globalSearch": true
+    },
+    {
+      "locale": "zh-TW",
+      "origin": "https://pathofexile.tw",
+      "sentinel": "怪物效用",
+      "globalSearch": false
+    },
+    {
+      "locale": "zh-CN",
+      "origin": "https://poe.game.qq.com",
+      "sentinel": "怪物效能",
+      "globalSearch": false
+    }
+  ],
+  "rejectedStaticHosts": [
+    {
+      "host": "tr.pathofexile.com",
+      "reason": "dns_enotfound"
+    },
+    {
+      "host": "poe.game.daum.net",
+      "reason": "dns_enotfound"
+    },
+    {
+      "host": "kr.pathofexile.com",
+      "reason": "english_control_reject_as_korean"
+    },
+    {
+      "host": "poe2.kakaogames.com",
+      "reason": "html_200_page"
+    },
+    {
+      "host": "tw.pathofexile.com",
+      "reason": "redirect_302_to_www"
+    },
+    {
+      "host": "cn.pathofexile.com",
+      "reason": "dns_enotfound"
+    }
+  ]
+}

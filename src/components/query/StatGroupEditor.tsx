@@ -1,12 +1,29 @@
-import { PoeButton, PoePanel, PoeInputWell } from "@/components/poe2";
+import { PoeButton, PoePanel, PoeInputWell, PoePlate } from "@/components/poe2";
 import { Eye, EyeOff, Plus, Scale, Trash2 } from "lucide-react";
 import { StatSearchCombobox } from "@/components/query/StatSearchCombobox";
+import { FlatSelect } from "@/components/ui/FlatSelect";
 import type {
   ComplexStatFilterRow,
   ComplexStatGroup,
   StatCombinatorType,
   TradeCatalogStat,
 } from "@/types/app";
+
+function encodeTypedOptionKey(val: unknown): string {
+  if (typeof val === "number" && Number.isFinite(val)) return `n:${val}`;
+  if (typeof val === "string") return `s:${val}`;
+  return "";
+}
+
+function decodeTypedOptionKey(key: string): string | number | undefined {
+  if (!key) return undefined;
+  if (key.startsWith("n:")) {
+    const n = Number(key.slice(2));
+    return Number.isFinite(n) ? n : undefined;
+  }
+  if (key.startsWith("s:")) return key.slice(2);
+  return key;
+}
 
 interface StatGroupEditorProps {
   groups: ComplexStatGroup[];
@@ -230,84 +247,146 @@ export function StatGroupEditor({
                   </PoeButton>
                 </div>
               ) : (
-                group.filters.map((row, rIdx) => (
-                  <div
-                    key={`g-${gIdx}-r-${rIdx}`}
-                    className={`flex items-center gap-1.5 ${row.disabled ? "opacity-50" : ""}`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={!row.disabled}
-                      onChange={(e) =>
-                        onUpdateRow(gIdx, rIdx, { disabled: !e.target.checked })
-                      }
-                      aria-label={`Enable stat filter ${rIdx + 1}`}
-                      className="poe-check shrink-0"
-                    />
+                group.filters.map((row, rIdx) => {
+                  const statMeta = row.id ? statById[row.id] : undefined;
+                  const cap = statMeta?.valueCapability;
+                  const isPresenceOnly = cap === "presenceOnly";
+                  const declaredOptions = statMeta?.options ?? [];
+                  const showOptionSelect =
+                    (cap === "optionOnly" || cap === "numericAndOption") &&
+                    declaredOptions.length > 0;
+                  const showNumeric = !isPresenceOnly && cap !== "optionOnly";
+                  const hasOpaqueUnsupportedOption =
+                    row.option !== undefined &&
+                    row.option !== null &&
+                    !showOptionSelect &&
+                    !(typeof row.option === "string" || typeof row.option === "number");
+                  const canWeight = isWeight && !isPresenceOnly && cap !== "optionOnly";
 
-                    <StatSearchCombobox
-                      stats={statsCatalog}
-                      statById={statById}
-                      valueId={row.id}
-                      onSelect={(statId) => onUpdateRow(gIdx, rIdx, { id: statId })}
-                    />
-
-                    <PoeInputWell
-                      type="number"
-                      step="any"
-                      aria-label="Stat min"
-                      value={row.min !== null && row.min !== undefined ? String(row.min) : ""}
-                      onChange={(e) =>
-                        onUpdateRow(gIdx, rIdx, { min: parseOptNum(e.target.value) })
-                      }
-                      placeholder="Min"
-                      className="poe-field h-[32px] w-[66px] shrink-0 tabular-nums text-right"
-                    />
-
-                    <PoeInputWell
-                      type="number"
-                      step="any"
-                      aria-label="Stat max"
-                      value={row.max !== null && row.max !== undefined ? String(row.max) : ""}
-                      onChange={(e) =>
-                        onUpdateRow(gIdx, rIdx, { max: parseOptNum(e.target.value) })
-                      }
-                      placeholder="Max"
-                      className="poe-field h-[32px] w-[66px] shrink-0 tabular-nums text-right"
-                    />
-
-                    {isWeight && (
-                      <PoeInputWell
-                        type="number"
-                        step="any"
-                        aria-label="Stat weight"
-                        value={
-                          row.weight !== null && row.weight !== undefined
-                            ? String(row.weight)
-                            : "1"
-                        }
-                        onChange={(e) =>
-                          onUpdateRow(gIdx, rIdx, {
-                            weight: parseOptNum(e.target.value) ?? 1,
-                          })
-                        }
-                        placeholder="Wt"
-                        title="Weight multiplier"
-                        className="poe-field h-[32px] w-[56px] shrink-0 tabular-nums text-right"
-                      />
-                    )}
-
-                    <PoeButton
-                      size="xs"
-                      variant="crimson"
-                      onClick={() => onRemoveRow(gIdx, rIdx)}
-                      aria-label="Remove stat filter row"
-                      className="poe-icon-action shrink-0"
+                  return (
+                    <div
+                      key={`g-${gIdx}-r-${rIdx}`}
+                      className={`flex items-center gap-1.5 ${row.disabled ? "opacity-50" : ""}`}
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </PoeButton>
-                  </div>
-                ))
+                      <input
+                        type="checkbox"
+                        checked={!row.disabled}
+                        onChange={(e) =>
+                          onUpdateRow(gIdx, rIdx, { disabled: !e.target.checked })
+                        }
+                        aria-label={`Enable stat filter ${rIdx + 1}`}
+                        className="poe-check shrink-0"
+                      />
+
+                      <StatSearchCombobox
+                        stats={statsCatalog}
+                        statById={statById}
+                        valueId={row.id}
+                        onSelect={(statId) => onUpdateRow(gIdx, rIdx, { id: statId })}
+                      />
+
+                      {showOptionSelect && (
+                        <div className="w-[150px] shrink-0">
+                          <FlatSelect
+                            ariaLabel="Stat option choice"
+                            value={encodeTypedOptionKey(row.option)}
+                            placeholder="Select option…"
+                            options={declaredOptions.map((o) => ({
+                              value: encodeTypedOptionKey(o.id),
+                              label: o.text,
+                            }))}
+                            onChange={(k) =>
+                              onUpdateRow(gIdx, rIdx, { option: decodeTypedOptionKey(k) })
+                            }
+                          />
+                        </div>
+                      )}
+
+                      {hasOpaqueUnsupportedOption && (
+                        <PoePlate
+                          tone="crimson"
+                          title="Imported option format is not editable; remove row or clear before searching"
+                          className="shrink-0"
+                        >
+                          Opaque Option
+                        </PoePlate>
+                      )}
+
+                      {isPresenceOnly && (
+                        <PoePlate
+                          tone={isWeight ? "crimson" : "iron"}
+                          title={
+                            isWeight
+                              ? "Presence-only modifiers cannot be scored in a Weighted Sum group"
+                              : "Presence-only modifier (no numeric roll)"
+                          }
+                          className="shrink-0"
+                        >
+                          {isWeight ? "No Weight" : "Presence"}
+                        </PoePlate>
+                      )}
+
+                      {showNumeric && (
+                        <>
+                          <PoeInputWell
+                            type="number"
+                            step="any"
+                            aria-label="Stat min"
+                            value={row.min !== null && row.min !== undefined ? String(row.min) : ""}
+                            onChange={(e) =>
+                              onUpdateRow(gIdx, rIdx, { min: parseOptNum(e.target.value) })
+                            }
+                            placeholder="Min"
+                            className="poe-field h-[32px] w-[66px] shrink-0 tabular-nums text-right"
+                          />
+
+                          <PoeInputWell
+                            type="number"
+                            step="any"
+                            aria-label="Stat max"
+                            value={row.max !== null && row.max !== undefined ? String(row.max) : ""}
+                            onChange={(e) =>
+                              onUpdateRow(gIdx, rIdx, { max: parseOptNum(e.target.value) })
+                            }
+                            placeholder="Max"
+                            className="poe-field h-[32px] w-[66px] shrink-0 tabular-nums text-right"
+                          />
+                        </>
+                      )}
+
+                      {canWeight && (
+                        <PoeInputWell
+                          type="number"
+                          step="any"
+                          aria-label="Stat weight"
+                          value={
+                            row.weight !== null && row.weight !== undefined
+                              ? String(row.weight)
+                              : "1"
+                          }
+                          onChange={(e) =>
+                            onUpdateRow(gIdx, rIdx, {
+                              weight: parseOptNum(e.target.value) ?? 1,
+                            })
+                          }
+                          placeholder="Wt"
+                          title="Weight multiplier"
+                          className="poe-field h-[32px] w-[56px] shrink-0 tabular-nums text-right"
+                        />
+                      )}
+
+                      <PoeButton
+                        size="xs"
+                        variant="crimson"
+                        onClick={() => onRemoveRow(gIdx, rIdx)}
+                        aria-label="Remove stat filter row"
+                        className="poe-icon-action shrink-0"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </PoeButton>
+                    </div>
+                  );
+                })
               )}
             </div>
           </div>

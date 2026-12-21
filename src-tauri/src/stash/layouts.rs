@@ -18,8 +18,11 @@ pub const REMOTE_STASH_LAYOUTS_CACHE_KEY: &str = "remote_stash_tab_layouts";
 pub const REMOTE_STASH_LAYOUTS_TTL_SECS: i64 = 24 * 60 * 60;
 /// Hard response size cap (2 MB) to protect memory against malformed remote payloads.
 const REMOTE_STASH_LAYOUTS_MAX_BYTES: usize = 2 * 1024 * 1024;
-const REMOTE_LAYOUTS_USER_AGENT: &str =
-    "ExileVaultII/1.1.4 (https://github.com/xDeadXD/exiled-vault2; stash-layouts-sync)";
+const REMOTE_LAYOUTS_USER_AGENT: &str = concat!(
+    "ExileVaultII/",
+    env!("CARGO_PKG_VERSION"),
+    " (https://github.com/xDeadXD/exiled-vault2; stash-layouts-sync)"
+);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

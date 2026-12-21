@@ -41,3 +41,7 @@ changes.txt
 uncommitted.txt
 RELEASE_NOTES*.md
 release_notes*.md
+
+# Local release & temp files
+uncommitted*.txt
+script_and_ui.txt

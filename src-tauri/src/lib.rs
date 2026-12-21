@@ -1,9 +1,12 @@
-mod assets;
+#[doc(hidden)]
+pub mod assets;
 #[doc(hidden)]
 pub mod auth;
-mod campaign;
+#[doc(hidden)]
+pub mod campaign;
 mod cheatsheets;
-mod client_log;
+#[doc(hidden)]
+pub mod client_log;
 #[doc(hidden)]
 pub mod clipboard;
 mod commands;
@@ -13,21 +16,26 @@ pub mod db;
 pub mod economy;
 #[doc(hidden)]
 pub mod error;
-mod hotkeys;
-mod mapping;
+#[doc(hidden)]
+pub mod hotkeys;
+#[doc(hidden)]
+pub mod mapping;
 mod merchant;
 #[doc(hidden)]
 pub mod net;
 mod obs;
-mod stash;
+#[doc(hidden)]
+pub mod stash;
 mod state;
 #[doc(hidden)]
 pub mod trade;
-mod trade_companion;
+#[doc(hidden)]
+pub mod trade_companion;
 mod updater;
 #[doc(hidden)]
 pub mod waystone;
-mod win32;
+#[doc(hidden)]
+pub mod win32;
 
 use std::sync::atomic::Ordering;
 
@@ -400,6 +408,16 @@ pub fn run() {
                     .await
                 {
                     warn!("Background trade2 static data warm skipped: {err}");
+                }
+                if let Ok(cur_settings) = db.get_settings() {
+                    if !cur_settings.league.trim().is_empty() {
+                        trade.spawn_league_unique_icon_warm(
+                            warm_handle.clone(),
+                            cur_settings.league,
+                            None,
+                            None,
+                        );
+                    }
                 }
                 match crate::stash::layouts::sync_remote_layouts_if_stale(&db).await {
                     Ok(true) => {

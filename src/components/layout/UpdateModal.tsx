@@ -1,5 +1,6 @@
+import { AppEmblem } from "@/components/ornaments/AppEmblem";
 import { PoeButton, PoePanel } from "@/components/poe2";
-import { Download, ExternalLink, Loader2, Package, Sparkles } from "lucide-react";
+import { Download, ExternalLink, Loader2, Package } from "lucide-react";
 import { useUpdaterStore } from "@/store/useUpdaterStore";
 
 function formatMb(bytes: number | null): string {
@@ -36,7 +37,7 @@ export function UpdateModal() {
       >
         <div className="poe-strip flex items-start justify-between gap-3 pb-2.5">
           <div className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-[#DFC38E]" />
+            <AppEmblem size={18} />
             <div>
               <p className="font-display text-[15px] font-semibold leading-tight">
                 {info.updateAvailable ? `Update Available — v${info.latestVersion}` : "ExileVault II is Up to Date"}

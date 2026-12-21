@@ -110,6 +110,40 @@ impl Database {
         Ok(())
     }
 
+    /// Atomically persists a validated `(stats, items, filters)` static catalog triple for one
+    /// concrete locale inside a single SQLite transaction so a partial failure never corrupts the
+    /// previous complete generation.
+    pub fn upsert_trade_static_triple(
+        &self,
+        stats: &TradeStaticCacheRecord,
+        items: &TradeStaticCacheRecord,
+        filters: &TradeStaticCacheRecord,
+    ) -> AppResult<()> {
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+        let tx = conn.transaction()?;
+        for rec in [stats, items, filters] {
+            tx.execute(
+                "INSERT INTO trade_static_cache (endpoint_key, league, fetched_at, payload_json)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(endpoint_key) DO UPDATE SET
+                   league = excluded.league,
+                   fetched_at = excluded.fetched_at,
+                   payload_json = excluded.payload_json",
+                params![
+                    rec.endpoint_key,
+                    rec.league,
+                    rec.fetched_at,
+                    rec.payload_json
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     // -----------------------------------------------------------------------
     // Price Check History (latest 200 entries)
     // -----------------------------------------------------------------------
