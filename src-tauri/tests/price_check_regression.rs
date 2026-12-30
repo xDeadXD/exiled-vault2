@@ -312,9 +312,10 @@ fn smart_default_filters_and_payloads_cover_all_6_gameplay_buckets() {
         assert_eq!(p2["query"]["type"], "Heavy Belt");
     }
 
-    // 7. Fractured Reaping Staff: `68% more Spell Damage` emits exact `explicit.stat_2886964002`
+    // 7. Fractured/Crafted Reaping Staff (v1.1.8 §1.4): `68% more Spell Damage (crafted)` defaults to
+    //    exact `crafted.stat_2886964002` while exposing opt-in `explicit.stat_2886964002`.
     {
-        let (_parsed, _filters, payload) =
+        let (parsed, mut filters, payload) =
             parse_and_prepare(&by_id["craft_01_fractured"].clipboard, &stat_matcher, &items_index);
         let stat_ids: Vec<&str> = payload["query"]["stats"][0]["filters"]
             .as_array()
@@ -323,10 +324,40 @@ fn smart_default_filters_and_payloads_cover_all_6_gameplay_buckets() {
             .filter_map(|f| f["id"].as_str())
             .collect();
         assert!(
-            stat_ids.contains(&"explicit.stat_2886964002"),
-            "Fractured more Spell Damage must map to explicit.stat_2886964002, got {:?}",
+            stat_ids.contains(&"crafted.stat_2886964002"),
+            "Crafted more Spell Damage must default to exact crafted.stat_2886964002, got {:?}",
             stat_ids
         );
+        let crafted_f = filters
+            .mods
+            .iter_mut()
+            .find(|m| m.stat_id == "crafted.stat_2886964002")
+            .expect("crafted spell damage filter");
+        assert_eq!(
+            crafted_f.explicit_stat_id.as_deref(),
+            Some("explicit.stat_2886964002")
+        );
+        assert!(!crafted_f.use_explicit_stat);
+        // Opting in to inclusive explicit matching emits explicit.stat_2886964002
+        crafted_f.use_explicit_stat = true;
+        let opt_in_payload = build_trade2_search_payload_with_schema(
+            &PriceCheckSearchRequest {
+                league: "Conquerors of Wraeclast".to_string(),
+                parsed_item: parsed,
+                filters,
+                save_history: false,
+                source_locale: exile_vault_2_lib::clipboard::ClientLocale::En,
+            },
+            false,
+            MiscFilterSchemaKeys::default(),
+        );
+        let opt_in_ids: Vec<&str> = opt_in_payload["query"]["stats"][0]["filters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|f| f["id"].as_str())
+            .collect();
+        assert!(opt_in_ids.contains(&"explicit.stat_2886964002"));
     }
 
     // 8. Exceptional Crafting Base (Q23 Brigand Mask): Base-locked, nonunique, Q>=23, iLvl>=82
@@ -657,6 +688,8 @@ async fn anti_price_fixer_stats_and_sliding_window_limiter_regression() {
         twice_corrupted: false,
         icon_url: String::new(),
         weighted_score: None,
+        weighted_score_source: None,
+        weighted_group_scores: None,
         item_json: "{}".to_string(),
     };
 

@@ -1,0 +1,520 @@
+{
+  "appendixKeys": [
+    "b::Enriched Crimson Amulet::",
+    "b::Enriched Bloodstone Amulet::",
+    "b::Runemastered Reckoner Jacket::",
+    "b::Runemastered Ascetic Garb::",
+    "b::Runemastered Chieftain Cuirass::",
+    "b::Runemastered Gladiator Armour::",
+    "b::Runemastered Lamellar Mail::",
+    "b::Runemastered Maji Platemail::",
+    "b::Runemastered Frayed Shoes::",
+    "b::Runemastered Featherweight Boots::",
+    "b::Runemastered Reefsteel Greaves::",
+    "b::Runemastered Monument Greaves::",
+    "b::Runemastered Bold Sabatons::",
+    "b::Runemastered Destroyer Mitts::",
+    "b::Runemastered Shaded Mask::",
+    "b::Runemastered Goliath Greathelm::",
+    "b::Runemastered Closed Helm::",
+    "b::Runemastered Lavish Crown::",
+    "b::Runemastered Laminate Buckler::",
+    "b::Runemastered Deified Crest Shield::",
+    "u::Abyssus::Runemastered Goliath Greathelm::",
+    "u::Aegis Aurora::Runemastered Deified Crest Shield::",
+    "u::Caged Mammoth::Runemastered Titan Mitts::",
+    "u::Daresso's Defiance::Runemastered Gladiator Armour::",
+    "u::Dreamer's Benediction::Runemastered Spiral Wraps::",
+    "u::Duskblight::Runemastered Bold Sabatons::",
+    "u::Fidelio::Runemastered Shaded Mask::",
+    "u::Kaom's Roots::Runemastered Monument Greaves::",
+    "u::Nightwalker::Runemastered Frayed Shoes::",
+    "u::Pragmatism::Runemastered Maji Platemail::",
+    "u::Pragmatism::Runemastered Explorer Armour::legacy",
+    "u::Seven-League Step::Runemastered Featherweight Boots::",
+    "u::Sorrowshroud::Runemastered Ascetic Garb::",
+    "u::Stalwart Ode::Runemastered Laminate Buckler::",
+    "u::The Celestial Brace::Runemastered Destroyer Mitts::",
+    "u::The Fallen Formation::Runemastered Lamellar Mail::",
+    "u::The Hallowed Monarch::Runemastered Lavish Crown::",
+    "u::The Honoured Dead::Runemastered Closed Helm::",
+    "u::The Leviathan::Runemastered Chieftain Cuirass::",
+    "u::The Wanderer::Runemastered Leather Vest::",
+    "u::Torchoak Step::Runemastered Reefsteel Greaves::",
+    "u::Zerphi's Serape::Runemastered Reckoner Jacket::",
+    "b::Bloodbound Essence::",
+    "b::Essence of the Sanguar::",
+    "b::Bat Idol::",
+    "b::Lesser Charging Rune::",
+    "b::Scattered Fragments::",
+    "b::Toxic Residue::",
+    "u::Anoint in Blood::Irradiated Tablet::",
+    "b::Runeforged Glass Shank::",
+    "b::Runeforged Crone Knife::",
+    "b::Runeforged Bloodletting Dagger::",
+    "b::Runeforged Shortsword::",
+    "b::Runeforged Sanctuary Sword::",
+    "b::Runeforged Piercing Crossbow::",
+    "b::Runeforged Sturdy Crossbow::",
+    "u::Ancestral Arbalest::Runeforged Piercing Crossbow::",
+    "u::Bluetongue::Runeforged Shortsword::",
+    "u::Edge of Confluence::Runeforged Arced Blade::",
+    "u::Gatecrasher::Sturdy Crossbow::",
+    "u::Gatecrasher::Runeforged Sturdy Crossbow::",
+    "u::Goldshaper::Construct Hammer::",
+    "u::Greentusk::Runeforged Sanctuary Sword::",
+    "u::Redbeak::Runeforged Shortsword::",
+    "u::Seske's Spoon::Runeforged Crone Knife::",
+    "u::Viper's Pledge::Runeforged Bloodletting Dagger::",
+    "u::Winter's Bite::Runeforged Glass Shank::",
+    "u::Zalatl's Ire::Condemned Talisman::"
+  ],
+  "result": [
+    {
+      "id": "accessory",
+      "label": "Accessories",
+      "entries": [
+        {
+          "type": "Enriched Crimson Amulet"
+        },
+        {
+          "type": "Enriched Bloodstone Amulet"
+        },
+        {
+          "type": "Gold Ring"
+        }
+      ]
+    },
+    {
+      "id": "armour",
+      "label": "Armour",
+      "entries": [
+        {
+          "type": "Runemastered Leather Vest"
+        },
+        {
+          "type": "Runemastered Reckoner Jacket"
+        },
+        {
+          "type": "Runemastered Ascetic Garb"
+        },
+        {
+          "type": "Runemastered Chieftain Cuirass"
+        },
+        {
+          "type": "Runemastered Gladiator Armour"
+        },
+        {
+          "type": "Runemastered Explorer Armour"
+        },
+        {
+          "type": "Runemastered Lamellar Mail"
+        },
+        {
+          "type": "Runemastered Maji Platemail"
+        },
+        {
+          "type": "Runemastered Frayed Shoes"
+        },
+        {
+          "type": "Runemastered Featherweight Boots"
+        },
+        {
+          "type": "Runemastered Reefsteel Greaves"
+        },
+        {
+          "type": "Runemastered Monument Greaves"
+        },
+        {
+          "type": "Runemastered Bold Sabatons"
+        },
+        {
+          "type": "Runemastered Spiral Wraps"
+        },
+        {
+          "type": "Runemastered Titan Mitts"
+        },
+        {
+          "type": "Runemastered Destroyer Mitts"
+        },
+        {
+          "type": "Runemastered Shaded Mask"
+        },
+        {
+          "type": "Runemastered Goliath Greathelm"
+        },
+        {
+          "type": "Runemastered Closed Helm"
+        },
+        {
+          "type": "Runemastered Lavish Crown"
+        },
+        {
+          "type": "Runemastered Laminate Buckler"
+        },
+        {
+          "type": "Runemastered Deified Crest Shield"
+        },
+        {
+          "type": "Runemastered Goliath Greathelm",
+          "text": "Abyssus Runemastered Goliath Greathelm",
+          "name": "Abyssus",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Deified Crest Shield",
+          "text": "Aegis Aurora Runemastered Deified Crest Shield",
+          "name": "Aegis Aurora",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Titan Mitts",
+          "text": "Caged Mammoth Runemastered Titan Mitts",
+          "name": "Caged Mammoth",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Gladiator Armour",
+          "text": "Daresso's Defiance Runemastered Gladiator Armour",
+          "name": "Daresso's Defiance",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Spiral Wraps",
+          "text": "Dreamer's Benediction Runemastered Spiral Wraps",
+          "name": "Dreamer's Benediction",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Bold Sabatons",
+          "text": "Duskblight Runemastered Bold Sabatons",
+          "name": "Duskblight",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Shaded Mask",
+          "text": "Fidelio Runemastered Shaded Mask",
+          "name": "Fidelio",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Monument Greaves",
+          "text": "Kaom's Roots Runemastered Monument Greaves",
+          "name": "Kaom's Roots",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Frayed Shoes",
+          "text": "Nightwalker Runemastered Frayed Shoes",
+          "name": "Nightwalker",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Maji Platemail",
+          "text": "Pragmatism Runemastered Maji Platemail",
+          "name": "Pragmatism",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Explorer Armour",
+          "text": "Pragmatism Runemastered Explorer Armour (Legacy)",
+          "name": "Pragmatism",
+          "disc": "legacy",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Featherweight Boots",
+          "text": "Seven-League Step Runemastered Featherweight Boots",
+          "name": "Seven-League Step",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Ascetic Garb",
+          "text": "Sorrowshroud Runemastered Ascetic Garb",
+          "name": "Sorrowshroud",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Laminate Buckler",
+          "text": "Stalwart Ode Runemastered Laminate Buckler",
+          "name": "Stalwart Ode",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Destroyer Mitts",
+          "text": "The Celestial Brace Runemastered Destroyer Mitts",
+          "name": "The Celestial Brace",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Lamellar Mail",
+          "text": "The Fallen Formation Runemastered Lamellar Mail",
+          "name": "The Fallen Formation",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Lavish Crown",
+          "text": "The Hallowed Monarch Runemastered Lavish Crown",
+          "name": "The Hallowed Monarch",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Closed Helm",
+          "text": "The Honoured Dead Runemastered Closed Helm",
+          "name": "The Honoured Dead",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Chieftain Cuirass",
+          "text": "The Leviathan Runemastered Chieftain Cuirass",
+          "name": "The Leviathan",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Leather Vest",
+          "text": "The Wanderer Runemastered Leather Vest",
+          "name": "The Wanderer",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Reefsteel Greaves",
+          "text": "Torchoak Step Runemastered Reefsteel Greaves",
+          "name": "Torchoak Step",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runemastered Reckoner Jacket",
+          "text": "Zerphi's Serape Runemastered Reckoner Jacket",
+          "name": "Zerphi's Serape",
+          "flags": {
+            "unique": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "currency",
+      "label": "Currency",
+      "entries": [
+        {
+          "type": "Bloodbound Essence"
+        },
+        {
+          "type": "Essence of the Sanguar"
+        },
+        {
+          "type": "Bat Idol"
+        },
+        {
+          "type": "Lesser Charging Rune"
+        }
+      ]
+    },
+    {
+      "id": "gem",
+      "label": "Gems",
+      "entries": [
+        {
+          "type": "Scattered Fragments"
+        },
+        {
+          "type": "Toxic Residue"
+        }
+      ]
+    },
+    {
+      "id": "map",
+      "label": "Maps",
+      "entries": [
+        {
+          "type": "Irradiated Tablet"
+        },
+        {
+          "type": "Irradiated Tablet",
+          "text": "Anoint in Blood Irradiated Tablet",
+          "name": "Anoint in Blood",
+          "flags": {
+            "unique": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "weapon",
+      "label": "Weapons",
+      "entries": [
+        {
+          "type": "Runeforged Glass Shank"
+        },
+        {
+          "type": "Runeforged Crone Knife"
+        },
+        {
+          "type": "Runeforged Bloodletting Dagger"
+        },
+        {
+          "type": "Construct Hammer"
+        },
+        {
+          "type": "Runeforged Shortsword"
+        },
+        {
+          "type": "Runeforged Sanctuary Sword"
+        },
+        {
+          "type": "Sturdy Crossbow"
+        },
+        {
+          "type": "Runeforged Piercing Crossbow"
+        },
+        {
+          "type": "Runeforged Sturdy Crossbow"
+        },
+        {
+          "type": "Condemned Talisman"
+        },
+        {
+          "type": "Runeforged Arced Blade"
+        },
+        {
+          "type": "Runeforged Piercing Crossbow",
+          "text": "Ancestral Arbalest Runeforged Piercing Crossbow",
+          "name": "Ancestral Arbalest",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Shortsword",
+          "text": "Bluetongue Runeforged Shortsword",
+          "name": "Bluetongue",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Arced Blade",
+          "text": "Edge of Confluence Runeforged Arced Blade",
+          "name": "Edge of Confluence",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Sturdy Crossbow",
+          "text": "Gatecrasher Sturdy Crossbow",
+          "name": "Gatecrasher",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Sturdy Crossbow",
+          "text": "Gatecrasher Runeforged Sturdy Crossbow",
+          "name": "Gatecrasher",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Construct Hammer",
+          "text": "Goldshaper Construct Hammer",
+          "name": "Goldshaper",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Sanctuary Sword",
+          "text": "Greentusk Runeforged Sanctuary Sword",
+          "name": "Greentusk",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Shortsword",
+          "text": "Redbeak Runeforged Shortsword",
+          "name": "Redbeak",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Crone Knife",
+          "text": "Seske's Spoon Runeforged Crone Knife",
+          "name": "Seske's Spoon",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Bloodletting Dagger",
+          "text": "Viper's Pledge Runeforged Bloodletting Dagger",
+          "name": "Viper's Pledge",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Runeforged Glass Shank",
+          "text": "Winter's Bite Runeforged Glass Shank",
+          "name": "Winter's Bite",
+          "flags": {
+            "unique": true
+          }
+        },
+        {
+          "type": "Condemned Talisman",
+          "text": "Zalatl's Ire Condemned Talisman",
+          "name": "Zalatl's Ire",
+          "flags": {
+            "unique": true
+          }
+        }
+      ]
+    }
+  ]
+}

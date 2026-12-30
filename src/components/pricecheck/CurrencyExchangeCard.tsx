@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeftRight, Check, ExternalLink, RefreshCw } from "lucide-react";
-import { PoeButton, PoeInputWell, PoePanel, PoePlate } from "@/components/poe2";
+import { PoeButton, PoeInputWell, PoePlate } from "@/components/poe2";
 import { AssetImage } from "@/components/ui/AssetImage";
 import { CurrencyGlyph, type CurrencyKind } from "@/components/ui/CurrencyPill";
 import { formatCompactNumber } from "@/lib/formatPrice";
@@ -361,7 +361,7 @@ export function CurrencyExchangeCard({
       </div>
 
       {/* Main Evaluate Conversion Strip: [Qty × HoveredIcon ⇄ Converted × TargetIcon] + [Sparkline + 7d %] */}
-      <PoePanel variant="recessed" className="poe-conversion">
+      <div className="poe-conversion">
         <div className="flex min-w-0 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-1.5 text-[15px] font-bold text-[#F4ECE0] tabular-nums">
             <span
@@ -429,7 +429,7 @@ export function CurrencyExchangeCard({
               : ""}
           </span>
         </div>
-      </PoePanel>
+      </div>
 
       {/* Status + Trade Link + Search Trigger */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 text-[10.5px] text-[#8E8578]">

@@ -1,0 +1,239 @@
+{
+  "mixedRarityGoldRingClipboard": "Item Class: Rings\nRarity: Rare\nFortune Loop\nGold Ring\n--------\nRequirements:\nLevel: 54\n--------\nSockets: S \n--------\nItem Level: 82\n--------\n8% increased Rarity of Items found (rune)\n--------\n14% increased Rarity of Items found (implicit)\n--------\n+72 to maximum Life\n+38% to Fire Resistance\n26% increased Rarity of Items found\n15% increased Rarity of Items found (fractured)",
+  "suppressorRarityClipboard": "Item Class: Rings\nRarity: Unique\nVentor's Suppressor Test\nGold Ring\n--------\nItem Level: 82\n--------\n15% increased Rarity of Items found (implicit)\n--------\n25% increased Rarity of Items found\nOther modifiers to Rarity of Items found do not apply",
+  "uniqueRarityClipboard": "Item Class: Rings\nRarity: Unique\nAndvarius\nGold Ring\n--------\nItem Level: 82\n--------\n15% increased Rarity of Items found (implicit)\n--------\n50% increased Rarity of Items found",
+  "sanitizedListings": {
+    "fracturedOverlapListing": {
+      "id": "listing_overlap_01",
+      "item": {
+        "name": "Gilded Band",
+        "typeLine": "Gold Ring",
+        "rarity": "Rare",
+        "ilvl": 82,
+        "implicitMods": ["14% increased Rarity of Items found"],
+        "fracturedMods": ["16% increased Rarity of Items found"],
+        "explicitMods": ["22% increased Rarity of Items found"],
+        "runeMods": ["8% increased Rarity of Items found"],
+        "extended": {
+          "hashes": {
+            "implicit": [["implicit.stat_3917489142", [0]]],
+            "fractured": [["fractured.stat_3917489142", [0]]],
+            "explicit": [["explicit.stat_3917489142", [0]]],
+            "rune": [["rune.stat_3917489142", [0]]]
+          }
+        }
+      }
+    },
+    "shiftedHashIndexListing": {
+      "id": "listing_shifted_hash_02",
+      "item": {
+        "name": "Mismatched Index Ring",
+        "typeLine": "Gold Ring",
+        "rarity": "Rare",
+        "ilvl": 82,
+        "explicitMods": [
+          "+85 to maximum Life",
+          "24% increased Rarity of Items found"
+        ],
+        "extended": {
+          "hashes": {
+            "explicit": [
+              ["explicit.stat_3917489142", [0]],
+              ["explicit.stat_3299347043", [1]]
+            ]
+          }
+        }
+      }
+    },
+    "mirroredDuplicateListing": {
+      "id": "listing_mirrored_03",
+      "item": {
+        "name": "Mirrored Ring",
+        "typeLine": "Gold Ring",
+        "rarity": "Rare",
+        "ilvl": 82,
+        "explicitMods": [
+          "+50 to maximum Life",
+          "20% increased Rarity of Items found",
+          "20% increased Rarity of Items found"
+        ],
+        "extended": {
+          "hashes": {
+            "explicit": [
+              ["explicit.stat_3299347043", [0]],
+              ["explicit.stat_3917489142", [1, 2]]
+            ]
+          }
+        }
+      }
+    },
+    "localeDecimalSumListing": {
+      "id": "listing_de_sum_04",
+      "item": {
+        "name": "Goldring",
+        "typeLine": "Gold Ring",
+        "rarity": "Rare",
+        "ilvl": 82,
+        "explicitMods": ["20% increased Rarity of Items found"],
+        "pseudoMods": ["Sum: 54,5"]
+      }
+    },
+    "negativeSumListing": {
+      "id": "listing_neg_sum_05",
+      "item": {
+        "name": "Cursed Band",
+        "typeLine": "Gold Ring",
+        "rarity": "Rare",
+        "ilvl": 82,
+        "explicitMods": ["-12.5% increased Rarity of Items found"],
+        "pseudoMods": ["Sum: -12.5"]
+      }
+    },
+    "unknownScoreListing": {
+      "id": "listing_unknown_06",
+      "item": {
+        "name": "Plain Band",
+        "typeLine": "Gold Ring",
+        "rarity": "Rare",
+        "ilvl": 82
+      }
+    },
+    "trueZeroScoreListing": {
+      "id": "listing_zero_07",
+      "item": {
+        "name": "Life Only Band",
+        "typeLine": "Gold Ring",
+        "rarity": "Rare",
+        "ilvl": 82,
+        "explicitMods": ["+50 to maximum Life"],
+        "extended": {
+          "hashes": {
+            "explicit": [["explicit.stat_3299347043", [0]]]
+          }
+        }
+      }
+    }
+  },
+  "classArtCases": [
+    { "input": "Witch", "expectedKey": "witch", "notKey": "witchhunter" },
+    { "input": "Witchhunter", "expectedKey": "witchhunter", "notKey": "witch" },
+    { "input": "Lich", "expectedKey": "lich", "notKey": "abyssal lich" },
+    { "input": "Abyssal Lich", "expectedKey": "abyssal lich", "notKey": "lich" },
+    { "input": "Master-at-Arms", "expectedKey": "master at arms" },
+    { "input": "Master\u2011at\u2011Arms", "expectedKey": "master at arms" },
+    { "input": "Master at Arms", "expectedKey": "master at arms" },
+    { "input": "Duelist (Master\u2013at\u2013Arms)", "expectedKey": "master at arms" },
+    { "input": "Infiltrator", "expectedKey": "infiltrator" },
+    { "input": "Assassin", "expectedKey": "assassin" },
+    { "input": "Ritualist", "expectedKey": "ritualist" },
+    { "input": "Amazon", "expectedKey": "amazon" },
+    { "input": "UnknownLocalizedClassXYZ", "expectedKey": null }
+  ],
+  "routingCases": [
+    {
+      "name": "Enriched Bloodstone Amulet",
+      "clipboard": "Item Class: Amulets\nRarity: Normal\nEnriched Bloodstone Amulet\n--------\nItem Level: 80",
+      "expectedCategory": "accessory.amulet",
+      "expectExchange": false
+    },
+    {
+      "name": "Runemastered Deified Crest Shield",
+      "clipboard": "Item Class: Shields\nRarity: Rare\nAegis Guard\nRunemastered Deified Crest Shield\n--------\nItem Level: 82",
+      "expectedCategory": "armour.shield",
+      "expectExchange": false
+    },
+    {
+      "name": "Aegis Aurora",
+      "clipboard": "Item Class: Shields\nRarity: Unique\nAegis Aurora\nRunemastered Deified Crest Shield\n--------\nItem Level: 82",
+      "expectedCategory": "armour.shield",
+      "expectExchange": false
+    },
+    {
+      "name": "Abyssus",
+      "clipboard": "Item Class: Helmets\nRarity: Unique\nAbyssus\nRunemastered Goliath Greathelm\n--------\nItem Level: 82",
+      "expectedCategory": "armour.helmet",
+      "expectExchange": false
+    },
+    {
+      "name": "Goldshaper",
+      "clipboard": "Item Class: One Hand Maces\nRarity: Unique\nGoldshaper\nConstruct Hammer\n--------\nItem Level: 82",
+      "expectedCategory": "weapon.onemace",
+      "expectExchange": false
+    },
+    {
+      "name": "Runeforged Glass Shank",
+      "clipboard": "Item Class: Daggers\nRarity: Normal\nRuneforged Glass Shank\n--------\nItem Level: 82",
+      "expectedCategory": "weapon.dagger",
+      "expectExchange": false
+    },
+    {
+      "name": "Runeforged Crone Knife",
+      "clipboard": "Item Class: Daggers\nRarity: Normal\nRuneforged Crone Knife\n--------\nItem Level: 82",
+      "expectedCategory": "weapon.dagger",
+      "expectExchange": false
+    },
+    {
+      "name": "Runemastered Laminate Buckler",
+      "clipboard": "Item Class: Bucklers\nRarity: Normal\nRunemastered Laminate Buckler\n--------\nItem Level: 82",
+      "expectedCategory": "armour.buckler",
+      "expectExchange": false
+    },
+    {
+      "name": "Anoint in Blood",
+      "clipboard": "Item Class: Tablets\nRarity: Unique\nAnoint in Blood\nIrradiated Tablet\n--------\nItem Level: 80",
+      "expectedCategory": "map.tablet",
+      "expectExchange": false
+    },
+    {
+      "name": "Gatecrasher Sturdy Crossbow",
+      "clipboard": "Item Class: Crossbows\nRarity: Unique\nGatecrasher\nSturdy Crossbow\n--------\nItem Level: 82",
+      "expectedCategory": "weapon.crossbow",
+      "expectExchange": false
+    },
+    {
+      "name": "Gatecrasher Runeforged Sturdy Crossbow",
+      "clipboard": "Item Class: Crossbows\nRarity: Unique\nGatecrasher\nRuneforged Sturdy Crossbow\n--------\nItem Level: 82",
+      "expectedCategory": "weapon.crossbow",
+      "expectExchange": false
+    },
+    {
+      "name": "Zalatl's Ire",
+      "clipboard": "Item Class: Talismans\nRarity: Unique\nZalatl's Ire\nCondemned Talisman\n--------\nItem Level: 82",
+      "expectedCategory": "weapon.talisman",
+      "expectExchange": false
+    },
+    {
+      "name": "Scattered Fragments",
+      "clipboard": "Item Class: Support Gems\nRarity: Gem\nScattered Fragments\n--------\nLevel: 1",
+      "expectedCategory": "gem.supportgem",
+      "expectExchange": false
+    },
+    {
+      "name": "Toxic Residue",
+      "clipboard": "Item Class: Support Gems\nRarity: Gem\nToxic Residue\n--------\nLevel: 1",
+      "expectedCategory": "gem.supportgem",
+      "expectExchange": false
+    },
+    {
+      "name": "Bat Idol",
+      "clipboard": "Item Class: Stackable Currency\nRarity: Currency\nBat Idol\n--------\nStack Size: 1/20",
+      "expectedCategory": "currency.idol",
+      "expectExchange": true,
+      "expectedExchangeSlug": "idols"
+    },
+    {
+      "name": "Lesser Charging Rune",
+      "clipboard": "Item Class: Socketable\nRarity: Currency\nLesser Charging Rune\n--------\nStack Size: 1/10",
+      "expectedCategory": "currency.rune",
+      "expectExchange": true,
+      "expectedExchangeSlug": "runes"
+    },
+    {
+      "name": "Bloodbound Essence",
+      "clipboard": "Item Class: Stackable Currency\nRarity: Currency\nBloodbound Essence\n--------\nStack Size: 1/20",
+      "expectedCategory": "currency",
+      "expectExchange": true,
+      "expectedExchangeSlug": "essences"
+    }
+  ]
+}

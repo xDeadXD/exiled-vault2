@@ -699,6 +699,22 @@ fn ui_category_for_group(group_id: &str) -> &'static str {
 }
 
 fn refine_trade_category(group_id: &str, base: &str) -> String {
+    let low = base.trim().to_ascii_lowercase();
+    if group_id == "currency" {
+        if low.contains("soul core") {
+            return "currency.soulcore".to_string();
+        }
+        if low.contains("omen of") || low.starts_with("omen ") {
+            return "currency.omen".to_string();
+        }
+        if low.contains("idol") {
+            return "currency.idol".to_string();
+        }
+        if low.contains("rune") && !low.contains("runemastered") && !low.contains("runeforged") {
+            return "currency.rune".to_string();
+        }
+        return "currency".to_string();
+    }
     if let Some(refined) = infer_trade_category("", "", "", base) {
         if refined == group_id || refined.starts_with(&format!("{group_id}.")) {
             return refined;

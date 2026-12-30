@@ -1013,7 +1013,7 @@ fn v117_p2_presence_whispers_lru_and_ownership_priority_matrix() {
     );
     assert_eq!(normalize_character_key("bad:name"), None);
 
-    // Priority 2: pin accepts only match, rejects others even solo
+    // Priority 2: pin accepts only match; other non-disqualified LevelUp becomes unverified candidate only (never switches pin), PlayerDeath rejects mismatch
     let dec = decide_actor_ownership(
         "OtherAlt",
         &IdentityDecisionContext {
@@ -1031,7 +1031,25 @@ fn v117_p2_presence_whispers_lru_and_ownership_priority_matrix() {
             stream_uncertain: false,
         },
     );
-    assert_eq!(dec.1, IdentityDecision::RejectMismatch);
+    assert_eq!(dec.1, IdentityDecision::RejectOfferUnverified);
+    let dec_death = decide_actor_ownership(
+        "OtherAlt",
+        &IdentityDecisionContext {
+            actor_kind: ActorEventKind::PlayerDeath,
+            pinned_key: Some("xdeadonuyom"),
+            pin_conflict: false,
+            established_key: Some("xdeadonuyom"),
+            awaiting_identity: false,
+            is_known_other: false,
+            is_removed: false,
+            is_disqualified_review: false,
+            other_players_in_area: 0,
+            zone_kind: Some(ZoneKind::Town),
+            has_unpaused_endgame_run: false,
+            stream_uncertain: false,
+        },
+    );
+    assert_eq!(dec_death.1, IdentityDecision::RejectMismatch);
 }
 
 #[test]
@@ -1041,7 +1059,7 @@ fn v117_p2_live_party_map_pinnacle_alt_reroll_pin_and_obs_sink() {
     let league = "Conquerors of Wraeclast";
     let mut obs_deaths: Vec<String> = Vec::new();
 
-    // Establish xDeadonuyom Lv.92 in solo Town
+    // v1.1.8 §2.1: Unconfirmed LevelUp in Town is offered as unverified candidate only (never auto-counted!)
     svc.handle_event(
         &db,
         league,
@@ -1055,6 +1073,35 @@ fn v117_p2_live_party_map_pinnacle_alt_reroll_pin_and_obs_sink() {
         false,
     )
     .unwrap();
+    let cold_lv = svc
+        .handle_event(
+            &db,
+            league,
+            &ClientLogEvent::LevelUp {
+                character_name: "xDeadonuyom".into(),
+                class_name: Some("Deadeye".into()),
+                level: 91,
+                timestamp: 1002,
+            },
+            false,
+        )
+        .unwrap();
+    assert!(!cold_lv.inserted_leveling_event);
+    let cold_dash = svc.get_dashboard(&db, league, None).unwrap();
+    assert!(cold_dash.character_profile.is_none());
+    // Confirm xDeadonuyom once (seeds confirmed Auto), then switch back to Auto mode to exercise Auto ownership
+    let confirmed = svc
+        .set_pinned_character(
+            &db,
+            league,
+            Some("xDeadonuyom"),
+            None,
+            Some(cold_dash.identity_revision),
+        )
+        .unwrap();
+    svc.set_pinned_character(&db, league, None, None, Some(confirmed.identity_revision))
+        .unwrap();
+
     svc.handle_event(
         &db,
         league,
@@ -1202,9 +1249,12 @@ fn v117_p2_live_party_map_pinnacle_alt_reroll_pin_and_obs_sink() {
         .unwrap();
     assert!(!unpinned.pin_conflict);
 
-    // Enter solo G1_2 (Level 2) -> clears profile until alt levels up, no inherited class!
+    // Enter solo G1_2 (Level 2) -> clears profile until alt is confirmed, no inherited class!
     let svc2 = MappingService::default();
     let db2 = Database::open_in_memory().unwrap();
+    db2.set_confirmed_auto_character(league, Some("MainChar"), "")
+        .unwrap();
+    svc2.hydrate_character_from_db(&db2, league);
     svc2.handle_event(
         &db2,
         league,
@@ -1248,7 +1298,7 @@ fn v117_p2_live_party_map_pinnacle_alt_reroll_pin_and_obs_sink() {
             .unwrap()
             .character_profile
             .is_none(),
-        "Solo G1_2 reroll leaves profile empty until alt levels up"
+        "Solo G1_2 reroll leaves profile empty until alt is confirmed"
     );
     svc2.handle_event(
         &db2,
@@ -1262,7 +1312,17 @@ fn v117_p2_live_party_map_pinnacle_alt_reroll_pin_and_obs_sink() {
         false,
     )
     .unwrap();
-    let alt_dash = svc2.get_dashboard(&db2, league, None).unwrap();
+    let pre_alt = svc2.get_dashboard(&db2, league, None).unwrap();
+    assert!(pre_alt.character_profile.is_none());
+    let alt_dash = svc2
+        .set_pinned_character(
+            &db2,
+            league,
+            Some("FreshAlt"),
+            None,
+            Some(pre_alt.identity_revision),
+        )
+        .unwrap();
     assert_eq!(
         alt_dash.character_profile.as_ref().map(|p| p.character_name.as_str()),
         Some("FreshAlt")
@@ -1307,8 +1367,51 @@ fn v117_p2_hydration_transitions_replay_idempotency_and_polluted_history_cleanup
         .as_bytes(),
     );
     let hyd = hydrate_state_from_tail_bytes(&big_tail, true);
-    assert_eq!(hyd.detected_character_name.as_deref(), Some("xDeadonuyom"));
-    assert_eq!(hyd.detected_level, Some(92));
+    // v1.1.8 §2.3: Parser tail NEVER marks an unknown actor trusted; it emits ordered evidence
+    assert!(hyd.detected_character_name.is_none());
+    assert!(hyd.detected_level.is_none());
+    assert!(hyd.evidence.iter().any(|e| matches!(
+        e,
+        exile_vault_2_lib::client_log::parser::HydrationEvidenceEvent::LevelCandidate {
+            character_name,
+            level: 92,
+            ..
+        } if character_name == "xDeadonuyom"
+    )));
+    {
+        let db_h = Database::open_in_memory().unwrap();
+        let svc_h = MappingService::default();
+        svc_h
+            .handle_event(&db_h, "HydTest", &ClientLogEvent::Hydrated(hyd.clone()), false)
+            .unwrap();
+        let hd = svc_h.get_dashboard(&db_h, "HydTest", None).unwrap();
+        assert!(hd.character_profile.is_none());
+        assert!(hd
+            .character_choices
+            .iter()
+            .any(|c| c.character_name == "xDeadonuyom" && c.unverified));
+        assert!(!hd
+            .character_choices
+            .iter()
+            .any(|c| c.character_name.eq_ignore_ascii_case("sneakymate")));
+
+        // Confirmed Auto identity applies hydrated level & class cleanly
+        db_h.set_confirmed_auto_character("HydTest", Some("xDeadonuyom"), "")
+            .unwrap();
+        let svc_h2 = MappingService::default();
+        svc_h2.hydrate_character_from_db(&db_h, "HydTest");
+        svc_h2
+            .handle_event(&db_h, "HydTest", &ClientLogEvent::Hydrated(hyd), false)
+            .unwrap();
+        let hd2 = svc_h2.get_dashboard(&db_h, "HydTest", None).unwrap();
+        assert_eq!(
+            hd2.character_profile
+                .as_ref()
+                .map(|p| p.character_name.as_str()),
+            Some("xDeadonuyom")
+        );
+        assert_eq!(hd2.character_profile.as_ref().and_then(|p| p.level), Some(92));
+    }
 
     // Presence-only & custom-whisper hydration (started_mid_file = false, plus torn first-line skip check)
     let custom_re = vec![regex::Regex::new(r"(?i)wtb\s+(?P<item>.+)").unwrap()];
@@ -1335,6 +1438,28 @@ fn v117_p2_hydration_transitions_replay_idempotency_and_polluted_history_cleanup
         .iter()
         .filter_map(|l| parse_client_log_line(l, &[]))
         .collect();
+    // Cold-start replay without confirmation refuses to auto-adopt while surfacing clean candidates
+    let db_cold = Database::open_in_memory().unwrap();
+    let svc_cold = MappingService::default();
+    let r_cold = svc_cold
+        .replay_historical_events(&db_cold, league, &parsed, 1_800_000_000)
+        .unwrap();
+    assert_eq!(r_cold.leveling_events_imported, 0);
+    let cold_d = svc_cold.get_dashboard(&db_cold, league, None).unwrap();
+    assert!(cold_d.character_profile.is_none());
+    assert!(cold_d
+        .character_choices
+        .iter()
+        .any(|c| c.character_name == "xDeadonuyom" && c.unverified));
+    assert!(!cold_d
+        .character_choices
+        .iter()
+        .any(|c| c.character_name.eq_ignore_ascii_case("partymate")));
+
+    // Confirmed Auto ownership imports exact splits + self death cleanly
+    db.set_confirmed_auto_character(league, Some("xDeadonuyom"), "")
+        .unwrap();
+    svc.hydrate_character_from_db(&db, league);
     let r1 = svc
         .replay_historical_events(&db, league, &parsed, 1_800_000_000)
         .unwrap();
@@ -1389,9 +1514,11 @@ fn v117_p2_hydration_transitions_replay_idempotency_and_polluted_history_cleanup
     db_p.upsert_leveling_event("Standard", "Polluter", "Titan", 70, "Map", 10, 9000)
         .unwrap();
 
-    // Create an active session polluted with "Polluter"
+    // Create an active session polluted with "Polluter" (seed confirmed Auto to simulate previously selected polluted character)
     let sess = db_p
         .create_mapping_session(league, "Polluter", 5000, None, "")
+        .unwrap();
+    db_p.set_confirmed_auto_character(league, Some("Polluter"), "")
         .unwrap();
     svc_p.hydrate_character_from_db(&db_p, league);
     let polluted_dash = svc_p.get_dashboard(&db_p, league, None).unwrap();
@@ -1427,7 +1554,7 @@ fn v117_p2_hydration_transitions_replay_idempotency_and_polluted_history_cleanup
         )
         .is_err());
 
-    // Remove the false Auto winner directly -> restores next newest eligible character & repairs active session label!
+    // Remove the false confirmed winner -> NEVER auto-promotes unconfirmed OtherAlt, clears active session label!
     let cleaned = svc_p
         .remove_character_history(
             &db_p,
@@ -1438,16 +1565,16 @@ fn v117_p2_hydration_transitions_replay_idempotency_and_polluted_history_cleanup
             Some(polluted_dash.identity_revision),
         )
         .unwrap();
-    assert_eq!(
-        cleaned.character_profile.as_ref().map(|p| p.character_name.as_str()),
-        Some("OtherAlt")
+    assert!(
+        cleaned.character_profile.is_none(),
+        "v1.1.8 §2.2: Removing confirmed character must NOT auto-promote unconfirmed history!"
     );
     assert!(cleaned
         .removed_character_names
         .iter()
         .any(|n| n.eq_ignore_ascii_case("polluter")));
     let repaired_sess = db_p.get_mapping_session_by_id(sess.id).unwrap().unwrap();
-    assert_eq!(repaired_sess.character_name, "OtherAlt");
+    assert_eq!(repaired_sess.character_name, "");
 
     // Standard league's Polluter rows remain 100% untouched!
     let std_rows = db_p.list_leveling_events_for_key("Standard", "polluter").unwrap();
@@ -1514,14 +1641,14 @@ fn v117_p2_hydration_transitions_replay_idempotency_and_polluted_history_cleanup
 
 #[test]
 fn v117_p3_icon_resource_id_and_version_sync_constants() {
+    let pkg_ver = env!("CARGO_PKG_VERSION");
     assert_eq!(tauri::utils::platform::WINDOWS_APP_ICON_RESOURCE_ID, 32512);
-    assert_eq!(env!("CARGO_PKG_VERSION"), "1.1.7");
     assert_eq!(
         exile_vault_2_lib::trade::unique_icons::UNIQUE_ICON_CACHE_VERSION,
-        "1.1.7"
+        pkg_ver
     );
     assert!(
-        exile_vault_2_lib::net::USER_AGENT.starts_with("ExileVaultII/1.1.7"),
+        exile_vault_2_lib::net::USER_AGENT.starts_with(&format!("ExileVaultII/{pkg_ver}")),
         "UA={}",
         exile_vault_2_lib::net::USER_AGENT
     );

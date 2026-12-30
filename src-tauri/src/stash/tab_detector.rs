@@ -5714,9 +5714,9 @@ mod tests {
         BgraFrame::from_rgb(size, size, &rgb)
     }
 
-    /// All 13 real specialty tab screenshots (including Ritual, Fragments, Expedition 1.0, and all 5 Socketables sub-tabs).
+    /// All 13 real specialty tab screenshots (including 1.0.1 Currency, Ritual, Fragments, Expedition 1.0, and all 5 Socketables sub-tabs).
     const ALL_13_SPECIALTY_REFS: &[(&str, Option<&str>, &str)] = &[
-        ("currency", None, "20261207195705_1.jpg"),
+        ("currency", None, "v1_0_1_currency.jpg"),
         ("fragments", Some("fragments"), "20261207195707_1.jpg"),
         ("essence", None, "20261207195710_1.jpg"),
         ("socketables", Some("runes"), "v1_0_socketables_runes.jpg"),
@@ -6004,7 +6004,7 @@ mod tests {
         // Test 1080p (16:9), 1440p (16:9), and 3440x1440 (21:9 ultrawide) with scale & XY drift
         let scenarios = [
             ("socketables", "v1_0_socketables_runes.jpg", 1920, 1080, 0.96, 14.0, -10.0),
-            ("currency", "20261207195705_1.jpg", 1920u32, 1080u32, 0.96, 14.0, -10.0),
+            ("currency", "v1_0_1_currency.jpg", 1920u32, 1080u32, 0.96, 14.0, -10.0),
             ("fragments", "20261207195707_1.jpg", 2560u32, 1440u32, 1.04, -12.0, 18.0),
             ("ritual", "20261207195722_1.jpg", 3440u32, 1440u32, 0.94, 20.0, 12.0),
         ];
@@ -6268,7 +6268,7 @@ mod tests {
 
     #[test]
     fn motion_gate_rejects_hideout_walking_and_tolerates_mouse_cursor_inside_stash() {
-        let base = load_canonical_pane_from_4k("20261207195705_1.jpg");
+        let base = load_canonical_pane_from_4k("v1_0_1_currency.jpg");
         let mut gate = MotionStabilityGate::default();
 
         // Tick 0 establishes baseline
@@ -6343,10 +6343,10 @@ mod tests {
 
         // 1B. Colored custom top tab strip (bright neon red/cyan/yellow/green across the tab-strip
         //     band directly above the inner pane, below the STASH header banner) + gamma shift
-        //     MUST STILL PASS `verify_stash_panel_chrome`!
-        {
+        //     MUST STILL PASS `verify_stash_panel_chrome` on both 1.0.1 and legacy Currency captures!
+        for file in ["v1_0_1_currency.jpg", "20261207195705_1.jpg"] {
             let base_exp = load_4k_crop(
-                "20261207195705_1.jpg",
+                file,
                 plan.capture_rect.x as u32,
                 plan.capture_rect.y as u32,
                 plan.capture_rect.width,
@@ -6381,7 +6381,7 @@ mod tests {
             );
             assert!(
                 chk_colored.passed,
-                "Bright custom-colored top tab strip MUST pass chrome check: {chk_colored:?}"
+                "Bright custom-colored top tab strip ({file}) MUST pass chrome check: {chk_colored:?}"
             );
 
             // Gamma/HDR lift (+15% gain) on top of colored tabs must still pass
@@ -6395,7 +6395,7 @@ mod tests {
             );
             assert!(
                 chk_gamma.passed,
-                "Gamma-shifted stash with colored top tabs MUST pass chrome check: {chk_gamma:?}"
+                "Gamma-shifted stash with colored top tabs ({file}) MUST pass chrome check: {chk_gamma:?}"
             );
 
             // Bottom-row tooltip overlapping left third of bottom search bar must still pass via 3-segment fallback
@@ -6418,13 +6418,14 @@ mod tests {
             );
             assert!(
                 chk_tip.passed,
-                "Bottom-row tooltip touching left third of search bar must still pass chrome: {chk_tip:?}"
+                "Bottom-row tooltip touching left third of search bar ({file}) must still pass chrome: {chk_tip:?}"
             );
         }
 
-        // 2. Real Hideout world regions cropped from the right half of those 4K screenshots
+        // 2. Real Hideout world regions cropped from the right half of those screenshots
         //    (floor tiles, walls, decorations, lighting) + synthetic Map Device scene MUST BE REJECTED!
         let hideout_world_files = [
+            "v1_0_1_currency.jpg",
             "20261207195705_1.jpg",
             "20261207195712_1.jpg",
             "20261207195726_1.jpg",
@@ -6576,7 +6577,7 @@ mod tests {
         };
         let plan = compute_expanded_stash_capture_rect(bounds_4k, inner_4k);
         let exp = load_4k_crop(
-            "20261207195705_1.jpg",
+            "v1_0_1_currency.jpg",
             plan.capture_rect.x as u32,
             plan.capture_rect.y as u32,
             plan.capture_rect.width,
@@ -7064,24 +7065,26 @@ mod tests {
             height: 1260,
         };
         let inv_plan = compute_expanded_stash_capture_rect(bounds_4k, inv_inner);
-        let inv_exp = load_4k_crop(
-            "20261207195705_1.jpg",
-            inv_plan.capture_rect.x as u32,
-            inv_plan.capture_rect.y as u32,
-            inv_plan.capture_rect.width,
-            inv_plan.capture_rect.height,
-        );
-        let inv_hdr = verify_stash_header_anchor(
-            &inv_exp,
-            inv_plan.inner_ox,
-            inv_plan.inner_oy,
-            inv_plan.inner_w,
-            inv_plan.inner_h,
-        );
-        assert!(
-            !inv_hdr.passed,
-            "FALSE POSITIVE: PoE 2 INVENTORY header unexpectedly passed STASH anchor: {inv_hdr:?}"
-        );
+        for inv_file in ["20261207195705_1.jpg", "v1_0_1_currency.jpg"] {
+            let inv_exp = load_4k_crop(
+                inv_file,
+                inv_plan.capture_rect.x as u32,
+                inv_plan.capture_rect.y as u32,
+                inv_plan.capture_rect.width,
+                inv_plan.capture_rect.height,
+            );
+            let inv_hdr = verify_stash_header_anchor(
+                &inv_exp,
+                inv_plan.inner_ox,
+                inv_plan.inner_oy,
+                inv_plan.inner_w,
+                inv_plan.inner_h,
+            );
+            assert!(
+                !inv_hdr.passed,
+                "FALSE POSITIVE: PoE 2 INVENTORY header ({inv_file}) unexpectedly passed STASH anchor: {inv_hdr:?}"
+            );
+        }
 
         // 3. Simulated dark Trade / Vendor UI panel with dark neutral bezels & dark footer bar
         //    (specifically crafted to satisfy dark-luma bezel/search-bar heuristics WITHOUT STASH header)

@@ -1946,7 +1946,7 @@ export function SettingsScreen() {
                 ) : updateInfo ? (
                   <GainBadge variant="gain">Up to Date (v{updateInfo.currentVersion})</GainBadge>
                 ) : (
-                  <GainBadge variant="neutral">v1.1.7</GainBadge>
+                  <GainBadge variant="neutral">v1.1.9</GainBadge>
                 )}
               </div>
               <div className="mt-0.5 text-[11px] text-[#857C6E]">
@@ -1979,7 +1979,6 @@ export function SettingsScreen() {
                   })
                 }
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${updateChecking ? "animate-spin" : ""}`} />
                 <span>{updateChecking ? "Checking..." : "Check for Updates"}</span>
               </PoeButton>
             </div>

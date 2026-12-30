@@ -118,54 +118,69 @@ export const POE2_STASH_TAB_ICONS: Record<string, string> = {
   gems_overflow: POE2_ECONOMY_CATEGORY_ICONS["uncut-gems"],
 };
 
-export const POE2_NAMEPLATE_TEXTURES = {
-  rareDouble: {
-    left: "https://cdn.poe2db.tw/image/item/popup2/header-double-rare-left.webp",
-    middle: "https://cdn.poe2db.tw/image/item/popup2/header-double-rare-middle.webp",
-    right: "https://cdn.poe2db.tw/image/item/popup2/header-double-rare-right.webp",
+const itemArt = "https://cdn.poe2db.tw/image/Art/2DArt/UIImages/InGame/";
+
+const headerFamilies = [
+  "ItemsHeaderWhite",
+  "ItemsHeaderMagic",
+  "ItemsHeaderRareSingleLine",
+  "ItemsHeaderRare",
+  "ItemsHeaderUniqueSingleLine",
+  "ItemsHeaderUnique",
+  "ItemsHeaderCurrency",
+  "ItemsHeaderGem",
+  "ItemsHeaderFoilSingleLine",
+  "ItemsHeaderFoil",
+  "RunicItemsHeaderWhite",
+  "RunicItemsHeaderMagic",
+  "RunicItemsHeaderRareSingleLine",
+  "RunicItemsHeaderRare",
+  "RunicItemsHeaderUniqueSingleLine",
+  "RunicItemsHeaderUnique",
+  "RunicItemsHeaderFoilSingleLine",
+  "RunicItemsHeaderFoil",
+] as const;
+type HeaderFamily = typeof headerFamilies[number];
+type HeaderImages = { left: string; middle: string; right: string };
+
+export const POE2_NAMEPLATE_TEXTURES = Object.fromEntries(headerFamilies.map((family) => [
+  family, {
+    left: itemArt + family + "Left.webp",
+    middle: itemArt + family + "Middle.webp",
+    right: itemArt + family + "Right.webp",
   },
-  rareSingle: {
-    left: "https://cdn.poe2db.tw/image/Art/2DArt/UIImages/InGame/ItemsHeaderRareSingleLineLeft.webp",
-    middle: "https://cdn.poe2db.tw/image/Art/2DArt/UIImages/InGame/ItemsHeaderRareSingleLineMiddle.webp",
-    right: "https://cdn.poe2db.tw/image/Art/2DArt/UIImages/InGame/ItemsHeaderRareSingleLineRight.webp",
-  },
-  uniqueDouble: {
-    left: "https://cdn.poe2db.tw/image/item/popup2/header-double-unique-left.webp",
-    middle: "https://cdn.poe2db.tw/image/item/popup2/header-double-unique-middle.webp",
-    right: "https://cdn.poe2db.tw/image/item/popup2/header-double-unique-right.webp",
-  },
-  uniqueSingle: {
-    left: "https://cdn.poe2db.tw/image/Art/2DArt/UIImages/InGame/ItemsHeaderUniqueSingleLineLeft.webp",
-    middle: "https://cdn.poe2db.tw/image/Art/2DArt/UIImages/InGame/ItemsHeaderUniqueSingleLineMiddle.webp",
-    right: "https://cdn.poe2db.tw/image/Art/2DArt/UIImages/InGame/ItemsHeaderUniqueSingleLineRight.webp",
-  },
-  magic: {
-    left: "https://cdn.poe2db.tw/image/item/popup2/header-magic-left.webp",
-    middle: "https://cdn.poe2db.tw/image/item/popup2/header-magic-middle.webp",
-    right: "https://cdn.poe2db.tw/image/item/popup2/header-magic-right.webp",
-  },
-  normal: {
-    left: "https://cdn.poe2db.tw/image/item/popup2/header-normal-left.webp",
-    middle: "https://cdn.poe2db.tw/image/item/popup2/header-normal-middle.webp",
-    right: "https://cdn.poe2db.tw/image/item/popup2/header-normal-right.webp",
-  },
-  currency: {
-    left: "https://cdn.poe2db.tw/image/item/popup2/header-currency-left.webp",
-    middle: "https://cdn.poe2db.tw/image/item/popup2/header-currency-middle.webp",
-    right: "https://cdn.poe2db.tw/image/item/popup2/header-currency-right.webp",
-  },
-  gem: {
-    left: "https://cdn.poe2db.tw/image/item/popup2/header-gem-left.webp",
-    middle: "https://cdn.poe2db.tw/image/item/popup2/header-gem-middle.webp",
-    right: "https://cdn.poe2db.tw/image/item/popup2/header-gem-right.webp",
-  },
-} as const;
+])) as Record<HeaderFamily, HeaderImages>;
+
+export const POE2_SEPARATORS = {
+  White: itemArt + "ItemsSeparatorWhite.webp",
+  Magic: itemArt + "ItemsSeparatorMagic.webp",
+  Rare: itemArt + "ItemsSeparatorRare.webp",
+  Unique: itemArt + "ItemsSeparatorUnique.webp",
+  Currency: itemArt + "ItemsSeparatorCurrency.webp",
+  Gem: itemArt + "ItemsSeparatorGem.webp",
+  Foil: itemArt + "ItemsSeparatorFoil.webp",
+};
+
+export const POE2_MARKS = {
+  vaal: "https://cdn.poe2db.tw/image/item/popup/vaal-symbol.webp",
+  fractured: "https://cdn.poe2db.tw/image/item/popup/fractured-symbol.webp",
+  desecrated: "https://cdn.poe2db.tw/image/item/popup2/desecrated-symbol.webp",
+  abyss: "https://cdn.poe2db.tw/image/item/popup2/mod-decorator-abyss.webp",
+};
+
+export function resolveTooltipArt(raw: string) {
+  const url = resolveAssetUrl(raw);
+  return url && /^(?:evasset:\/\/localhost\/|http:\/\/evasset\.localhost\/|\/ev-proxy\/poe2db\/)/.test(url) ? url : null;
+}
 
 export const PREFETCH_CORE_ASSET_URLS: string[] = [
   ...Object.values(POE2_CORE_CURRENCY_ICONS),
   ...Object.values(POE2_ECONOMY_CATEGORY_ICONS),
   ...Object.values(POE2_STASH_TAB_ICONS),
-  ...Object.values(POE2_NAMEPLATE_TEXTURES).flatMap((t) => [t.left, t.middle, t.right]),
+  ...headerFamilies.filter(k => !k.startsWith("Runic") && !k.includes("Foil"))
+    .flatMap(k => Object.values(POE2_NAMEPLATE_TEXTURES[k])),
+  ...Object.values(POE2_SEPARATORS).filter(url => url !== POE2_SEPARATORS.Foil),
+  ...Object.values(POE2_MARKS),
   POE2_HERO_ART.bannerGemling,
   POE2_CLASS_CRESTS.mercenary,
   ...Object.values(POE2_WORLDMAP_ASSETS),

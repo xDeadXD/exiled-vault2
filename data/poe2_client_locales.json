@@ -190,6 +190,9 @@
         "mirroredLabels": [
           "Mirrored"
         ],
+        "cultivatedLabels": ["Cultivated", "Cultivated Vaal Unique"],
+        "mutatedLabels": ["Mutated"],
+        "vaalUniqueLabels": ["Vaal Unique"],
         "sanctifiedLabels": [
           "Sanctified"
         ],

@@ -43,7 +43,7 @@ pub struct ClipboardStashScanPayload {
     pub message: String,
 }
 
-const DRAWER_DEFAULT_PHYSICAL_W: i32 = 736;
+const DRAWER_DEFAULT_PHYSICAL_W: i32 = 492;
 const DRAWER_DEFAULT_PHYSICAL_H: i32 = 660;
 const DRAWER_MARGIN_PX: i32 = 16;
 

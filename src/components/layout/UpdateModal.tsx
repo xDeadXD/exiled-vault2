@@ -1,6 +1,6 @@
 import { AppEmblem } from "@/components/ornaments/AppEmblem";
 import { PoeButton, PoePanel } from "@/components/poe2";
-import { Download, ExternalLink, Loader2, Package } from "lucide-react";
+import { Download } from "lucide-react";
 import { useUpdaterStore } from "@/store/useUpdaterStore";
 
 function formatMb(bytes: number | null): string {
@@ -59,7 +59,6 @@ export function UpdateModal() {
           <div className="poe-inset flex flex-col gap-1.5 border border-[#4A3D28] bg-[#1B1712] p-2.5 text-[11.5px]">
             <div className="flex items-center justify-between tabular-nums">
               <span className="inline-flex items-center gap-1.5 text-[#DFC38E]">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 <span>
                   {progress.stage === "launching"
                     ? "Launching installer..."
@@ -107,7 +106,6 @@ export function UpdateModal() {
                 disabled={installing}
                 onClick={() => void openReleasesPage(info.portableUrl!)}
               >
-                <Package className="h-3.5 w-3.5 text-[#A48B62]" />
                 <span>Portable .zip</span>
               </PoeButton>
             )}
@@ -120,7 +118,6 @@ export function UpdateModal() {
             onClick={() => void openReleasesPage(info.releaseUrl)}
           >
             <span>GitHub Release</span>
-            <ExternalLink className="h-3 w-3" />
           </PoeButton>
         </div>
       </PoePanel>

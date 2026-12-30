@@ -6,7 +6,6 @@ import {
   Search,
 } from "lucide-react";
 import { CheatSheetsPanel } from "@/components/cheatsheets/CheatSheetsPanel";
-import { WaystoneRegexPanel } from "@/components/cheatsheets/WaystoneRegexPanel";
 import { MerchantHistoryPanel } from "@/components/merchant/MerchantHistoryPanel";
 import { PriceCheckHistoryPanel } from "@/components/pricecheck/PriceCheckHistoryPanel";
 import { TradeWhispersPanel } from "@/components/trade/TradeWhispersPanel";
@@ -14,9 +13,10 @@ import { isTauriRuntime, openPriceCheckDrawer } from "@/lib/tauri";
 import { useAppStore } from "@/store/useAppStore";
 import { useTradeCompanionStore } from "@/store/useTradeCompanionStore";
 
-type HubTab = "merchant" | "price-check" | "whispers" | "waystone" | "cheatsheets";
+type HubTab = "merchant" | "price-check" | "whispers" | "cheatsheets";
 
 export function TradeHubScreen() {
+  const setActiveRoute = useAppStore((s) => s.setActiveRoute);
   const settings = useAppStore((s) => s.settings);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const hudLayouts = useAppStore((s) => s.hudLayouts);
@@ -105,12 +105,11 @@ export function TradeHubScreen() {
           { value: "merchant", label: "Merchant History" },
           { value: "price-check", label: "Price Check History" },
           { value: "whispers", label: <>Trade Whispers {activeWhispersCount > 0 && <PoePlate tone="gem">{activeWhispersCount}</PoePlate>}</> },
-          { value: "waystone", label: "Waystone Regex" },
           { value: "cheatsheets", label: "Cheat Sheets" },
         ]}
       />
 
-      {/* Merchant History (Slice 2B), Price Check History (Slice 3), Trade Whispers (Slice 5), Waystone Regex & Cheat Sheets (Slice 6) */}
+      {/* Merchant History (Slice 2B), Price Check History (Slice 3), Trade Whispers (Slice 5), Cheat Sheets (Slice 6) */}
       {activeTab === "merchant" ? (
         <MerchantHistoryPanel />
       ) : activeTab === "price-check" ? (
@@ -120,10 +119,8 @@ export function TradeHubScreen() {
         />
       ) : activeTab === "whispers" ? (
         <TradeWhispersPanel />
-      ) : activeTab === "waystone" ? (
-        <WaystoneRegexPanel />
       ) : (
-        <CheatSheetsPanel onOpenWaystoneBuilder={() => setActiveTab("waystone")} />
+        <CheatSheetsPanel onOpenWaystoneBuilder={() => setActiveRoute("waystone")} />
       )}
     </div>
   );

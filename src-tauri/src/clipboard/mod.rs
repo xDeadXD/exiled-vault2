@@ -1,5 +1,6 @@
 pub mod locales;
 pub mod parser;
+pub mod tooltip;
 pub use locales::{
     all_locale_profiles, canonical_rarity_for_locale, detect_clipboard_locale, get_locale_profile,
     global_trade2_search_origin_for_locale, is_approved_trade2_host,
@@ -10,7 +11,7 @@ pub use parser::{
     extract_numbers, infer_trade_category, item_class_from_trade_category, parse_full_poe2_item,
     parse_full_poe2_item_with_locale, pick_more_specific_trade_category, relax_filter_max,
     relax_filter_min, ItemBaseResolver, ParsedItemMod, ParsedPoe2Item, ResolvedBaseInfo,
-    StatAlternativeMatch, StatOptionEntry, StatValueCapability, WaystoneStats,
+    StatAlternativeMatch, StatMatchProvenance, StatOptionEntry, StatValueCapability, WaystoneStats,
 };
 
 use serde::{Deserialize, Serialize};
@@ -22,6 +23,8 @@ use crate::error::{AppError, AppResult};
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct RichItemMetadata {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tooltip_state: Option<tooltip::TooltipState>,
     pub item_class: String,
     pub rarity: String,
     pub name: String,
@@ -523,6 +526,7 @@ pub fn infer_item_category(item_class: &str, rarity: &str, name: &str, base_type
     }
     if cls.contains("bow")
         || cls.contains("staff")
+        || cls.contains("staves")
         || cls.contains("wand")
         || cls.contains("sword")
         || cls.contains("axe")
@@ -534,7 +538,10 @@ pub fn infer_item_category(item_class: &str, rarity: &str, name: &str, base_type
         || cls.contains("dagger")
         || cls.contains("claw")
         || cls.contains("flail")
+        || cls.contains("talisman")
+        || (cls.contains("trap") && !cls.contains("gem"))
         || cls.contains("focus")
+        || cls.contains("foci")
         || cls.contains("quiver")
     {
         return "Weapons".to_string();
@@ -560,7 +567,14 @@ pub fn infer_item_category(item_class: &str, rarity: &str, name: &str, base_type
     if lower_name.contains("soul core") {
         return "Soul Cores".to_string();
     }
-    if lower_name.contains("rune") && (cls.contains("socketable") || cls.contains("currency") || cls.is_empty()) {
+    if lower_name.contains("idol") && (cls.contains("socketable") || cls.contains("currency") || cls.contains("idol") || cls.is_empty()) {
+        return "Idols".to_string();
+    }
+    if lower_name.contains("rune")
+        && !lower_name.contains("runemastered")
+        && !lower_name.contains("runeforged")
+        && (cls.contains("socketable") || cls.contains("currency") || cls.contains("rune") || cls.is_empty())
+    {
         return "Runes".to_string();
     }
     if lower_name.contains("omen of") {

@@ -7,7 +7,12 @@ interface ItemTypeComboboxProps {
   items: TradeCatalogItem[];
   name: string | null | undefined;
   typeName: string | null | undefined;
-  onSelect: (selection: { name: string | null; typeName: string | null }) => void;
+  typeDiscriminator?: string | null;
+  onSelect: (selection: {
+    name: string | null;
+    typeName: string | null;
+    typeDiscriminator: string | null;
+  }) => void;
 }
 
 /**
@@ -17,12 +22,15 @@ export function ItemTypeCombobox({
   items,
   name,
   typeName,
+  typeDiscriminator,
   onSelect,
 }: ItemTypeComboboxProps) {
   const displayValue = useMemo(() => {
-    if (name && typeName) return `${name} (${typeName})`;
-    return name || typeName || "";
-  }, [name, typeName]);
+    const discSuffix = typeDiscriminator ? ` [${typeDiscriminator}]` : "";
+    if (name && typeName) return `${name} (${typeName})${discSuffix}`;
+    const primary = name || typeName || "";
+    return primary ? `${primary}${discSuffix}` : "";
+  }, [name, typeName, typeDiscriminator]);
 
   const [input, setInput] = useState(displayValue);
   const [open, setOpen] = useState(false);
@@ -52,7 +60,7 @@ export function ItemTypeCombobox({
     const tokens = q.split(/\s+/).filter(Boolean);
     const scored: { item: TradeCatalogItem; score: number }[] = [];
     for (const item of items) {
-      const hay = `${item.name ?? ""} ${item.baseType} ${item.groupLabel}`.toLowerCase();
+      const hay = `${item.name ?? ""} ${item.baseType} ${item.disc ?? ""} ${item.groupLabel}`.toLowerCase();
       let allMatch = true;
       for (const t of tokens) {
         if (!hay.includes(t)) {
@@ -79,10 +87,11 @@ export function ItemTypeCombobox({
   }, [matches.length, input]);
 
   const commitItem = (item: TradeCatalogItem) => {
+    const disc = item.disc?.trim() ? item.disc.trim() : null;
     if (item.isUnique && item.name) {
-      onSelect({ name: item.name, typeName: item.baseType });
+      onSelect({ name: item.name, typeName: item.baseType, typeDiscriminator: disc });
     } else {
-      onSelect({ name: null, typeName: item.baseType });
+      onSelect({ name: null, typeName: item.baseType, typeDiscriminator: disc });
     }
     setOpen(false);
   };
@@ -100,7 +109,7 @@ export function ItemTypeCombobox({
             setInput(val);
             setOpen(true);
             if (!val.trim()) {
-              onSelect({ name: null, typeName: null });
+              onSelect({ name: null, typeName: null, typeDiscriminator: null });
             }
           }}
           onKeyDown={(e) => {
@@ -119,7 +128,7 @@ export function ItemTypeCombobox({
               if (matches[highlightIdx]) {
                 commitItem(matches[highlightIdx]);
               } else if (input.trim()) {
-                onSelect({ name: null, typeName: input.trim() });
+                onSelect({ name: null, typeName: input.trim(), typeDiscriminator: null });
                 setOpen(false);
               }
             } else if (e.key === "Escape") {
@@ -135,7 +144,7 @@ export function ItemTypeCombobox({
             aria-label="Clear item base"
             onClick={() => {
               setInput("");
-              onSelect({ name: null, typeName: null });
+              onSelect({ name: null, typeName: null, typeDiscriminator: null });
             }}
             className="poe-icon-action absolute right-2"
           >
@@ -151,7 +160,7 @@ export function ItemTypeCombobox({
         >
           {matches.map((item, idx) => {
             const active = idx === highlightIdx;
-            const key = `${item.isUnique ? "u" : "b"}-${item.name ?? ""}-${item.baseType}`;
+            const key = `${item.isUnique ? "u" : "b"}-${item.name ?? ""}-${item.baseType}-${item.disc ?? ""}`;
             return (
               <button
                 key={key}
@@ -180,6 +189,11 @@ export function ItemTypeCombobox({
                   {item.isUnique && (
                     <span className="truncate text-[11px] text-[#857C6E]">
                       {item.baseType}
+                    </span>
+                  )}
+                  {item.disc && (
+                    <span className="shrink-0 border border-[#6B5024] bg-[#241A10] px-1 py-0 text-[9.5px] font-semibold uppercase tracking-wide text-[#D99B38]">
+                      {item.disc}
                     </span>
                   )}
                 </div>

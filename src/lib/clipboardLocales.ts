@@ -85,6 +85,9 @@ export interface ClientLocaleProfile {
     corruptedLabels: string[];
     twiceCorruptedLabels: string[];
     mirroredLabels: string[];
+    cultivatedLabels?: string[];
+    mutatedLabels?: string[];
+    vaalUniqueLabels?: string[];
     sanctifiedLabels: string[];
     fracturedItemLabels: string[];
     foilUniqueLabels: string[];

@@ -4,6 +4,7 @@ pub mod mod_levels;
 pub mod mod_scorer;
 pub mod query_builder;
 pub mod search;
+pub mod stat_families;
 pub mod stat_matcher;
 pub mod static_data;
 pub mod unique_icons;
@@ -46,6 +47,32 @@ use crate::trade::static_data::{
     CompiledTradeStaticData, TradeCatalogPayload, TradeStaticStatus, UnidentifiedUniqueCandidate,
 };
 
+struct FilterCapabilities {
+    misc: HashSet<String>,
+    maps: HashSet<String>,
+}
+
+impl FilterCapabilities {
+    fn from_catalog(catalog: Option<&CompiledTradeStaticData>) -> Self {
+        let ids = |group: &str| catalog
+            .and_then(|c| c.filters_schema.iter().find(|g| g.id == group))
+            .map(|g| g.filters.iter().map(|f| f.id.clone()).collect())
+            .unwrap_or_default();
+        Self { misc: ids("misc_filters"), maps: ids("map_filters") }
+    }
+
+    fn keys(&self) -> MiscFilterSchemaKeys<'_> {
+        let available = |key| (self.misc.is_empty() || self.misc.contains(key)).then_some(key);
+        MiscFilterSchemaKeys {
+            fractured: ["fractured_item", "fractured"].into_iter().find(|key| self.misc.contains(*key)),
+            identified: available("identified"),
+            unidentified_tier: available("unidentified_tier"),
+            supported_map_filters: (!self.maps.is_empty()).then_some(&self.maps),
+            supported_misc_filters: Some(&self.misc),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QuickValuation {
@@ -79,6 +106,10 @@ pub struct QuickValuation {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QuickPriceCheckResult {
+    #[serde(default)]
+    pub supported_misc_filters: HashSet<String>,
+    #[serde(default)]
+    pub supported_map_filters: HashSet<String>,
     pub league: String,
     pub parsed_item: ParsedPoe2Item,
     pub suggested_filters: PriceCheckFilterState,
@@ -712,7 +743,10 @@ impl TradeService {
                 .map(|q| q.is_exchange_fast_path)
                 .unwrap_or(false);
 
+        let capabilities = FilterCapabilities::from_catalog(static_data.as_deref());
         Ok(QuickPriceCheckResult {
+            supported_misc_filters: capabilities.misc,
+            supported_map_filters: capabilities.maps,
             league: league.to_string(),
             parsed_item: parsed,
             suggested_filters,
@@ -731,6 +765,23 @@ impl TradeService {
             locale_warning,
             request_id,
         })
+    }
+
+    /// Builds an official Trade2 JSON payload (including disabled rows & authored combined intent)
+    /// for lossless desktop `Price Check -> Edit in Complex Query` handoff via the shared planner.
+    pub fn build_complex_query_export_json(
+        &self,
+        db: &Database,
+        req: &PriceCheckSearchRequest,
+    ) -> AppResult<String> {
+        let catalog = self.get_cached_in_mem_or_db_for_locale(db, req.source_locale);
+        let capabilities = FilterCapabilities::from_catalog(catalog.as_deref());
+        let misc_keys = capabilities.keys();
+        misc_keys.validate(&req.filters)?;
+        let payload = crate::trade::search::build_trade2_search_payload_with_options(
+            req, false, misc_keys, true,
+        );
+        Ok(serde_json::to_string(&payload)?)
     }
 
     /// Executes live `trade2/search` + `trade2/fetch`, normalizes prices using `EconomyService`,
@@ -756,6 +807,11 @@ impl TradeService {
             ));
         };
 
+        let catalog = self.get_cached_in_mem_or_db_for_locale(db, req.source_locale);
+        let capabilities = FilterCapabilities::from_catalog(catalog.as_deref());
+        let misc_schema_keys = capabilities.keys();
+        misc_schema_keys.validate(&req.filters)?;
+
         let (active, mut cancel_rx) = self.begin_search();
         let seq = active.seq;
 
@@ -773,67 +829,6 @@ impl TradeService {
             biased;
             _ = &mut cancel_rx => return Err(AppError::Cancelled),
             rates = load_rates_and_currency_map(db, economy, &req.league) => rates,
-        };
-
-        let (fractured_filter_key, identified_filter_key, unidentified_tier_key, supported_map_filters): (
-            Option<String>,
-            Option<String>,
-            Option<String>,
-            Option<HashSet<String>>,
-        ) = self
-            .get_cached_in_mem_or_db_for_locale(db, req.source_locale)
-            .map(|c| {
-                let (frac, ident, unid_tier) = c
-                    .filters_schema
-                    .iter()
-                    .find(|g| g.id == "misc_filters")
-                    .map(|g| {
-                        let frac = g
-                            .filters
-                            .iter()
-                            .find(|f| f.id == "fractured_item" || f.id == "fractured")
-                            .map(|f| f.id.clone());
-                        let ident = g
-                            .filters
-                            .iter()
-                            .find(|f| f.id == "identified")
-                            .map(|f| f.id.clone());
-                        let unid_tier = g
-                            .filters
-                            .iter()
-                            .find(|f| f.id == "unidentified_tier")
-                            .map(|f| f.id.clone());
-                        (frac, ident, unid_tier)
-                    })
-                    .unwrap_or_else(|| {
-                        (
-                            None,
-                            Some("identified".to_string()),
-                            Some("unidentified_tier".to_string()),
-                        )
-                    });
-                let map_set = c
-                    .filters_schema
-                    .iter()
-                    .find(|g| g.id == "map_filters")
-                    .map(|g| g.filters.iter().map(|f| f.id.clone()).collect::<HashSet<_>>())
-                    .filter(|s| !s.is_empty());
-                (frac, ident, unid_tier, map_set)
-            })
-            .unwrap_or_else(|| {
-                (
-                    None,
-                    Some("identified".to_string()),
-                    Some("unidentified_tier".to_string()),
-                    None,
-                )
-            });
-
-        let misc_schema_keys = MiscFilterSchemaKeys {
-            fractured: fractured_filter_key.as_deref(),
-            identified: identified_filter_key.as_deref(),
-            unidentified_tier: unidentified_tier_key.as_deref(),
-            supported_map_filters: supported_map_filters.as_ref(),
         };
 
         let (resp, harvested_icons) = tokio::select! {
@@ -1403,18 +1398,98 @@ fn build_history_item_json(
     serde_json::to_string(&val).unwrap_or_else(|_| fallback_rich_json.to_string())
 }
 
+/// Returns true when the parsed item is clearly equipment/gear/map/flask/jewel rather than a
+/// stackable exchange commodity (v1.1.8 §4.7). Prevents `Enriched Bloodstone Amulet`,
+/// `Runemastered`/`Runeforged` gear, `Abyssus`, `Aegis Aurora`, and similar gear from ever
+/// diverting onto exchange categories!
+pub fn is_equipment_item(item: &ParsedPoe2Item) -> bool {
+    if let Some(ref tc) = item.trade_category {
+        let t = tc.trim().to_ascii_lowercase();
+        if t.starts_with("armour.")
+            || t.starts_with("weapon.")
+            || t.starts_with("accessory.")
+            || t.starts_with("flask.")
+            || t.starts_with("map.")
+            || t.starts_with("sanctum.")
+            || matches!(
+                t.as_str(),
+                "armour" | "weapon" | "accessory" | "flask" | "jewel" | "map" | "sanctum"
+            )
+        {
+            return true;
+        }
+    }
+    let low_cls = item.item_class.trim().to_ascii_lowercase();
+    if low_cls.contains("armour")
+        || low_cls.contains("helmet")
+        || low_cls.contains("glove")
+        || low_cls.contains("boot")
+        || low_cls.contains("shield")
+        || low_cls.contains("buckler")
+        || low_cls.contains("focus")
+        || low_cls.contains("foci")
+        || low_cls.contains("quiver")
+        || low_cls.contains("ring")
+        || low_cls.contains("amulet")
+        || low_cls.contains("belt")
+        || low_cls.contains("jewel")
+        || low_cls.contains("flask")
+        || low_cls.contains("charm")
+        || low_cls.contains("sword")
+        || low_cls.contains("axe")
+        || low_cls.contains("mace")
+        || low_cls.contains("dagger")
+        || low_cls.contains("claw")
+        || low_cls.contains("bow")
+        || low_cls.contains("crossbow")
+        || low_cls.contains("staff")
+        || low_cls.contains("staves")
+        || low_cls.contains("wand")
+        || low_cls.contains("sceptre")
+        || low_cls.contains("spear")
+        || low_cls.contains("flail")
+        || low_cls.contains("talisman")
+        || (low_cls.contains("trap") && !low_cls.contains("gem"))
+        || low_cls.contains("waystone")
+        || low_cls.contains("tablet")
+    {
+        return true;
+    }
+    if matches!(item.rarity.as_str(), "Unique" | "Rare" | "Magic")
+        && !item.rarity.eq_ignore_ascii_case("Currency")
+        && !item.rarity.eq_ignore_ascii_case("Gem")
+    {
+        return true;
+    }
+    matches!(
+        item.category.as_str(),
+        "Weapons" | "Armour" | "Accessories" | "Jewels" | "Flasks" | "Waystones" | "Uniques"
+    )
+}
+
 /// Maps an exchangeable PoE 2 item across all 16 `poe.ninja` categories to its category slug
 /// for cold-start hydration if SQLite hasn't cached that category yet.
+/// Equipment and ordinary non-lineage support gems return `None` so they route cleanly to Trade2!
 pub fn infer_exchange_ninja_category(item: &ParsedPoe2Item) -> Option<&'static str> {
-    let low_name = item.name.to_ascii_lowercase();
-    let low_base = item.base_type.to_ascii_lowercase();
-    let low_cls = item.item_class.to_ascii_lowercase();
+    if is_equipment_item(item) {
+        return None;
+    }
+
+    let low_name = item.name.trim().to_ascii_lowercase();
+    let low_base = item.base_type.trim().to_ascii_lowercase();
+    let low_cls = item.item_class.trim().to_ascii_lowercase();
 
     if low_name.starts_with("uncut ") || low_base.starts_with("uncut ") {
         return Some("uncut-gems");
     }
-    if item.rarity.eq_ignore_ascii_case("Gem") && low_cls.contains("support") {
-        return Some("gems");
+    // Ordinary Support Gems (`Scattered Fragments`, `Toxic Residue`) are NOT on poe.ninja's
+    // `LineageSupportGems` exchange feed; only explicit Lineage supports infer `"gems"` here
+    // (cached Lineage Support Gems still resolve via exact membership in `lookup_fast_valuation`).
+    if item.rarity.eq_ignore_ascii_case("Gem") || low_cls.contains("gem") {
+        if low_cls.contains("lineage") || low_name.contains("lineage") {
+            return Some("gems");
+        }
+        return None;
     }
     if low_name.contains("verisium")
         || low_base.contains("verisium")
@@ -1450,10 +1525,15 @@ pub fn infer_exchange_ninja_category(item: &ParsedPoe2Item) -> Option<&'static s
     if low_name.contains("soul core") || low_base.contains("soul core") {
         return Some("soul-cores");
     }
-    if low_name.contains("idol") || low_cls.contains("idol") {
+    if low_name.contains("idol") || low_base.contains("idol") || low_cls.contains("idol") {
         return Some("idols");
     }
-    if low_name.contains("rune") || low_cls.contains("socketable") || low_cls.contains("rune") {
+    if (low_name.contains("rune") || low_base.contains("rune") || low_cls.contains("socketable") || low_cls.contains("rune"))
+        && !low_name.contains("runemastered")
+        && !low_base.contains("runemastered")
+        && !low_name.contains("runeforged")
+        && !low_base.contains("runeforged")
+    {
         return Some("runes");
     }
     if low_name.contains("essence") {
@@ -1528,12 +1608,11 @@ pub fn lookup_fast_valuation(
     let d2e = price_index.rates.divine_to_exalt.filter(|r| r.is_finite() && *r > 0.0);
 
     // 1. Exchange / Currency fast path across ALL 14 poe.ninja categories (`<10ms` SQLite cache)
-    let is_non_gear_exchangeable = !matches!(
-        item.rarity.as_str(),
-        "Rare" | "Magic" | "Unique"
-    ) || item.rarity.eq_ignore_ascii_case("Currency")
-        || item.rarity.eq_ignore_ascii_case("Gem")
-        || infer_exchange_ninja_category(item).is_some();
+    let is_non_gear_exchangeable = !is_equipment_item(item)
+        && (!matches!(item.rarity.as_str(), "Rare" | "Magic" | "Unique")
+            || item.rarity.eq_ignore_ascii_case("Currency")
+            || item.rarity.eq_ignore_ascii_case("Gem")
+            || infer_exchange_ninja_category(item).is_some());
 
     if is_non_gear_exchangeable {
         let mut aliases: Vec<String> = Vec::new();
@@ -1569,8 +1648,9 @@ pub fn lookup_fast_valuation(
         }
     }
 
-    // 2. Unique fast path (cached market estimate; requires a resolved Unique name)
-    if item.rarity.eq_ignore_ascii_case("Unique") && !item.name.trim().is_empty() {
+    // 2. Unique fast path (cached market estimate; requires a resolved Unique name and exact base match)
+    let has_disc = item.disc.as_deref().is_some_and(|d| !d.trim().is_empty());
+    if item.rarity.eq_ignore_ascii_case("Unique") && !item.name.trim().is_empty() && !has_disc {
         if let Ok(Some(cached)) = db.get_poe2scout_unique_cache(league) {
             if let Ok(entries) = serde_json::from_str::<Vec<UniquePriceEntry>>(&cached.payload_json)
             {
@@ -1578,17 +1658,23 @@ pub fn lookup_fast_valuation(
                 let base_k = normalize_item_lookup_key(&item.base_type);
                 let d2e_val = price_index.divine_to_exalt;
 
-                let hit = entries
-                    .iter()
-                    .find(|u| {
+                // Never borrow a price from another base when an explicit base_type is present!
+                let hit = if !base_k.is_empty() {
+                    entries.iter().find(|u| {
                         normalize_item_lookup_key(&u.name) == name_k
                             && normalize_item_lookup_key(&u.base_type) == base_k
                     })
-                    .or_else(|| {
-                        entries
-                            .iter()
-                            .find(|u| normalize_item_lookup_key(&u.name) == name_k)
-                    });
+                } else {
+                    let matching: Vec<&UniquePriceEntry> = entries
+                        .iter()
+                        .filter(|u| normalize_item_lookup_key(&u.name) == name_k)
+                        .collect();
+                    if matching.len() == 1 {
+                        Some(matching[0])
+                    } else {
+                        None
+                    }
+                };
 
                 if let Some(u) = hit {
                     if u.price_exalt.is_finite() && u.price_exalt > 0.0 {
@@ -1907,13 +1993,12 @@ pub fn build_suggested_filters(item: &ParsedPoe2Item) -> PriceCheckFilterState {
         } else {
             (None, None)
         };
-        let has_explicit_eq = m.explicit_stat_id.is_some();
-
         f.mods.push(PriceCheckModFilter {
             stat_id: stat_id.clone(),
             explicit_stat_id: m.explicit_stat_id.clone(),
-            use_explicit_stat: has_explicit_eq
-                && matches!(m.group.as_str(), "fractured" | "desecrated" | "crafted"),
+            // Default to exact source full ID (`fractured.stat_*`, `desecrated.stat_*`,
+            // `crafted.stat_*`) so origin is never lost; inclusive explicit is an opt-in toggle.
+            use_explicit_stat: false,
             enabled: is_key_unique_variant,
             min: min_val,
             max: max_val,
@@ -1924,25 +2009,8 @@ pub fn build_suggested_filters(item: &ParsedPoe2Item) -> PriceCheckFilterState {
             source_mod_index: Some(mod_idx),
             is_fractured_twin: false,
         });
-
-        if m.group == "fractured" && has_explicit_eq {
-            fractured_twins.push(PriceCheckModFilter {
-                stat_id: stat_id.clone(),
-                explicit_stat_id: None,
-                use_explicit_stat: false,
-                enabled: false,
-                min: min_val,
-                max: max_val,
-                option: m.matched_option_id.clone(),
-                value_capability: m.value_capability,
-                ambiguous_matches: Vec::new(),
-                stat_options: m.stat_options.clone(),
-                source_mod_index: Some(mod_idx),
-                is_fractured_twin: true,
-            });
-        }
     }
-    f.mods.extend(fractured_twins);
+    let _ = &mut fractured_twins;
     f.mods.extend(ambiguous_rows);
 
     f

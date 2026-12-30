@@ -33,6 +33,10 @@ import {
 import { getLocaleProfile, normalizeGameLanguageSetting } from "@/lib/clipboardLocales";
 import { getTradeRateLimitWait } from "@/lib/priceCheck";
 import { isValidSaleMode, saveSaleMode } from "@/lib/tradePrefs";
+import {
+  convertOverlappingGroupToFamilyTotal,
+  deduplicateWeightedGroupOverlaps,
+} from "@/lib/tradeStatFamilies";
 import type {
   AutoRelaxResult,
   ClientLocale,
@@ -121,6 +125,7 @@ interface ComplexQueryStoreState {
     status?: string;
     name?: string | null;
     typeName?: string | null;
+    typeDiscriminator?: string | null;
     term?: string | null;
     sort?: Record<string, string>;
   }) => void;
@@ -136,6 +141,8 @@ interface ComplexQueryStoreState {
     patch: Partial<ComplexStatFilterRow>,
   ) => void;
   removeStatRow: (groupIndex: number, rowIndex: number) => void;
+  applyFamilyTotalToGroup: (groupIndex: number, familyId: string, weight?: number) => void;
+  deduplicateWeightedOverlap: (groupIndex: number, suffix: string) => void;
 
   // Actions — Raw JSON & Price Check Handoff
   loadFromTradeJson: (
@@ -472,18 +479,29 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
     if (patch.status !== undefined && isValidSaleMode(patch.status)) {
       saveSaleMode(patch.status);
     }
-    set((s) => ({
-      doc: {
-        ...s.doc,
-        ...(patch.status !== undefined ? { status: patch.status } : {}),
-        ...(patch.name !== undefined ? { name: patch.name } : {}),
-        ...(patch.typeName !== undefined ? { typeName: patch.typeName } : {}),
-        ...(patch.term !== undefined ? { term: patch.term } : {}),
-        ...(patch.sort !== undefined ? { sort: patch.sort } : {}),
-      },
-      searchResult: null,
-      dirty: true,
-    }));
+    set((s) => {
+      const typeChanged =
+        patch.typeName !== undefined && patch.typeName !== s.doc.typeName;
+      const nextDisc =
+        patch.typeDiscriminator !== undefined
+          ? patch.typeDiscriminator
+          : typeChanged
+            ? null
+            : s.doc.typeDiscriminator ?? null;
+      return {
+        doc: {
+          ...s.doc,
+          ...(patch.status !== undefined ? { status: patch.status } : {}),
+          ...(patch.name !== undefined ? { name: patch.name } : {}),
+          ...(patch.typeName !== undefined ? { typeName: patch.typeName } : {}),
+          typeDiscriminator: nextDisc,
+          ...(patch.term !== undefined ? { term: patch.term } : {}),
+          ...(patch.sort !== undefined ? { sort: patch.sort } : {}),
+        },
+        searchResult: null,
+        dirty: true,
+      };
+    });
   },
 
   setFilterValue: (groupId, fieldId, value) =>
@@ -521,9 +539,10 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
 
   addStatGroup: (type) =>
     set((s) => {
+      const isWeight = type === "weight" || type === "weight2";
       const nextGroup: ComplexStatGroup = {
         type,
-        min: type === "count" ? 2 : type === "weight" ? 80 : null,
+        min: type === "count" ? 2 : isWeight ? 80 : null,
         max: null,
         disabled: false,
         filters: [
@@ -531,7 +550,7 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
             id: "",
             min: null,
             max: null,
-            weight: type === "weight" ? 1 : null,
+            weight: isWeight ? 1 : null,
             disabled: false,
           },
         ],
@@ -550,16 +569,17 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
         stats: s.doc.stats.map((g, i) => {
           if (i !== index) return g;
           const next = { ...g, ...patch };
-          if (patch.type === "weight" && next.min === null) {
+          const switchedToWeight = patch.type === "weight" || patch.type === "weight2";
+          if (switchedToWeight && (next.min === null || next.min === undefined)) {
             next.min = 80;
           }
-          if (patch.type === "count" && next.min === null) {
+          if (patch.type === "count" && (next.min === null || next.min === undefined)) {
             next.min = 2;
           }
-          if (patch.type === "weight") {
+          if (switchedToWeight) {
             next.filters = next.filters.map((r) => ({
               ...r,
-              weight: r.weight ?? 1,
+              weight: r.weight !== null && r.weight !== undefined ? r.weight : 1,
             }));
           }
           return next;
@@ -615,36 +635,81 @@ export const useComplexQueryStore = create<ComplexQueryStoreState>((set, get) =>
     set((s) => ({
       doc: {
         ...s.doc,
+        stats: s.doc.stats.map((g, i) => {
+          if (i !== groupIndex) return g;
+          const isWeight = g.type === "weight" || g.type === "weight2";
+          const nextFilters = g.filters.map((r, ri) => {
+            if (ri !== rowIndex) return r;
+            // Atomically reset bounds, option & weight to 1 whenever stat ID changes to an unrelated stat
+            if (patch.id !== undefined && patch.id !== r.id) {
+              const nextMeta = patch.id ? s.statById[patch.id] : undefined;
+              const canWeight =
+                isWeight &&
+                nextMeta?.valueCapability !== "presenceOnly" &&
+                nextMeta?.valueCapability !== "optionOnly";
+              return {
+                ...r,
+                ...patch,
+                min: null,
+                max: null,
+                option: undefined,
+                weight: canWeight ? 1 : null,
+              };
+            }
+            return { ...r, ...patch };
+          });
+          // Atomically resolve active vs disabled conflicts on the exact same ID within a weighted group
+          const updatedRow = nextFilters[rowIndex];
+          if (isWeight && updatedRow && !updatedRow.disabled && updatedRow.id.trim()) {
+            const targetId = updatedRow.id.trim();
+            return {
+              ...g,
+              filters: nextFilters.map((r, ri) =>
+                ri !== rowIndex && !r.disabled && r.id.trim() === targetId
+                  ? { ...r, disabled: true }
+                  : r,
+              ),
+            };
+          }
+          return { ...g, filters: nextFilters };
+        }),
+      },
+      searchResult: null,
+      dirty: true,
+    })),
+
+  applyFamilyTotalToGroup: (groupIndex, familyId, weight = 1) =>
+    set((s) => {
+      const target = s.doc.stats[groupIndex];
+      if (!target) return s;
+      try {
+        const converted = convertOverlappingGroupToFamilyTotal(target, familyId, weight);
+        return {
+          doc: {
+            ...s.doc,
+            stats: s.doc.stats.map((g, i) => (i === groupIndex ? converted : g)),
+          },
+          searchResult: null,
+          searchError: null,
+          dirty: true,
+        };
+      } catch (err) {
+        return {
+          searchError: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }),
+
+  deduplicateWeightedOverlap: (groupIndex, suffix) =>
+    set((s) => ({
+      doc: {
+        ...s.doc,
         stats: s.doc.stats.map((g, i) =>
-          i === groupIndex
-            ? {
-                ...g,
-                filters: g.filters.map((r, ri) => {
-                  if (ri !== rowIndex) return r;
-                  // Atomically reset bounds, option & incompatible weight whenever stat ID changes
-                  if (patch.id !== undefined && patch.id !== r.id) {
-                    const nextMeta = patch.id ? s.statById[patch.id] : undefined;
-                    const isWeight = g.type === "weight" || g.type === "weight2";
-                    const canWeight =
-                      isWeight &&
-                      nextMeta?.valueCapability !== "presenceOnly" &&
-                      nextMeta?.valueCapability !== "optionOnly";
-                    return {
-                      ...r,
-                      ...patch,
-                      min: null,
-                      max: null,
-                      option: undefined,
-                      weight: canWeight ? (r.weight ?? 1) : null,
-                    };
-                  }
-                  return { ...r, ...patch };
-                }),
-              }
-            : g,
+          i === groupIndex ? deduplicateWeightedGroupOverlaps(g, suffix) : g,
         ),
       },
       searchResult: null,
+      searchError: null,
       dirty: true,
     })),
 

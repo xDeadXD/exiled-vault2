@@ -101,7 +101,7 @@ test("Exact and Broad isolate support sockets and retain exceptional crafting bo
   }
 });
 
-test("anonymous Count rows relax the visible bound and direct totals keep their ranges", async () => {
+test("unsigned weighted rows preserve intent & bounds without destructive coercion; opt-in Count relaxes cleanly", async () => {
   const result = quick("acc_01_breach_ring");
   const row = {
     id: "attack", memberModIndices: [0, 1], statEntries: [{ id: "a" }, { id: "b" }],
@@ -115,21 +115,34 @@ test("anonymous Count rows relax the visible bound and direct totals keep their 
   const { state, searches } = priceStore(() => result);
   await state().parseAndCheck("A", "fixture");
   const [attack, merge, total] = searches[0].filters.combinedMods;
-  assert.equal(attack.mode, "count");
-  assert.equal(merge.mode, "count");
-  assert.equal(attack.min, null);
-  assert.equal(attack.max, null);
+  // v1.1.8 §1.6: unsigned non-pseudo weighted rows are unchecked on auto-select while preserving
+  // authored `mode: "weight"` and bounds (never destructively coerced to `count` or wiped!).
+  assert.equal(attack.mode, "weight");
+  assert.equal(attack.enabled, false);
+  assert.equal(attack.min, 54);
+  assert.equal(attack.max, 70);
+  assert.equal(merge.mode, "weight");
+  assert.equal(merge.enabled, false);
+  assert.equal(merge.min, 54);
+  assert.equal(merge.max, 70);
   assert.equal(total.mode, "weight");
+  assert.equal(total.enabled, true);
   assert.equal(total.max, 70);
-  state().updateCombinedMod("attack", { perStatMin: 20, countMin: 1 }, null);
+
+  // Explicit opt-in conversion to "Match at least N filters" (count) relaxes perStatMin cleanly
+  state().updateCombinedMod("attack", { mode: "count", enabled: true, perStatMin: 20, countMin: 1 }, null);
   state().relaxAllFilters(0.1, null);
+  assert.equal(state().filters.combinedMods[0].mode, "count");
   assert.equal(state().filters.combinedMods[0].perStatMin, 18);
   assert.equal(state().filters.combinedMods[0].countMin, 1);
   await state().applyPreset("A", "broad_10");
   assert.equal(searches.at(-1).filters.combinedMods[0].perStatMin, 9);
+
+  // Signed-in mode enables weighted rows directly with full bounds preserved
   result.canUseWeightedSum = true;
   await state().parseAndCheck("A", "fixture");
   assert.equal(searches.at(-1).filters.combinedMods[0].mode, "weight");
+  assert.equal(searches.at(-1).filters.combinedMods[0].enabled, true);
 });
 
 // Use the real popup and store, with the visual components stubbed out for Node.
@@ -142,6 +155,9 @@ function loadPriceCheckPopup(usePriceCheckStore, renderElement) {
     "@/components/poe2/pricecheck.css": {},
     "@/components/economy/CurrencyConverterWidget": {},
     "@/components/items/PoEItemNameplate": {},
+    "@/components/pricecheck/PriceCheckTooltipBody": {},
+    "@/components/pricecheck/PriceCheckResults": {},
+    "@/lib/priceCheckTooltip": load("lib/priceCheckTooltip"),
     "@/components/items/PoEItemTooltip": { rarityTextClass: () => "" },
     "@/components/pricecheck/CurrencyExchangeCard": {},
     "@/components/pricecheck/ModHoverCard": {},
@@ -173,6 +189,8 @@ function mountPriceCheckPopup(t, usePriceCheckStore) {
   const doc = new EventTarget();
   globalThis.window = {
     document: doc,
+    addEventListener: doc.addEventListener.bind(doc),
+    removeEventListener: doc.removeEventListener.bind(doc),
     HTMLIFrameElement: class {},
     innerWidth: 1280,
     innerHeight: 800,
@@ -387,4 +405,232 @@ test("jump and warm refresh cached rows only for the matching league and ignore 
   await Promise.resolve();
   assert.equal(store.getState().categories["A::runes"], fresh);
   assert.equal(store.getState().categories["B::runes"], old);
+});
+
+test("useMappingStore ignores reversed async completions and stale revisions while preserving historical session", async () => {
+  const fetches = [];
+  const pins = [];
+  const { useMappingStore } = load("store/useMappingStore", {
+    "@/lib/slice5": {
+      fetchMappingDashboard: (...args) => {
+        const p = Promise.withResolvers();
+        fetches.push({ args, ...p });
+        return p.promise;
+      },
+      setPinnedCharacter: (...args) => {
+        const p = Promise.withResolvers();
+        pins.push({ args, ...p });
+        return p.promise;
+      },
+      startMappingSession: async () => ({}),
+      endMappingSession: async () => ({}),
+      removeCharacterHistory: async () => ({}),
+      allowCharacterDetection: async () => ({}),
+      importTodayClientLog: async () => ({}),
+      clearMappingHistory: async () => ({}),
+      deleteMappingSession: async () => ({}),
+    },
+    "@/store/useAuthStore": { extractErrorMessage: (e, f) => (e instanceof Error ? e.message : f) },
+  });
+
+  const makeDash = (rev, charName, className, sessId, runName) => ({
+    league: "Conquerors of Wraeclast",
+    identityRevision: rev,
+    pinnedCharacterName: charName,
+    pinConflict: false,
+    characterProfile: charName ? { characterName: charName, className, level: 92, lastZoneName: null, updatedAt: rev } : null,
+    characterChoices: [],
+    removedCharacterNames: [],
+    sessions: [{ id: sessId, league: "Conquerors of Wraeclast", characterName: charName ?? "", active: sessId === 100 }],
+    selectedSession: { id: sessId, league: "Conquerors of Wraeclast", characterName: charName ?? "", active: sessId === 100 },
+    mapRuns: [{ id: sessId, mapName: runName }],
+    campaignRuns: [],
+    levelingSplits: [],
+    mappingSummary: {},
+    liveState: {},
+  });
+
+  // Viewing historical session #50 at rev 2
+  useMappingStore.setState({
+    activeLeague: "Conquerors of Wraeclast",
+    selectedSessionId: 50,
+    dashboard: makeDash(2, "MyWitch", "Witch", 50, "Historical Map"),
+  });
+
+  // Start slow hydrate (A) and faster setPinnedCharacter (B)
+  const loadA = useMappingStore.getState().hydrate("Conquerors of Wraeclast", 50);
+  const pinB = useMappingStore.getState().setPinnedCharacter("Conquerors of Wraeclast", "MyWitch");
+
+  // Live push arrives at rev 5 with ascended class Blood Mage while historical session #50 is open
+  useMappingStore.getState().setDashboardDirect(
+    makeDash(5, "MyWitch", "Blood Mage", 100, "Live Map"),
+    "Conquerors of Wraeclast",
+  );
+  assert.equal(useMappingStore.getState().dashboard.characterProfile.className, "Blood Mage");
+  assert.equal(useMappingStore.getState().dashboard.mapRuns[0].mapName, "Historical Map");
+
+  // Stale pin (rev 4) and stale fetch (rev 3) resolve OUT OF ORDER -> BOTH ignored!
+  pins[0].resolve(makeDash(4, "MyWitch", "Witch", 50, "Historical Map"));
+  await pinB;
+  fetches[0].resolve(makeDash(3, "MyWitch", "Witch", 50, "Historical Map"));
+  await loadA;
+
+  assert.equal(useMappingStore.getState().dashboard.identityRevision, 5);
+  assert.equal(useMappingStore.getState().dashboard.characterProfile.className, "Blood Mage");
+  assert.equal(useMappingStore.getState().dashboard.mapRuns[0].mapName, "Historical Map");
+});
+
+test("usePriceCheckStore opt-in Match either stays locked to Count >= 1 and never enters Weighted Sum", async () => {
+  const result = quick("acc_01_breach_ring");
+  result.parsedItem.mods = [
+    {
+      key: "m0",
+      text: "12% chance to inflict Exposure on Hit",
+      rawText: "12% chance to inflict Exposure on Hit",
+      group: "explicit",
+      isBonded: false,
+      affixKind: "Suffix",
+      tier: 1,
+      rollRanges: [],
+      rollPercentile: null,
+      values: [12],
+      primaryValue: 12,
+      statId: null,
+      explicitStatId: null,
+      statText: null,
+      negated: false,
+      ambiguousMatches: [
+        { statId: "explicit.stat_4265906483", statText: "#% chance to inflict Exposure on Hit", group: "explicit", valueCapability: "numeric" },
+        { statId: "explicit.stat_3602667353", statText: "#% chance to inflict Exposure on Hit", group: "explicit", valueCapability: "numeric" },
+      ],
+    },
+  ];
+  const { state } = priceStore(() => result);
+  await state().parseAndCheck("A", "fixture", false);
+  assert.equal((state().filters.combinedMods ?? []).length, 0, "Unresolved ambiguity stays disabled by default");
+
+  state().toggleAmbiguousMatchEither(0, result.parsedItem.mods[0].ambiguousMatches);
+  const either = state().filters.combinedMods.find((c) => c.id === "ambiguous_either_0");
+  assert.ok(either);
+  assert.equal(either.mode, "count");
+  assert.equal(either.countMin, 1);
+  assert.equal(either.enabled, true);
+  assert.equal(either.perStatMin, 10);
+  assert.deepEqual(
+    either.statEntries.map((e) => e.id),
+    ["explicit.stat_4265906483", "explicit.stat_3602667353"],
+  );
+
+  // Attempting to flip to weighted sum keeps it strictly locked to count
+  state().updateCombinedMod("ambiguous_either_0", { mode: "weight" }, null);
+  assert.equal(state().filters.combinedMods[0].mode, "count");
+});
+
+test("inline drafts block searches, commit one pair on Enter or blur, and ignore stale edits", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { state, searches, usePriceCheckStore } = priceStore(() => quick("acc_01_breach_ring"));
+  await state().parseAndCheck("A", "first", false);
+  const doc = new EventTarget();
+  globalThis.window = { document:doc, HTMLIFrameElement:class {} };
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const root = createRoot(Object.assign(new EventTarget(), { nodeType:1, tagName:"DIV", ownerDocument:doc }));
+  t.after(async () => {
+    await React.act(() => root.unmount());
+    delete globalThis.window;
+    delete globalThis.IS_REACT_ACT_ENVIRONMENT;
+  });
+  let input, commits = 0;
+  const jsx = (type, props, key) => {
+    if (type === "input") input = props;
+    if (typeof type !== "function") return null;
+    return React.createElement(type, { ...props, key });
+  };
+  const { InlineRollBox } = load("components/pricecheck/InlineRollBox.tsx", {
+    react:React, "react/jsx-runtime": {jsx, jsxs:jsx},
+    "@/lib/inlineRoll":load("lib/inlineRoll"),
+    "@/store/usePriceCheckStore":{ usePriceCheckStore, RANGE_AUTO_SEARCH_DEBOUNCE_MS:750 },
+  });
+  function Row() {
+    const f = usePriceCheckStore(s => s.filters);
+    if (!f) return null;
+    return React.createElement(InlineRollBox, {
+      id:"roll", label:"Quality", league:"A", policy:{domain:"nonnegative", integer:true},
+      bounds:{ min:f.minQuality ?? 20, max:f.maxQuality ?? null },
+      commit:({min,max}, delay) => {
+        commits++;
+        state().updateFilters({ minQuality:min, maxQuality:max },delay);
+      },
+    });
+  }
+  const type = value => React.act(async () => input.onChange({currentTarget:{value}}));
+  const key = (key, composing = false) => React.act(async () => input.onKeyDown({
+    key, nativeEvent:{isComposing:composing}, preventDefault(){}, stopPropagation(){},
+  }));
+  const tick = ms => React.act(async () => t.mock.timers.tick(ms));
+  await React.act(async () => root.render(React.createElement(Row)));
+  await React.act(async () => state().updateFilters({ minQuality:20 }));
+  await tick(549);
+  assert.equal(searches.length,0);
+  await tick(1);
+  assert.equal(searches.length,1);
+  await type("50-30");
+  await key("Enter");
+  await React.act(async () => input.onBlur());
+  assert.equal(input["aria-invalid"],true);
+  await state().runSearch("A");
+  await tick(1000);
+  assert.equal(searches.length,1);
+  await key("Escape");
+  assert.equal(input.value,"20");
+  assert.equal(state().pendingDrafts.size,0);
+  await type("0-0");
+  await key("Enter",true);
+  assert.equal(commits,0);
+  const blur = input.onBlur;
+  await key("Enter");
+  await React.act(async () => blur());
+  await tick(800);
+  assert.equal(commits,1);
+  assert.equal(searches.length,2);
+  assert.equal(searches[1].filters.minQuality,0);
+  assert.equal(searches[1].filters.maxQuality,0);
+  await type("--45");
+  await React.act(async () => input.onBlur());
+  await tick(749);
+  assert.equal(searches.length,2);
+  await tick(1);
+  assert.equal(searches.length,3);
+  assert.equal(searches[2].filters.minQuality,null);
+  assert.equal(searches[2].filters.maxQuality,45);
+  await type("12");
+  const epoch = state().draftEpoch;
+  state().setDraftPending("second",true,epoch);
+  await key("Enter");
+  assert.equal(state().filters.maxQuality,null);
+  assert.equal(searches.length,3);
+  state().setDraftPending("second",false,epoch);
+  await tick(550);
+  assert.equal(searches.length,4);
+  await type("18");
+  const stale = input.onBlur;
+  await React.act(async () => state().parseAndCheck("A","second",false));
+  await React.act(async () => stale());
+  await tick(1000);
+  assert.equal(commits,3);
+  assert.equal(searches.length,4);
+  assert.equal(state().pendingDrafts.size,0);
+});
+
+test("a rate limit preserves the last page and blocks an early retry", async () => {
+  const prior = { queryId:"old", listings:[] };
+  const { state, searches, usePriceCheckStore } = priceStore(() => quick("acc_01_breach_ring"),
+    { rateLimited:true, retryAfterSecs:10, listings:[] });
+  await state().parseAndCheck("A","fixture",false);
+  usePriceCheckStore.setState({ result:prior });
+  await state().runSearch("A");
+  assert.equal(state().result,prior);
+  assert.equal(state().dirtyFilters,true);
+  await state().runSearch("A");
+  assert.equal(searches.length,1);
+  state().resetSession();
 });

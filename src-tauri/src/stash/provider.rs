@@ -880,6 +880,7 @@ pub fn parse_trade_fetch_entry(entry: &Value) -> Option<RawStashItem> {
     let category = infer_item_category(&item_class, &rarity, &name, &base_type);
 
     let rich = RichItemMetadata {
+        tooltip_state: None,
         item_class,
         rarity: rarity.clone(),
         name: name.clone(),

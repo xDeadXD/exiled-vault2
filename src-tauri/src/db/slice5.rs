@@ -5,13 +5,55 @@ use serde::{Deserialize, Serialize};
 
 use crate::db::{unix_timestamp, Database};
 use crate::error::{AppError, AppResult};
-use crate::mapping::identity::normalize_character_key;
+use crate::mapping::identity::{
+    normalize_character_key, should_replace_class_observation, ClassObservationRank,
+};
 
 /// Maximum number of retained trade whisper log rows in SQLite.
 pub const MAX_TRADE_WHISPER_LOG_ROWS: i64 = 500;
 pub const PINNED_CHARACTER_SETTING_KEY: &str = "pinned_character_name";
 pub const REMOVED_CHARACTERS_SETTING_KEY: &str = "removed_character_names";
+pub const CONFIRMED_AUTO_CHARACTER_SETTING_KEY: &str = "confirmed_auto_character_name";
+pub const CHARACTER_CLASS_FRESHNESS_SETTING_KEY: &str = "character_class_freshness";
+const MAX_CLASS_FRESHNESS_ENTRIES: usize = 200;
 const IDENTITY_SETTING_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfirmedAutoCharacterRecord {
+    pub character_name: String,
+    pub key: String,
+    #[serde(default)]
+    pub log_path_context: String,
+    #[serde(default)]
+    pub confirmed_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct StoredConfirmedAutoCharacters {
+    v: u32,
+    #[serde(default)]
+    by_league: HashMap<String, ConfirmedAutoCharacterRecord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredClassObservation {
+    pub class_name: String,
+    pub observed_at: i64,
+    #[serde(default)]
+    pub source_rank: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct StoredClassFreshnessMap {
+    v: u32,
+    /// Map of `"<league>::<norm_key>"` -> newest trusted class observation.
+    #[serde(default)]
+    entries: HashMap<String, StoredClassObservation>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,6 +79,10 @@ pub struct DbCharacterHistorySummary {
     pub key: String,
     pub character_name: String,
     pub class_name: Option<String>,
+    #[serde(default)]
+    pub class_observed_at: Option<i64>,
+    #[serde(default)]
+    pub class_source_rank: u8,
     pub level: Option<u32>,
     pub last_zone_name: Option<String>,
     pub level_row_count: usize,
@@ -95,6 +141,85 @@ fn read_pinned_characters_conn(
     Err(AppError::InvalidInput(
         "Saved character pin data is invalid.".to_string(),
     ))
+}
+
+fn read_confirmed_auto_conn(conn: &Connection) -> StoredConfirmedAutoCharacters {
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT value FROM app_settings WHERE key = ?1",
+            params![CONFIRMED_AUTO_CHARACTER_SETTING_KEY],
+            |row| row.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    if let Some(raw_str) = raw {
+        if let Ok(parsed) = serde_json::from_str::<StoredConfirmedAutoCharacters>(raw_str.trim()) {
+            if parsed.v == IDENTITY_SETTING_VERSION {
+                return parsed;
+            }
+        }
+    }
+    StoredConfirmedAutoCharacters {
+        v: IDENTITY_SETTING_VERSION,
+        by_league: HashMap::new(),
+    }
+}
+
+fn read_class_freshness_conn(conn: &Connection) -> StoredClassFreshnessMap {
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT value FROM app_settings WHERE key = ?1",
+            params![CHARACTER_CLASS_FRESHNESS_SETTING_KEY],
+            |row| row.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    if let Some(raw_str) = raw {
+        if let Ok(parsed) = serde_json::from_str::<StoredClassFreshnessMap>(raw_str.trim()) {
+            if parsed.v == IDENTITY_SETTING_VERSION {
+                return parsed;
+            }
+        }
+    }
+    StoredClassFreshnessMap {
+        v: IDENTITY_SETTING_VERSION,
+        entries: HashMap::new(),
+    }
+}
+
+fn write_class_freshness_conn(
+    conn: &Connection,
+    map: &mut StoredClassFreshnessMap,
+    now: i64,
+) -> AppResult<()> {
+    if map.entries.len() > MAX_CLASS_FRESHNESS_ENTRIES {
+        let mut pairs: Vec<(String, i64)> = map
+            .entries
+            .iter()
+            .map(|(k, v)| (k.clone(), v.observed_at))
+            .collect();
+        pairs.sort_by_key(|(_, ts)| *ts);
+        let to_drop = map.entries.len() - MAX_CLASS_FRESHNESS_ENTRIES;
+        for (k, _) in pairs.into_iter().take(to_drop) {
+            map.entries.remove(&k);
+        }
+    }
+    let encoded = serde_json::to_string(map)?;
+    conn.execute(
+        "INSERT INTO app_settings (key, value, updated_at)
+         VALUES (?1, ?2, ?3)
+         ON CONFLICT(key) DO UPDATE SET
+           value = excluded.value,
+           updated_at = excluded.updated_at",
+        params![CHARACTER_CLASS_FRESHNESS_SETTING_KEY, encoded, now],
+    )?;
+    Ok(())
+}
+
+fn class_freshness_key(league: &str, norm_key: &str) -> String {
+    format!("{}::{}", league.trim(), norm_key)
 }
 
 fn read_removed_characters_conn(conn: &Connection) -> AppResult<StoredRemovedCharacters> {
@@ -796,8 +921,130 @@ impl Database {
     }
 
     // -----------------------------------------------------------------------
-    // Party-Safe Character Pin, Cleanup Exclusion & Unified History Resolver
+    // Party-Safe Character Pin, Confirmed Auto Sidecar, Class Freshness & History
     // -----------------------------------------------------------------------
+
+    pub fn get_confirmed_auto_character(
+        &self,
+        league: &str,
+    ) -> AppResult<Option<ConfirmedAutoCharacterRecord>> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+        let stored = read_confirmed_auto_conn(&conn);
+        Ok(stored.by_league.get(league).cloned())
+    }
+
+    pub fn set_confirmed_auto_character(
+        &self,
+        league: &str,
+        display_name: Option<&str>,
+        log_path_context: &str,
+    ) -> AppResult<Option<ConfirmedAutoCharacterRecord>> {
+        let now = unix_timestamp();
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+        let tx = conn.transaction()?;
+        let mut stored = read_confirmed_auto_conn(&tx);
+        let result = if let Some(name) = display_name.map(str::trim).filter(|s| !s.is_empty()) {
+            let Some(key) = normalize_character_key(name) else {
+                return Err(AppError::InvalidInput("Invalid character name.".to_string()));
+            };
+            let rec = ConfirmedAutoCharacterRecord {
+                character_name: name.to_string(),
+                key,
+                log_path_context: log_path_context.trim().to_string(),
+                confirmed_at: now,
+            };
+            stored.by_league.insert(league.to_string(), rec.clone());
+            Some(rec)
+        } else {
+            stored.by_league.remove(league);
+            None
+        };
+        let encoded = serde_json::to_string(&stored)?;
+        tx.execute(
+            "INSERT INTO app_settings (key, value, updated_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(key) DO UPDATE SET
+               value = excluded.value,
+               updated_at = excluded.updated_at",
+            params![CONFIRMED_AUTO_CHARACTER_SETTING_KEY, encoded, now],
+        )?;
+        tx.commit()?;
+        Ok(result)
+    }
+
+    pub fn clear_all_confirmed_auto_characters(&self) -> AppResult<()> {
+        let now = unix_timestamp();
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+        let empty = StoredConfirmedAutoCharacters {
+            v: IDENTITY_SETTING_VERSION,
+            by_league: HashMap::new(),
+        };
+        let encoded = serde_json::to_string(&empty)?;
+        conn.execute(
+            "INSERT INTO app_settings (key, value, updated_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(key) DO UPDATE SET
+               value = excluded.value,
+               updated_at = excluded.updated_at",
+            params![CONFIRMED_AUTO_CHARACTER_SETTING_KEY, encoded, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn record_class_observation(
+        &self,
+        league: &str,
+        norm_key: &str,
+        class_name: &str,
+        observed_at: i64,
+        source_rank: ClassObservationRank,
+    ) -> AppResult<bool> {
+        let clean = class_name.trim();
+        if clean.is_empty() {
+            return Ok(false);
+        }
+        let now = unix_timestamp();
+        let mut conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+        let tx = conn.transaction()?;
+        let mut map = read_class_freshness_conn(&tx);
+        let key = class_freshness_key(league, norm_key);
+        let cur = map.entries.get(&key);
+        let should_update = should_replace_class_observation(
+            cur.map(|c| c.class_name.as_str()),
+            cur.map(|c| c.observed_at),
+            cur.map(|c| ClassObservationRank::from_u8(c.source_rank))
+                .unwrap_or(ClassObservationRank::None),
+            Some(clean),
+            observed_at,
+            source_rank,
+        );
+        if should_update {
+            map.entries.insert(
+                key,
+                StoredClassObservation {
+                    class_name: clean.to_string(),
+                    observed_at,
+                    source_rank: source_rank.as_u8(),
+                },
+            );
+            write_class_freshness_conn(&tx, &mut map, now)?;
+            tx.commit()?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
 
     pub fn get_pinned_character(&self, league: &str) -> AppResult<Option<String>> {
         let conn = self
@@ -965,6 +1212,7 @@ impl Database {
 
         let mut order: Vec<String> = Vec::new();
         let mut by_key: HashMap<String, DbCharacterHistorySummary> = HashMap::new();
+        let freshness_map = read_class_freshness_conn(&conn);
 
         for row in rows {
             let ev = row?;
@@ -983,8 +1231,19 @@ impl Database {
             };
             if let Some(existing) = by_key.get_mut(&key) {
                 existing.level_row_count += 1;
-                if existing.class_name.is_none() && cls.is_some() {
-                    existing.class_name = cls;
+                if let Some(ref c) = cls {
+                    if should_replace_class_observation(
+                        existing.class_name.as_deref(),
+                        existing.class_observed_at,
+                        ClassObservationRank::from_u8(existing.class_source_rank),
+                        Some(c.as_str()),
+                        ev.recorded_at,
+                        ClassObservationRank::ReplayOrDb,
+                    ) {
+                        existing.class_name = Some(c.clone());
+                        existing.class_observed_at = Some(ev.recorded_at);
+                        existing.class_source_rank = ClassObservationRank::ReplayOrDb.as_u8();
+                    }
                 }
                 if existing.last_zone_name.is_none() && zn.is_some() {
                     existing.last_zone_name = zn;
@@ -997,12 +1256,20 @@ impl Database {
                 }
             } else {
                 order.push(key.clone());
+                let obs_ts = cls.as_ref().map(|_| ev.recorded_at);
+                let obs_rank = if cls.is_some() {
+                    ClassObservationRank::ReplayOrDb.as_u8()
+                } else {
+                    0
+                };
                 by_key.insert(
                     key.clone(),
                     DbCharacterHistorySummary {
                         key,
                         character_name: ev.character_name.trim().to_string(),
                         class_name: cls,
+                        class_observed_at: obs_ts,
+                        class_source_rank: obs_rank,
                         level: Some(ev.level),
                         last_zone_name: zn,
                         level_row_count: 1,
@@ -1036,6 +1303,8 @@ impl Database {
                         key,
                         character_name: raw_name.trim().to_string(),
                         class_name: None,
+                        class_observed_at: None,
+                        class_source_rank: 0,
                         level: None,
                         last_zone_name: None,
                         level_row_count: 0,
@@ -1048,7 +1317,22 @@ impl Database {
 
         let mut out = Vec::with_capacity(order.len());
         for key in order {
-            if let Some(summary) = by_key.remove(&key) {
+            if let Some(mut summary) = by_key.remove(&key) {
+                let fk = class_freshness_key(league, &summary.key);
+                if let Some(obs) = freshness_map.entries.get(&fk) {
+                    if should_replace_class_observation(
+                        summary.class_name.as_deref(),
+                        summary.class_observed_at,
+                        ClassObservationRank::from_u8(summary.class_source_rank),
+                        Some(obs.class_name.as_str()),
+                        obs.observed_at,
+                        ClassObservationRank::from_u8(obs.source_rank),
+                    ) {
+                        summary.class_name = Some(obs.class_name.clone());
+                        summary.class_observed_at = Some(obs.observed_at);
+                        summary.class_source_rank = obs.source_rank;
+                    }
+                }
                 out.push(summary);
             }
         }
@@ -1189,7 +1473,11 @@ impl Database {
              )
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT(league, character_name, level) DO UPDATE SET
-                class_name = CASE WHEN excluded.class_name != '' THEN excluded.class_name ELSE leveling_events.class_name END,
+                class_name = CASE
+                    WHEN excluded.class_name != '' AND (leveling_events.class_name = '' OR excluded.recorded_at >= leveling_events.recorded_at)
+                    THEN excluded.class_name
+                    ELSE leveling_events.class_name
+                END,
                 zone_name = CASE WHEN excluded.zone_name != '' THEN excluded.zone_name ELSE leveling_events.zone_name END,
                 elapsed_secs = CASE WHEN excluded.elapsed_secs > 0 THEN excluded.elapsed_secs ELSE leveling_events.elapsed_secs END,
                 recorded_at = MIN(leveling_events.recorded_at, excluded.recorded_at)",
@@ -1203,6 +1491,36 @@ impl Database {
                 recorded_at,
             ],
         )?;
+
+        if !class_name.trim().is_empty() {
+            let obs_rank = if update_active_session {
+                ClassObservationRank::LiveEvent
+            } else {
+                ClassObservationRank::ReplayOrDb
+            };
+            let mut fmap = read_class_freshness_conn(&tx);
+            let fk = class_freshness_key(league, &norm_key);
+            let cur = fmap.entries.get(&fk);
+            if should_replace_class_observation(
+                cur.map(|c| c.class_name.as_str()),
+                cur.map(|c| c.observed_at),
+                cur.map(|c| ClassObservationRank::from_u8(c.source_rank))
+                    .unwrap_or(ClassObservationRank::None),
+                Some(class_name.trim()),
+                recorded_at,
+                obs_rank,
+            ) {
+                fmap.entries.insert(
+                    fk,
+                    StoredClassObservation {
+                        class_name: class_name.trim().to_string(),
+                        observed_at: recorded_at,
+                        source_rank: obs_rank.as_u8(),
+                    },
+                );
+                write_class_freshness_conn(&tx, &mut fmap, unix_timestamp())?;
+            }
+        }
 
         let rec = tx.query_row(
             "SELECT id, league, character_name, class_name, level, zone_name, elapsed_secs, recorded_at
@@ -1306,6 +1624,29 @@ impl Database {
             params![REMOVED_CHARACTERS_SETTING_KEY, encoded, now],
         )?;
 
+        // Also clear confirmed Auto sidecar and class freshness for this removed key
+        let mut confirmed_auto = read_confirmed_auto_conn(&tx);
+        if confirmed_auto
+            .by_league
+            .get(league)
+            .is_some_and(|r| r.key == norm_key)
+        {
+            confirmed_auto.by_league.remove(league);
+            let encoded_auto = serde_json::to_string(&confirmed_auto)?;
+            tx.execute(
+                "INSERT INTO app_settings (key, value, updated_at)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(key) DO UPDATE SET
+                   value = excluded.value,
+                   updated_at = excluded.updated_at",
+                params![CONFIRMED_AUTO_CHARACTER_SETTING_KEY, encoded_auto, now],
+            )?;
+        }
+        let mut fmap = read_class_freshness_conn(&tx);
+        if fmap.entries.remove(&class_freshness_key(league, norm_key)).is_some() {
+            write_class_freshness_conn(&tx, &mut fmap, now)?;
+        }
+
         // Repair ONLY the active mapping session label if it named the removed key
         let active_sess: Option<(i64, String)> = tx
             .query_row(
@@ -1357,7 +1698,11 @@ impl Database {
              )
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT(league, character_name, level) DO UPDATE SET
-                class_name = CASE WHEN excluded.class_name != '' THEN excluded.class_name ELSE leveling_events.class_name END,
+                class_name = CASE
+                    WHEN excluded.class_name != '' AND (leveling_events.class_name = '' OR excluded.recorded_at >= leveling_events.recorded_at)
+                    THEN excluded.class_name
+                    ELSE leveling_events.class_name
+                END,
                 zone_name = CASE WHEN excluded.zone_name != '' THEN excluded.zone_name ELSE leveling_events.zone_name END,
                 elapsed_secs = CASE WHEN excluded.elapsed_secs > 0 THEN excluded.elapsed_secs ELSE leveling_events.elapsed_secs END,
                 recorded_at = MIN(leveling_events.recorded_at, excluded.recorded_at)",

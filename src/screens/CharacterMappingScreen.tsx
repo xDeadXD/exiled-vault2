@@ -22,8 +22,13 @@ import { GainBadge } from "@/components/ui/GainBadge";
 import { SelectField } from "@/components/ui/SelectField";
 import {
   CLASS_OVERRIDE_EVENT,
-  getStoredClassOverride,
-  resolveCharacterArt,
+  CLASS_OVERRIDE_STORAGE_KEY,
+  POE2_ASCENDANCIES,
+  POE2_BASE_CLASSES,
+  getScopedClassOverride,
+  resolveCharacterPortrait,
+  setScopedClassOverride,
+  type ScopedClassOverrideRecord,
 } from "@/lib/classArt";
 import {
   formatDurationHHMMSS,
@@ -65,12 +70,22 @@ export function CharacterMappingScreen() {
   const [sortAsc, setSortAsc] = useState(false);
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
   const [toast, setToast] = useState<string | null>(null);
-  const [classOverride, setClassOverride] = useState<string | null>(() => getStoredClassOverride());
+  const [classOverrideRec, setClassOverrideRec] = useState<ScopedClassOverrideRecord | null>(() =>
+    getScopedClassOverride(),
+  );
+  const [classPickerOpen, setClassPickerOpen] = useState(false);
 
   useEffect(() => {
-    const onSync = () => setClassOverride(getStoredClassOverride());
+    const onSync = () => setClassOverrideRec(getScopedClassOverride());
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === null || e.key === CLASS_OVERRIDE_STORAGE_KEY) onSync();
+    };
     window.addEventListener(CLASS_OVERRIDE_EVENT, onSync);
-    return () => window.removeEventListener(CLASS_OVERRIDE_EVENT, onSync);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(CLASS_OVERRIDE_EVENT, onSync);
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
   const logFileInputRef = useRef<HTMLInputElement>(null);
 
@@ -135,7 +150,13 @@ export function CharacterMappingScreen() {
 
   const hasClientLog = settings.clientTxtPath.trim().length > 0;
   const profile = dashboard?.characterProfile ?? null;
-  const charArt = resolveCharacterArt(classOverride || profile?.className || null);
+  const portraitCtx = {
+    league: settings.league,
+    characterName: profile?.characterName ?? null,
+    observedClassName: profile?.className ?? null,
+    pinConflict: Boolean(dashboard?.pinConflict),
+  };
+  const charArt = resolveCharacterPortrait(portraitCtx, classOverrideRec);
   const live = dashboard?.liveState;
   const summary = dashboard?.mappingSummary;
   const sessions = dashboard?.sessions ?? [];
@@ -310,6 +331,7 @@ export function CharacterMappingScreen() {
         >
           <AssetImage
             src={charArt.splashUrl}
+            fallbackUrls={charArt.parentSplashUrl ? [charArt.parentSplashUrl] : undefined}
             alt=""
             className="h-full w-full object-cover object-[50%_20%] opacity-48 saturate-[0.82]"
           />
@@ -326,21 +348,119 @@ export function CharacterMappingScreen() {
           <div className="flex items-center gap-5">
             {/* Portrait Medallion */}
             <div className="relative flex flex-col items-center">
-              <div className="flex h-[64px] w-[64px] items-center justify-center rounded-[50%] border-2 border-[#7E6A4A] bg-gradient-to-b from-[#29221A] to-[#120F0C] shadow-[0_0_16px_rgba(110,93,66,0.25)]">
+              <button
+                type="button"
+                onClick={() => setClassPickerOpen((v) => !v)}
+                aria-expanded={classPickerOpen}
+                title={`Class / Ascendancy Art: ${charArt.displayLabel} (${charArt.mode === "manual" ? "Manual" : "Auto"}) — click to choose portrait art`}
+                className="flex h-[64px] w-[64px] items-center justify-center rounded-[50%] border-2 border-[#7E6A4A] bg-gradient-to-b from-[#29221A] to-[#120F0C] shadow-[0_0_16px_rgba(110,93,66,0.25)] transition-colors hover:border-[#B59A6B]"
+              >
                 <div className="flex h-[54px] w-[54px] items-center justify-center overflow-hidden rounded-[50%] border border-[#4A4033] bg-[#181411]">
                   <AssetImage
                     src={charArt.crestUrl}
-                    alt="Character class crest"
+                    alt={`${charArt.displayLabel} crest`}
                     width={52}
                     height={52}
                     className="h-[52px] w-[52px] object-cover object-top scale-110 brightness-110 contrast-105"
                     fallback={<Shield className="h-6 w-6 text-[#A48B62]" />}
                   />
                 </div>
-              </div>
+              </button>
               <PoePlate className="tabular-nums">
                 {profile?.level ? `Lv. ${profile.level}` : "Lv. —"}
               </PoePlate>
+              {profile && (
+                <div className="mt-0.5 flex items-center gap-1 text-[9.5px] text-[#9E9382]">
+                  <span>{charArt.mode === "manual" ? "Art: Manual" : "Art: Auto"}</span>
+                  {charArt.mode === "manual" && (
+                    <button
+                      type="button"
+                      onClick={() => setScopedClassOverride(null, portraitCtx)}
+                      aria-label="Reset portrait art to Auto"
+                      className="underline decoration-[#6E5D42] hover:text-[#EDE5D5]"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {classPickerOpen && (
+                <PoePanel
+                  variant="recessed"
+                  className="absolute top-[calc(100%+6px)] left-0 z-50 w-[230px] border border-[#6E5D42] bg-[#14110E] p-2 shadow-[0_12px_30px_rgba(0,0,0,0.9)]"
+                >
+                  <div className="mb-1 flex items-center justify-between border-b border-[#2A251F] pb-1 text-[11px] font-semibold text-[#EDE5D5]">
+                    <span>Portrait Art ({charArt.mode === "manual" ? "Manual" : "Auto"})</span>
+                    <button
+                      type="button"
+                      aria-label="Close portrait art menu"
+                      onClick={() => setClassPickerOpen(false)}
+                      className="px-1 text-[#A48B62] hover:text-[#EDE5D5]"
+                    >
+                      ×
+                    </button>
+                  </div>
+                  <div className="flex max-h-[240px] flex-col gap-0.5 overflow-y-auto text-[11.5px]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setScopedClassOverride(null, portraitCtx);
+                        setClassPickerOpen(false);
+                      }}
+                      className={`px-2 py-1 text-left transition-colors ${
+                        charArt.mode === "auto"
+                          ? "bg-[#3E362A] font-semibold text-[#EDE5D5]"
+                          : "text-[#C5BCB0] hover:bg-[#1F1C18]"
+                      }`}
+                    >
+                      Auto (from Client.txt{profile?.className ? `: ${profile.className}` : ""})
+                    </button>
+                    <div className="mt-1 px-2 text-[9.5px] font-semibold tracking-wider text-[#ada18e] uppercase">
+                      Base Classes
+                    </div>
+                    {POE2_BASE_CLASSES.map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        disabled={!profile}
+                        onClick={() => {
+                          setScopedClassOverride(c.name, portraitCtx);
+                          setClassPickerOpen(false);
+                        }}
+                        className={`px-2 py-1 text-left transition-colors disabled:opacity-45 ${
+                          charArt.mode === "manual" && charArt.manualClassName === c.name
+                            ? "bg-[#3E362A] font-semibold text-[#EDE5D5]"
+                            : "text-[#C5BCB0] hover:bg-[#1F1C18]"
+                        }`}
+                      >
+                        {c.name}
+                      </button>
+                    ))}
+                    <div className="mt-1.5 px-2 text-[9.5px] font-semibold tracking-wider text-[#ada18e] uppercase">
+                      Ascendancies
+                    </div>
+                    {POE2_ASCENDANCIES.map((a) => (
+                      <button
+                        key={a.id}
+                        type="button"
+                        disabled={!profile}
+                        onClick={() => {
+                          setScopedClassOverride(a.name, portraitCtx);
+                          setClassPickerOpen(false);
+                        }}
+                        className={`px-2 py-1 text-left transition-colors disabled:opacity-45 ${
+                          charArt.mode === "manual" && charArt.manualClassName === a.name
+                            ? "bg-[#3E362A] font-semibold text-[#EDE5D5]"
+                            : "text-[#C5BCB0] hover:bg-[#1F1C18]"
+                        }`}
+                      >
+                        {a.name}
+                      </button>
+                    ))}
+                  </div>
+                </PoePanel>
+              )}
             </div>
 
             <div className="min-w-0">

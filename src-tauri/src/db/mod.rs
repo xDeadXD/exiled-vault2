@@ -416,7 +416,12 @@ impl Database {
             let mut stmt = conn.prepare(
                 "SELECT key, value FROM app_settings
                  WHERE key NOT LIKE 'waystone_regex_preset_extra:%'
-                   AND key NOT IN ('pinned_character_name', 'removed_character_names')",
+                   AND key NOT IN (
+                       'pinned_character_name',
+                       'removed_character_names',
+                       'confirmed_auto_character_name',
+                       'character_class_freshness'
+                   )",
             )?;
             let rows = stmt.query_map([], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))

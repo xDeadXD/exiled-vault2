@@ -15,11 +15,73 @@ import type {
   ParsedItemMod,
   ParsedPoe2Item,
   RichItemMetadata,
+  TooltipState,
   WaystoneStats,
   WeaponCombatStats,
 } from "@/types/app";
 
 type ClipboardPack = ClientLocaleProfile["clipboard"];
+
+function recordInstruction(item: ParsedPoe2Item, line: string) {
+  const lines = /^(right click|shift click|place into|can be used in|can only be equipped|travel to |take this item to the well of souls)/i.test(line)
+    ? (item.instructions ??= []) : (item.descriptions ??= []);
+  if (!lines.includes(line)) lines.push(line);
+}
+
+function recordProperty(item: ParsedPoe2Item, line: string, pack: ClipboardPack) {
+  const kv = splitLocalizedKv(line);
+  if (!kv) return;
+  const fields: [string, readonly string[]][] = [
+    ["physical_damage", pack.physicalDamageLabels],
+    ["elemental_damage", pack.elementalDamageLabels],
+    ["fire_damage", pack.fireDamageLabels],
+    ["cold_damage", pack.coldDamageLabels],
+    ["lightning_damage", pack.lightningDamageLabels],
+    ["chaos_damage", pack.chaosDamageLabels],
+    ["reload_time", pack.reloadTimeLabels],
+    ["radius", pack.radiusLabels],
+    ["limited_to", pack.limitedToLabels],
+    ["area_level", pack.areaLevelLabels],
+    ["stack_size", pack.stackSizeLabels],
+    ["crit_chance", pack.critChanceLabels],
+    ["attacks_per_second", pack.attacksPerSecondLabels],
+    ["armour", pack.armourLabels],
+    ["evasion", pack.evasionLabels],
+    ["energy_shield", pack.energyShieldLabels],
+    ["ward", pack.wardLabels],
+    ["block", pack.blockLabels],
+    ["spirit", pack.spiritLabels],
+    ["sockets", pack.socketsLabels],
+    ["level", pack.levelLabels],
+    ["item_level", pack.itemLevelLabels],
+    ["quality", pack.qualityLabels],
+    ["waystone_tier", pack.waystoneTierLabels],
+    ["waystone_monster_level", pack.waystoneMonsterLevelLabels],
+    ["waystone_revives", pack.waystoneRevivesLabels],
+    ["waystone_item_rarity", pack.waystoneItemRarityLabels],
+    ["waystone_pack_size", pack.waystonePackSizeLabels],
+    ["waystone_monster_rarity", pack.waystoneMonsterRarityLabels],
+    ["waystone_monster_effectiveness", pack.waystoneMonsterEffectivenessLabels],
+    ["waystone_drop_chance", pack.waystoneDropChanceLabels],
+    ["waystone_magic_monsters", pack.waystoneMagicMonstersLabels],
+    ["waystone_rare_monsters", pack.waystoneRareMonstersLabels],
+    ["waystone_magic_pack_size", pack.waystoneMagicPackSizeLabels],
+    ["waystone_delirious", pack.waystoneDeliriousLabels],
+    ["remaining_uses", pack.remainingUsesLabels],
+  ];
+  const kind = parseQualityLineLocale(line, pack) ? "quality" :
+    /^(?:support )?gem sockets$/i.test(kv[0]) ? "sockets" :
+    fields.find(([, labels]) => labelMatchesAny(kv[0], labels))?.[0] ?? "other";
+  (item.displayProperties ??= []).push({
+    kind, text: line,
+    augmented: pack.augmentedTokens.some((t) => t && kv[1].toLowerCase().includes(t.toLowerCase())),
+  });
+}
+
+function specialStatus(t: string, pack: ClipboardPack) {
+  return [pack.cultivatedLabels, pack.mutatedLabels, pack.vaalUniqueLabels]
+    .some((labels) => labelMatchesAny(t, labels ?? []));
+}
 
 const MAX_REMINDER_LINES = 32;
 const MAX_REMINDER_BYTES = 8192;
@@ -483,7 +545,10 @@ export function parseFullPoe2ClipboardText(
     }
 
     // 4. Instructional section
-    if (isInstructionalSection(section)) continue;
+    if (isInstructionalSection(section)) {
+      section.forEach((line) => recordInstruction(item, line));
+      continue;
+    }
 
     // 5. Property region (per-line recognition so one unknown label NEVER demotes the section!)
     const isGem = item.rarity === "Gem";
@@ -522,9 +587,10 @@ export function parseFullPoe2ClipboardText(
           pushGrantedSkillLine(line, secIdx, headerSeqCounter, decComma, item);
           continue;
         }
-        if (isInstructionalLine(line)) continue;
+        if (isInstructionalLine(line)) { recordInstruction(item, line); continue; }
 
         const q = parseQualityLineLocale(line, pack);
+        if (q || isPropertyLineLocale(line, isGem, pack)) recordProperty(item, line, pack);
         if (q) {
           item.quality = q.value;
           if (q.type) item.qualityType = q.type;
@@ -563,7 +629,7 @@ export function parseFullPoe2ClipboardText(
               if (n !== null) item.areaLevel = n;
             } else if (labelMatchesAny(k, pack.socketsLabels) || kLow === "sockets") {
               const c = countSockets(v);
-              if (c > 0) {
+              if (c > 0 || v.trim() === "0") {
                 if (isGem) item.gemSockets ??= c;
                 else item.sockets = c;
               }
@@ -821,13 +887,15 @@ export function parseFullPoe2ClipboardText(
         consumeStatusOrFooterLine(line, pack, item);
         continue;
       }
-      if (isInstructionalLine(line)) continue;
+      if (isInstructionalLine(line)) { recordInstruction(item, line); continue; }
       if (isUntaggedGrantsSkillLine(line, pack)) {
         seenAnyMechanicalSection = true;
         pushGrantedSkillLine(line, secIdx, headerSeqCounter, decComma, item);
         continue;
       }
       if (isVeiledPlaceholderLine(line, pack)) {
+        item.unrevealed = item.desecrated = true;
+        (item.veiledLines ??= []).push(line);
         item.properties.push(line);
         continue;
       }
@@ -1046,7 +1114,13 @@ export function parseFullPoe2ClipboardText(
 
   item.mods.forEach((m, idx) => {
     m.key = `m${idx}`;
+    if (isGrantsSkillLine(m.text, pack) && !item.grantedSkills.includes(m.text)) item.grantedSkills.push(m.text);
   });
+  const runes = item.mods.filter(m => m.group === "rune");
+  const bonded = runes.filter(m => m.isBonded).length;
+  item.bondedRuneCount = bonded;
+  item.socketedRuneCount = Math.min(item.sockets ?? Infinity, Math.max(bonded, runes.length - bonded));
+  item.openAugmentSockets = item.sockets == null ? null : Math.max(0, item.sockets - item.socketedRuneCount);
   item.richMeta = buildRichMeta(item);
   return item;
 }
@@ -1111,7 +1185,97 @@ export function finalizeUniqueFlavourAfterMatching(item: ParsedPoe2Item): void {
   }
 }
 
+/** Official Path of Exile 2 Vaal Uniques that carry the Vaal nameplate crest in-game. */
+export const VAAL_UNIQUE_NAMES: readonly string[] = [
+  "Apep's Supremacy",
+  "Atziri's Acuity",
+  "Atziri's Contempt",
+  "Atziri's Disdain",
+  "Atziri's Rule",
+  "Atziri's Splendour",
+  "Atziri's Step",
+  "Belly of the Beast",
+  "Bloodbarrier",
+  "Collapsing Horizon",
+  "Constricting Command",
+  "Cornathaum",
+  "Corona of the Red Sun",
+  "Coward's Legacy",
+  "Demon Stitcher",
+  "Doryani's Prototype",
+  "Dream Fragments",
+  "Drillneck",
+  "Flesh Crucible",
+  "Glimpse of Chaos",
+  "Greed's Embrace",
+  "Hateforge",
+  "Idle Hands",
+  "Mahuxotl's Machination",
+  "Mask of the Stitched Demon",
+  "Plaguefinger",
+  "Powertread",
+  "Quatl's Molt",
+  "Quecholli",
+  "Rathpith Globe",
+  "Rearguard",
+  "Redflare Conduit",
+  "Rise of the Phoenix",
+  "Saitha's Spear",
+  "Seed of Cataclysm",
+  "Serpent's Egg",
+  "Serpent's Lesson",
+  "Shackles of the Wretched",
+  "Snakebite",
+  "Snakepit",
+  "Soul Mantle",
+  "Soul Tether",
+  "Spiteful Floret",
+  "Tetzlapokal's Desire",
+  "The Adorned",
+  "The Covenant",
+  "The Flesh Poppet",
+  "The Vertex",
+  "Viper's Pledge",
+  "Zalatl's Ire",
+  "Zerphi's Genesis",
+  "Zerphi's Serape",
+];
+
+const VAAL_UNIQUE_NAME_SET = new Set(VAAL_UNIQUE_NAMES.map((n) => n.toLowerCase()));
+
+export function isVaalUniqueName(name: string | null | undefined): boolean {
+  const trimmed = name?.trim();
+  return Boolean(trimmed && VAAL_UNIQUE_NAME_SET.has(trimmed.toLowerCase()));
+}
+
 function buildRichMeta(item: ParsedPoe2Item): RichItemMetadata {
+  const prefix = /^(runeforged|runemastered) /i.exec(item.baseType.trim())?.[1].toLowerCase();
+  const forgeKind = item.rarity !== "Currency" && item.rarity !== "Gem" &&
+    (prefix === "runeforged" || prefix === "runemastered") ? prefix : null;
+  const footer = item._tooltipFooter ??= {
+    fractured: !!item.fractured, sanctified: !!item.sanctified, mutated: !!item.mutated,
+    cultivated: !!item.cultivated, vaalUnique: !!item.vaalUnique,
+  };
+  const cultivated = !!footer.cultivated || item.mods.some(m => m.cultivated);
+  const mutated = !!footer.mutated || item.mods.some(m => m.mutated);
+  const tooltipState: TooltipState = {
+    forgeKind, isVerisium: !!forgeKind, foil: !!item.foil,
+    cultivated,
+    vaalUnique: !!footer.vaalUnique || (item.rarity === "Unique" && (cultivated || mutated || isVaalUniqueName(item.name))),
+    mutated,
+    sanctified: !!footer.sanctified || item.mods.some(m => m.sanctified),
+    fractured: !!footer.fractured || item.mods.some(m => m.group === "fractured"),
+    crafted: item.mods.some(m => m.group === "crafted"),
+    desecrated: !!item.unrevealed || item.mods.some(m => m.group === "desecrated"),
+    unrevealed: !!item.unrevealed,
+    veiledLines: item.veiledLines ?? [],
+    descriptions: item.descriptions ?? [], instructions: item.instructions ?? [],
+    displayProperties: item.displayProperties ?? [],
+    displayMods: item.mods.filter(m => m.group !== "skill").map(m => ({
+      text: m.text, group: m.cultivated ? "cultivated" : m.mutated ? "mutated" : m.group,
+    })),
+  };
+  Object.assign(item, tooltipState);
   const enchantMods: string[] = [];
   const runeMods: string[] = [];
   const implicitMods: string[] = [];
@@ -1154,6 +1318,7 @@ function buildRichMeta(item: ParsedPoe2Item): RichItemMetadata {
   }
 
   return {
+    tooltipState,
     itemClass: item.itemClass,
     rarity: item.rarity,
     name: item.name,
@@ -1360,7 +1525,7 @@ function stripRequiresInlinePrefix(line: string, pack: ClipboardPack): string | 
   return null;
 }
 
-function extractRequiresLevelToken(token: string, pack: ClipboardPack): number | null {
+export function extractRequiresLevelToken(token: string, pack: ClipboardPack): number | null {
   const trimmed = trimUnicodeSpaces(token);
   const kv = splitLocalizedKv(trimmed);
   if (kv && (labelMatchesAny(kv[0], pack.levelLabels) || kv[0].toLowerCase() === "level")) {
@@ -1412,6 +1577,8 @@ function pushGrantedSkillLine(
     primaryValue: vals[0] ?? null,
     rollRanges: [],
     statId: null,
+    matchedGroup: null,
+    matchProvenance: "unresolved",
     explicitStatId: null,
     statText: null,
     negated: false,
@@ -1426,6 +1593,7 @@ function isStatusOrFooterLine(line: string, pack: ClipboardPack): boolean {
   if (!t) return false;
   const low = t.toLowerCase();
   if (
+    specialStatus(t, pack) ||
     labelMatchesAny(t, pack.corruptedLabels) ||
     low === "corrupted" ||
     labelMatchesAny(t, pack.twiceCorruptedLabels) ||
@@ -1456,6 +1624,17 @@ function isStatusOrFooterLine(line: string, pack: ClipboardPack): boolean {
 function consumeStatusOrFooterLine(line: string, pack: ClipboardPack, item: ParsedPoe2Item) {
   const t = trimUnicodeSpaces(line);
   const low = t.toLowerCase();
+  item.fractured ||= labelMatchesAny(t, pack.fracturedItemLabels) || low === "fractured item";
+  item.sanctified ||= labelMatchesAny(t, pack.sanctifiedLabels) || low === "sanctified";
+  item.foil ||= labelMatchesAny(t, pack.foilUniqueLabels) || low === "foil unique";
+  if (specialStatus(t, pack)) {
+    item.mutated ||= labelMatchesAny(t, pack.mutatedLabels ?? []);
+    if (item.rarity === "Unique") {
+      item.cultivated ||= labelMatchesAny(t, pack.cultivatedLabels ?? []);
+      item.vaalUnique ||= labelMatchesAny(t, pack.vaalUniqueLabels ?? []);
+    }
+    return;
+  }
   if (labelMatchesAny(t, pack.twiceCorruptedLabels) || low === "twice corrupted") {
     item.corrupted = true;
     item.twiceCorrupted = true;
@@ -1554,7 +1733,13 @@ function buildParsedModFromLine(
   const post = stripUnscalableSuffixLocale(tagged.clean, pack);
   const unscalable = pre.unscalable || post.unscalable;
   const rawWithoutTag = post.clean;
-  const group = tagged.tagGroup ?? pendingHdr?.group ?? defaultGroup;
+  const hdrGroup = pendingHdr?.group ?? null;
+  const group =
+    hdrGroup === "fractured" || tagged.tagGroup === "fractured"
+      ? "fractured"
+      : (tagged.tagGroup === "explicit" && hdrGroup ? null : tagged.tagGroup) ??
+        hdrGroup ??
+        defaultGroup;
 
   if (waystone.remainingUses === null) {
     const lowLine = rawWithoutTag.toLowerCase();
@@ -1577,6 +1762,9 @@ function buildParsedModFromLine(
     key: "",
     text: canonical,
     rawText: rawWithoutTag,
+    cultivated: tagged.decoration.has("cultivated") || !!pendingHdr?.cultivated,
+    mutated: tagged.decoration.has("mutated") || !!pendingHdr?.mutated,
+    sanctified: tagged.decoration.has("sanctified") || !!pendingHdr?.sanctified,
     group,
     isBonded,
     unscalable,
@@ -1590,6 +1778,8 @@ function buildParsedModFromLine(
     rollRanges: ranges,
     rollPercentile,
     statId: null,
+    matchedGroup: null,
+    matchProvenance: "unresolved",
     explicitStatId: null,
     statText: null,
     negated: false,
@@ -1663,7 +1853,7 @@ function extractMagicBaseLocale(
 }
 
 function isInstructionalLine(line: string): boolean {
-  return /^(right click|shift click|place into|can be used in|can only be equipped|travel to |randomises the numeric|augments a |upgrades a |removes a random|corrupts an item|creates a mirrored)/i.test(
+  return /^(right click|shift click|place into|can be used in|can only be equipped|travel to |take this item to the well of souls|randomises the numeric|augments a |upgrades a |removes a random|corrupts an item|creates a mirrored)/i.test(
     line,
   );
 }
@@ -1974,38 +2164,40 @@ function parseAdvancedHeaderLocale(line: string, pack: ClipboardPack) {
   const left = dashSplit[0]?.trim() ?? "";
   const tagsPart = dashSplit[1]?.trim() ?? "";
   const low = left.toLowerCase();
+  const headerPrefix = low.split(/["«「]/)[0];
   const hasAny = (labels: readonly string[]) =>
-    labels.some((l) => l && low.includes(l.toLowerCase()));
+    labels.some((l) => l && headerPrefix.includes(l.toLowerCase()));
 
   const affixKind =
-    low.includes("prefix") || hasAny(pack.prefixModifierLabels)
+    headerPrefix.includes("prefix") || hasAny(pack.prefixModifierLabels)
       ? "Prefix"
-      : low.includes("suffix") || hasAny(pack.suffixModifierLabels)
+      : headerPrefix.includes("suffix") || hasAny(pack.suffixModifierLabels)
         ? "Suffix"
         : null;
 
   const group =
-    low.includes("implicit") || hasAny(pack.implicitModifierLabels)
+    headerPrefix.includes("implicit") || hasAny(pack.implicitModifierLabels)
       ? "implicit"
-      : low.includes("enchant") ||
-          low.includes("enhancement") ||
+      : headerPrefix.includes("enchant") ||
+          headerPrefix.includes("enhancement") ||
           hasAny(pack.enchantModifierLabels) ||
           hasAny(pack.corruptedModifierLabels)
         ? "enchant"
-        : low.includes("rune") || low.includes("augment")
-          ? "rune"
-          : low.includes("fractured") || hasAny(pack.fracturedModifierLabels)
-            ? "fractured"
-            : low.includes("desecrated") || hasAny(pack.desecratedModifierLabels)
-              ? "desecrated"
-              : low.includes("crafted")
+        : headerPrefix.includes("fractured") || hasAny(pack.fracturedModifierLabels)
+          ? "fractured"
+          : headerPrefix.includes("desecrated") || hasAny(pack.desecratedModifierLabels)
+            ? "desecrated"
+            : headerPrefix.includes("rune") || headerPrefix.includes("augment")
+              ? "rune"
+              : headerPrefix.includes("crafted")
                 ? "crafted"
-                : low.includes("forgemark") ||
-                    low.includes("bloodforged") ||
-                    low.includes("bloodmark") ||
-                    low.includes("sanctified") ||
-                    low.includes("mutated") ||
-                    low.includes("modifier") ||
+                : headerPrefix.includes("forgemark") ||
+                    headerPrefix.includes("bloodforged") ||
+                    headerPrefix.includes("bloodmark") ||
+                    headerPrefix.includes("sanctified") ||
+                    headerPrefix.includes("mutated") ||
+                    headerPrefix.includes("cultivated") ||
+                    headerPrefix.includes("modifier") ||
                     affixKind !== null ||
                     hasAny(pack.uniqueModifierLabels)
                   ? "explicit"
@@ -2023,7 +2215,12 @@ function parseAdvancedHeaderLocale(line: string, pack: ClipboardPack) {
         .filter(Boolean)
     : [];
 
+  const words = headerPrefix.split(/\s+/);
+  const isVaalUniqueMod = headerPrefix.includes("vaal unique");
   return {
+    cultivated: isVaalUniqueMod || words.includes("cultivated"),
+    mutated: isVaalUniqueMod || words.includes("mutated"),
+    sanctified: words.includes("sanctified"),
     affixKind,
     tier: tierMatch ? Number.parseInt(tierMatch[1], 10) : null,
     modLevel: lvlMatch ? Number.parseInt(lvlMatch[1], 10) : null,
@@ -2076,7 +2273,8 @@ function stripAugmentedTokens(val: string, pack: ClipboardPack): string {
 function stripKnownModTagLocale(
   line: string,
   pack: ClipboardPack,
-): { clean: string; tagGroup: string | null } {
+) {
+  const decoration = new Set<string>();
   let current = line.trim();
   let tagGroup: string | null = null;
   const localeGroups: [readonly string[], string][] = [
@@ -2096,7 +2294,7 @@ function stripKnownModTagLocale(
     if (grpMatch) {
       const normalized =
         grpMatch[1].toLowerCase() === "augment" ? "rune" : grpMatch[1].toLowerCase();
-      if (!tagGroup || tagGroup === "explicit") tagGroup = normalized;
+      if (normalized === "fractured" || !tagGroup || tagGroup === "explicit") tagGroup = normalized;
       current = current.slice(0, current.length - grpMatch[0].length).trim();
       continue;
     }
@@ -2105,7 +2303,7 @@ function stripKnownModTagLocale(
     for (const [suffixes, grp] of localeGroups) {
       for (const suf of suffixes) {
         if (suf && low.endsWith(suf.toLowerCase())) {
-          if (!tagGroup || tagGroup === "explicit") tagGroup = grp;
+          if (grp === "fractured" || !tagGroup || tagGroup === "explicit") tagGroup = grp;
           current = current.slice(0, current.length - suf.length).trim();
           stripped = true;
           break;
@@ -2116,9 +2314,10 @@ function stripKnownModTagLocale(
     if (stripped) continue;
 
     const auxMatch = current.match(
-      /\((forgemark|bloodmark|bloodforged|sanctified|mutated|augmented)\)$/i,
+      /\((forgemark|bloodmark|bloodforged|sanctified|mutated|cultivated|augmented)\)$/i,
     );
     if (auxMatch) {
+      decoration.add(auxMatch[1].toLowerCase());
       if (!tagGroup) tagGroup = "explicit";
       current = current.slice(0, current.length - auxMatch[0].length).trim();
       continue;
@@ -2135,7 +2334,7 @@ function stripKnownModTagLocale(
     if (!stripped) break;
   }
 
-  return { clean: current, tagGroup };
+  return { clean: current, tagGroup, decoration };
 }
 
 export function stripInlineRollRanges(
@@ -2275,7 +2474,7 @@ function isSpecificTradeCategory(tc: string): boolean {
   return t.length > 0 && (t.includes(".") || t.toLowerCase() === "jewel");
 }
 
-function pickMoreSpecificTradeCategory(
+export function pickMoreSpecificTradeCategory(
   inferred: string | null,
   resolved: string | null,
   hasItemClass: boolean,
@@ -2299,20 +2498,104 @@ function inferTradeCategory(cls: string, rarity: string, name: string, base: str
   if (c.includes("sceptre") || b.includes("sceptre")) return "weapon.sceptre";
   if (c.includes("crossbow") || b.includes("crossbow")) return "weapon.crossbow";
   if (c.includes("bow") || b.endsWith(" bow")) return "weapon.bow";
-  if (c.includes("quarterstaff") || b.includes("quarterstaff")) return "weapon.warstaff";
-  if (c.includes("staff") || b.endsWith(" staff")) return "weapon.staff";
+  if (c.includes("quartersta") || b.includes("quarterstaff")) return "weapon.warstaff";
+  if (c.includes("staff") || c.includes("staves") || b.endsWith(" staff")) return "weapon.staff";
   if (c.includes("wand") || b.endsWith(" wand")) return "weapon.wand";
-  if (c.includes("two hand sword") || c.includes("two-handed sword")) return "weapon.twosword";
-  if (c.includes("sword")) return "weapon.onesword";
-  if (c.includes("dagger")) return "weapon.dagger";
-  if (c.includes("talisman")) return "weapon.talisman";
-  if (c === "traps" || (c.includes("trap") && !c.includes("gem"))) return "weapon.trap";
+  if (
+    c.includes("two hand sword") ||
+    c.includes("two-handed sword") ||
+    b.includes("greatsword") ||
+    b.includes("claymore") ||
+    b.includes("zweihander")
+  ) {
+    return "weapon.twosword";
+  }
+  if (
+    c.includes("sword") ||
+    b.endsWith(" sword") ||
+    b.endsWith(" blade") ||
+    b.endsWith(" rapier") ||
+    b.endsWith(" sabre") ||
+    b.endsWith(" falchion") ||
+    b.endsWith(" cutlass") ||
+    b.endsWith(" foil")
+  ) {
+    return "weapon.onesword";
+  }
+  if (
+    c.includes("two hand axe") ||
+    c.includes("two-handed axe") ||
+    b.includes("greataxe") ||
+    b.includes("halberd")
+  ) {
+    return "weapon.twoaxe";
+  }
+  if (
+    c.includes("axe") ||
+    b.endsWith(" axe") ||
+    b.endsWith(" hatchet") ||
+    b.endsWith(" cleaver")
+  ) {
+    return "weapon.oneaxe";
+  }
+  if (
+    c.includes("two hand mace") ||
+    c.includes("two-handed mace") ||
+    b.includes("greatmace") ||
+    b.includes("maul") ||
+    b.endsWith(" greatclub") ||
+    b.endsWith(" greathammer")
+  ) {
+    return "weapon.twomace";
+  }
+  if (
+    c.includes("mace") ||
+    b.endsWith(" mace") ||
+    b.endsWith(" hammer") ||
+    b.endsWith(" club") ||
+    b.endsWith(" morningstar")
+  ) {
+    return "weapon.onemace";
+  }
+  if (
+    c.includes("dagger") ||
+    b.endsWith(" dagger") ||
+    b.endsWith(" knife") ||
+    b.endsWith(" kris") ||
+    b.endsWith(" shank") ||
+    b.endsWith(" dirk") ||
+    b.endsWith(" stiletto")
+  ) {
+    return "weapon.dagger";
+  }
+  if (
+    c.includes("claw") ||
+    b.endsWith(" claw") ||
+    b.endsWith(" claws") ||
+    b.endsWith(" talons")
+  ) {
+    return "weapon.claw";
+  }
+  if (c.includes("flail") || b.endsWith(" flail") || b.endsWith(" censer")) {
+    return "weapon.flail";
+  }
+  if (c.includes("talisman") || b.endsWith(" talisman")) return "weapon.talisman";
+  if (c === "traps" || (c.includes("trap") && !c.includes("gem")) || b.endsWith(" trap")) {
+    return "weapon.trap";
+  }
   if (c.includes("ring") || b.endsWith(" ring")) return "accessory.ring";
   if (c.includes("amulet") || b.endsWith(" amulet")) return "accessory.amulet";
-  if (c.includes("belt") || b.endsWith(" belt")) return "accessory.belt";
+  if (
+    (c.includes("belt") && !c.includes("body armour")) ||
+    b.endsWith(" belt") ||
+    b.endsWith(" sash") ||
+    b.endsWith(" obi")
+  ) {
+    return "accessory.belt";
+  }
   if (c.includes("charm") || b.endsWith(" charm")) return "flask.charm";
-  if (b.includes("life flask")) return "flask.life";
-  if (b.includes("mana flask")) return "flask.mana";
+  if (b.includes("life flask") || c.includes("life flask")) return "flask.life";
+  if (b.includes("mana flask") || c.includes("mana flask")) return "flask.mana";
   if (c.includes("flask") || b.includes("flask")) return "flask";
   if (
     c.includes("jewel") ||
@@ -2331,22 +2614,90 @@ function inferTradeCategory(cls: string, rarity: string, name: string, base: str
   }
   if (isTabletText(base, cls, null)) return "map.tablet";
   if (isWaystoneText(base, cls, null)) return "map.waystone";
-  if (c.includes("helmet") || b.includes("tiara") || b.includes("helm") || b.includes("hood")) {
+  // Match shield/buckler/quiver/focus BEFORE helmet so "Deified Crest Shield" never resolves as helmet!
+  if (c.includes("quiver") || b.includes("quiver")) return "armour.quiver";
+  if (c.includes("buckler") || b.includes("buckler")) return "armour.buckler";
+  if (c.includes("shield") || b.includes("shield")) return "armour.shield";
+  if (c.includes("focus") || c.includes("foci") || b.endsWith(" focus")) return "armour.focus";
+  if (
+    c.includes("helmet") ||
+    b.includes("tiara") ||
+    b.includes("helm") ||
+    b.includes("hood") ||
+    b.includes("crown") ||
+    b.includes("mask") ||
+    b.includes("circlet") ||
+    b.endsWith(" cap") ||
+    b.endsWith(" coif") ||
+    b.endsWith(" casque") ||
+    b.endsWith(" bascinet") ||
+    b.endsWith(" visage")
+  ) {
     return "armour.helmet";
   }
-  if (c.includes("body armour") || b.includes("regalia") || b.includes("vest") || b.includes("robe")) {
+  if (
+    c.includes("body armour") ||
+    b.includes("regalia") ||
+    b.includes("vest") ||
+    b.includes("robe") ||
+    b.includes("cuirass") ||
+    b.includes("jacket") ||
+    b.includes("coat") ||
+    b.includes("plate") ||
+    b.includes("raiment") ||
+    b.includes("garb") ||
+    b.includes("mantle") ||
+    b.includes("tunic") ||
+    b.includes("brigandine") ||
+    b.includes("doublet") ||
+    b.includes("hauberk") ||
+    b.includes("jerkin") ||
+    b.includes("shroud") ||
+    b.endsWith(" mail") ||
+    b.endsWith(" armour")
+  ) {
     return "armour.chest";
   }
-  if (c.includes("boot") || b.includes("shoes") || b.includes("boots") || b.includes("greaves")) {
+  if (
+    c.includes("boot") ||
+    b.includes("shoes") ||
+    b.includes("boots") ||
+    b.includes("greaves") ||
+    b.includes("sandals") ||
+    b.includes("slippers") ||
+    b.includes("sabatons") ||
+    b.includes("leggings")
+  ) {
     return "armour.boots";
   }
-  if (c.includes("glove") || b.includes("gloves") || b.includes("gauntlets")) {
+  if (
+    c.includes("glove") ||
+    b.includes("gloves") ||
+    b.includes("gauntlets") ||
+    b.includes("mitts") ||
+    b.includes("bracers") ||
+    b.includes("wraps") ||
+    b.includes("cuffs")
+  ) {
     return "armour.gloves";
   }
-  if (c.includes("quiver") || b.includes("quiver")) return "armour.quiver";
-  if (c.includes("shield") || b.includes("shield")) return "armour.shield";
+  if (c.includes("support gem")) return "gem.supportgem";
+  if (c.includes("meta gem")) return "gem.metagem";
+  if (c.includes("skill gem") || c.includes("spirit gem")) return "gem.activegem";
   if (c.includes("gem") || rarity === "Gem") return "gem";
   if (full.includes("omen of")) return "currency.omen";
+  if (full.includes("soul core")) return "currency.soulcore";
+  if (b.includes("idol") && (!c || c.includes("currency") || c.includes("socketable") || c.includes("idol"))) {
+    return "currency.idol";
+  }
+  if (
+    b.includes("rune") &&
+    !b.includes("runemastered") &&
+    !b.includes("runeforged") &&
+    (!c || c.includes("currency") || c.includes("socketable") || c.includes("rune"))
+  ) {
+    return "currency.rune";
+  }
   if (c.includes("currency") || rarity === "Currency") return "currency";
   return null;
 }
@@ -2362,7 +2713,13 @@ function itemClassFromTradeCategory(tc: string): string {
     "weapon.wand": "Wands",
     "weapon.onesword": "One Hand Swords",
     "weapon.twosword": "Two Hand Swords",
+    "weapon.oneaxe": "One Hand Axes",
+    "weapon.twoaxe": "Two Hand Axes",
+    "weapon.onemace": "One Hand Maces",
+    "weapon.twomace": "Two Hand Maces",
     "weapon.dagger": "Daggers",
+    "weapon.claw": "Claws",
+    "weapon.flail": "Flails",
     "weapon.talisman": "Talismans",
     "weapon.trap": "Traps",
     "armour.helmet": "Helmets",
@@ -2370,6 +2727,8 @@ function itemClassFromTradeCategory(tc: string): string {
     "armour.boots": "Boots",
     "armour.gloves": "Gloves",
     "armour.shield": "Shields",
+    "armour.buckler": "Bucklers",
+    "armour.focus": "Foci",
     "armour.quiver": "Quivers",
     "accessory.ring": "Rings",
     "accessory.amulet": "Amulets",
@@ -2377,11 +2736,19 @@ function itemClassFromTradeCategory(tc: string): string {
     "flask.charm": "Charms",
     "flask.life": "Life Flasks",
     "flask.mana": "Mana Flasks",
+    flask: "Flasks",
     jewel: "Jewels",
     "map.waystone": "Waystones",
     "map.tablet": "Tablets",
     gem: "Gems",
+    "gem.activegem": "Gems",
+    "gem.supportgem": "Gems",
+    "gem.metagem": "Gems",
     currency: "Stackable Currency",
+    "currency.omen": "Stackable Currency",
+    "currency.rune": "Stackable Currency",
+    "currency.soulcore": "Stackable Currency",
+    "currency.idol": "Stackable Currency",
   };
   return map[tc] ?? "";
 }
@@ -2396,6 +2763,7 @@ function inferCategory(cls: string, rarity: string, name: string, base: string):
   if (
     c.includes("bow") ||
     c.includes("staff") ||
+    c.includes("staves") ||
     c.includes("wand") ||
     c.includes("sword") ||
     c.includes("axe") ||
@@ -2404,7 +2772,13 @@ function inferCategory(cls: string, rarity: string, name: string, base: string):
     c.includes("quarterstaff") ||
     c.includes("sceptre") ||
     c.includes("spear") ||
+    c.includes("dagger") ||
+    c.includes("claw") ||
+    c.includes("flail") ||
+    c.includes("talisman") ||
+    (c.includes("trap") && !c.includes("gem")) ||
     c.includes("focus") ||
+    c.includes("foci") ||
     c.includes("quiver")
   ) {
     return "Weapons";
@@ -2414,7 +2788,8 @@ function inferCategory(cls: string, rarity: string, name: string, base: string):
     c.includes("helmet") ||
     c.includes("glove") ||
     c.includes("boot") ||
-    c.includes("shield")
+    c.includes("shield") ||
+    c.includes("buckler")
   ) {
     return "Armour";
   }
@@ -2424,7 +2799,17 @@ function inferCategory(cls: string, rarity: string, name: string, base: string):
   if (c.includes("gem") || rarity === "Gem" || n.includes("uncut ")) return "Gems";
   if (n.includes("essence")) return "Essences";
   if (n.includes("soul core")) return "Soul Cores";
-  if (n.includes("rune")) return "Runes";
+  if (n.includes("idol") && (!c || c.includes("socketable") || c.includes("currency") || c.includes("idol"))) {
+    return "Idols";
+  }
+  if (
+    n.includes("rune") &&
+    !n.includes("runemastered") &&
+    !n.includes("runeforged") &&
+    (!c || c.includes("socketable") || c.includes("currency") || c.includes("rune"))
+  ) {
+    return "Runes";
+  }
   if (n.includes("omen of")) return "Ritual";
   if (n.includes("distilled ") || n.includes("simulacrum")) return "Delirium";
   if (n.includes("breach") || n.includes("catalyst")) return "Breach";
@@ -2481,6 +2866,7 @@ export function parseRichItemJson(rawJson: string): RichItemMetadata | null {
     const parsed = JSON.parse(rawJson) as Partial<RichItemMetadata>;
     if (!parsed || typeof parsed !== "object") return null;
     return {
+      tooltipState: parsed.tooltipState,
       itemClass: parsed.itemClass ?? "",
       rarity: parsed.rarity ?? "Normal",
       name: parsed.name ?? "",

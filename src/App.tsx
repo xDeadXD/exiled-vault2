@@ -1,3 +1,4 @@
+import { WaystoneRegexPanel } from "@/components/cheatsheets/WaystoneRegexPanel";
 import { useEffect } from "react";
 import { GlobalItemSearchModal } from "@/components/economy/GlobalItemSearchModal";
 import { FloatingHudLayer } from "@/components/hud/FloatingHudLayer";
@@ -264,6 +265,7 @@ export function App() {
           route === "character" ||
           route === "campaign" ||
           route === "query" ||
+          route === "waystone" ||
           route === "trade" ||
           route === "settings"
         ) {
@@ -412,6 +414,13 @@ export function App() {
         return <CampaignGuideScreen />;
       case "query":
         return <ComplexQueryScreen />;
+      case "waystone":
+        return (
+          <section aria-labelledby="waystone-heading" className="poe-workspace poe-scroll h-full min-w-0 overflow-y-auto p-5">
+            <h1 id="waystone-heading" className="font-poe mb-3 text-xl text-[#DFC38E]">Waystone Regex</h1>
+            <WaystoneRegexPanel />
+          </section>
+        );
       case "trade":
         return <TradeHubScreen />;
       case "settings":

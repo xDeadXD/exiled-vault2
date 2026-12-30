@@ -921,6 +921,19 @@ async fn run_polite_polling_loop(
         .ok()
         .map(|(_, s)| s.to_cookie_header());
 
+    if doc.has_active_weight_group() && cookie_header.is_none() {
+        manager
+            .update_status(app, saved_query.id, |st| {
+                st.status = LiveSearchStatusCode::AuthRequired;
+                st.message = Some(
+                    "Connect your GGG account in Settings to poll Weighted Sum queries."
+                        .to_string(),
+                );
+            })
+            .await;
+        return;
+    }
+
     let enc_league = encode_path_segment(&saved_query.league);
     let search_url = format!("https://www.pathofexile.com/api/trade2/search/poe2/{enc_league}");
 
@@ -1081,9 +1094,16 @@ async fn fetch_and_emit_live_ids(
     let ggg_client = app.state::<GggHttpClient>();
     let limiter = app.state::<GggRateLimiter>();
     let economy = app.state::<EconomyService>();
+    let origin_locale = crate::trade::query_builder::unwrap_local_query_envelope(
+        &saved_query.query_json,
+    )
+    .map(|(_, m)| m.source_locale)
+    .unwrap_or(crate::clipboard::ClientLocale::En);
+    let decimal_comma =
+        crate::clipboard::locales::get_locale_profile(origin_locale).clipboard.decimal_comma;
     let compiled_static = app
         .try_state::<crate::trade::TradeService>()
-        .and_then(|trade| trade.cached_compiled_for_locale(&db, crate::clipboard::ClientLocale::En));
+        .and_then(|trade| trade.cached_compiled_for_locale(&db, origin_locale));
     let matcher = compiled_static.as_ref().map(|c| &c.stat_matcher);
 
     let (rates, extra_map) = load_rates_and_currency_map(&db, &economy, &saved_query.league).await;
@@ -1144,7 +1164,8 @@ async fn fetch_and_emit_live_ids(
             let Some(row) = parse_trade2_listing_row(&entry, &rates, &extra_map) else {
                 continue;
             };
-            let weighted_score = compute_listing_weighted_score(&entry, doc, matcher, false);
+            let weighted_score =
+                compute_listing_weighted_score(&entry, doc, matcher, decimal_comma);
             let alert_input = NewLiveSearchAlert {
                 query_id: Some(saved_query.id),
                 query_name: saved_query.name.clone(),

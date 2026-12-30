@@ -58,10 +58,10 @@ export function MyCharacterPicker({
 
   const options = useMemo<SelectOption[]>(() => {
     const autoLabel = pinnedName
-      ? "Auto (detect automatically)"
+      ? "Auto (use confirmed character)"
       : profile
         ? `Auto · ${profile.characterName}`
-        : "Auto (detect automatically)";
+        : "Auto (confirm character to track)";
     const list: SelectOption[] = [{ value: "", label: autoLabel }];
     const seen = new Set<string>([""]);
     for (const c of choices) {
@@ -137,7 +137,9 @@ export function MyCharacterPicker({
     const ok = await setPinnedCharacter(league, target);
     if (ok) {
       showTransientNote(
-        target ? `Pinned ${target} for ${league}.` : `Switched character detection to Auto.`,
+        target
+          ? `Confirmed ${target} for ${league}. Use Import Today's Log anytime to recover earlier splits.`
+          : `Switched to Auto (retaining confirmed character).`,
       );
     }
   };
@@ -210,10 +212,19 @@ export function MyCharacterPicker({
           )}
         </button>
 
-        {unverifiedCount > 0 && !pinnedName && (
+        {!profile && !pinConflict && (unverifiedCount > 0 || choices.some((c) => c.canPin)) && (
           <span
             className="text-[11px] text-[#D99B38]"
-            title="New party-map names need your confirmation before being tracked."
+            title="Select your character once in the picker before levels are tracked."
+          >
+            Confirm your character to track levels
+            {unverifiedCount > 0 ? ` (${unverifiedCount} detected)` : ""}
+          </span>
+        )}
+        {profile && unverifiedCount > 0 && !pinnedName && (
+          <span
+            className="text-[11px] text-[#D99B38]"
+            title="Unfamiliar character names need your confirmation before being tracked."
           >
             {unverifiedCount === 1
               ? "1 unverified name in picker"

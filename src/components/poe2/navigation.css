@@ -100,6 +100,7 @@
   box-shadow: inset 0 1px #62584973, inset 0 -1px #050403, inset 0 0 6px #060605;
   clip-path: polygon(5px 0, 100% 0, 100% 100%, 5px 100%, 0 calc(100% - 5px), 0 5px);
 }
+.poe-rail-tab span { white-space: nowrap; }
 .poe-rail-tab svg { filter: drop-shadow(0 1px 1px #000); }
 .poe-rail-tab:hover { color: var(--poe-ivory); filter: brightness(1.2); }
 .poe-rail-tab:focus-visible { outline: 1px solid var(--poe-glint); outline-offset: -2px; }

@@ -13,10 +13,17 @@ import {
   isDevStatSupportedForWeightedScore,
   isHeadhunterStealingEnchantId,
   isInternalDntStatText,
+  normalizePoe2BracketMarkup,
   type DevStatsIndex,
 } from "@/lib/priceCheck";
 import { isTauriRuntime } from "@/lib/tauri";
 import { loadSavedSaleMode } from "@/lib/tradePrefs";
+import {
+  analyzeWeightedGroup,
+  isInclusiveExplicitDomain,
+  normalizeDomainAlias,
+  splitStatDomainAndSuffix,
+} from "@/lib/tradeStatFamilies";
 import { categoryCacheKey, useEconomyStore } from "@/store/useEconomyStore";
 import type {
   AutoRelaxChange,
@@ -28,6 +35,7 @@ import type {
   ComplexQuerySearchResponse,
   ComplexStatGroup,
   CurrencyRates,
+  ListingGroupScore,
   LiveSearchAlertRecord,
   LiveSearchSubscriptionState,
   PriceCheckStats,
@@ -58,6 +66,7 @@ export function createEmptyComplexQuery(): ComplexQueryDocument {
     status: loadSavedSaleMode(),
     name: null,
     typeName: null,
+    typeDiscriminator: null,
     term: null,
     filters: {},
     stats: [
@@ -190,10 +199,22 @@ export function validateComplexQueryDocumentLocal(
       throw new Error(`Invalid range on stat group #${gIdx + 1}: min cannot exceed max.`);
     }
     const isWeight = g.type === "weight" || g.type === "weight2";
+    const seenWeightIds = new Set<string>();
     for (const r of g.filters ?? []) {
       if (r.disabled) continue;
       const sid = r.id.trim();
       if (!sid) continue;
+      if (isWeight) {
+        if (seenWeightIds.has(sid)) {
+          throw new Error(
+            `Duplicate enabled modifier in weighted group #${gIdx + 1}. Disable or remove duplicate rows before searching.`,
+          );
+        }
+        seenWeightIds.add(sid);
+        if (r.weight !== null && r.weight !== undefined && !Number.isFinite(r.weight)) {
+          throw new Error("Invalid modifier weight value.");
+        }
+      }
       if (r.min !== null && r.min !== undefined && !Number.isFinite(r.min)) {
         throw new Error("Invalid modifier minimum bound.");
       }
@@ -665,7 +686,10 @@ export function serializeComplexQueryLocal(doc: ComplexQueryDocument): Record<st
   const query: Record<string, unknown> = { ...(doc.extraQueryFields ?? {}) };
   query.status = { option: doc.status || "available" };
   if (doc.name?.trim()) query.name = doc.name.trim();
-  if (doc.typeName?.trim()) query.type = doc.typeName.trim();
+  if (doc.typeName?.trim()) {
+    const disc = doc.typeDiscriminator?.trim();
+    query.type = disc ? { option: doc.typeName.trim(), discriminator: disc } : doc.typeName.trim();
+  }
   if (doc.term?.trim()) query.term = doc.term.trim();
 
   const filters: Record<string, unknown> = {};
@@ -858,10 +882,26 @@ function parseTrade2RawJsonInner(raw: string): ComplexQueryDocument {
     }
   }
 
+  const extractTypeAndDisc = (v: unknown): { typeName: string | null; disc: string | null } => {
+    if (typeof v === "string" && v.trim()) return { typeName: v.trim(), disc: null };
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      const o = v as Record<string, unknown>;
+      const opt = typeof o.option === "string" && o.option.trim() ? o.option.trim() : null;
+      const disc =
+        typeof o.discriminator === "string" && o.discriminator.trim()
+          ? o.discriminator.trim()
+          : null;
+      return { typeName: opt, disc };
+    }
+    return { typeName: null, disc: null };
+  };
+  const parsedType = extractTypeAndDisc(queryObj.type);
+
   return {
     status,
     name: extractStr(queryObj.name),
-    typeName: extractStr(queryObj.type),
+    typeName: parsedType.typeName,
+    typeDiscriminator: parsedType.disc,
     term: extractStr(queryObj.term),
     filters,
     stats,
@@ -1102,7 +1142,12 @@ function ensureDevCatalog(force = false, locale: ClientLocale = "en"): Promise<T
         result?: {
           id: string;
           label?: string;
-          entries?: { type?: string; name?: string; flags?: { unique?: boolean } }[];
+          entries?: {
+            type?: string;
+            name?: string;
+            disc?: string;
+            flags?: { unique?: boolean };
+          }[];
         }[];
       };
       for (const grp of ij.result ?? []) {
@@ -1110,7 +1155,8 @@ function ensureDevCatalog(force = false, locale: ClientLocale = "en"): Promise<T
           const base = (e.type ?? "").trim();
           if (!base) continue;
           const isUnique = Boolean(e.flags?.unique && e.name);
-          const key = `${isUnique ? "u" : "b"}::${(e.name ?? "").toLowerCase()}::${base.toLowerCase()}`;
+          const disc = typeof e.disc === "string" && e.disc.trim() ? e.disc.trim() : null;
+          const key = `${isUnique ? "u" : "b"}::${(e.name ?? "").toLowerCase()}::${base.toLowerCase()}::${(disc ?? "").toLowerCase()}`;
           if (seen.has(key)) continue;
           seen.add(key);
           if (isUnique) uniqueCount += 1;
@@ -1118,6 +1164,7 @@ function ensureDevCatalog(force = false, locale: ClientLocale = "en"): Promise<T
           items.push({
             baseType: base,
             name: isUnique ? e.name!.trim() : null,
+            disc,
             tradeCategory: grp.id.toLowerCase(),
             groupLabel: grp.label || grp.id,
             isUnique,
@@ -1167,92 +1214,466 @@ function hasActiveWeight(doc: ComplexQueryDocument): boolean {
   );
 }
 
+export interface DevWeightedScoreEvaluation {
+  primaryScore: number | null;
+  primarySource: "server_sum" | "local_computed" | "unavailable" | null;
+  groupScores: ListingGroupScore[];
+}
+
+function round2Ts(v: number): number {
+  return Math.round(v * 100) / 100;
+}
+
+function stripSingleStatPrefixTs(raw: string): string {
+  const t = raw.trim();
+  return t.startsWith("stat.") ? t.slice(5) : t;
+}
+
+function parseSignedSumFromTextTs(raw: string, decimalComma: boolean): number | null {
+  const stripped = normalizePoe2BracketMarkup(raw) ?? raw;
+  const idx = stripped.toLowerCase().indexOf("sum:");
+  if (idx < 0) return null;
+  const after = stripped.slice(idx + 4).trimStart();
+  let token = "";
+  for (let i = 0; i < after.length; i += 1) {
+    const ch = after[i];
+    if (i === 0 && (ch === "-" || ch === "+")) {
+      token += ch;
+    } else if (ch >= "0" && ch <= "9") {
+      token += ch;
+    } else if (ch === "." || (decimalComma && ch === ",")) {
+      token += ".";
+    } else if (token.length > 0) {
+      break;
+    } else {
+      return null;
+    }
+  }
+  if (!token || token === "-" || token === "+") return null;
+  const v = Number(token);
+  return Number.isFinite(v) ? round2Ts(v) : null;
+}
+
+function parseOfficialSumsTs(
+  item: Record<string, unknown>,
+  decimalComma: boolean,
+): { ordinal: number | null; value: number }[] {
+  const out: { ordinal: number | null; value: number }[] = [];
+  if (!Array.isArray(item.pseudoMods)) return out;
+  for (const entry of item.pseudoMods) {
+    if (typeof entry === "string") {
+      const v = parseSignedSumFromTextTs(entry, decimalComma);
+      if (v !== null) out.push({ ordinal: null, value: v });
+    } else if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+      const o = entry as Record<string, unknown>;
+      if (typeof o.domain === "string" && o.domain.trim().toLowerCase() !== "pseudo") continue;
+      const hashRaw =
+        typeof o.hash === "string" ? o.hash : typeof o.id === "string" ? o.id : "";
+      const ordMatch = /^statgroup\.(\d+)$/.exec(hashRaw.trim());
+      const ordinal = ordMatch ? Number(ordMatch[1]) : null;
+      const txt =
+        typeof o.description === "string"
+          ? o.description
+          : typeof o.text === "string"
+            ? o.text
+            : typeof o.line === "string"
+              ? o.line
+              : "";
+      const v = parseSignedSumFromTextTs(txt, decimalComma);
+      if (v !== null) out.push({ ordinal, value: v });
+    }
+  }
+  return out;
+}
+
+function extractObjectFlagDomainTs(o: Record<string, unknown>): string | null {
+  const flags =
+    o.flags && typeof o.flags === "object" && !Array.isArray(o.flags)
+      ? (o.flags as Record<string, unknown>)
+      : null;
+  const has = (k: string) => Boolean(flags?.[k] === true || o[k] === true);
+  if (has("fractured")) return "fractured";
+  if (has("desecrated")) return "desecrated";
+  if (has("crafted")) return "crafted";
+  if (has("rune") || has("augment")) return "rune";
+  if (has("enchant")) return "enchant";
+  if (has("implicit")) return "implicit";
+  return null;
+}
+
+function extractScalarCheckedTs(
+  statId: string,
+  modText: string,
+  statsIndex: DevStatsIndex | null | undefined,
+  decimalComma: boolean,
+): number | null {
+  const unbracketed = normalizePoe2BracketMarkup(modText);
+  if (unbracketed === null) return null;
+  return statsIndex
+    ? extractDevScalarForStatId(statsIndex, statId, unbracketed, decimalComma)
+    : extractStrictUnindexedScalarTs(unbracketed, decimalComma);
+}
+
+export function computeDevWeightedScores(
+  entry: Record<string, unknown>,
+  doc: ComplexQueryDocument,
+  statsIndex?: DevStatsIndex | null,
+  decimalComma = false,
+): DevWeightedScoreEvaluation {
+  const activeGroups: { gIdx: number; grp: ComplexStatGroup }[] = [];
+  (doc.stats ?? []).forEach((grp, gIdx) => {
+    if (
+      !grp.disabled &&
+      (grp.type === "weight" || grp.type === "weight2") &&
+      (grp.filters ?? []).some((r) => !r.disabled && r.id.trim().length > 0)
+    ) {
+      activeGroups.push({ gIdx, grp });
+    }
+  });
+  if (activeGroups.length === 0) {
+    return { primaryScore: null, primarySource: null, groupScores: [] };
+  }
+
+  const item = entry.item as Record<string, unknown> | undefined;
+  if (!item || typeof item !== "object") {
+    return {
+      primaryScore: null,
+      primarySource: "unavailable",
+      groupScores: activeGroups.map(({ gIdx }, ord) => ({
+        groupIndex: gIdx,
+        activeWeightOrdinal: ord,
+        score: null,
+        source: "unavailable",
+        serverSum: null,
+        localItemTotal: null,
+        hasStackedOverlap: false,
+      })),
+    };
+  }
+
+  const officialSums = parseOfficialSumsTs(item, decimalComma);
+  let unambiguousSingleSum: number | null = null;
+  if (activeGroups.length === 1) {
+    const distinct: number[] = [];
+    for (const s of officialSums) {
+      if (!distinct.some((x) => Math.abs(x - s.value) < 1e-9)) distinct.push(s.value);
+    }
+    if (distinct.length === 1) unambiguousSingleSum = distinct[0];
+  }
+
+  const MOD_ARRAYS: [string, string][] = [
+    ["explicit", "explicitMods"],
+    ["implicit", "implicitMods"],
+    ["enchant", "enchantMods"],
+    ["rune", "runeMods"],
+    ["rune", "augmentMods"],
+    ["fractured", "fracturedMods"],
+    ["desecrated", "desecratedMods"],
+    ["crafted", "craftedMods"],
+    ["sanctum", "sanctumMods"],
+    ["skill", "skillMods"],
+  ];
+
+  let hasAnyModArray = false;
+  let hasAnyObjectEntries = false;
+  let objectConflict = false;
+  const objectDomainsPresent = new Set<string>();
+  const rawObjects: {
+    dom: string;
+    statId: string;
+    desc: string;
+    isWrappedInExplicit: boolean;
+  }[] = [];
+  const legacyStringsByDomain: Record<string, (string | null)[]> = {};
+
+  for (const [normDom, key] of MOD_ARRAYS) {
+    const arr = item[key];
+    if (!Array.isArray(arr)) continue;
+    hasAnyModArray = true;
+    let sawObj = false;
+    let sawStr = false;
+    for (const elem of arr) {
+      if (elem && typeof elem === "object" && !Array.isArray(elem)) {
+        sawObj = true;
+        hasAnyObjectEntries = true;
+        const o = elem as Record<string, unknown>;
+        const explicitDom =
+          typeof o.domain === "string" && o.domain.trim()
+            ? normalizeDomainAlias(o.domain)
+            : null;
+        const flagDom = extractObjectFlagDomainTs(o);
+        const rawHash =
+          typeof o.hash === "string"
+            ? stripSingleStatPrefixTs(o.hash)
+            : typeof o.id === "string"
+              ? stripSingleStatPrefixTs(o.id)
+              : "";
+        const hashParts = rawHash ? splitStatDomainAndSuffix(rawHash) : null;
+        const hashDom = hashParts ? normalizeDomainAlias(hashParts[0]) : null;
+        const rawDesc =
+          typeof o.description === "string"
+            ? o.description
+            : typeof o.text === "string"
+              ? o.text
+              : typeof o.line === "string"
+                ? o.line
+                : "";
+        const normDesc = normalizePoe2BracketMarkup(rawDesc);
+        if (normDesc === null) {
+          objectConflict = true;
+          continue;
+        }
+        if (explicitDom && hashDom && explicitDom !== hashDom) {
+          objectConflict = true;
+          continue;
+        }
+        if (flagDom && hashDom && flagDom !== hashDom) {
+          objectConflict = true;
+          continue;
+        }
+        const resolvedDom = explicitDom ?? flagDom ?? hashDom ?? normDom;
+        if (normDom !== "explicit" && resolvedDom !== normDom) {
+          objectConflict = true;
+          continue;
+        }
+        objectDomainsPresent.add(resolvedDom);
+        rawObjects.push({
+          dom: resolvedDom,
+          statId: rawHash,
+          desc: normDesc,
+          isWrappedInExplicit: key === "explicitMods" && resolvedDom !== "explicit",
+        });
+      } else if (typeof elem === "string") {
+        sawStr = true;
+      }
+    }
+    if (sawStr || (!sawObj && arr.length === 0)) {
+      const indexed = extractIndexedDevModStrings(arr);
+      if (!legacyStringsByDomain[normDom] || legacyStringsByDomain[normDom].length === 0) {
+        legacyStringsByDomain[normDom] = indexed;
+      }
+    }
+  }
+
+  // Deduplicate mirrored subtype wrappers vs dedicated arrays, preserving genuine duplicate lines
+  const dedicatedCounts = new Map<string, number>();
+  for (const obj of rawObjects) {
+    if (!obj.isWrappedInExplicit && obj.dom !== "explicit" && obj.statId) {
+      const k = `${obj.dom}\0${obj.statId}\0${obj.desc}`;
+      dedicatedCounts.set(k, (dedicatedCounts.get(k) ?? 0) + 1);
+    }
+  }
+  const dedupedObjects: { dom: string; statId: string; desc: string }[] = [];
+  for (const obj of rawObjects) {
+    if (obj.isWrappedInExplicit && obj.statId) {
+      const k = `${obj.dom}\0${obj.statId}\0${obj.desc}`;
+      const rem = dedicatedCounts.get(k) ?? 0;
+      if (rem > 0) {
+        dedicatedCounts.set(k, rem - 1);
+        continue;
+      }
+    }
+    dedupedObjects.push({ dom: obj.dom, statId: obj.statId, desc: obj.desc });
+  }
+
+  const hashesObj = (item.extended as Record<string, unknown> | undefined)?.hashes as
+    | Record<string, unknown>
+    | undefined;
+  const hasHashes = Boolean(hashesObj && typeof hashesObj === "object" && !Array.isArray(hashesObj));
+
+  const groupScores: ListingGroupScore[] = [];
+
+  for (let ord = 0; ord < activeGroups.length; ord += 1) {
+    const { gIdx, grp } = activeGroups[ord];
+    const analysis = analyzeWeightedGroup(grp);
+    const hasStackedOverlap = analysis.overlaps.length > 0;
+    const serverSum = activeGroups.length === 1 ? unambiguousSingleSum : null;
+
+    const localEval = evaluateSingleWeightGroupLocallyTs(
+      grp,
+      analysis.duplicateEnabledIds,
+      hasAnyModArray,
+      hasAnyObjectEntries,
+      objectConflict,
+      dedupedObjects,
+      objectDomainsPresent,
+      legacyStringsByDomain,
+      hasHashes ? hashesObj! : null,
+      statsIndex,
+      decimalComma,
+    );
+
+    let score: number | null;
+    let source: "server_sum" | "local_computed" | "unavailable";
+    let localItemTotal: number | null;
+    if (serverSum !== null) {
+      score = serverSum;
+      source = "server_sum";
+      localItemTotal = localEval ? localEval.unstacked : null;
+    } else if (localEval !== null) {
+      score = localEval.weighted;
+      source = "local_computed";
+      localItemTotal = localEval.unstacked;
+    } else {
+      score = null;
+      source = "unavailable";
+      localItemTotal = null;
+    }
+
+    groupScores.push({
+      groupIndex: gIdx,
+      activeWeightOrdinal: ord,
+      score,
+      source,
+      serverSum,
+      localItemTotal,
+      hasStackedOverlap,
+    });
+  }
+
+  let primaryScore: number | null = null;
+  let primarySource: "server_sum" | "local_computed" | "unavailable" | null = "unavailable";
+  if (groupScores.length === 1) {
+    primaryScore = groupScores[0].score;
+    primarySource = groupScores[0].source as "server_sum" | "local_computed" | "unavailable";
+  } else {
+    const sortKey = Object.keys(doc.sort ?? {}).find((k) => k.startsWith("statgroup."));
+    const ord = sortKey ? Number(sortKey.slice("statgroup.".length)) : NaN;
+    if (Number.isInteger(ord) && ord >= 0 && ord < groupScores.length) {
+      primaryScore = groupScores[ord].score;
+      primarySource = groupScores[ord].source as "server_sum" | "local_computed" | "unavailable";
+    }
+  }
+
+  return { primaryScore, primarySource, groupScores };
+}
+
+function evaluateSingleWeightGroupLocallyTs(
+  grp: ComplexStatGroup,
+  duplicateEnabledIds: string[],
+  hasAnyModArray: boolean,
+  hasAnyObjectEntries: boolean,
+  objectConflict: boolean,
+  dedupedObjects: { dom: string; statId: string; desc: string }[],
+  objectDomainsPresent: Set<string>,
+  legacyStringsByDomain: Record<string, (string | null)[]>,
+  hashesObj: Record<string, unknown> | null,
+  statsIndex: DevStatsIndex | null | undefined,
+  decimalComma: boolean,
+): { weighted: number; unstacked: number } | null {
+  if (duplicateEnabledIds.length > 0 || objectConflict) return null;
+  if (!hasAnyModArray && !hashesObj) return null;
+
+  const weights = new Map<string, number>();
+  for (const r of grp.filters ?? []) {
+    if (r.disabled) continue;
+    const sid = r.id.trim();
+    if (!sid) continue;
+    if (
+      (r.min !== null && r.min !== undefined) ||
+      (r.max !== null && r.max !== undefined) ||
+      (r.option !== null && r.option !== undefined)
+    ) {
+      return null;
+    }
+    const w = typeof r.weight === "number" && Number.isFinite(r.weight) ? r.weight : 1;
+    if (isHeadhunterStealingEnchantId(sid) || sid.startsWith("pseudo.")) return null;
+    if (statsIndex && !isDevStatSupportedForWeightedScore(statsIndex, sid)) return null;
+    weights.set(sid, w);
+  }
+  if (weights.size === 0) return null;
+
+  const statRelevant = (domain: string, statId: string): boolean => {
+    if (weights.has(statId)) return true;
+    if (isInclusiveExplicitDomain(domain)) {
+      const parts = splitStatDomainAndSuffix(statId);
+      if (parts && weights.has(`explicit.${parts[1]}`)) return true;
+    }
+    return false;
+  };
+
+  const resolvedMods: { domain: string; statId: string; scalar: number }[] = [];
+  const objectResolvedStatIds = new Set<string>();
+
+  for (const obj of dedupedObjects) {
+    if (!obj.statId || !statRelevant(obj.dom, obj.statId)) continue;
+    const val = extractScalarCheckedTs(obj.statId, obj.desc, statsIndex, decimalComma);
+    if (val === null || !Number.isFinite(val)) return null;
+    resolvedMods.push({ domain: obj.dom, statId: obj.statId, scalar: val });
+    objectResolvedStatIds.add(`${obj.dom}\0${obj.statId}`);
+  }
+
+  if (hashesObj) {
+    const seenLegacyRefs = new Set<string>();
+    for (const [gk, pairsRaw] of Object.entries(hashesObj)) {
+      if (!Array.isArray(pairsRaw)) continue;
+      const normDom = normalizeDomainAlias(gk);
+      if (hasAnyObjectEntries && objectDomainsPresent.has(normDom)) continue;
+      for (const pair of pairsRaw) {
+        if (!Array.isArray(pair) || pair.length < 2) return null;
+        const rawSid = pair[0];
+        if (typeof rawSid !== "string") continue;
+        const sid = stripSingleStatPrefixTs(rawSid);
+        if (!statRelevant(normDom, sid)) continue;
+        if (objectResolvedStatIds.has(`${normDom}\0${sid}`)) continue;
+        const mods = legacyStringsByDomain[normDom];
+        const idxField = pair[1];
+        if (idxField === null) {
+          if (!mods) return null;
+          const validated: number[] = [];
+          for (const line of mods) {
+            if (line === null) continue;
+            const v = extractScalarCheckedTs(sid, line, statsIndex, decimalComma);
+            if (v !== null && Number.isFinite(v)) validated.push(v);
+          }
+          if (validated.length !== 1) return null;
+          resolvedMods.push({ domain: normDom, statId: sid, scalar: validated[0] });
+          continue;
+        }
+        if (!Array.isArray(idxField) || !mods) return null;
+        for (const iv of idxField) {
+          if (typeof iv !== "number" || !Number.isInteger(iv) || iv < 0 || iv >= mods.length) {
+            return null;
+          }
+          const refKey = `${normDom}\0${sid}\0${iv}`;
+          if (seenLegacyRefs.has(refKey)) continue;
+          seenLegacyRefs.add(refKey);
+          const txt = mods[iv];
+          if (txt === null) return null;
+          const val = extractScalarCheckedTs(sid, txt, statsIndex, decimalComma);
+          if (val === null || !Number.isFinite(val)) return null;
+          resolvedMods.push({ domain: normDom, statId: sid, scalar: val });
+        }
+      }
+    }
+  }
+
+  let weighted = 0;
+  let unstacked = 0;
+  for (const rm of resolvedMods) {
+    const directW = weights.get(rm.statId) ?? 0;
+    let inclusiveW = 0;
+    if (isInclusiveExplicitDomain(rm.domain)) {
+      const parts = splitStatDomainAndSuffix(rm.statId);
+      if (parts) inclusiveW = weights.get(`explicit.${parts[1]}`) ?? 0;
+    }
+    const effW = directW + inclusiveW;
+    weighted += rm.scalar * effW;
+    if (effW !== 0 || directW !== 0 || inclusiveW !== 0) {
+      unstacked += rm.scalar;
+    }
+  }
+
+  return { weighted: round2Ts(weighted), unstacked: round2Ts(unstacked) };
+}
+
 export function computeDevWeightedScore(
   entry: Record<string, unknown>,
   doc: ComplexQueryDocument,
   statsIndex?: DevStatsIndex | null,
   decimalComma = false,
 ): number | null {
-  if (!hasActiveWeight(doc)) return null;
-  const item = entry.item as Record<string, unknown> | undefined;
-  if (!item) return null;
-
-  // 1. Prefer GGG-returned server sum in pseudoMods (never overwrite server score).
-  const pseudo = extractDevModStrings(item.pseudoMods);
-  for (const line of pseudo) {
-    const idx = line.toLowerCase().indexOf("sum:");
-    if (idx >= 0) {
-      const nums = extractNumbers(line.slice(idx + 4), decimalComma);
-      if (nums.length > 0 && Number.isFinite(nums[0])) {
-        return Math.round(nums[0] * 100) / 100;
-      }
-    }
-  }
-
-  const weights = new Map<string, number>();
-  for (const g of doc.stats) {
-    if (g.disabled || (g.type !== "weight" && g.type !== "weight2")) continue;
-    for (const r of g.filters) {
-      if (r.disabled || !r.id.trim()) continue;
-      const w = typeof r.weight === "number" && Number.isFinite(r.weight) ? r.weight : 1;
-      weights.set(r.id.trim(), (weights.get(r.id.trim()) ?? 0) + w);
-    }
-  }
-  if (weights.size === 0) return null;
-
-  // Reject unsupported requested weighted terms (presence-only, text-capture, pseudo, multi-slot)
-  for (const statId of weights.keys()) {
-    if (isHeadhunterStealingEnchantId(statId) || statId.startsWith("pseudo.")) {
-      return null;
-    }
-    if (statsIndex && !isDevStatSupportedForWeightedScore(statsIndex, statId)) {
-      return null;
-    }
-  }
-
-  const hashes = (item.extended as Record<string, unknown> | undefined)?.hashes as
-    | Record<string, [string, number[]][]>
-    | undefined;
-  if (!hashes) return null;
-
-  // Preserve exact array holes so extended.hashes indices never shift when an earlier mod is blank!
-  const modsByGroup: Record<string, (string | null)[]> = {
-    explicit: extractIndexedDevModStrings(item.explicitMods),
-    implicit: extractIndexedDevModStrings(item.implicitMods),
-    enchant: extractIndexedDevModStrings(item.enchantMods),
-    rune: extractIndexedDevModStrings(item.runeMods),
-    fractured: extractIndexedDevModStrings(item.fracturedMods),
-    desecrated: extractIndexedDevModStrings(item.desecratedMods),
-    crafted: extractIndexedDevModStrings(item.craftedMods),
-    sanctum: extractIndexedDevModStrings(item.sanctumMods),
-    skill: extractIndexedDevModStrings(item.skillMods),
-  };
-
-  let sum = 0;
-  let matched = false;
-  for (const [gk, pairs] of Object.entries(hashes)) {
-    if (!Array.isArray(pairs)) continue;
-    const mods = modsByGroup[gk === "augment" ? "rune" : gk];
-    for (const [statId, indices] of pairs) {
-      const w = weights.get(statId);
-      if (w === undefined) continue;
-      if (!mods || !Array.isArray(indices)) return null;
-      for (const idx of indices) {
-        if (typeof idx !== "number" || !Number.isInteger(idx) || idx < 0 || idx >= mods.length) {
-          return null;
-        }
-        const txt = mods[idx];
-        if (txt === null) return null;
-        const val = statsIndex
-          ? extractDevScalarForStatId(statsIndex, statId, txt, decimalComma)
-          : extractStrictUnindexedScalarTs(txt, decimalComma);
-        if (val === null || !Number.isFinite(val)) return null;
-        sum += val * w;
-        matched = true;
-      }
-    }
-  }
-  return matched ? Math.round(sum * 100) / 100 : null;
+  return computeDevWeightedScores(entry, doc, statsIndex, decimalComma).primaryScore;
 }
 
 function extractStrictUnindexedScalarTs(txt: string, decimalComma: boolean): number | null {
@@ -1296,6 +1717,27 @@ async function devExecuteComplexQuery(
   const localeParam = encodeURIComponent(sourceLocale);
   const weighted = hasActiveWeight(req.query);
 
+  // Enforce consistent no-unauth-weight preflight in standalone browser preview (no GGG cookies).
+  if (weighted) {
+    const cleanOrigin = origin.replace(/\/+$/, "");
+    const publicFallback = `${cleanOrigin}/trade2/search/poe2/${encLeague}`;
+    return {
+      league: req.league,
+      queryId: "",
+      tradeUrl: buildSafeTradeSiteUrlForLocale(req.league, publicFallback, queryJson, sourceLocale),
+      totalMatches: 0,
+      fetchedCount: 0,
+      stats: computeDevStats([], null),
+      listings: [],
+      queryJson,
+      hasWeightedGroups: weighted,
+      requiresAuthHint: true,
+      warning:
+        "Connect your GGG account in Settings to run Weighted Sum queries, or switch to Count (Match at least N filters).",
+      sourceLocale,
+    };
+  }
+
   const searchResp = await fetch(
     `/ev-proxy/poe2-trade/api/trade2/search/poe2/${encLeague}?locale=${localeParam}`,
     {
@@ -1318,7 +1760,15 @@ async function devExecuteComplexQuery(
     } catch {
       // ignore
     }
-    if (msg.includes("Logging in will increase this limit") || msg.includes("Query is too complex")) {
+    const low = msg.toLowerCase();
+    if (
+      searchResp.status === 401 ||
+      low.includes("logging in will increase this limit") ||
+      low.includes("requires authentication") ||
+      low.includes("authentication required") ||
+      (low.includes("weighted") &&
+        (low.includes("logged in") || low.includes("sign in") || low.includes("auth")))
+    ) {
       return {
         league: req.league,
         queryId: "",
@@ -1331,7 +1781,25 @@ async function devExecuteComplexQuery(
         hasWeightedGroups: weighted,
         requiresAuthHint: true,
         warning:
-          "Path of Exile 2 Trade requires a connected GGG account (POESESSID) for Weighted Sum and high-complexity queries. Connect your GGG account in Settings and retry.",
+          "Connect your GGG account in Settings to run Weighted Sum queries, or switch to Count (Match at least N filters).",
+        sourceLocale,
+      };
+    }
+    if (low.includes("too complex")) {
+      return {
+        league: req.league,
+        queryId: "",
+        tradeUrl: "",
+        totalMatches: 0,
+        fetchedCount: 0,
+        stats: computeDevStats([], null),
+        listings: [],
+        queryJson,
+        hasWeightedGroups: weighted,
+        requiresAuthHint: false,
+        warning:
+          "Query is too complex for Path of Exile 2 Trade. Reduce active filters or stat groups and retry.",
+        sourceLocale,
       };
     }
     throw new Error(msg);
@@ -1448,16 +1916,17 @@ async function devStartLiveSubscription(queryId: number): Promise<LiveSearchSubs
   }
 
   const now = Math.floor(Date.now() / 1000);
-  if (!q.pollFallbackEnabled) {
+  if (!q.pollFallbackEnabled || hasActiveWeight(parsedLiveDoc)) {
     const authSt: LiveSearchSubscriptionState = {
       queryId: q.id,
       queryName: q.name,
       league: q.league,
-      mode: "websocket",
+      mode: q.pollFallbackEnabled ? "polling" : "websocket",
       status: "auth_required",
       statusCodeLabel: "AUTH_REQUIRED",
-      message:
-        "Live Search requires signing in to Path of Exile in Settings. You can also enable Polite Polling (45s) for public listings.",
+      message: hasActiveWeight(parsedLiveDoc)
+        ? "Connect your GGG account in Settings to run Weighted Sum live searches or polling."
+        : "Live Search requires signing in to Path of Exile in Settings. You can also enable Polite Polling (45s) for public listings.",
       tradeQueryId: null,
       tradeUrl: null,
       alertsCount: 0,
@@ -1737,6 +2206,13 @@ function parseDevListingEntry(
   const account = listing.account as Record<string, unknown> | undefined;
   const goldFee = typeof listing.fee === "number" ? listing.fee : null;
 
+  const weightEval = computeDevWeightedScores(
+    entry,
+    doc,
+    getDevCachedStatsIndex(sourceLocale),
+    decimalComma,
+  );
+
   return {
     id: String(entry.id ?? ""),
     itemName,
@@ -1757,12 +2233,9 @@ function parseDevListingEntry(
     corrupted: Boolean(item.corrupted || item.twiceCorrupted),
     twiceCorrupted: Boolean(item.twiceCorrupted),
     iconUrl,
-    weightedScore: computeDevWeightedScore(
-      entry,
-      doc,
-      getDevCachedStatsIndex(sourceLocale),
-      decimalComma,
-    ),
+    weightedScore: weightEval.primaryScore,
+    weightedScoreSource: weightEval.primarySource,
+    weightedGroupScores: weightEval.groupScores.length > 0 ? weightEval.groupScores : undefined,
     itemJson: JSON.stringify(richMeta),
   };
 }

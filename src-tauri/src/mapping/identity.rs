@@ -235,9 +235,13 @@ impl UnverifiedCandidateTracker {
         let existing_pos = self.items.iter().position(|c| c.key == key);
         let merged = if let Some(pos) = existing_pos {
             let mut prev = self.items.remove(pos).expect("valid index");
-            prev.character_name = character_name.trim().to_string();
+            if timestamp >= prev.last_seen_at {
+                prev.character_name = character_name.trim().to_string();
+            }
             if let Some(cls) = class_name.filter(|s| !s.trim().is_empty()) {
-                prev.class_name = Some(cls.trim().to_string());
+                if prev.class_name.is_none() || timestamp >= prev.last_seen_at {
+                    prev.class_name = Some(cls.trim().to_string());
+                }
             }
             if let Some(lvl) = level {
                 prev.level = Some(prev.level.map_or(lvl, |p| p.max(lvl)));
@@ -308,7 +312,74 @@ pub enum IdentityDecision {
     RejectOfferUnverified,
 }
 
-/// Pure 5-priority identity ownership decision function (§3.1).
+/// Deterministic source-rank tie-breaker when two trusted class observations share the exact
+/// same timestamp (`LiveEvent > CandidateOrHydration > ReplayOrDb`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ClassObservationRank {
+    #[default]
+    None = 0,
+    ReplayOrDb = 1,
+    CandidateOrHydration = 2,
+    LiveEvent = 3,
+}
+
+impl ClassObservationRank {
+    pub fn as_u8(self) -> u8 {
+        self as u8
+    }
+
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            3 => Self::LiveEvent,
+            2 => Self::CandidateOrHydration,
+            1 => Self::ReplayOrDb,
+            _ => Self::None,
+        }
+    }
+}
+
+/// Single authoritative class-freshness rule shared across live events, hydration, replay, and DB:
+/// - A blank candidate class NEVER overwrites a non-blank class.
+/// - Any non-blank candidate replaces a missing class.
+/// - A strictly newer timestamp ALWAYS wins (including ascendancy/respec at equal level).
+/// - On equal timestamps, higher-or-equal deterministic `ClassObservationRank` wins.
+/// - An older timestamp NEVER overwrites a newer trusted class.
+pub fn should_replace_class_observation(
+    current_class: Option<&str>,
+    current_observed_at: Option<i64>,
+    current_rank: ClassObservationRank,
+    candidate_class: Option<&str>,
+    candidate_observed_at: i64,
+    candidate_rank: ClassObservationRank,
+) -> bool {
+    let Some(cand) = candidate_class.map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let _ = cand;
+    let has_current = current_class.is_some_and(|s| !s.trim().is_empty());
+    if !has_current {
+        return true;
+    }
+    match current_observed_at {
+        None => true,
+        Some(cur_ts) => {
+            candidate_observed_at > cur_ts
+                || (candidate_observed_at == cur_ts && candidate_rank >= current_rank)
+        }
+    }
+}
+
+/// Pure positive-ownership identity decision function (v1.1.8 §2.1).
+///
+/// Order:
+/// 1. Disqualifications (`known_other`, `removed`, `disqualified_review`, invalid) ALWAYS reject.
+/// 2. Valid non-conflicting explicit pin accepts ONLY the matching key; any other non-disqualified
+///    `LevelUp` is offered strictly as an unverified candidate (never switches the pin).
+/// 3. Independently confirmed Auto identity (`established_key`) accepts ONLY the matching key;
+///    any other non-disqualified `LevelUp` is offered strictly as an unverified candidate,
+///    regardless of zone, occupancy, apparent progression, or silence.
+/// 4. With neither a pin nor a confirmed Auto identity, `LevelUp` is ALWAYS an unverified
+///    candidate and `PlayerDeath` is ALWAYS rejected (never establishes ownership).
 pub fn decide_actor_ownership(
     actor_name: &str,
     ctx: &IdentityDecisionContext<'_>,
@@ -327,54 +398,31 @@ pub fn decide_actor_ownership(
         if ctx.pin_conflict {
             return (Some(key), IdentityDecision::RejectDisqualified);
         }
-        return if key == pin {
-            (Some(key), IdentityDecision::AcceptCurrent)
-        } else {
-            (Some(key), IdentityDecision::RejectMismatch)
+        if key == pin {
+            return (Some(key), IdentityDecision::AcceptCurrent);
+        }
+        return match ctx.actor_kind {
+            ActorEventKind::LevelUp => (Some(key), IdentityDecision::RejectOfferUnverified),
+            ActorEventKind::PlayerDeath => (Some(key), IdentityDecision::RejectMismatch),
         };
     }
 
-    let in_protected_zone = matches!(ctx.zone_kind, Some(ZoneKind::Map | ZoneKind::Pinnacle))
-        || ctx.has_unpaused_endgame_run;
-    let occupied = ctx.other_players_in_area > 0;
-    let can_solo_switch_zone = matches!(ctx.zone_kind, Some(ZoneKind::Town | ZoneKind::Campaign));
-
-    // Priority 3 & 4: Auto with an established name
-    if let Some(est) = ctx.established_key {
-        if key == est {
+    // Priority 3: Independently confirmed Auto identity (persisted per-league confirmation only)
+    if let Some(confirmed) = ctx.established_key {
+        if key == confirmed {
             return (Some(key), IdentityDecision::AcceptCurrent);
         }
-        // A different character's death is NEVER accepted as a local death or switch
-        if ctx.actor_kind == ActorEventKind::PlayerDeath {
-            return (Some(key), IdentityDecision::RejectMismatch);
-        }
-        // Lock out different levels in Map, Pinnacle, unpaused endgame run, occupied area,
-        // uncertain stream, Hideout, or unknown zone.
-        if in_protected_zone || occupied || ctx.stream_uncertain || !can_solo_switch_zone {
-            return (Some(key), IdentityDecision::RejectMismatch);
-        }
-        // Unoccupied solo Town or Campaign level-up => verified alt switch!
-        return (Some(key), IdentityDecision::AcceptSoloSwitch);
+        return match ctx.actor_kind {
+            ActorEventKind::LevelUp => (Some(key), IdentityDecision::RejectOfferUnverified),
+            ActorEventKind::PlayerDeath => (Some(key), IdentityDecision::RejectMismatch),
+        };
     }
 
-    // Priority 5: Auto with NO established name (including `awaiting_identity` after G1_2)
-    if ctx.actor_kind == ActorEventKind::PlayerDeath {
-        // Death alone NEVER establishes ownership!
-        return (Some(key), IdentityDecision::RejectOfferUnverified);
+    // Priority 4: No pin and no confirmed Auto identity -> positive confirmation required!
+    match ctx.actor_kind {
+        ActorEventKind::LevelUp => (Some(key), IdentityDecision::RejectOfferUnverified),
+        ActorEventKind::PlayerDeath => (Some(key), IdentityDecision::RejectMismatch),
     }
-
-    if in_protected_zone || occupied || ctx.stream_uncertain {
-        // Cannot identify local actor from a party/map log without a prior identity -> offer candidate only
-        return (Some(key), IdentityDecision::RejectOfferUnverified);
-    }
-
-    if ctx.awaiting_identity && !can_solo_switch_zone {
-        // While awaiting a solo reroll alt, require unoccupied Town or Campaign
-        return (Some(key), IdentityDecision::RejectOfferUnverified);
-    }
-
-    // Unoccupied solo LevelUp outside protected areas -> bootstrap Auto cleanly!
-    (Some(key), IdentityDecision::AcceptSoloSwitch)
 }
 
 #[cfg(test)]
@@ -449,7 +497,7 @@ mod tests {
         );
         assert_eq!(dec, IdentityDecision::RejectDisqualified);
 
-        // Priority 3: in already-open Map with 0 presence lines, different level-up rejected
+        // Priority 3: in already-open Map with 0 presence lines, different level-up is candidate only (never accepted!)
         let (_, dec) = decide_actor_ownership(
             "PartyHost",
             &IdentityDecisionContext {
@@ -467,9 +515,10 @@ mod tests {
                 stream_uncertain: false,
             },
         );
-        assert_eq!(dec, IdentityDecision::RejectMismatch);
+        assert_eq!(dec, IdentityDecision::RejectOfferUnverified);
 
-        // Priority 4: unoccupied solo Town level-up allows alt switch even with paused map
+        // Priority 3B (v1.1.8 mandatory positive ownership): even in quiet unoccupied Town,
+        // an unconfirmed alt/stranger is NEVER auto-counted — offered as unverified candidate only!
         let (_, dec) = decide_actor_ownership(
             "MyAlt",
             &IdentityDecisionContext {
@@ -487,9 +536,29 @@ mod tests {
                 stream_uncertain: false,
             },
         );
-        assert_eq!(dec, IdentityDecision::AcceptSoloSwitch);
+        assert_eq!(dec, IdentityDecision::RejectOfferUnverified);
 
-        // Priority 5: cold-start unknown in Map offers unverified candidate only
+        // Priority 3C: confirmed Auto self still counts even inside an occupied party map
+        let (_, dec) = decide_actor_ownership(
+            "xDeadonuyom",
+            &IdentityDecisionContext {
+                actor_kind: ActorEventKind::LevelUp,
+                pinned_key: None,
+                pin_conflict: false,
+                established_key: Some("xdeadonuyom"),
+                awaiting_identity: false,
+                is_known_other: false,
+                is_removed: false,
+                is_disqualified_review: false,
+                other_players_in_area: 3,
+                zone_kind: Some(ZoneKind::Map),
+                has_unpaused_endgame_run: true,
+                stream_uncertain: true,
+            },
+        );
+        assert_eq!(dec, IdentityDecision::AcceptCurrent);
+
+        // Priority 4: cold-start unknown in Map or Town offers unverified candidate only; death rejects
         let (_, dec) = decide_actor_ownership(
             "UnknownMapper",
             &IdentityDecisionContext {

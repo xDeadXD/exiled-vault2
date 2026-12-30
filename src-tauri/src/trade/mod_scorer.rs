@@ -189,9 +189,17 @@ pub fn score_and_select_item_with_known_stats(
         return score_currency_or_gem(item, quick_val, &filter_idx_by_mod);
     }
 
-    // Fast path for Uniques — anchor transparently to poe2scout market valuation + variant/corruption/socket flags
+    // Fast path for Uniques — anchor transparently to poe2scout market valuation + variant/corruption/socket flags,
+    // while still synthesizing display-only family/same-stat totals (disabled by default so Unique search defaults never change).
     if item.rarity.eq_ignore_ascii_case("Unique") {
-        return score_unique_item(item, quick_val, &filter_idx_by_mod);
+        let mut sig = score_unique_item(item, quick_val, &filter_idx_by_mod);
+        let mut display_totals =
+            synthesize_combined_mods_with_known_stats(item, 0.10, known_stat_ids);
+        for cf in &mut display_totals {
+            cf.enabled = false;
+        }
+        sig.combined_mods = display_totals;
+        return sig;
     }
 
     // 1. Evaluate aggregate properties & 0.0–5.0 property scores
@@ -1498,8 +1506,19 @@ fn classify_mod_for_slot(low: &str, val: f64, slot: Poe2ItemSlot) -> (f64, Optio
         return (w, Some(format!("{:.0}% Extra Damage", val)), false);
     }
 
-    // 7. Item Rarity (IIR) — huge in PoE 2 on Rings, Amulets, Helmets, Boots, Gloves
-    if low.contains("increased rarity of items found") {
+    // 7. Item Rarity (IIR) — huge in PoE 2 on Rings, Amulets, Helmets, Boots, Gloves.
+    // Exclude conditional, map/area, monster, and suppressor rarity lines.
+    if low.contains("increased rarity of items found")
+        && !low.contains("in this area")
+        && !low.contains("map boss")
+        && !low.contains("low life")
+        && !low.contains("per socket")
+        && !low.contains("critical")
+        && !low.contains("monster")
+        && !low.contains("other modifier")
+        && !low.contains("prevent")
+        && !low.contains("cannot be increased")
+    {
         let w = match slot {
             Poe2ItemSlot::Ring | Poe2ItemSlot::Amulet | Poe2ItemSlot::Helmet | Poe2ItemSlot::Boots | Poe2ItemSlot::Gloves => {
                 if val >= 25.0 {

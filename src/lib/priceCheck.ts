@@ -1,3 +1,4 @@
+import type { ParsedItemMod } from "@/types/app";
 import uniqueIconManifestRaw from "../../data/unique_icon_urls_poe2.json";
 import { isAllowedAssetUrl } from "@/lib/assets";
 import {
@@ -14,8 +15,10 @@ import {
   extractNumbers,
   finalizeUniqueFlavourAfterMatching,
   hasExtraAugmentSockets,
+  isVaalUniqueName,
   isValueBearingBaseType,
   parseFullPoe2ClipboardText,
+  pickMoreSpecificTradeCategory,
   rebuildRichMeta,
   relaxedBoundsForMod,
   type TsBaseInfo,
@@ -25,6 +28,7 @@ import { applyCouldValueToFiltersTs, scoreItemDev } from "@/lib/modScorer";
 import { detectDangerousWaystoneModsLocal } from "@/lib/slice6";
 import { isTauriRuntime } from "@/lib/tauri";
 import { loadSavedSaleMode } from "@/lib/tradePrefs";
+import { isInclusiveExplicitDomain } from "@/lib/tradeStatFamilies";
 import { useAppStore } from "@/store/useAppStore";
 import { categoryCacheKey, useEconomyStore } from "@/store/useEconomyStore";
 import type {
@@ -39,6 +43,7 @@ import type {
   QuickPriceCheckResult,
   QuickValuation,
   StatAlternativeMatch,
+  StatMatchProvenance,
   StatOptionEntry,
   StatValueCapability,
   TradeListingRow,
@@ -1638,7 +1643,11 @@ async function devQuickParseAndValue(
       if (hit) {
         parsed.name = hit.name;
         parsed.baseType = hit.baseType;
-        parsed.tradeCategory = hit.tradeCategory;
+        parsed.tradeCategory = pickMoreSpecificTradeCategory(
+          parsed.tradeCategory,
+          hit.tradeCategory,
+          Boolean(parsed.itemClass.trim()),
+        );
       }
     }
   } else if (cache && parsed.rarity === "Normal") {
@@ -1691,6 +1700,8 @@ async function devQuickParseAndValue(
     canUseWeightedSum: false,
     exchangeUnavailable,
     shouldAutoSearch,
+    supportedMiscFilters: [...(cache?.miscFilterIds ?? [])],
+    supportedMapFilters: [...(cache?.mapFilterIds ?? [])],
     staticDataReady: cache?.status.statsLoaded ?? false,
     iconUrl:
       quickValuation?.iconUrl ||
@@ -1702,8 +1713,18 @@ async function devQuickParseAndValue(
   };
 }
 
+function rollTarget(stat: DevCompiledStat): ParsedItemMod["rollTarget"] {
+  const slots = stat.placeholderSlots.flatMap((variable, i) => variable ? [i] : []);
+  if (slots.length !== 1 && !(slots.length === 2 && stat.isSingleNumericRange)) return null;
+  return { kind: slots.length === 1 ? "single" : "midpoint", firstToken: slots[0], lastToken: slots[slots.length - 1] };
+}
+
 export interface DevMatchedStat {
+  rollTarget?: ParsedItemMod["rollTarget"];
   statId: string;
+  sourceGroup: string;
+  matchedGroup: string;
+  matchProvenance: StatMatchProvenance;
   explicitStatId: string | null;
   statText: string;
   negated: boolean;
@@ -1815,6 +1836,9 @@ function matchDevTextCaptureEnchant(
   if (!matched) return null;
   return {
     statId: matched.stat.id,
+    sourceGroup: "enchant",
+    matchedGroup: matched.stat.group,
+    matchProvenance: "sameGroup",
     explicitStatId: null,
     statText: matched.stat.text,
     negated: false,
@@ -1919,6 +1943,8 @@ export function annotateDevMods(
         slice.every(
           (x) =>
             x.group === first.group &&
+            !!x.cultivated === !!first.cultivated && !!x.mutated === !!first.mutated &&
+            !!x.sanctified === !!first.sanctified &&
             (x._sectionIndex ?? 0) === (first._sectionIndex ?? 0) &&
             (x._headerSeq ?? 0) === (first._headerSeq ?? 0),
         ) && slice.slice(1).every((x) => !x._hadReminderBefore);
@@ -1955,10 +1981,13 @@ export function annotateDevMods(
           merged.push({
             ...base,
             statId: hit.statId,
+            matchedGroup: hit.matchedGroup,
+            matchProvenance: hit.matchProvenance,
             explicitStatId: hit.explicitStatId,
             statText: hit.statText,
             negated: hit.negated,
             values: hit.values,
+            rollTarget: hit.rollTarget,
             primaryValue: hit.primaryValue,
             valueCapability: hit.valueCapability,
             capturedText: hit.capturedText,
@@ -1970,6 +1999,8 @@ export function annotateDevMods(
           merged.push({
             ...base,
             statId: null,
+            matchedGroup: null,
+            matchProvenance: "unresolved" as const,
             explicitStatId: null,
             statText: null,
             negated: false,
@@ -2013,10 +2044,13 @@ export function annotateDevMods(
     if (outcome.kind === "matched") {
       const hit = outcome.match;
       m.statId = hit.statId;
+      m.matchedGroup = hit.matchedGroup;
+      m.matchProvenance = hit.matchProvenance;
       m.explicitStatId = hit.explicitStatId;
       m.statText = hit.statText;
       m.negated = hit.negated;
       m.values = hit.values;
+      m.rollTarget = hit.rollTarget;
       m.primaryValue = hit.primaryValue;
       m.valueCapability = hit.valueCapability;
       m.capturedText = hit.capturedText;
@@ -2025,9 +2059,14 @@ export function annotateDevMods(
       m.rollPercentile = computeRollPercentileTs(m.values, m.rollRanges);
     } else if (outcome.kind === "ambiguous") {
       m.statId = null;
+      m.matchedGroup = null;
+      m.matchProvenance = "unresolved";
       m.explicitStatId = null;
       m.statText = null;
       m.ambiguousMatches = outcome.alternatives;
+    } else {
+      m.matchedGroup = null;
+      m.matchProvenance = "unresolved";
     }
 
     // Unlevelled unsupported `Grants Skill:` stays strictly in `grantedSkills` & `properties`
@@ -2045,37 +2084,48 @@ export function annotateDevMods(
   rebuildRichMeta(item);
 }
 
+function optionsEqualTs(a: StatOptionEntry[], b: StatOptionEntry[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i].id !== b[i].id || a[i].text !== b[i].text) return false;
+  }
+  return true;
+}
+
 function resolveDevExplicitEquivalent(
   index: DevStatsIndex,
   picked: DevCompiledStat,
-  skel: string,
-  rawVals: number[],
-  tc: string,
 ): string | null {
-  if (picked.isTextCapture) return null;
-  const dotIdx = picked.id.indexOf(".");
-  if (dotIdx > 0) {
-    const suffix = picked.id.slice(dotIdx + 1);
-    const exactExp = `explicit.${suffix}`;
-    if (index.knownStatIds.has(exactExp)) return exactExp;
-    // Never remap a pipe-suffixed ID to a different pipe suffix via generic text lookup!
-    if (suffix.includes("|")) return null;
+  if (
+    picked.isTextCapture ||
+    picked.valueCapability === "presenceOnly" ||
+    !isInclusiveExplicitDomain(picked.group)
+  ) {
+    return null;
   }
-  const cand = lookupDevCandidateDetailed(
-    index.statsByGroupSkel,
-    "explicit",
-    skel,
-    rawVals,
-    tc,
-    index.statsByGroupCollapsed,
+  const dotIdx = picked.id.indexOf(".");
+  if (dotIdx <= 0) return null;
+  const suffix = picked.id.slice(dotIdx + 1);
+  const exactExp = `explicit.${suffix}`;
+  const candidates = index.statsById.get(exactExp);
+  if (!candidates || candidates.length === 0) return null;
+  const compatible = candidates.some(
+    (exp) =>
+      !exp.isTextCapture &&
+      exp.valueCapability === picked.valueCapability &&
+      exp.scope === picked.scope &&
+      exp.isSingleNumericRange === picked.isSingleNumericRange &&
+      exp.placeholderSlots.length === picked.placeholderSlots.length &&
+      exp.placeholderSlots.every((v, i) => v === picked.placeholderSlots[i]) &&
+      optionsEqualTs(exp.options, picked.options),
   );
-  return cand.kind === "unique" ? cand.stat.id : null;
+  return compatible ? exactExp : null;
 }
 
 function lookupUniqueDevEnchantOption(
   index: DevStatsIndex,
   strippedText: string,
-  tc: string,
+  _tc: string,
   decComma: boolean,
 ): DevMatchedStat | null {
   const hhHit = matchDevTextCaptureEnchant(index, strippedText);
@@ -2105,10 +2155,14 @@ function lookupUniqueDevEnchantOption(
   );
   return {
     statId: picked.id,
-    explicitStatId: resolveDevExplicitEquivalent(index, picked, skel, rawVals, tc),
+    sourceGroup: "enchant",
+    matchedGroup: picked.group,
+    matchProvenance: picked.group === "enchant" ? "sameGroup" : "fallback",
+    explicitStatId: null,
     statText: picked.text,
     negated: false,
     values,
+    rollTarget: rollTarget(picked),
     primaryValue: primary,
     valueCapability: picked.valueCapability,
     capturedText: null,
@@ -2225,19 +2279,23 @@ export function matchDevStatDetailed(
         picked.isSingleNumericRange,
         negated,
       );
+      const matchProvenance: StatMatchProvenance = grp === g ? "sameGroup" : "fallback";
       const explicitStatId =
-        grp !== "explicit" &&
-        ["fractured", "desecrated", "crafted", "implicit", "enchant"].includes(g)
-          ? resolveDevExplicitEquivalent(index, picked, skel, rawVals, tc)
+        matchProvenance === "sameGroup" && isInclusiveExplicitDomain(g)
+          ? resolveDevExplicitEquivalent(index, picked)
           : null;
       return {
         kind: "matched",
         match: {
           statId: picked.id,
+          sourceGroup: g,
+          matchedGroup: picked.group,
+          matchProvenance,
           explicitStatId,
           statText: picked.text,
           negated,
           values,
+          rollTarget: rollTarget(picked),
           primaryValue: primary,
           valueCapability: picked.valueCapability,
           capturedText: null,
@@ -2549,6 +2607,7 @@ function buildSortedAlternativesTs(cands: DevCompiledStat[]): StatAlternativeMat
         statId: c.id,
         explicitStatId: null,
         statText: c.text,
+        rollTarget: rollTarget(c),
         group: c.group,
         scope: c.scope === "Default" ? null : c.scope,
         valueCapability: c.valueCapability,
@@ -2613,13 +2672,78 @@ async function ensureDevCurrencyRatesLoaded(league: string): Promise<void> {
   }
 }
 
-function inferDevExchangeCategory(item: ParsedPoe2Item): string | null {
+export function isEquipmentItemTs(item: ParsedPoe2Item): boolean {
+  const tc = (item.tradeCategory ?? "").trim().toLowerCase();
+  if (
+    tc.startsWith("armour.") ||
+    tc.startsWith("weapon.") ||
+    tc.startsWith("accessory.") ||
+    tc.startsWith("flask.") ||
+    tc.startsWith("map.") ||
+    tc.startsWith("sanctum.") ||
+    ["armour", "weapon", "accessory", "flask", "jewel", "map", "sanctum"].includes(tc)
+  ) {
+    return true;
+  }
+  const cls = item.itemClass.trim().toLowerCase();
+  if (
+    cls.includes("armour") ||
+    cls.includes("helmet") ||
+    cls.includes("glove") ||
+    cls.includes("boot") ||
+    cls.includes("shield") ||
+    cls.includes("buckler") ||
+    cls.includes("focus") ||
+    cls.includes("foci") ||
+    cls.includes("quiver") ||
+    cls.includes("ring") ||
+    cls.includes("amulet") ||
+    cls.includes("belt") ||
+    cls.includes("jewel") ||
+    cls.includes("flask") ||
+    cls.includes("charm") ||
+    cls.includes("sword") ||
+    cls.includes("axe") ||
+    cls.includes("mace") ||
+    cls.includes("dagger") ||
+    cls.includes("claw") ||
+    cls.includes("bow") ||
+    cls.includes("crossbow") ||
+    cls.includes("staff") ||
+    cls.includes("staves") ||
+    cls.includes("wand") ||
+    cls.includes("sceptre") ||
+    cls.includes("spear") ||
+    cls.includes("flail") ||
+    cls.includes("talisman") ||
+    (cls.includes("trap") && !cls.includes("gem")) ||
+    cls.includes("waystone") ||
+    cls.includes("tablet")
+  ) {
+    return true;
+  }
+  if (item.rarity === "Unique" || item.rarity === "Rare" || item.rarity === "Magic") {
+    return true;
+  }
+  return ["Weapons", "Armour", "Accessories", "Jewels", "Flasks", "Waystones", "Uniques"].includes(
+    item.category,
+  );
+}
+
+export function inferDevExchangeCategory(item: ParsedPoe2Item): string | null {
+  if (isEquipmentItemTs(item)) return null;
+
   const n = item.name.trim().toLowerCase();
   const b = item.baseType.trim().toLowerCase();
   const cls = item.itemClass.trim().toLowerCase();
 
   if (n.startsWith("uncut ") || b.startsWith("uncut ")) return "uncut-gems";
-  if (item.rarity === "Gem" && cls.includes("support")) return "gems";
+  // Ordinary Support Gems (Scattered Fragments, Toxic Residue) are NOT on poe.ninja's
+  // LineageSupportGems exchange feed; route them cleanly to Trade2!
+  if (item.rarity === "Gem" || cls.includes("gem")) {
+    if (cls.includes("lineage") || n.includes("lineage")) return "gems";
+    return null;
+  }
   if (
     n.includes("verisium") ||
     b.includes("verisium") ||
@@ -2654,8 +2778,16 @@ function inferDevExchangeCategory(item: ParsedPoe2Item): string | null {
     return "forgemarks";
   }
   if (n.includes("soul core") || b.includes("soul core")) return "soul-cores";
-  if (n.includes("idol") || cls.includes("idol")) return "idols";
-  if (n.includes("rune") || cls.includes("socketable") || cls.includes("rune")) return "runes";
+  if (n.includes("idol") || b.includes("idol") || cls.includes("idol")) return "idols";
+  if (
+    (n.includes("rune") || b.includes("rune") || cls.includes("socketable") || cls.includes("rune")) &&
+    !n.includes("runemastered") &&
+    !b.includes("runemastered") &&
+    !n.includes("runeforged") &&
+    !b.includes("runeforged")
+  ) {
+    return "runes";
+  }
   if (n.includes("essence")) return "essences";
   if (n.includes("distilled ") || n.includes("simulacrum splinter")) return "delirium";
   if (n.includes("catalyst") || n.includes("breach splinter")) return "breach";
@@ -2826,7 +2958,6 @@ export function buildDevSuggestedFilters(item: ParsedPoe2Item): PriceCheckFilter
       }
       return;
     }
-    const hasExplicitEq = Boolean(m.explicitStatId);
     const cap: StatValueCapability =
       m.valueCapability ??
       (m.primaryValue !== null ? "numeric" : "presenceOnly");
@@ -2839,8 +2970,8 @@ export function buildDevSuggestedFilters(item: ParsedPoe2Item): PriceCheckFilter
     mods.push({
       statId: m.statId,
       explicitStatId: m.explicitStatId,
-      useExplicitStat:
-        hasExplicitEq && ["fractured", "desecrated", "crafted"].includes(m.group),
+      // Default to exact source full ID so origin is preserved; inclusive explicit is opt-in.
+      useExplicitStat: false,
       enabled: isUnique && isVariant,
       min: bounds.min,
       max: bounds.max,
@@ -2851,24 +2982,9 @@ export function buildDevSuggestedFilters(item: ParsedPoe2Item): PriceCheckFilter
       sourceModIndex: modIdx,
       isFracturedTwin: false,
     });
-    if (m.group === "fractured" && hasExplicitEq) {
-      twins.push({
-        statId: m.statId,
-        explicitStatId: null,
-        useExplicitStat: false,
-        enabled: false,
-        min: bounds.min,
-        max: bounds.max,
-        option: m.matchedOptionId ?? null,
-        valueCapability: cap,
-        ambiguousMatches: [],
-        statOptions: m.statOptions ?? [],
-        sourceModIndex: modIdx,
-        isFracturedTwin: true,
-      });
-    }
   });
-  mods.push(...twins, ...ambiguousRows);
+  void twins;
+  mods.push(...ambiguousRows);
 
   return {
     matchBaseType: exceptional || isValueBearingBaseType(item),
@@ -2907,6 +3023,10 @@ export function buildDevSuggestedFilters(item: ParsedPoe2Item): PriceCheckFilter
     maxWaystoneMonsterEffectiveness: null,
     minWaystoneDropChance: null,
     maxWaystoneDropChance: null,
+    maxGemLevel: null,
+    maxGemSockets: null,
+    sanctified: "any",
+    mirrored: "any",
     minGemLevel: isGem ? item.gemLevel : null,
     minGemSockets: isGem ? item.gemSockets : null,
     corrupted: item.twiceCorrupted ? "yes" : item.corrupted ? "any" : "no",
@@ -2966,6 +3086,47 @@ export function validatePriceCheckFiltersTs(
   supportedMapFilters?: ReadonlySet<string>,
 ): void {
   validateWaystoneMapFiltersTs(f);
+  const signed = [f.minItemLevel, f.maxItemLevel, f.minRequiresLevel, f.maxRequiresLevel, f.minQuality, f.maxQuality];
+  const unsigned = [f.minSockets, f.maxSockets, f.minGemLevel, f.maxGemLevel, f.minGemSockets, f.maxGemSockets,
+    f.minWaystoneTier, f.maxWaystoneTier, f.minWaystoneRevives, f.maxWaystoneRevives,
+    f.minUnidentifiedTier, f.maxUnidentifiedTier];
+  if (signed.some(n => n != null && (!Number.isInteger(n) || n > 2147483647)) ||
+      unsigned.some(n => n != null && (!Number.isInteger(n) || n > 4294967295))) {
+    throw new Error("Use whole numbers within the property range.");
+  }
+  const ranges: [number | null | undefined, number | null | undefined, number][] = [
+    [f.minItemLevel, f.maxItemLevel, 1],
+    [f.minRequiresLevel, f.maxRequiresLevel, 1],
+    [f.minQuality, f.maxQuality, 0],
+    [f.minSockets, f.maxSockets, 0],
+    [f.minGemLevel, f.maxGemLevel, 1],
+    [f.minGemSockets, f.maxGemSockets, 0],
+    [f.minUnidentifiedTier, f.maxUnidentifiedTier, 1],
+    [f.minWaystoneTier, f.maxWaystoneTier, 1],
+    [f.minArmour, f.maxArmour, 0],
+    [f.minEvasion, f.maxEvasion, 0],
+    [f.minEnergyShield, f.maxEnergyShield, 0],
+    [f.minRunicWard, f.maxRunicWard, 0],
+    [f.minSpirit, f.maxSpirit, 0],
+    [f.minBlock, f.maxBlock, 0],
+    [f.minDps, f.maxDps, 0],
+    [f.minPdps, f.maxPdps, 0],
+    [f.minEdps, f.maxEdps, 0],
+    [f.minAps, f.maxAps, 0],
+    [f.minCrit, f.maxCrit, 0],
+  ];
+  for (const [lo, hi, floor] of ranges) {
+    if ([lo, hi].some(v => v != null && (!Number.isFinite(v) || v < floor)) ||
+        (lo != null && hi != null && lo > hi)) throw new Error("Invalid property range.");
+  }
+  for (const c of f.combinedMods ?? []) {
+    if (!c.enabled) continue;
+    const invalid = c.mode === "count"
+      ? c.perStatMin != null && !Number.isFinite(c.perStatMin)
+      : [c.min, c.max].some(v => v != null && !Number.isFinite(v)) ||
+        (c.min != null && c.max != null && c.min > c.max);
+    if (invalid) throw new Error("Invalid combined modifier range.");
+  }
 
   if (supportedMapFilters && supportedMapFilters.size > 0) {
     const mapChecks: [string, string, boolean][] = [
@@ -3102,6 +3263,7 @@ async function devExecuteLiveSearch(
   const cached = await ensureDevStaticCache(sourceLocale).catch(() => null);
   const supportedMaps = cached && cached.mapFilterIds.size > 0 ? cached.mapFilterIds : undefined;
   validatePriceCheckFiltersTs(req.filters, supportedMaps);
+  validateMiscCapabilities(req.filters, cached?.miscFilterIds);
   if (activeDevSearchAbort) {
     activeDevSearchAbort.abort();
   }
@@ -3324,9 +3486,10 @@ function buildCombinedTradeGroup(
   });
 
   if (forceCountMode || cf.mode === "count") {
+    const clampedMin = Math.max(1, Math.min(uniqueEntries.length || 1, Math.round(cf.countMin)));
     return {
       type: "count",
-      value: { min: Math.max(1, cf.countMin) },
+      value: { min: clampedMin },
       filters: uniqueEntries.map((entry) => {
         const entryMin =
           cf.mode !== "count" && typeof entry.memberValue === "number" && Number.isFinite(entry.memberValue)
@@ -3358,15 +3521,43 @@ function buildCombinedTradeGroup(
   };
 }
 
+function validateMiscCapabilities(f: PriceCheckFilterState, ids?: ReadonlySet<string>) {
+  for (const key of ["mirrored", "sanctified"] as const) {
+    if ((f[key] ?? "any") !== "any" && !ids?.has(key)) throw new Error("This status is unavailable on Trade.");
+  }
+  if ((f.fractured ?? "any") !== "any" && ids && !ids.has("fractured_item") && !ids.has("fractured")) {
+    throw new Error("The fractured filter is unavailable.");
+  }
+}
+
+export async function exportPriceCheckToComplexQueryJson(
+  league: string,
+  item: ParsedPoe2Item,
+  f: PriceCheckFilterState,
+  sourceLocale: ClientLocale = "en",
+): Promise<string> {
+  if (isTauriRuntime()) {
+    return tauriInvoke<string>("price_check_build_complex_query_json", {
+      request: { league, parsedItem: item, filters: f, saveHistory: false, sourceLocale },
+    });
+  }
+  return buildPriceCheckTradeJson(item, f, true, sourceLocale);
+}
+
 export function buildPriceCheckTradeJson(
   parsedItem: ParsedPoe2Item,
   filters: PriceCheckFilterState,
   includeDisabledMods = false,
   sourceLocale: ClientLocale = "en",
+  capabilities?: Pick<QuickPriceCheckResult, "supportedMiscFilters" | "supportedMapFilters">,
 ): string {
   const cached = lastValidDevStaticCache.get(sourceLocale);
   const supportedMaps = cached && cached.mapFilterIds.size > 0 ? cached.mapFilterIds : undefined;
   const supportedMisc = cached && cached.miscFilterIds.size > 0 ? cached.miscFilterIds : undefined;
+  const maps = capabilities?.supportedMapFilters?.length ? new Set(capabilities.supportedMapFilters) : supportedMaps;
+  const misc = capabilities?.supportedMiscFilters ? new Set(capabilities.supportedMiscFilters) : supportedMisc;
+  validatePriceCheckFiltersTs(filters, maps);
+  validateMiscCapabilities(filters, misc);
   const payload = buildDevSearchPayload(
     {
       league: "",
@@ -3376,9 +3567,9 @@ export function buildPriceCheckTradeJson(
       sourceLocale,
     },
     false,
-    supportedMaps,
+    maps,
     includeDisabledMods,
-    supportedMisc,
+    misc,
   );
   return JSON.stringify(payload);
 }
@@ -3462,37 +3653,17 @@ export function buildDevSearchPayload(
   } else if (isUnique && !item.name.trim()) {
     typeF.rarity = { option: "unique" };
   }
-  if (f.minItemLevel || f.maxItemLevel) {
-    typeF.ilvl = {
-      ...(f.minItemLevel ? { min: f.minItemLevel } : {}),
-      ...(f.maxItemLevel ? { max: f.maxItemLevel } : {}),
-    };
-  }
-  if (f.minQuality || f.maxQuality) {
-    typeF.quality = {
-      ...(f.minQuality ? { min: f.minQuality } : {}),
-      ...(f.maxQuality ? { max: f.maxQuality } : {}),
-    };
-  }
+  const range = (lo?: number | null, hi?: number | null) =>
+    ({ ...(lo != null ? { min: lo } : {}), ...(hi != null ? { max: hi } : {}) });
+  if (f.minItemLevel != null || f.maxItemLevel != null) typeF.ilvl = range(f.minItemLevel, f.maxItemLevel);
+  if (f.minQuality != null || f.maxQuality != null) typeF.quality = range(f.minQuality, f.maxQuality);
   if (Object.keys(typeF).length > 0) filters.type_filters = { disabled: false, filters: typeF };
-
-  if (f.minRequiresLevel || f.maxRequiresLevel) {
-    filters.req_filters = {
-      disabled: false,
-      filters: {
-        lvl: {
-          ...(f.minRequiresLevel ? { min: f.minRequiresLevel } : {}),
-          ...(f.maxRequiresLevel ? { max: f.maxRequiresLevel } : {}),
-        },
-      },
-    };
+  if (f.minRequiresLevel != null || f.maxRequiresLevel != null) {
+    filters.req_filters = { disabled: false, filters: { lvl: range(f.minRequiresLevel, f.maxRequiresLevel) } };
   }
-
   const eqF: Record<string, unknown> = {};
   const addRange = (k: string, lo?: number | null, hi?: number | null) => {
-    if (lo || hi) {
-      eqF[k] = { ...(lo ? { min: lo } : {}), ...(hi ? { max: hi } : {}) };
-    }
+    if (lo != null || hi != null) eqF[k] = range(lo, hi);
   };
   addRange("dps", f.minDps, f.maxDps);
   addRange("pdps", f.minPdps, f.maxPdps);
@@ -3569,8 +3740,15 @@ export function buildDevSearchPayload(
       ...(f.maxUnidentifiedTier ? { max: f.maxUnidentifiedTier } : {}),
     };
   }
-  if (f.minGemLevel) miscF.gem_level = { min: f.minGemLevel };
-  if (item.rarity === "Gem" && f.minGemSockets) miscF.gem_sockets = { min: f.minGemSockets };
+  for (const key of ["mirrored", "sanctified"] as const) {
+    if (supportedMiscFilters?.has(key) && (f[key] === "yes" || f[key] === "no")) {
+      miscF[key] = { option: String(f[key] === "yes") };
+    }
+  }
+  if (item.rarity === "Gem") {
+    if (f.minGemLevel != null || f.maxGemLevel != null) miscF.gem_level = range(f.minGemLevel, f.maxGemLevel);
+    if (f.minGemSockets != null || f.maxGemSockets != null) miscF.gem_sockets = range(f.minGemSockets, f.maxGemSockets);
+  }
   if (Object.keys(miscF).length > 0) filters.misc_filters = { disabled: false, filters: miscF };
 
   const tradeF: Record<string, unknown> = { price: { min: 0.0001 } };
@@ -3716,8 +3894,8 @@ function extractDevModStrings(val: unknown): string[] {
 
 function routeDevMods(
   val: unknown,
-  defaultBucket: "enchant" | "rune" | "implicit" | "fractured" | "explicit" | "crafted" | "desecrated",
-  buckets: Record<"enchant" | "rune" | "implicit" | "fractured" | "explicit" | "crafted" | "desecrated", string[]>,
+  defaultBucket: "enchant" | "rune" | "implicit" | "fractured" | "explicit" | "crafted" | "desecrated" | "mutated",
+  buckets: Record<"enchant" | "rune" | "implicit" | "fractured" | "explicit" | "crafted" | "desecrated" | "mutated", string[]>,
 ) {
   if (!Array.isArray(val)) return;
   for (const entry of val) {
@@ -3737,6 +3915,8 @@ function routeDevMods(
         fractured?: unknown;
         crafted?: unknown;
         desecrated?: unknown;
+        mutated?: unknown;
+        cultivated?: unknown;
         rune?: unknown;
         enchant?: unknown;
         implicit?: unknown;
@@ -3747,6 +3927,7 @@ function routeDevMods(
       const dom =
         (typeof obj.domain === "string" ? obj.domain.trim().toLowerCase() : "") || hashDomain;
       if (dom === "fractured") bucket = "fractured";
+      else if (dom === "mutated" || dom === "cultivated") bucket = "mutated";
       else if (dom === "desecrated") bucket = "desecrated";
       else if (dom === "crafted") bucket = "crafted";
       else if (dom === "rune" || dom === "augment" || dom === "socketed") bucket = "rune";
@@ -3755,6 +3936,7 @@ function routeDevMods(
       else {
         const flags = obj.flags ?? {};
         if (flags.fractured || obj.fractured) bucket = "fractured";
+        else if (flags.mutated || obj.mutated || flags.cultivated || obj.cultivated) bucket = "mutated";
         else if (flags.desecrated || obj.desecrated) bucket = "desecrated";
         else if (flags.crafted || obj.crafted) bucket = "crafted";
         else if (flags.rune || obj.rune) bucket = "rune";
@@ -3808,6 +3990,7 @@ function buildDevRichItemJson(item: Record<string, unknown>, itemQuality: number
     explicit: [] as string[],
     crafted: [] as string[],
     desecrated: [] as string[],
+    mutated: [] as string[],
   };
   routeDevMods(item.enchantMods, "enchant", buckets);
   routeDevMods(item.runeMods, "rune", buckets);
@@ -3816,11 +3999,41 @@ function buildDevRichItemJson(item: Record<string, unknown>, itemQuality: number
   routeDevMods(item.explicitMods, "explicit", buckets);
   routeDevMods(item.craftedMods, "crafted", buckets);
   routeDevMods(item.desecratedMods, "desecrated", buckets);
+  routeDevMods(item.mutatedMods, "mutated", buckets);
+  routeDevMods(item.cultivatedMods, "mutated", buckets);
 
+  if (item.mirrored === true) props.push("Mirrored");
+  const prefix = /^(runeforged|runemastered) /i.exec(baseType)?.[1].toLowerCase();
+  const forgeKind = rarity === "Currency" || rarity === "Gem" ? null : prefix ?? null;
+  const displayName = rawName || typeLine || baseType;
+  const hasMutated = !!item.mutated || buckets.mutated.length > 0;
+  const hasCultivated = !!item.cultivated;
+  const displayMods = [
+    ...buckets.enchant.map((text) => ({ group: "enchant", text })),
+    ...buckets.rune.map((text) => ({ group: "rune", text })),
+    ...buckets.implicit.map((text) => ({ group: "implicit", text })),
+    ...buckets.fractured.map((text) => ({ group: "fractured", text })),
+    ...buckets.explicit.map((text) => ({ group: "explicit", text })),
+    ...buckets.desecrated.map((text) => ({ group: "desecrated", text })),
+    ...buckets.crafted.map((text) => ({ group: "crafted", text })),
+    ...buckets.mutated.map((text) => ({ group: "mutated", text })),
+  ];
   return JSON.stringify({
+    tooltipState: {
+      forgeKind, isVerisium: !!forgeKind, foil: frameId === "foil" || frame === 9,
+      fractured: !!item.fractured || buckets.fractured.length > 0,
+      crafted: !!item.crafted || buckets.crafted.length > 0,
+      desecrated: !!item.desecrated || buckets.desecrated.length > 0,
+      sanctified: !!item.sanctified, cultivated: hasCultivated, mutated: hasMutated,
+      vaalUnique:
+        !!item.vaalUnique ||
+        hasCultivated ||
+        (rarity === "Unique" && (hasMutated || isVaalUniqueName(displayName))),
+      displayMods,
+    },
     itemClass: "",
     rarity,
-    name: rawName || typeLine || baseType,
+    name: displayName,
     baseType,
     category: rarity === "Unique" ? "Uniques" : "Other",
     stackSize: typeof item.stackSize === "number" ? item.stackSize : 1,
@@ -4057,7 +4270,13 @@ function itemClassFromTradeCat(tc: string): string {
     "weapon.wand": "Wands",
     "weapon.onesword": "One Hand Swords",
     "weapon.twosword": "Two Hand Swords",
+    "weapon.oneaxe": "One Hand Axes",
+    "weapon.twoaxe": "Two Hand Axes",
+    "weapon.onemace": "One Hand Maces",
+    "weapon.twomace": "Two Hand Maces",
     "weapon.dagger": "Daggers",
+    "weapon.claw": "Claws",
+    "weapon.flail": "Flails",
     "weapon.talisman": "Talismans",
     "weapon.trap": "Traps",
     "armour.helmet": "Helmets",
@@ -4074,11 +4293,20 @@ function itemClassFromTradeCat(tc: string): string {
     "flask.charm": "Charms",
     "flask.life": "Life Flasks",
     "flask.mana": "Mana Flasks",
+    "map.waystone": "Waystones",
+    "map.tablet": "Tablets",
+    "gem.supportgem": "Gems",
+    "gem.activegem": "Gems",
+    "gem.metagem": "Gems",
+    "currency.idol": "Stackable Currency",
+    "currency.rune": "Stackable Currency",
+    "currency.soulcore": "Stackable Currency",
+    "currency.omen": "Stackable Currency",
   };
   return map[tc] ?? "";
 }
 
-function refineCategory(gid: string, base: string): string {
+export function refineCategory(gid: string, base: string): string {
   const b = base.toLowerCase();
   if (gid === "weapon") {
     if (b.includes("spear")) return "weapon.spear";
@@ -4088,13 +4316,69 @@ function refineCategory(gid: string, base: string): string {
     if (b.includes("quarterstaff")) return "weapon.warstaff";
     if (b.includes("staff")) return "weapon.staff";
     if (b.includes("wand")) return "weapon.wand";
-    if (b.includes("greatsword") || b.includes("claymore") || b.includes("two hand sword")) return "weapon.twosword";
-    if (b.includes("sword") || b.includes("rapier") || b.includes("blade") || b.includes("sabre")) return "weapon.onesword";
-    if (b.includes("dagger") || b.includes("kris") || b.includes("dirk") || b.includes("stiletto")) return "weapon.dagger";
+    if (
+      b.includes("greatsword") ||
+      b.includes("claymore") ||
+      b.includes("zweihander") ||
+      b.includes("two hand sword")
+    ) {
+      return "weapon.twosword";
+    }
+    if (
+      b.includes("sword") ||
+      b.includes("rapier") ||
+      b.includes("blade") ||
+      b.includes("sabre") ||
+      b.includes("falchion") ||
+      b.includes("cutlass") ||
+      b.includes("foil")
+    ) {
+      return "weapon.onesword";
+    }
+    if (b.includes("greataxe") || b.includes("halberd") || b.includes("two hand axe")) {
+      return "weapon.twoaxe";
+    }
+    if (b.includes("axe") || b.includes("hatchet") || b.includes("cleaver")) {
+      return "weapon.oneaxe";
+    }
+    if (
+      b.includes("greatmace") ||
+      b.includes("maul") ||
+      b.includes("greatclub") ||
+      b.includes("greathammer") ||
+      b.includes("two hand mace")
+    ) {
+      return "weapon.twomace";
+    }
+    if (
+      b.includes("mace") ||
+      b.includes("hammer") ||
+      b.includes("club") ||
+      b.includes("morningstar")
+    ) {
+      return "weapon.onemace";
+    }
+    if (
+      b.includes("dagger") ||
+      b.includes("knife") ||
+      b.includes("shank") ||
+      b.includes("kris") ||
+      b.includes("dirk") ||
+      b.includes("stiletto")
+    ) {
+      return "weapon.dagger";
+    }
+    if (b.includes("claw") || b.includes("talons")) return "weapon.claw";
+    if (b.includes("flail") || b.includes("censer")) return "weapon.flail";
     if (b.includes("talisman")) return "weapon.talisman";
     if (b.includes("trap")) return "weapon.trap";
   }
   if (gid === "armour") {
+    // Match quiver/buckler/shield/focus BEFORE helmet so "Deified Crest Shield" never matches "crest"!
+    if (b.includes("quiver")) return "armour.quiver";
+    if (b.includes("buckler")) return "armour.buckler";
+    if (b.includes("shield") || b.includes("targe") || b.includes("aegis")) return "armour.shield";
+    if (b.includes("focus") || b.includes("foci") || b.includes("effigy")) return "armour.focus";
     if (
       b.includes("tiara") ||
       b.includes("helm") ||
@@ -4156,12 +4440,6 @@ function refineCategory(gid: string, base: string): string {
     ) {
       return "armour.gloves";
     }
-    if (b.includes("quiver")) return "armour.quiver";
-    if (b.includes("buckler")) return "armour.buckler";
-    if (b.includes("focus") || b.includes("foci") || b.includes("effigy") || b.includes("talisman")) {
-      return "armour.focus";
-    }
-    if (b.includes("shield") || b.includes("targe") || b.includes("aegis")) return "armour.shield";
   }
   if (gid === "accessory") {
     if (b.includes("ring")) return "accessory.ring";
@@ -4172,6 +4450,18 @@ function refineCategory(gid: string, base: string): string {
     if (b.includes("charm")) return "flask.charm";
     if (b.includes("life flask")) return "flask.life";
     if (b.includes("mana flask")) return "flask.mana";
+  }
+  if (gid === "map") {
+    if (b.includes("tablet")) return "map.tablet";
+    if (b.includes("waystone")) return "map.waystone";
+  }
+  if (gid === "currency") {
+    if (b.includes("soul core")) return "currency.soulcore";
+    if (b.includes("omen of") || b.startsWith("omen ")) return "currency.omen";
+    if (b.includes("idol")) return "currency.idol";
+    if (b.includes("rune") && !b.includes("runemastered") && !b.includes("runeforged")) {
+      return "currency.rune";
+    }
   }
   return gid;
 }

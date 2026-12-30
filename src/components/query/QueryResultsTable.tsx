@@ -66,13 +66,23 @@ export function QueryResultsTable({
   const sortedRows = useMemo(() => {
     const arr = [...result.listings];
     arr.sort((a, b) => {
+      if (sortKey === "score") {
+        const aKnown =
+          typeof a.weightedScore === "number" && Number.isFinite(a.weightedScore);
+        const bKnown =
+          typeof b.weightedScore === "number" && Number.isFinite(b.weightedScore);
+        // Always sort unknown/unavailable scores strictly LAST — even below negative scores.
+        if (!aKnown && !bKnown) return 0;
+        if (!aKnown) return 1;
+        if (!bKnown) return -1;
+        const diff = (a.weightedScore as number) - (b.weightedScore as number);
+        return sortAsc ? diff : -diff;
+      }
       let diff = 0;
       if (sortKey === "price") {
         const av = a.valueExalt ?? a.priceAmount * 1000;
         const bv = b.valueExalt ?? b.priceAmount * 1000;
         diff = av - bv;
-      } else if (sortKey === "score") {
-        diff = (a.weightedScore ?? -1) - (b.weightedScore ?? -1);
       } else if (sortKey === "ilvl") {
         diff = (a.itemLevel ?? 0) - (b.itemLevel ?? 0);
       } else {
@@ -281,13 +291,29 @@ export function QueryResultsTable({
                     {/* Weighted Sum Score Badge */}
                     {showScoreCol && (
                       <div className="flex justify-end tabular-nums">
-                        {row.weightedScore !== null && row.weightedScore !== undefined ? (
-                          <PoePlate tone="gold">
+                        {typeof row.weightedScore === "number" &&
+                        Number.isFinite(row.weightedScore) ? (
+                          <PoePlate
+                            tone="gold"
+                            title={
+                              row.weightedGroupScores?.[0]?.hasStackedOverlap &&
+                              row.weightedScoreSource === "server_sum"
+                                ? "Server Weighted Sum (stacked overlapping explicit + subtype weights — not plain item total)"
+                                : row.weightedScoreSource === "server_sum"
+                                  ? "Official PoE 2 Trade weighted sum"
+                                  : "Locally computed weighted sum"
+                            }
+                          >
                             <Scale className="h-2.5 w-2.5 text-[#C2A677]" />
                             {formatCompactNumber(row.weightedScore)}
                           </PoePlate>
                         ) : (
-                          <span className="text-[11px] text-[#6E665A]">—</span>
+                          <span
+                            title="Weighted score unavailable for this listing"
+                            className="text-[11px] text-[#6E665A]"
+                          >
+                            —
+                          </span>
                         )}
                       </div>
                     )}

@@ -1,0 +1,1189 @@
+{
+  "appendixIds": [
+    "explicit.stat_4029077262",
+    "explicit.stat_2707870225",
+    "explicit.stat_4158776678",
+    "explicit.stat_2635869389",
+    "explicit.stat_239702896",
+    "explicit.stat_1095321948",
+    "explicit.stat_1956823238",
+    "explicit.stat_3444701933",
+    "explicit.stat_240994661",
+    "explicit.stat_678416802",
+    "explicit.stat_4001105802",
+    "explicit.stat_1629698196",
+    "explicit.stat_3289741000",
+    "explicit.stat_4265906483",
+    "explicit.stat_2392272770",
+    "explicit.stat_3731939127",
+    "explicit.stat_2771409108",
+    "explicit.stat_2862642443",
+    "explicit.stat_1269385073",
+    "explicit.stat_1027907703",
+    "explicit.stat_2692607668",
+    "explicit.stat_1869653754",
+    "explicit.stat_3289135505",
+    "explicit.stat_1288439911",
+    "explicit.stat_1592393706",
+    "explicit.stat_2331158889",
+    "explicit.stat_286272493",
+    "explicit.stat_900830418",
+    "explicit.stat_1953432004",
+    "explicit.stat_7517087",
+    "explicit.stat_3674114622",
+    "explicit.stat_772107001",
+    "explicit.stat_2095463804",
+    "explicit.stat_4095432077",
+    "explicit.stat_4103496559",
+    "explicit.stat_1987995822",
+    "explicit.stat_856054164",
+    "explicit.stat_2389318376",
+    "explicit.stat_2954116742|14799",
+    "explicit.stat_2954116742|64326",
+    "explicit.stat_2954116742|3608",
+    "explicit.stat_2954116742|26363",
+    "explicit.stat_2954116742|27417",
+    "explicit.stat_2954116742|16981",
+    "explicit.stat_2954116742|7706",
+    "explicit.stat_2954116742|52880",
+    "explicit.stat_2954116742|6681",
+    "explicit.stat_2954116742|32979",
+    "explicit.stat_2954116742|2226",
+    "explicit.stat_2954116742|52308",
+    "explicit.stat_2954116742|15740",
+    "explicit.stat_2954116742|61197",
+    "explicit.stat_2954116742|24387",
+    "explicit.stat_2954116742|60955",
+    "explicit.stat_2954116742|23537",
+    "explicit.stat_2954116742|10048",
+    "explicit.stat_2954116742|47490",
+    "explicit.stat_2954116742|25823",
+    "explicit.stat_2954116742|35220",
+    "explicit.stat_2954116742|16395",
+    "explicit.stat_2954116742|15435",
+    "explicit.stat_2954116742|41601",
+    "explicit.stat_2954116742|27049",
+    "explicit.stat_2954116742|1155",
+    "explicit.stat_2954116742|54603",
+    "explicit.stat_2954116742|49770",
+    "explicit.stat_2954116742|18357",
+    "explicit.stat_2954116742|52977",
+    "explicit.stat_2954116742|19183",
+    "explicit.stat_2954116742|55449",
+    "explicit.stat_2954116742|16820",
+    "explicit.stat_2954116742|29875",
+    "explicit.stat_2954116742|1403",
+    "explicit.stat_2954116742|53835",
+    "explicit.stat_2954116742|64037",
+    "explicit.stat_2954116742|44424",
+    "explicit.stat_2954116742|143",
+    "explicit.stat_2954116742|29274",
+    "explicit.stat_2954116742|19195",
+    "explicit.stat_2954116742|9609",
+    "explicit.stat_2954116742|64321",
+    "explicit.stat_2954116742|19391",
+    "explicit.stat_2954116742|21816",
+    "explicit.stat_2954116742|54425",
+    "explicit.stat_2954116742|32094",
+    "implicit.stat_4001105802",
+    "fractured.stat_678416802",
+    "fractured.stat_429867172",
+    "fractured.stat_480796730",
+    "fractured.stat_2692607668",
+    "fractured.stat_3731939127",
+    "fractured.stat_2954116742|44424",
+    "fractured.stat_2954116742|7128",
+    "fractured.stat_2954116742|37619",
+    "fractured.stat_2954116742|44974",
+    "fractured.stat_2954116742|13693",
+    "fractured.stat_2954116742|43791",
+    "fractured.stat_2954116742|35324",
+    "fractured.stat_2954116742|29875",
+    "fractured.stat_2954116742|33922",
+    "crafted.stat_1027907703",
+    "crafted.stat_3731939127",
+    "crafted.stat_2954116742|64326",
+    "crafted.stat_2954116742|60955",
+    "crafted.stat_2954116742|16981",
+    "crafted.stat_2954116742|3608",
+    "crafted.stat_2954116742|26363",
+    "crafted.stat_2954116742|18357",
+    "crafted.stat_2954116742|15435",
+    "crafted.stat_2954116742|53835",
+    "crafted.stat_2954116742|23537",
+    "crafted.stat_2954116742|54603",
+    "crafted.stat_2954116742|27417",
+    "crafted.stat_2954116742|56366",
+    "crafted.stat_2954116742|14799",
+    "crafted.stat_2954116742|29274",
+    "crafted.stat_2954116742|52977",
+    "crafted.stat_2954116742|1403",
+    "crafted.stat_2954116742|52308",
+    "crafted.stat_2954116742|15740",
+    "crafted.stat_2954116742|47490",
+    "crafted.stat_2954116742|2226",
+    "crafted.stat_2954116742|49770",
+    "crafted.stat_2954116742|9609",
+    "crafted.stat_2954116742|10048",
+    "crafted.stat_2954116742|16820",
+    "crafted.stat_2954116742|52880",
+    "crafted.stat_2954116742|44424",
+    "crafted.stat_2954116742|32979",
+    "crafted.stat_2954116742|6681",
+    "crafted.stat_2954116742|64037",
+    "crafted.stat_2954116742|19183",
+    "crafted.stat_2954116742|55449",
+    "crafted.stat_2954116742|7706",
+    "crafted.stat_2954116742|24387",
+    "crafted.stat_2954116742|35220",
+    "crafted.stat_2954116742|25823",
+    "crafted.stat_2954116742|41601",
+    "crafted.stat_2954116742|1155",
+    "crafted.stat_2954116742|27049",
+    "crafted.stat_2954116742|16395",
+    "crafted.stat_2954116742|61197",
+    "crafted.stat_2954116742|143",
+    "crafted.stat_2954116742|29875",
+    "crafted.stat_2954116742|19195",
+    "crafted.stat_2954116742|54425",
+    "crafted.stat_2954116742|64321",
+    "crafted.stat_2954116742|21816",
+    "crafted.stat_2954116742|19391",
+    "crafted.stat_2954116742|32094",
+    "enchant.stat_2954116742|27417",
+    "enchant.stat_2954116742|64037",
+    "enchant.stat_2954116742|16395",
+    "enchant.stat_2954116742|9609",
+    "rune.stat_839196018",
+    "rune.stat_1482170859",
+    "rune.stat_3555293444",
+    "rune.stat_561862007",
+    "rune.stat_1931730620",
+    "rune.stat_1156833964",
+    "rune.stat_3097991065",
+    "desecrated.stat_4001105802",
+    "skill.kinetic_overload",
+    "skill.stormhunt"
+  ],
+  "result": [
+    {
+      "id": "pseudo",
+      "label": "Pseudo",
+      "entries": [
+        {
+          "id": "pseudo.pseudo_total_fire_resistance",
+          "text": "+#% total to Fire Resistance",
+          "type": "pseudo"
+        },
+        {
+          "id": "pseudo.pseudo_total_elemental_resistance",
+          "text": "+#% total Elemental Resistance",
+          "type": "pseudo"
+        },
+        {
+          "id": "pseudo.pseudo_total_life",
+          "text": "+# total maximum Life",
+          "type": "pseudo"
+        }
+      ]
+    },
+    {
+      "id": "explicit",
+      "label": "Explicit",
+      "entries": [
+        {
+          "id": "explicit.stat_3299347043",
+          "text": "# to maximum Life",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3372524247",
+          "text": "#% to Fire Resistance",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3917489142",
+          "text": "#% increased Rarity of Items found",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2306002879",
+          "text": "#% increased Rarity of Items found in Map",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_4029077262",
+          "text": "Freezes targets with Opening Blows, no more than once per enemy",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_4158776678",
+          "text": "#% of Damage with Werewolf and Ice Fragment Skills Converted to Lightning Damage",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2707870225",
+          "text": "Attacks Gain #% of Damage as Extra Physical Damage",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1956823238",
+          "text": "Your Skills treat Electrocuted targets as though also Frozen\nCan Consume Electrocution from targets as though it was Freeze",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1095321948",
+          "text": "Inflicts Molten Gold on Hit if you have Heavy Stunned a target in the past 10 seconds",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2635869389",
+          "text": "You are Unaffected by Ignite",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_239702896",
+          "text": "Requires no charge to use\nCannot be used more than once per second",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_7517087",
+          "text": "Skills detonated by Detonators deal #% more Damage",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_240994661",
+          "text": "#% of Damage from Hits is taken from your nearest Shade's Life before you",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2692607668",
+          "text": "#% increased Effect of Puppet Master",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3444701933",
+          "text": "Hulking Form",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_678416802",
+          "text": "Allies in your Presence Regenerate # Rage per second if you have gained Rage Recently",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3674114622",
+          "text": "Cannot be applied to Hunting Grounds",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2095463804",
+          "text": "Non-Channelling Spells Gain #% of Damage as extra Fire damage for each 100 current Mana you have",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_772107001",
+          "text": "Non-Channelling Spells cost an additional #% of your maximum Mana",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3602667353",
+          "text": "#% chance to inflict Exposure on Hit",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_4001105802",
+          "text": "Skills which Throw Traps have +# Cooldown use",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1629698196",
+          "text": "Gain #% of Damage as Extra Lightning Damage against Frozen targets",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2392272770",
+          "text": "Strongboxes in Map summon Bloodbound Rare monsters",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_4265906483",
+          "text": "#% chance to inflict Exposure on Hit",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1953432004",
+          "text": "You are Unaffected by Poison",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_4095432077",
+          "text": "Summoning Circles are bent to the will of Romira",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3731939127",
+          "text": "Critical Hits with this weapon are Corrupting",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1987995822",
+          "text": "Essence Monsters in Map are Bloodbound",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3289741000",
+          "text": "Map contains an additional Bloodbound Rogue Exile",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_856054164",
+          "text": "Map contains a Bloodbound Feeder",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_4103496559",
+          "text": "All Extra Content in Map has a chance to be infuenced by the Sanguar",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1027907703",
+          "text": "Empowered Spells are Corrupting",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_286272493",
+          "text": "Map contains Gorian, the Moving Earth and many packs of their brood of vermin",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1288439911",
+          "text": "Attacks Gain #% of Damage as extra Chaos Damage",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1269385073",
+          "text": "Map contains Zekoa, the Headcrusher and many packs of brutish quadrapeds",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2862642443",
+          "text": "Map contains The Crimson Wildwood",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_900830418",
+          "text": "Contains an additional Shrine to Romira",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1869653754",
+          "text": "Map contains Caedron, the Hyena Lord and many packs of lesser beasts",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2331158889",
+          "text": "Map contains The Sandstrider and many packs aquatic mutations",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2389318376",
+          "text": "Map contains Chetza, the Feathered Plague and many packs of mutated wildlife",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_1592393706",
+          "text": "Map contains The Black Crow and many packs of bramble beasts",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2771409108",
+          "text": "Map contains Xilozoma, the Maw-Beast and many packs of beasts infused with the elements",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|48006",
+          "text": "Allocates Devastation",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|14799",
+          "text": "Allocates Necrolyte",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_3289135505",
+          "text": "Map contains Karash, The Dune Dweller and many packs of arachnoids",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|7706",
+          "text": "Allocates Crypt Acolyte",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|27417",
+          "text": "Allocates Explosives Expert",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|64326",
+          "text": "Allocates Danger Close",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|64037",
+          "text": "Allocates Infinite Incantation",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|32979",
+          "text": "Allocates Blademaster",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|26363",
+          "text": "Allocates Weary Traveller",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|47490",
+          "text": "Allocates For Honour",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|16981",
+          "text": "Allocates For Justice",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|52977",
+          "text": "Allocates Excruciation",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|54603",
+          "text": "Allocates Cataclysm",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|3608",
+          "text": "Allocates Battle Dance",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|18357",
+          "text": "Allocates Torturer's Thrill",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|15435",
+          "text": "Allocates Perpetual Motion",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|53835",
+          "text": "Allocates Lunaris' Despair",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|25823",
+          "text": "Allocates Rongokurai's Grace",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|23537",
+          "text": "Allocates Champion of Theopolis",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|52308",
+          "text": "Allocates Ready to Strike",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|35220",
+          "text": "Allocates Ruination",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|6681",
+          "text": "Allocates Ancestral Blockade",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|16395",
+          "text": "Allocates Harmony of Elements",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|41601",
+          "text": "Allocates Festering Wounds",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|19391",
+          "text": "Allocates Sweeping Flame",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|54425",
+          "text": "Allocates Celestial Concoction",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|27049",
+          "text": "Allocates Ancestral Boon",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|1155",
+          "text": "Allocates Devastation",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|19195",
+          "text": "Allocates Grounded Chalice",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|10048",
+          "text": "Allocates Greatsword",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|44424",
+          "text": "Allocates For Battle",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|55449",
+          "text": "Allocates Stopping Power",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|60955",
+          "text": "Allocates Kaom's Roar",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|45177",
+          "text": "Allocates Strike True",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|52880",
+          "text": "Allocates Vampiric Transfusion",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|16820",
+          "text": "Allocates Heart of the Brave",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|29875",
+          "text": "Allocates Fortified Flask",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|1403",
+          "text": "Allocates Mechanical Genius",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|49770",
+          "text": "Allocates Blade Transistor",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|143",
+          "text": "Allocates Blackfire Brew",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|29274",
+          "text": "Allocates Strong Brew",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|9609",
+          "text": "Allocates Prospero's Pact",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|24387",
+          "text": "Allocates Dekhara Swiftness",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|64321",
+          "text": "Allocates Stomped",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|19183",
+          "text": "Allocates Strike True",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|2226",
+          "text": "Allocates Apostle of Decay",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|61197",
+          "text": "Allocates Sanguine Rite",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|15740",
+          "text": "Allocates Conjurer's Cocktail",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|21816",
+          "text": "Allocates Blade Capacitor",
+          "type": "explicit"
+        },
+        {
+          "id": "explicit.stat_2954116742|32094",
+          "text": "Allocates Congelation",
+          "type": "explicit"
+        }
+      ]
+    },
+    {
+      "id": "implicit",
+      "label": "Implicit",
+      "entries": [
+        {
+          "id": "implicit.stat_3917489142",
+          "text": "#% increased Rarity of Items found",
+          "type": "implicit"
+        },
+        {
+          "id": "implicit.stat_3372524247",
+          "text": "#% to Fire Resistance",
+          "type": "implicit"
+        },
+        {
+          "id": "implicit.stat_3299347043",
+          "text": "# to maximum Life",
+          "type": "implicit"
+        },
+        {
+          "id": "implicit.stat_4001105802",
+          "text": "Skills which Throw Traps have +# Cooldown use",
+          "type": "implicit"
+        }
+      ]
+    },
+    {
+      "id": "fractured",
+      "label": "Fractured",
+      "entries": [
+        {
+          "id": "fractured.stat_3299347043",
+          "text": "# to maximum Life",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_3917489142",
+          "text": "#% increased Rarity of Items found",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_2692607668",
+          "text": "#% increased Effect of Puppet Master",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_678416802",
+          "text": "Allies in your Presence Regenerate # Rage per second if you have gained Rage Recently",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_429867172",
+          "text": "# to maximum number of Summoned Totems",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_480796730",
+          "text": "#% to maximum Block chance",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_2954116742|44974",
+          "text": "Allocates Hail",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_2954116742|43791",
+          "text": "Allocates Rallying Icon",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_2954116742|37619",
+          "text": "Allocates Rhythm of Fire",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_2954116742|7128",
+          "text": "Allocates Dangerous Blossom",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_3731939127",
+          "text": "Critical Hits with this weapon are Corrupting",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_2954116742|44424",
+          "text": "Allocates For Battle",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_2954116742|13693",
+          "text": "Allocates Rhythm of Ice",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_2954116742|35324",
+          "text": "Allocates Burnout",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_2954116742|29875",
+          "text": "Allocates Fortified Flask",
+          "type": "fractured"
+        },
+        {
+          "id": "fractured.stat_2954116742|33922",
+          "text": "Allocates Stripped Defences",
+          "type": "fractured"
+        }
+      ]
+    },
+    {
+      "id": "crafted",
+      "label": "Crafted",
+      "entries": [
+        {
+          "id": "crafted.stat_3917489142",
+          "text": "#% increased Rarity of Items found",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_3299347043",
+          "text": "# to maximum Life",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_3731939127",
+          "text": "Critical Hits with this weapon are Corrupting",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_1027907703",
+          "text": "Empowered Spells are Corrupting",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|14799",
+          "text": "Allocates Necrolyte",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|48006",
+          "text": "Allocates Devastation",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|60955",
+          "text": "Allocates Kaom's Roar",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|27417",
+          "text": "Allocates Explosives Expert",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|26363",
+          "text": "Allocates Weary Traveller",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|16981",
+          "text": "Allocates For Justice",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|7706",
+          "text": "Allocates Crypt Acolyte",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|32979",
+          "text": "Allocates Blademaster",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|3608",
+          "text": "Allocates Battle Dance",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|53835",
+          "text": "Allocates Lunaris' Despair",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|47490",
+          "text": "Allocates For Honour",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|54603",
+          "text": "Allocates Cataclysm",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|23537",
+          "text": "Allocates Champion of Theopolis",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|16820",
+          "text": "Allocates Heart of the Brave",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|61197",
+          "text": "Allocates Sanguine Rite",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|18357",
+          "text": "Allocates Torturer's Thrill",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|56366",
+          "text": "Allocates Perandus Heirloom",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|29274",
+          "text": "Allocates Strong Brew",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|1403",
+          "text": "Allocates Mechanical Genius",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|19183",
+          "text": "Allocates Strike True",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|44424",
+          "text": "Allocates For Battle",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|6681",
+          "text": "Allocates Ancestral Blockade",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|52880",
+          "text": "Allocates Vampiric Transfusion",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|9609",
+          "text": "Allocates Prospero's Pact",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|64037",
+          "text": "Allocates Infinite Incantation",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|54425",
+          "text": "Allocates Celestial Concoction",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|52308",
+          "text": "Allocates Ready to Strike",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|35220",
+          "text": "Allocates Ruination",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|25823",
+          "text": "Allocates Rongokurai's Grace",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|15740",
+          "text": "Allocates Conjurer's Cocktail",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|41601",
+          "text": "Allocates Festering Wounds",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|52977",
+          "text": "Allocates Excruciation",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|1155",
+          "text": "Allocates Devastation",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|27049",
+          "text": "Allocates Ancestral Boon",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|64326",
+          "text": "Allocates Danger Close",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|2226",
+          "text": "Allocates Apostle of Decay",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|19195",
+          "text": "Allocates Grounded Chalice",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|10048",
+          "text": "Allocates Greatsword",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|45177",
+          "text": "Allocates Strike True",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|49770",
+          "text": "Allocates Blade Transistor",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|16395",
+          "text": "Allocates Harmony of Elements",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|24387",
+          "text": "Allocates Dekhara Swiftness",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|55449",
+          "text": "Allocates Stopping Power",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|15435",
+          "text": "Allocates Perpetual Motion",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|143",
+          "text": "Allocates Blackfire Brew",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|29875",
+          "text": "Allocates Fortified Flask",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|19391",
+          "text": "Allocates Sweeping Flame",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|21816",
+          "text": "Allocates Blade Capacitor",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|32094",
+          "text": "Allocates Congelation",
+          "type": "crafted"
+        },
+        {
+          "id": "crafted.stat_2954116742|64321",
+          "text": "Allocates Stomped",
+          "type": "crafted"
+        }
+      ]
+    },
+    {
+      "id": "enchant",
+      "label": "Enchant",
+      "entries": [
+        {
+          "id": "enchant.stat_3917489142",
+          "text": "#% increased Rarity of Items found",
+          "type": "enchant"
+        },
+        {
+          "id": "enchant.stat_2954116742|27417",
+          "text": "Allocates Explosives Expert",
+          "type": "enchant"
+        },
+        {
+          "id": "enchant.stat_1263439668",
+          "text": "When stealing #, instead gain a random Shrine buff for 20 seconds",
+          "type": "enchant"
+        },
+        {
+          "id": "enchant.stat_2954116742|9609",
+          "text": "Allocates Prospero's Pact",
+          "type": "enchant"
+        },
+        {
+          "id": "enchant.stat_2954116742|64037",
+          "text": "Allocates Infinite Incantation",
+          "type": "enchant"
+        },
+        {
+          "id": "enchant.stat_2954116742|16395",
+          "text": "Allocates Harmony of Elements",
+          "type": "enchant"
+        },
+        {
+          "id": "enchant.stat_507999380",
+          "text": "When stealing #, instead gain a random Runic Modifier for 20 seconds",
+          "type": "enchant"
+        },
+        {
+          "id": "enchant.stat_3139889462",
+          "text": "When stealing #, instead gain a random Abyss Modifier for 20 seconds",
+          "type": "enchant"
+        },
+        {
+          "id": "enchant.stat_1030618737",
+          "text": "When stealing #, instead gain a random Rare Monster Modifier for 20 seconds",
+          "type": "enchant"
+        },
+        {
+          "id": "enchant.stat_4029996157",
+          "text": "When stealing #, instead become possessed by a random Azmerian Spirit for 20 seconds",
+          "type": "enchant"
+        }
+      ]
+    },
+    {
+      "id": "rune",
+      "label": "Augment",
+      "entries": [
+        {
+          "id": "rune.stat_3299347043",
+          "text": "# to maximum Life",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_3917489142",
+          "text": "#% increased Rarity of Items found",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_1931730620",
+          "text": "Drop Blood Ground while moving, dealing 25% of your\nmaximum Life per second as Physical Damage",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_839196018",
+          "text": "Bonded: Regenerate #% of maximum Life per second while Sprinting",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_3097991065",
+          "text": "Minions Leech #% of Physical Attack Damage as Life",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_1482170859",
+          "text": "#% increased Damage while on Low Mana",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_561862007",
+          "text": "Bonded: #% increased Parry Hit Area of Effect",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_1156833964",
+          "text": "Parried Debuff lasts for an additional # second",
+          "type": "augment"
+        },
+        {
+          "id": "rune.stat_3555293444",
+          "text": "Bonded: Minions Leeching Life from their Hits also causes\nyou to Leech #% of that much Life",
+          "type": "augment"
+        }
+      ]
+    },
+    {
+      "id": "desecrated",
+      "label": "Desecrated",
+      "entries": [
+        {
+          "id": "desecrated.stat_3299347043",
+          "text": "# to maximum Life",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_3917489142",
+          "text": "#% increased Rarity of Items found",
+          "type": "desecrated"
+        },
+        {
+          "id": "desecrated.stat_4001105802",
+          "text": "Skills which Throw Traps have +# Cooldown use",
+          "type": "desecrated"
+        }
+      ]
+    },
+    {
+      "id": "skill",
+      "label": "Skill",
+      "entries": [
+        {
+          "id": "skill.kinetic_overload",
+          "text": "Grants Skill: Level # Kinetic Overload",
+          "type": "skill"
+        },
+        {
+          "id": "skill.stormhunt",
+          "text": "Grants Skill: Level # Stormhunt",
+          "type": "skill"
+        }
+      ]
+    }
+  ]
+}

@@ -7,11 +7,13 @@ import { MyCharacterPicker } from "@/components/mapping/MyCharacterPicker";
 import "@/components/poe2/home.css";
 import {
   CLASS_OVERRIDE_EVENT,
+  CLASS_OVERRIDE_STORAGE_KEY,
   POE2_ASCENDANCIES,
   POE2_BASE_CLASSES,
-  getStoredClassOverride,
-  resolveCharacterArt,
-  setStoredClassOverride,
+  getScopedClassOverride,
+  resolveCharacterPortrait,
+  setScopedClassOverride,
+  type ScopedClassOverrideRecord,
 } from "@/lib/classArt";
 import {
   formatDurationHHMMSS,
@@ -115,13 +117,22 @@ export function HomeScreen() {
   const hydrateMapping = useMappingStore((s) => s.hydrate);
 
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
-  const [classOverride, setClassOverride] = useState<string | null>(() => getStoredClassOverride());
+  const [classOverrideRec, setClassOverrideRec] = useState<ScopedClassOverrideRecord | null>(() =>
+    getScopedClassOverride(),
+  );
   const [classPickerOpen, setClassPickerOpen] = useState(false);
 
   useEffect(() => {
-    const onSync = () => setClassOverride(getStoredClassOverride());
+    const onSync = () => setClassOverrideRec(getScopedClassOverride());
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === null || e.key === CLASS_OVERRIDE_STORAGE_KEY) onSync();
+    };
     window.addEventListener(CLASS_OVERRIDE_EVENT, onSync);
-    return () => window.removeEventListener(CLASS_OVERRIDE_EVENT, onSync);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(CLASS_OVERRIDE_EVENT, onSync);
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
 
   useEffect(() => {
@@ -177,8 +188,13 @@ export function HomeScreen() {
   const heroName =
     charProfile?.characterName ||
     (authStatus.connected && authStatus.accountName ? authStatus.accountName : "Exile");
-  const effectiveClassName = classOverride || charProfile?.className || null;
-  const heroArt = resolveCharacterArt(effectiveClassName);
+  const portraitCtx = {
+    league: settings.league,
+    characterName: charProfile?.characterName ?? null,
+    observedClassName: charProfile?.className ?? null,
+    pinConflict: Boolean(mappingDash?.pinConflict),
+  };
+  const heroArt = resolveCharacterPortrait(portraitCtx, classOverrideRec);
 
   const openItemInEconomy = (row: EconomyItemRow) => {
     setSelectedCategory(row.category || "currency");
@@ -228,6 +244,7 @@ export function HomeScreen() {
         >
           <AssetImage
             src={heroArt.splashUrl}
+            fallbackUrls={heroArt.parentSplashUrl ? [heroArt.parentSplashUrl] : undefined}
             alt=""
             loading="eager"
             className="h-full w-full object-cover object-[50%_22%] opacity-90"
@@ -275,28 +292,48 @@ export function HomeScreen() {
               <PoePlate tone="currency" className="poe-level">
                 {charProfile?.level ? `Lv. ${charProfile.level}` : "Lv. —"}
               </PoePlate>
+              {charProfile && (
+                <div className="mt-0.5 flex items-center gap-1 text-[9.5px] text-[#9E9382]">
+                  <span>{heroArt.mode === "manual" ? "Art: Manual" : "Art: Auto"}</span>
+                  {heroArt.mode === "manual" && (
+                    <button
+                      type="button"
+                      onClick={() => setScopedClassOverride(null, portraitCtx)}
+                      aria-label="Reset portrait art to Auto"
+                      className="underline decoration-[#6E5D42] hover:text-[#EDE5D5]"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+              )}
 
               {classPickerOpen && (
                 <PoePanel variant="recessed" className="poe-class-picker">
                   <div className="poe-section-strip font-poe">
-                    <span>Class / Ascendancy Art</span>
+                    <span>Class / Ascendancy Art ({heroArt.mode === "manual" ? "Manual" : "Auto"})</span>
                     <PoeCloseButton aria-label="Close class selection" onClick={() => setClassPickerOpen(false)} />
                   </div>
                   <div className="flex max-h-[260px] flex-col gap-0.5 overflow-y-auto text-[11.5px]">
                     <button
                       type="button"
                       onClick={() => {
-                        setStoredClassOverride(null);
+                        setScopedClassOverride(null, portraitCtx);
                         setClassPickerOpen(false);
                       }}
                       className={`px-2 py-1 text-left transition-colors ${
-                        !classOverride
+                        heroArt.mode === "auto"
                           ? "bg-[#3E362A] font-semibold text-[#EDE5D5]"
                           : "text-[#C5BCB0] hover:bg-[#1F1C18]"
                       }`}
                     >
                       Auto (from Client.txt{charProfile?.className ? `: ${charProfile.className}` : ""})
                     </button>
+                    {!charProfile && (
+                      <div className="px-2 py-1 text-[10px] text-[#857C6E]">
+                        Confirm a character first to save a per-character manual portrait choice.
+                      </div>
+                    )}
                     <div className="mt-1 px-2 text-[9.5px] font-semibold tracking-wider text-[#ada18e] uppercase">
                       Base Classes (Unascended)
                     </div>
@@ -304,12 +341,13 @@ export function HomeScreen() {
                       <button
                         key={c.id}
                         type="button"
+                        disabled={!charProfile}
                         onClick={() => {
-                          setStoredClassOverride(c.name);
+                          setScopedClassOverride(c.name, portraitCtx);
                           setClassPickerOpen(false);
                         }}
-                        className={`px-2 py-1 text-left transition-colors ${
-                          classOverride === c.name
+                        className={`px-2 py-1 text-left transition-colors disabled:opacity-45 ${
+                          heroArt.mode === "manual" && heroArt.manualClassName === c.name
                             ? "bg-[#3E362A] font-semibold text-[#EDE5D5]"
                             : "text-[#C5BCB0] hover:bg-[#1F1C18]"
                         }`}
@@ -324,12 +362,13 @@ export function HomeScreen() {
                       <button
                         key={a.id}
                         type="button"
+                        disabled={!charProfile}
                         onClick={() => {
-                          setStoredClassOverride(a.name);
+                          setScopedClassOverride(a.name, portraitCtx);
                           setClassPickerOpen(false);
                         }}
-                        className={`px-2 py-1 text-left transition-colors ${
-                          classOverride === a.name
+                        className={`px-2 py-1 text-left transition-colors disabled:opacity-45 ${
+                          heroArt.mode === "manual" && heroArt.manualClassName === a.name
                             ? "bg-[#3E362A] font-semibold text-[#EDE5D5]"
                             : "text-[#C5BCB0] hover:bg-[#1F1C18]"
                         }`}

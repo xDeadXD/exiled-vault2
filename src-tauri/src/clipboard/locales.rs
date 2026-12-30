@@ -383,6 +383,12 @@ pub struct ClipboardLocalePack {
     pub corrupted_labels: Vec<String>,
     pub twice_corrupted_labels: Vec<String>,
     pub mirrored_labels: Vec<String>,
+    #[serde(default)]
+    pub cultivated_labels: Vec<String>,
+    #[serde(default)]
+    pub mutated_labels: Vec<String>,
+    #[serde(default)]
+    pub vaal_unique_labels: Vec<String>,
     pub sanctified_labels: Vec<String>,
     pub fractured_item_labels: Vec<String>,
     pub foil_unique_labels: Vec<String>,

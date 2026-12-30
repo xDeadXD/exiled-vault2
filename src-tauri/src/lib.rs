@@ -576,6 +576,7 @@ pub fn run() {
             commands::trade_get_static_status,
             commands::trade_sync_static_data,
             commands::price_check_parse_item,
+            commands::price_check_build_complex_query_json,
             commands::price_check_search,
             commands::price_check_cancel_search,
             commands::trade_get_rate_limit_wait,

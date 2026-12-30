@@ -19,8 +19,13 @@ use std::collections::{BTreeMap, HashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::clipboard::{relax_filter_min, ParsedItemMod, ParsedPoe2Item};
+use crate::clipboard::{relax_filter_min, ParsedItemMod, ParsedPoe2Item, StatValueCapability};
 use crate::trade::mod_scorer::{classify_poe2_slot, Poe2ItemSlot};
+use crate::trade::stat_families::{
+    find_family_by_id, get_stat_family_manifest, is_family_excluded_stat,
+    is_family_suppressor_stat, is_inclusive_explicit_domain, normalize_domain_alias,
+    split_stat_domain_and_suffix,
+};
 use crate::trade::stat_matcher::canonical_mod_skeleton;
 
 // Live-verified PoE 2 `trade2/data/stats` IDs (probed directly from pathofexile.com/api/trade2/data/stats)
@@ -269,7 +274,38 @@ pub fn synthesize_combined_mods_with_known_stats(
             .iter()
             .map(|(_, v)| *v)
             .fold(f64::INFINITY, f64::min);
-        let count_min = ele_atk_members.len() as u32;
+        let mut ele_entries = vec![
+            CombinedStatEntry {
+                id: STAT_ADDS_FIRE_ATTACK.to_string(),
+                weight: 1.0,
+                label: "Adds # to # Fire Damage to Attacks".to_string(),
+                member_value: None,
+            },
+            CombinedStatEntry {
+                id: STAT_ADDS_COLD_ATTACK.to_string(),
+                weight: 1.0,
+                label: "Adds # to # Cold Damage to Attacks".to_string(),
+                member_value: None,
+            },
+            CombinedStatEntry {
+                id: STAT_ADDS_LIGHTNING_ATTACK.to_string(),
+                weight: 1.0,
+                label: "Adds # to # Lightning Damage to Attacks".to_string(),
+                member_value: None,
+            },
+        ];
+        let active_predicates =
+            accumulate_cross_family_members(item, &ele_atk_members, &mut ele_entries, |skel| {
+                match skel {
+                    "adds # to # fire damage to attacks" => Some((STAT_ADDS_FIRE_ATTACK, 1.0)),
+                    "adds # to # cold damage to attacks" => Some((STAT_ADDS_COLD_ATTACK, 1.0)),
+                    "adds # to # lightning damage to attacks" => {
+                        Some((STAT_ADDS_LIGHTNING_ATTACK, 1.0))
+                    }
+                    _ => None,
+                }
+            });
+        let count_min = active_predicates.clamp(1, ele_entries.len()) as u32;
         let score = if total >= 50.0 {
             86.0
         } else if total >= 34.0 {
@@ -308,26 +344,7 @@ pub fn synthesize_combined_mods_with_known_stats(
             min: Some(relax_filter_min(total, relax_pct)),
             max: None,
             per_stat_min: Some(relax_filter_min(min_member, 0.15)),
-            stat_entries: vec![
-                CombinedStatEntry {
-                    id: STAT_ADDS_FIRE_ATTACK.to_string(),
-                    weight: 1.0,
-                    label: "Adds # to # Fire Damage to Attacks".to_string(),
-                    member_value: None,
-                },
-                CombinedStatEntry {
-                    id: STAT_ADDS_COLD_ATTACK.to_string(),
-                    weight: 1.0,
-                    label: "Adds # to # Cold Damage to Attacks".to_string(),
-                    member_value: None,
-                },
-                CombinedStatEntry {
-                    id: STAT_ADDS_LIGHTNING_ATTACK.to_string(),
-                    weight: 1.0,
-                    label: "Adds # to # Lightning Damage to Attacks".to_string(),
-                    member_value: None,
-                },
-            ],
+            stat_entries: ele_entries,
             enabled: false,
             weight_score: score,
             value_reason: reason,
@@ -356,7 +373,6 @@ pub fn synthesize_combined_mods_with_known_stats(
             .iter()
             .map(|(_, v)| *v)
             .fold(f64::INFINITY, f64::min);
-        let count_min = all_atk.len() as u32;
         let score = if total >= 50.0 {
             87.0
         } else if total >= 34.0 {
@@ -392,22 +408,18 @@ pub fn synthesize_combined_mods_with_known_stats(
                 member_value: None,
             },
         ];
-        // Include any implicit flat attack stat (e.g., Iron Ring implicit Phys to Attacks)
-        for &(m_idx, val) in &all_atk {
-            let m = &item.mods[m_idx];
-            if m.group == "implicit" {
-                if let Some(ref sid) = m.stat_id {
-                    if !flat_entries.iter().any(|e| e.id == *sid) {
-                        flat_entries.push(CombinedStatEntry {
-                            id: sid.clone(),
-                            weight: 1.0,
-                            label: m.stat_text.clone().unwrap_or_else(|| m.text.clone()),
-                            member_value: Some(val),
-                        });
-                    }
+        // Include any implicit flat attack stat (never duplicate fractured/crafted/desecrated on top of explicit).
+        let active_predicates =
+            accumulate_cross_family_members(item, &all_atk, &mut flat_entries, |skel| match skel {
+                "adds # to # physical damage to attacks" => Some((STAT_ADDS_PHYS_ATTACK, 1.0)),
+                "adds # to # fire damage to attacks" => Some((STAT_ADDS_FIRE_ATTACK, 1.0)),
+                "adds # to # cold damage to attacks" => Some((STAT_ADDS_COLD_ATTACK, 1.0)),
+                "adds # to # lightning damage to attacks" => {
+                    Some((STAT_ADDS_LIGHTNING_ATTACK, 1.0))
                 }
-            }
-        }
+                _ => None,
+            });
+        let count_min = active_predicates.clamp(1, flat_entries.len()) as u32;
         out.push(CombinedModFilter {
             id: "combined_flat_attack_dmg".to_string(),
             family: "flat_attack_dmg".to_string(),
@@ -452,7 +464,6 @@ pub fn synthesize_combined_mods_with_known_stats(
             .iter()
             .map(|(_, v)| *v)
             .fold(f64::INFINITY, f64::min);
-        let count_min = ele_res_members.len() as u32;
         let single_is_all_res = ele_res_members.len() == 1
             && item.mods[ele_res_members[0].0]
                 .text
@@ -520,26 +531,17 @@ pub fn synthesize_combined_mods_with_known_stats(
                 member_value: None,
             },
         ];
-        for &(m_idx, _) in &ele_res_members {
-            let m = &item.mods[m_idx];
-            if m.group == "implicit" {
-                if let Some(ref sid) = m.stat_id {
-                    if !res_entries.iter().any(|e| e.id == *sid) {
-                        let w = if m.text.to_ascii_lowercase().contains("to all elemental resistances") {
-                            3.0
-                        } else {
-                            1.0
-                        };
-                        res_entries.push(CombinedStatEntry {
-                            id: sid.clone(),
-                            weight: w,
-                            label: m.stat_text.clone().unwrap_or_else(|| m.text.clone()),
-                            member_value: m.primary_value.map(f64::abs),
-                        });
-                    }
+        let active_predicates =
+            accumulate_cross_family_members(item, &ele_res_members, &mut res_entries, |skel| {
+                match skel {
+                    "#% to fire resistance" => Some((STAT_FIRE_RES, 1.0)),
+                    "#% to cold resistance" => Some((STAT_COLD_RES, 1.0)),
+                    "#% to lightning resistance" => Some((STAT_LIGHTNING_RES, 1.0)),
+                    "#% to all elemental resistances" => Some((STAT_ALL_ELE_RES, 3.0)),
+                    _ => None,
                 }
-            }
-        }
+            });
+        let count_min = active_predicates.clamp(1, res_entries.len()) as u32;
         let summary_text = if ele_res_members.len() == 1 {
             format!("+{total:.0}% Total Elemental Resistance")
         } else {
@@ -594,7 +596,6 @@ pub fn synthesize_combined_mods_with_known_stats(
             .iter()
             .map(|(_, v)| *v)
             .fold(f64::INFINITY, f64::min);
-        let count_min = attr_members.len() as u32;
         let score = if total >= 75.0 {
             78.0
         } else if total >= 55.0 {
@@ -633,26 +634,17 @@ pub fn synthesize_combined_mods_with_known_stats(
                 member_value: None,
             },
         ];
-        for &(m_idx, _) in &attr_members {
-            let m = &item.mods[m_idx];
-            if m.group == "implicit" {
-                if let Some(ref sid) = m.stat_id {
-                    if !attr_entries.iter().any(|e| e.id == *sid) {
-                        let w = if m.text.to_ascii_lowercase().ends_with("to all attributes") {
-                            3.0
-                        } else {
-                            1.0
-                        };
-                        attr_entries.push(CombinedStatEntry {
-                            id: sid.clone(),
-                            weight: w,
-                            label: m.stat_text.clone().unwrap_or_else(|| m.text.clone()),
-                            member_value: m.primary_value.map(f64::abs),
-                        });
-                    }
+        let active_predicates =
+            accumulate_cross_family_members(item, &attr_members, &mut attr_entries, |skel| {
+                match skel {
+                    "# to strength" => Some((STAT_STRENGTH, 1.0)),
+                    "# to dexterity" => Some((STAT_DEXTERITY, 1.0)),
+                    "# to intelligence" => Some((STAT_INTELLIGENCE, 1.0)),
+                    "# to all attributes" => Some((STAT_ALL_ATTRIBUTES, 3.0)),
+                    _ => None,
                 }
-            }
-        }
+            });
+        let count_min = active_predicates.clamp(1, attr_entries.len()) as u32;
         out.push(CombinedModFilter {
             id: "combined_attributes".to_string(),
             family: "attributes".to_string(),
@@ -695,7 +687,40 @@ pub fn synthesize_combined_mods_with_known_stats(
             .iter()
             .map(|(_, v)| *v)
             .fold(f64::INFINITY, f64::min);
-        let count_min = extra_ele_members.len() as u32;
+        let mut extra_entries = vec![
+            CombinedStatEntry {
+                id: STAT_GAIN_EXTRA_FIRE.to_string(),
+                weight: 1.0,
+                label: "Gain #% of Damage as Extra Fire Damage".to_string(),
+                member_value: None,
+            },
+            CombinedStatEntry {
+                id: STAT_GAIN_EXTRA_COLD.to_string(),
+                weight: 1.0,
+                label: "Gain #% of Damage as Extra Cold Damage".to_string(),
+                member_value: None,
+            },
+            CombinedStatEntry {
+                id: STAT_GAIN_EXTRA_LIGHTNING.to_string(),
+                weight: 1.0,
+                label: "Gain #% of Damage as Extra Lightning Damage".to_string(),
+                member_value: None,
+            },
+        ];
+        let active_predicates = accumulate_cross_family_members(
+            item,
+            &extra_ele_members,
+            &mut extra_entries,
+            |skel| match skel {
+                "gain #% of damage as extra fire damage" => Some((STAT_GAIN_EXTRA_FIRE, 1.0)),
+                "gain #% of damage as extra cold damage" => Some((STAT_GAIN_EXTRA_COLD, 1.0)),
+                "gain #% of damage as extra lightning damage" => {
+                    Some((STAT_GAIN_EXTRA_LIGHTNING, 1.0))
+                }
+                _ => None,
+            },
+        );
+        let count_min = active_predicates.clamp(1, extra_entries.len()) as u32;
         let score = if total >= 35.0 {
             88.0
         } else if total >= 22.0 {
@@ -719,26 +744,7 @@ pub fn synthesize_combined_mods_with_known_stats(
             min: Some(relax_filter_min(total, relax_pct)),
             max: None,
             per_stat_min: Some(relax_filter_min(min_member, 0.15)),
-            stat_entries: vec![
-                CombinedStatEntry {
-                    id: STAT_GAIN_EXTRA_FIRE.to_string(),
-                    weight: 1.0,
-                    label: "Gain #% of Damage as Extra Fire Damage".to_string(),
-                    member_value: None,
-                },
-                CombinedStatEntry {
-                    id: STAT_GAIN_EXTRA_COLD.to_string(),
-                    weight: 1.0,
-                    label: "Gain #% of Damage as Extra Cold Damage".to_string(),
-                    member_value: None,
-                },
-                CombinedStatEntry {
-                    id: STAT_GAIN_EXTRA_LIGHTNING.to_string(),
-                    weight: 1.0,
-                    label: "Gain #% of Damage as Extra Lightning Damage".to_string(),
-                    member_value: None,
-                },
-            ],
+            stat_entries: extra_entries,
             enabled: false,
             weight_score: score,
             value_reason: format!(
@@ -822,9 +828,10 @@ pub fn build_trade2_combined_stat_group(cf: &CombinedModFilter, force_count_mode
             })
             .collect();
 
+        let clamped_min = cf.count_min.clamp(1, unique_entries.len().max(1) as u32);
         json!({
             "type": "count",
-            "value": { "min": cf.count_min.max(1) },
+            "value": { "min": clamped_min },
             "filters": filters,
             "disabled": false
         })
@@ -859,9 +866,95 @@ pub fn build_trade2_combined_stat_group(cf: &CombinedModFilter, force_count_mode
     }
 }
 
-/// Detects 2+ intrinsic modifiers on the same item sharing an identical underlying stat
-/// (e.g. Prefix + Suffix Attack Speed -> `46% increased Attack Speed` with `P + S1`, or
-/// Implicit + Explicit Resistance/Life/IIR -> `pseudo` or deduplicated `weight`/`count`).
+/// Accumulates real member rolls into disjoint cross-element `CombinedStatEntry` buckets,
+/// appending only independent `implicit` stats and NEVER duplicating `fractured`/`crafted`/`desecrated`
+/// on top of inclusive `explicit` entries. Returns the count of distinct active predicates present.
+fn accumulate_cross_family_members<F>(
+    item: &ParsedPoe2Item,
+    members: &[(usize, f64)],
+    entries: &mut Vec<CombinedStatEntry>,
+    map_explicit: F,
+) -> usize
+where
+    F: Fn(&str) -> Option<(&'static str, f64)>,
+{
+    let mut active_ids: HashSet<String> = HashSet::new();
+    for &(m_idx, _) in members {
+        let m = &item.mods[m_idx];
+        let roll = m.primary_value.map(f64::abs).filter(|v| v.is_finite() && *v > 0.0);
+        let skel = canonical_mod_skeleton(&m.text);
+        let skel_trim = skel.trim();
+        let norm_grp = normalize_domain_alias(&m.group);
+
+        if norm_grp == "implicit" {
+            if let Some(ref sid) = m.stat_id {
+                let w = map_explicit(skel_trim).map(|(_, w)| w).unwrap_or(1.0);
+                if let Some(existing) = entries.iter_mut().find(|e| e.id == *sid) {
+                    if let Some(add) = roll {
+                        existing.member_value = Some(round2(existing.member_value.unwrap_or(0.0) + add));
+                    }
+                } else {
+                    entries.push(CombinedStatEntry {
+                        id: sid.clone(),
+                        weight: w,
+                        label: m.stat_text.clone().unwrap_or_else(|| m.text.clone()),
+                        member_value: roll,
+                    });
+                }
+                active_ids.insert(sid.clone());
+                continue;
+            }
+        }
+
+        // Explicit, fractured, crafted, desecrated all aggregate onto the inclusive explicit ID.
+        if let Some((exp_id, _)) = map_explicit(skel_trim) {
+            if let Some(existing) = entries.iter_mut().find(|e| e.id == exp_id) {
+                if let Some(add) = roll {
+                    existing.member_value = Some(round2(existing.member_value.unwrap_or(0.0) + add));
+                }
+            }
+            active_ids.insert(exp_id.to_string());
+        }
+    }
+    active_ids.len().max(1)
+}
+
+fn format_source_label(group: &str) -> &'static str {
+    match normalize_domain_alias(group) {
+        "implicit" => "Implicit",
+        "explicit" => "Explicit",
+        "fractured" => "Fractured",
+        "crafted" => "Crafted",
+        "desecrated" => "Desecrated",
+        "rune" => "Rune",
+        "enchant" => "Enchant",
+        _ => "Mod",
+    }
+}
+
+fn looks_like_rarity_suppressor_text(lower: &str) -> bool {
+    lower.contains("rarity of items found")
+        && (lower.contains("other modifier")
+            || lower.contains("do not apply")
+            || lower.contains("cannot be increased")
+            || lower.contains("prevent")
+            || lower.contains("unaffected"))
+}
+
+fn looks_like_excluded_rarity_text(lower: &str) -> bool {
+    lower.contains("in this area")
+        || lower.contains("map boss")
+        || lower.contains("low life")
+        || lower.contains("per socket")
+        || lower.contains("critical")
+        || lower.contains("monster")
+}
+
+/// Detects verified multi-domain additive families (e.g. `Total Item Rarity`, exact 4-term
+/// `explicit + implicit + rune + enchant`) AND generic same-stat merges (`⟑`), summing signed
+/// scalar values once per distinct physical line, including runes & qualifying enchants, never
+/// adding synthetic explicit siblings or inventing pseudos, and withholding automatic totals
+/// whenever a suppressor or unresolved conflicting modifier is present.
 #[allow(dead_code)]
 pub fn synthesize_same_stat_merges(
     item: &ParsedPoe2Item,
@@ -877,66 +970,272 @@ fn synthesize_same_stat_merges_with_known_stats(
     slot: Poe2ItemSlot,
     known_stat_ids: Option<&HashSet<String>>,
 ) -> Vec<CombinedModFilter> {
-    let mut groups: BTreeMap<(String, bool), Vec<usize>> = BTreeMap::new();
+    let mut out = Vec::new();
+    let mut claimed_mod_indices: HashSet<usize> = HashSet::new();
+
+    // 1. Verified multi-domain additive families from `data/trade_stat_families.json`
+    //    (e.g. `item_rarity`: `stat_3917489142`). Even a single eligible roll offers Total search.
+    for fam in &get_stat_family_manifest().families {
+        let mut has_suppressor = false;
+        let mut has_unresolved_conflict = false;
+        let mut eligible: Vec<(usize, &ParsedItemMod, f64)> = Vec::new();
+        let mut family_touched: Vec<usize> = Vec::new();
+
+        for (idx, m) in item.mods.iter().enumerate() {
+            if m.group == "skill" {
+                continue;
+            }
+            let lower = m.text.to_ascii_lowercase();
+            if let Some(ref sid) = m.stat_id {
+                if is_family_suppressor_stat(fam, sid) {
+                    has_suppressor = true;
+                    family_touched.push(idx);
+                    continue;
+                }
+                if is_family_excluded_stat(fam, sid) {
+                    continue;
+                }
+                if let Some((_dom, suf)) = split_stat_domain_and_suffix(sid) {
+                    if suf == fam.suffix {
+                        family_touched.push(idx);
+                        let norm_grp = normalize_domain_alias(&m.group);
+                        let numeric_ok = matches!(
+                            m.value_capability,
+                            StatValueCapability::Numeric | StatValueCapability::NumericAndOption
+                        );
+                        if !numeric_ok
+                            || !fam
+                                .included_source_groups
+                                .iter()
+                                .any(|g| g.eq_ignore_ascii_case(norm_grp))
+                        {
+                            has_unresolved_conflict = true;
+                            continue;
+                        }
+                        if let Some(val) = m.primary_value.filter(|v| v.is_finite()) {
+                            eligible.push((idx, m, val));
+                        } else {
+                            has_unresolved_conflict = true;
+                        }
+                    }
+                }
+            } else if fam.id == "item_rarity" {
+                if looks_like_rarity_suppressor_text(&lower) {
+                    has_suppressor = true;
+                    family_touched.push(idx);
+                } else if lower.contains("rarity of items found")
+                    && !looks_like_excluded_rarity_text(&lower)
+                {
+                    // Unresolved or ambiguous unconditional rarity line -> withhold total.
+                    has_unresolved_conflict = true;
+                    family_touched.push(idx);
+                }
+            }
+        }
+
+        if has_suppressor || has_unresolved_conflict {
+            // Withhold automatic effective total and prevent fallback generic merge from firing.
+            for idx in family_touched {
+                claimed_mod_indices.insert(idx);
+            }
+            continue;
+        }
+        if eligible.is_empty() {
+            continue;
+        }
+
+        let total_value = round2(eligible.iter().map(|(_, _, v)| *v).sum::<f64>());
+        if eligible.len() == 1 && total_value <= 0.0 {
+            continue;
+        }
+
+        for &(idx, _, _) in &eligible {
+            claimed_mod_indices.insert(idx);
+        }
+
+        // Accumulate real per-domain rolls without manufacturing any missing domain values.
+        let mut domain_totals: BTreeMap<&str, (f64, bool)> = BTreeMap::new();
+        for &(_, m, v) in &eligible {
+            let norm_grp = normalize_domain_alias(&m.group);
+            let target_dom = if norm_grp == "explicit" || is_inclusive_explicit_domain(norm_grp) {
+                "explicit"
+            } else {
+                norm_grp
+            };
+            let entry = domain_totals.entry(target_dom).or_insert((0.0, false));
+            entry.0 = round2(entry.0 + v);
+            entry.1 = true;
+        }
+
+        let mut stat_entries: Vec<CombinedStatEntry> = Vec::with_capacity(fam.total_group_term_ids.len());
+        let mut distinct_active_domains: usize = 0;
+        for tid in &fam.total_group_term_ids {
+            let dom = split_stat_domain_and_suffix(tid).map(|(d, _)| d).unwrap_or("");
+            let real_val = domain_totals
+                .get(dom)
+                .filter(|(_, present)| *present)
+                .map(|(sum, _)| *sum);
+            if real_val.is_some() {
+                distinct_active_domains += 1;
+            }
+            stat_entries.push(CombinedStatEntry {
+                id: tid.clone(),
+                weight: 1.0,
+                label: format!("{} ({})", fam.display_template, format_source_label(dom)),
+                member_value: real_val.filter(|v| *v > 0.0),
+            });
+        }
+
+        let indices: Vec<usize> = eligible.iter().map(|(i, _, _)| *i).collect();
+        let members: Vec<&ParsedItemMod> = eligible.iter().map(|(_, m, _)| *m).collect();
+        let tier_label = build_merged_tier_label(&members);
+        let min_member = eligible
+            .iter()
+            .map(|(_, _, v)| v.abs())
+            .filter(|v| *v > 0.0)
+            .fold(f64::INFINITY, f64::min);
+        let parts_summary: Vec<String> = eligible
+            .iter()
+            .map(|(_, m, v)| format!("{}% {}", format_compact_num(*v), format_source_label(&m.group)))
+            .collect();
+
+        let display_text = if fam.id == "item_rarity" {
+            format!("{}% Total Item Rarity", format_compact_num(total_value))
+        } else {
+            format_merged_mod_text(&members, total_value)
+        };
+        let count_min = distinct_active_domains.clamp(1, stat_entries.len().max(1)) as u32;
+
+        out.push(CombinedModFilter {
+            id: format!("combined_{}", fam.id),
+            family: fam.id.clone(),
+            label: fam.label.clone(),
+            summary_text: display_text.clone(),
+            member_mod_indices: indices,
+            mode: "weight".to_string(),
+            count_min,
+            total_value,
+            min: if total_value > 0.0 {
+                Some(relax_filter_min(total_value, relax_pct))
+            } else {
+                None
+            },
+            max: None,
+            per_stat_min: if min_member.is_finite() {
+                Some(relax_filter_min(min_member, 0.15))
+            } else {
+                None
+            },
+            stat_entries,
+            enabled: false,
+            weight_score: 0.0,
+            value_reason: format!(
+                "{} ({})",
+                fam.label,
+                parts_summary.join(" + ")
+            ),
+            is_same_stat_merge: true,
+            merged_tier_label: tier_label,
+            merged_score_breakdown: None,
+            score_5: 0.0,
+            merged_display_text: Some(display_text),
+            single_stat_id: None,
+            pseudo_stat_id: None,
+        });
+    }
+
+    // 2. Generic same-stat merges (requires resolved numeric stat_id, exact suffix + scope
+    //    bucket, includes rune & qualifying enchant, withholds if unresolved conflict exists).
+    let mut unresolved_skels: HashSet<String> = HashSet::new();
     for (idx, m) in item.mods.iter().enumerate() {
-        if matches!(m.group.as_str(), "rune" | "skill") || m.primary_value.is_none() {
+        if claimed_mod_indices.contains(&idx) || m.group == "skill" {
+            continue;
+        }
+        if m.stat_id.is_none() {
+            let skel = canonical_mod_skeleton(&m.text);
+            if !skel.is_empty() && skel.contains('#') {
+                unresolved_skels.insert(skel);
+            }
+        }
+    }
+
+    let mut groups: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (idx, m) in item.mods.iter().enumerate() {
+        if claimed_mod_indices.contains(&idx) || m.group == "skill" {
+            continue;
+        }
+        let Some(ref sid) = m.stat_id else {
+            continue;
+        };
+        if !matches!(
+            m.value_capability,
+            StatValueCapability::Numeric | StatValueCapability::NumericAndOption
+        ) {
+            continue;
+        }
+        if m.primary_value.filter(|v| v.is_finite()).is_none() {
             continue;
         }
         let skel = canonical_mod_skeleton(&m.text);
-        if skel.is_empty() || !skel.contains('#') {
+        if skel.is_empty() || !skel.contains('#') || unresolved_skels.contains(&skel) {
             continue;
         }
-        groups.entry((skel, m.negated)).or_default().push(idx);
+        let Some((_, suf)) = split_stat_domain_and_suffix(sid) else {
+            continue;
+        };
+        groups.entry(suf.to_string()).or_default().push(idx);
     }
 
-    let mut out = Vec::new();
-    for ((skel, _), indices) in groups {
+    for (suffix, indices) in groups {
         if indices.len() < 2 {
             continue;
         }
         let members: Vec<&ParsedItemMod> = indices.iter().map(|&i| &item.mods[i]).collect();
+        let skel = canonical_mod_skeleton(&members[0].text);
 
-        let mut seen_ids: HashSet<String> = HashSet::new();
-        let mut stat_entries: Vec<CombinedStatEntry> = Vec::new();
         let mut raw_stat_ids: Vec<String> = Vec::new();
+        let mut raw_seen: HashSet<String> = HashSet::new();
         let mut member_groups: HashSet<&str> = HashSet::new();
-
-        // Pass 1: collect every member's actual `stat_id` and accumulate rolls only for true
-        // duplicate `stat_id`s (e.g., Prefix + Suffix Explicit Attack Speed).
         for m in &members {
-            member_groups.insert(m.group.as_str());
-            let roll = m.primary_value.map(f64::abs);
+            member_groups.insert(normalize_domain_alias(&m.group));
             if let Some(ref sid) = m.stat_id {
-                if seen_ids.insert(sid.clone()) {
+                if raw_seen.insert(sid.clone()) {
                     raw_stat_ids.push(sid.clone());
-                    stat_entries.push(CombinedStatEntry {
-                        id: sid.clone(),
-                        weight: 1.0,
-                        label: m.stat_text.clone().unwrap_or_else(|| m.text.clone()),
-                        member_value: roll,
-                    });
-                } else if let Some(existing) = stat_entries.iter_mut().find(|e| e.id == *sid) {
-                    if let (Some(prev), Some(add)) = (existing.member_value, roll) {
-                        existing.member_value = Some(round2(prev + add));
-                    }
                 }
             }
         }
-        // Pass 2: include `explicit_stat_id` siblings for fractured/desecrated/crafted members
-        // only when no explicit member already added that exact ID (prevents double-counting!).
+
+        let all_same_group = member_groups.len() == 1;
+        let pseudo_stat_id =
+            resolve_official_pseudo_stat(&skel, slot, known_stat_ids).map(str::to_string);
+
+        // Build disjoint non-overlapping Trade2 `stat_entries` (NEVER add both `explicit.<suf>`
+        // and `fractured|crafted|desecrated.<suf>` in one weighted group!).
+        let mut stat_entries: Vec<CombinedStatEntry> = Vec::new();
         for m in &members {
-            if !matches!(m.group.as_str(), "fractured" | "desecrated" | "crafted") {
+            let Some(ref sid) = m.stat_id else {
                 continue;
-            }
-            if let Some(ref eid) = m.explicit_stat_id {
-                if seen_ids.insert(eid.clone()) {
-                    stat_entries.push(CombinedStatEntry {
-                        id: eid.clone(),
-                        weight: 1.0,
-                        label: m.stat_text.clone().unwrap_or_else(|| m.text.clone()),
-                        member_value: m.primary_value.map(f64::abs),
-                    });
+            };
+            let norm_grp = normalize_domain_alias(&m.group);
+            let roll = m.primary_value.map(f64::abs);
+            let effective_id = if !all_same_group && is_inclusive_explicit_domain(norm_grp) {
+                m.explicit_stat_id.as_deref().unwrap_or(sid.as_str())
+            } else {
+                sid.as_str()
+            };
+            if let Some(existing) = stat_entries.iter_mut().find(|e| e.id == effective_id) {
+                if let (Some(prev), Some(add)) = (existing.member_value, roll) {
+                    existing.member_value = Some(round2(prev + add));
+                } else if existing.member_value.is_none() {
+                    existing.member_value = roll;
                 }
+            } else {
+                stat_entries.push(CombinedStatEntry {
+                    id: effective_id.to_string(),
+                    weight: 1.0,
+                    label: m.stat_text.clone().unwrap_or_else(|| m.text.clone()),
+                    member_value: roll,
+                });
             }
         }
         if stat_entries.is_empty() {
@@ -953,16 +1252,8 @@ fn synthesize_same_stat_merges_with_known_stats(
         let display_text = format_merged_mod_text(&members, total_value);
         let tier_label = build_merged_tier_label(&members);
 
-        // 1. Prefer official live PoE 2 `pseudo.pseudo_*` stat whenever available (works for BOTH
-        //    logged-in and anonymous users with 0 complexity overhead and covers Implicit + Explicit!).
-        let pseudo_stat_id =
-            resolve_official_pseudo_stat(&skel, slot, known_stat_ids).map(str::to_string);
-
-        // 2. STRICT GUARD: Never collapse cross-group merges (e.g. `implicit + explicit`) onto a
-        //    single non-pseudo `implicit.stat_*` or `explicit.stat_*`! Only set a non-pseudo
-        //    `single_stat_id` when EVERY merged member shares the exact same Trade2 stat group AND
-        //    the exact same `stat_id` (e.g. Prefix + Suffix Explicit Attack Speed).
-        let all_same_group = member_groups.len() == 1;
+        // Only set a non-pseudo `single_stat_id` when EVERY merged member shares the exact same
+        // Trade2 stat group AND the exact same `stat_id` (e.g. Prefix + Suffix Explicit Attack Speed).
         let single_stat_id = if let Some(ref pid) = pseudo_stat_id {
             Some(pid.clone())
         } else if all_same_group && raw_stat_ids.len() == 1 {
@@ -971,11 +1262,17 @@ fn synthesize_same_stat_merges_with_known_stats(
             None
         };
 
-        let slug = base_stat_slug(raw_stat_ids.first().map(String::as_str).unwrap_or(&skel));
+        let domain_tag = if all_same_group {
+            member_groups.iter().next().copied().unwrap_or("same")
+        } else {
+            "multi"
+        };
+        let slug = stable_merge_slug(domain_tag, &suffix);
         let parts_summary: Vec<String> = members
             .iter()
             .filter_map(|m| m.primary_value.map(format_compact_num))
             .collect();
+        let count_min = stat_entries.len().max(1) as u32;
 
         out.push(CombinedModFilter {
             id: format!("merge_same_{slug}"),
@@ -984,7 +1281,7 @@ fn synthesize_same_stat_merges_with_known_stats(
             summary_text: display_text.clone(),
             member_mod_indices: indices.clone(),
             mode: "weight".to_string(),
-            count_min: indices.len() as u32,
+            count_min,
             total_value,
             min: Some(relax_filter_min(total_value, relax_pct)),
             max: None,
@@ -1010,16 +1307,16 @@ fn synthesize_same_stat_merges_with_known_stats(
             pseudo_stat_id,
         });
     }
+    let _ = find_family_by_id;
     out
 }
 
-fn base_stat_slug(stat_id: &str) -> String {
-    let tail = stat_id.split('.').next_back().unwrap_or(stat_id);
-    let clean: String = tail
+fn stable_merge_slug(domain_tag: &str, suffix: &str) -> String {
+    let clean: String = suffix
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect();
-    if clean.len() > 36 { clean[..36].to_string() } else { clean }
+    format!("{domain_tag}_{clean}")
 }
 
 fn build_merged_tier_label(members: &[&ParsedItemMod]) -> Option<String> {
@@ -1117,15 +1414,34 @@ fn format_compact_num(v: f64) -> String {
     }
 }
 
-/// Returns true if a GGG error string indicates unauthenticated `weight` query rejection
-/// (live GGG Trade2 returns `code: 2` + `"Query is too complex... Logging in will increase this limit."`
-/// whenever an anonymous request includes a `weight` stat group).
+/// Returns true ONLY for genuine authentication/login-required errors (NOT plain signed-in
+/// query complexity errors, network timeouts, or 429 rate limits).
 pub fn is_unauth_weight_rejection(err_msg: &str) -> bool {
+    is_genuine_auth_trade_error(err_msg, false)
+}
+
+pub fn is_genuine_auth_trade_error(err_msg: &str, has_session_cookie: bool) -> bool {
     let lower = err_msg.to_ascii_lowercase();
-    (lower.contains("\"code\":2") || lower.contains("code: 2") || lower.contains("code\": 2"))
-        || lower.contains("logging in will increase this limit")
-        || lower.contains("too complex")
-        || (lower.contains("weighted") && (lower.contains("logged in") || lower.contains("sign in")))
+    let explicit_http_auth = lower.contains("(401)")
+        || lower.contains("http 401")
+        || lower.contains("unauthorized")
+        || lower.contains("invalid session")
+        || lower.contains("session expired");
+    if explicit_http_auth {
+        return true;
+    }
+    if has_session_cookie {
+        // When already signed in, GGG's `code: 2` / "Query is too complex" is a complexity limit,
+        // NOT a missing login!
+        return false;
+    }
+    lower.contains("logging in will increase this limit")
+        || lower.contains("requires authentication")
+        || lower.contains("authentication required")
+        || (lower.contains("weighted")
+            && (lower.contains("logged in")
+                || lower.contains("sign in")
+                || lower.contains("auth")))
 }
 
 fn weight_to_score_5(weight: f64) -> f64 {
@@ -1341,16 +1657,21 @@ Item Level: 82
             "Cross-group implicit+explicit fallback must NEVER collapse onto single explicit stat"
         );
 
-        // Verified Trade2 weight schema: 2 deduplicated filters with weight 1
+        // Verified Trade2 Total Item Rarity weight schema: exact 4 disjoint terms
+        // (explicit inclusive + implicit + rune + enchant, never adding fractured/crafted/desecrated).
         let weight_json = build_trade2_combined_stat_group(iir_merge, false);
         assert_eq!(weight_json["type"], "weight");
         assert_eq!(weight_json["value"]["min"], 36.0);
         let wf = weight_json["filters"].as_array().unwrap();
-        assert_eq!(wf.len(), 2);
-        assert_eq!(wf[0]["id"], "implicit.stat_3917489142");
+        assert_eq!(wf.len(), 4);
+        assert_eq!(wf[0]["id"], "explicit.stat_3917489142");
         assert_eq!(wf[0]["value"]["weight"], 1.0);
-        assert_eq!(wf[1]["id"], "explicit.stat_3917489142");
+        assert_eq!(wf[1]["id"], "implicit.stat_3917489142");
         assert_eq!(wf[1]["value"]["weight"], 1.0);
+        assert_eq!(wf[2]["id"], "rune.stat_3917489142");
+        assert_eq!(wf[2]["value"]["weight"], 1.0);
+        assert_eq!(wf[3]["id"], "enchant.stat_3917489142");
+        assert_eq!(wf[3]["value"]["weight"], 1.0);
 
         // Anonymous count fallback MUST scale proportionally (15 * 0.9 = 13 <= 15; 25 * 0.9 = 22 <= 25),
         // NEVER uniformly dividing 36 / 2 = 18 (which would exceed Gold Ring's 15% implicit cap!).
@@ -1358,11 +1679,11 @@ Item Level: 82
         assert_eq!(count_json["type"], "count");
         assert_eq!(count_json["value"]["min"], 2);
         let cf = count_json["filters"].as_array().unwrap();
-        assert_eq!(cf.len(), 2);
-        let impl_min = cf[0]["value"]["min"].as_f64().unwrap();
-        let expl_min = cf[1]["value"]["min"].as_f64().unwrap();
-        assert_eq!(impl_min, 13.0, "implicit min must be floor(15 * 36/40) = 13 <= 15");
+        assert_eq!(cf.len(), 4);
+        let expl_min = cf[0]["value"]["min"].as_f64().unwrap();
+        let impl_min = cf[1]["value"]["min"].as_f64().unwrap();
         assert_eq!(expl_min, 22.0, "explicit min must be floor(25 * 36/40) = 22 <= 25");
+        assert_eq!(impl_min, 13.0, "implicit min must be floor(15 * 36/40) = 13 <= 15");
 
         // Verify live GGG unauthenticated code:2 error message triggers fallback cleanly
         assert!(is_unauth_weight_rejection(

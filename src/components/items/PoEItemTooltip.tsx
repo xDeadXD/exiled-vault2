@@ -1,6 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { PoEItemNameplate } from "@/components/items/PoEItemNameplate";
+import { PoEItemSeparator } from "./PoEItemSeparator";
+import { orderedModifiers } from "@/lib/priceCheckTooltip";
 import { parseRichItemJson } from "@/lib/clipboardParser";
 import type { RichItemMetadata } from "@/types/app";
 
@@ -51,7 +53,7 @@ const RARITY_STYLES: Record<
   Normal: {
     border: "#5A5247",
     headerBg: "linear-gradient(180deg, #24211D 0%, #181613 100%)",
-    titleColor: "#C8C8C8",
+    titleColor: "#FFFFFF",
     barGradient: "linear-gradient(90deg, transparent, #7A7063, transparent)",
   },
 };
@@ -69,7 +71,7 @@ export function rarityTextClass(rarity: string): string {
     case "Gem":
       return "text-[#1BA29B]";
     default:
-      return "text-[#C8C8C8]";
+      return "text-[#FFFFFF]";
   }
 }
 
@@ -88,7 +90,7 @@ function renderTooltipProperty(raw: string) {
           if (m) {
             const val = values[Number(m[1])] ?? "";
             return (
-              <span key={idx} className={isAugmented ? "text-[#8888FF]" : "text-[#C8C8C8]"}>
+              <span key={idx} className={isAugmented ? "text-[#8888FF]" : "text-[#FFFFFF]"}>
                 {val}
               </span>
             );
@@ -107,7 +109,7 @@ function renderTooltipProperty(raw: string) {
       return (
         <>
           <span>{label} </span>
-          <span className={isAugmented ? "text-[#8888FF]" : "text-[#C8C8C8]"}>
+          <span className={isAugmented ? "text-[#8888FF]" : "text-[#FFFFFF]"}>
             {cleanVal}
           </span>
         </>
@@ -119,7 +121,7 @@ function renderTooltipProperty(raw: string) {
 
 /**
  * Authentic Path of Exile 2 hover item tooltip rendered with Fontin SmallCaps and exact
- * PoE2DB/PoB2 hex colors (`#7F7F7F`, `#C8C8C8`, `#8888FF`, `#B8DAF2`, `#A29162`, `#60C060`, `#D20000`).
+ * PoE2DB/PoB2 hex colors (`#7F7F7F`, `#FFFFFF`, `#8888FF`, `#B8DAF2`, `#A29162`, `#60C060`, `#D20000`).
  */
 export function PoEItemTooltip({
   name,
@@ -142,7 +144,7 @@ export function PoEItemTooltip({
     const el = triggerRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const tooltipW = 352;
+    const tooltipW = Math.min(352, window.innerWidth - 24);
     const tooltipH = measuredHeight ?? 340;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
@@ -188,16 +190,47 @@ export function PoEItemTooltip({
         ? baseType
         : "";
 
-  const hasMods = Boolean(
-    meta &&
-      (meta.enchantMods.length > 0 ||
-        meta.runeMods.length > 0 ||
-        meta.implicitMods.length > 0 ||
-        meta.fracturedMods.length > 0 ||
-        meta.explicitMods.length > 0 ||
-        meta.craftedMods.length > 0 ||
-        meta.desecratedMods.length > 0),
-  );
+  const state = meta?.tooltipState;
+  const frame = { name: displayName, baseType: displayBase, rarity, state, itemClass: meta?.itemClass };
+  const legacy = meta ? [
+    ["enchant", meta.enchantMods], ["rune", meta.runeMods], ["implicit", meta.implicitMods],
+    ["fractured", meta.fracturedMods], ["explicit", meta.explicitMods], ["desecrated", meta.desecratedMods],
+    ["crafted", meta.craftedMods],
+  ] as const : [];
+  const mods = orderedModifiers(state?.displayMods?.length ? state.displayMods :
+    legacy.flatMap(([group, lines]) => lines.map(text => ({ group, text }))));
+  const properties = meta?.properties.filter(t => !state?.veiledLines?.includes(t) && !/^(?:twice corrupted|corrupted|sanctified|mirrored|unidentified|fractured item)/i.test(t)) ?? [];
+  const status = new Set(meta?.properties.filter(t => /^(?:sanctified|mirrored|unidentified|fractured item)/i.test(t)));
+  if (state?.sanctified) status.add("Sanctified");
+  if (state?.fractured) status.add("Fractured Item");
+  const blocks: React.ReactNode[] = [];
+  if (meta && (properties.length || meta.itemLevel || meta.stackSize > 1)) {
+    blocks.push(<div className="text-[#7F7F7F]">
+      {properties.map((prop, i) => <div key={i}>{renderTooltipProperty(prop)}</div>)}
+      {meta.stackSize > 1 && !properties.some(p => /^Stack Size/i.test(p)) &&
+        <div>Stack Size: <span className="text-white">{meta.stackSize}{meta.maxStackSize ? "/" + meta.maxStackSize : ""}</span></div>}
+      {meta.itemLevel != null && !properties.some(p => /^Item Level/i.test(p)) &&
+        <div>Item Level: <span className="text-white">{meta.itemLevel}</span></div>}
+    </div>);
+  }
+  if (meta?.requirements.length) blocks.push(<div className="text-[#7F7F7F]">Requires: <span className="text-white">{meta.requirements.join(", ")}</span></div>);
+  for (const section of ["skills", "runes", "implicit", "affixes"]) {
+    const rows = mods.filter(m => m.section === section);
+    if (rows.length) blocks.push(<div>{rows.map(({ mod, index, color }) =>
+      <div key={index} style={{ color, whiteSpace: "pre-line" }}>{mod.text}</div>)}</div>);
+  }
+  if (state?.veiledLines?.length) blocks.push(<div className="text-[#60C060]">{state.veiledLines.join(" ")}</div>);
+  if (state?.descriptions?.length) blocks.push(<div className="text-[#8888FF]">{state.descriptions.join(" ")}</div>);
+  if (meta?.corrupted || status.size) blocks.push(<div>
+    {meta?.corrupted && <div className="text-[#D20000]">
+      {meta.properties.some(p => /^Twice Corrupted/i.test(p)) ? "Twice Corrupted" : "Corrupted"}
+    </div>}
+    {[...status].map(t => <div key={t} style={{ color: /fractured/i.test(t) ? "#A29162" : /unidentified/i.test(t) ? "#C45246" : "#EDE5D5" }}>{t}</div>)}
+  </div>);
+  if (meta?.flavourText.length) blocks.push(<div className="italic text-[#AF6025]">{meta.flavourText.map((t,i) => <div key={i}>{t}</div>)}</div>);
+  if (state?.instructions?.length) blocks.push(<div className="italic text-[#7F7F7F]">{state.instructions.join(" ")}</div>);
+  if (meta?.note) blocks.push(<div className="font-sans text-[11px] text-[#AA9E82]">{meta.note}</div>);
+  if (!blocks.length) blocks.push(<div className="text-[#7F7F7F]">{rarity} · {meta?.category || "Path of Exile 2 Item"}</div>);
 
   return (
     <div
@@ -208,6 +241,8 @@ export function PoEItemTooltip({
         setOpen(true);
       }}
       onMouseLeave={() => setOpen(false)}
+      onFocus={() => { updatePosition(); setOpen(true); }}
+      onBlur={() => setOpen(false)}
     >
       {children}
 
@@ -222,181 +257,11 @@ export function PoEItemTooltip({
               top: `${pos.top}px`,
               borderColor: style.border,
             }}
-            className="font-poe pointer-events-none fixed z-[999] max-h-[calc(100vh-24px)] w-[352px] overflow-hidden rounded-[4px] border bg-[#0C0B09]/[0.97] text-center font-normal tracking-normal shadow-[0_18px_42px_rgba(0,0,0,0.92)]"
+            className="font-poe pointer-events-none fixed z-[999] max-h-[calc(100vh-24px)] w-[352px] max-w-[calc(100vw-24px)] overflow-hidden rounded-[4px] border bg-[#0C0B09]/[0.97] text-center font-normal tracking-normal shadow-[0_18px_42px_rgba(0,0,0,0.92)]"
           >
-            {/* Authentic 3-Part PoE 2 Rarity Nameplate */}
-            <PoEItemNameplate
-              name={displayName}
-              baseType={displayBase}
-              rarity={rarity}
-              compact
-              className="rounded-none border-x-0 border-t-0"
-            />
-
-            <div className="flex flex-col gap-1.5 px-3.5 py-2.5 text-[14.5px] leading-[1.18]">
-              {/* Properties & Item Level */}
-              {(meta?.properties.length || meta?.itemLevel || (meta && meta.stackSize > 1)) && (
-                <div className="flex flex-col gap-0.5 text-[#7F7F7F]">
-                  {meta?.properties.map((prop, i) => (
-                    <div key={`p-${i}`}>{renderTooltipProperty(prop)}</div>
-                  ))}
-                  {meta &&
-                    meta.stackSize > 1 &&
-                    !meta.properties.some((p) => p.startsWith("Stack Size")) && (
-                      <div>
-                        Stack Size:{" "}
-                        <span className="text-[#C8C8C8]">
-                          {meta.stackSize}
-                          {meta.maxStackSize ? `/${meta.maxStackSize}` : ""}
-                        </span>
-                      </div>
-                    )}
-                  {meta?.itemLevel && (
-                    <div>
-                      Item Level: <span className="text-[#C8C8C8]">{meta.itemLevel}</span>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Requirements */}
-              {meta && meta.requirements.length > 0 && (
-                <>
-                  <div className="my-0.5 h-px w-full" style={{ background: style.barGradient }} />
-                  <div className="text-[14px] text-[#7F7F7F]">
-                    Requires{" "}
-                    <span className="text-[#C8C8C8]">{meta.requirements.join(", ")}</span>
-                  </div>
-                </>
-              )}
-
-              {/* Enchant / Rune / Implicit Mods */}
-              {meta &&
-                (meta.enchantMods.length > 0 ||
-                  meta.runeMods.length > 0 ||
-                  meta.implicitMods.length > 0) && (
-                  <>
-                    <div
-                      className="my-0.5 h-px w-full"
-                      style={{ background: style.barGradient }}
-                    />
-                    <div className="flex flex-col gap-0.5">
-                      {meta.enchantMods.map((m, i) => (
-                        <div key={`en-${i}`} className="text-[#B8DAF2]">
-                          {m}
-                        </div>
-                      ))}
-                      {meta.runeMods.map((m, i) => {
-                        const isBonded = m.toLowerCase().startsWith("bonded:");
-                        return (
-                          <div
-                            key={`rn-${i}`}
-                            className={isBonded ? "text-[#B8DAF2]" : "text-[#C8C8C8]"}
-                          >
-                            {m}
-                          </div>
-                        );
-                      })}
-                      {meta.implicitMods.map((m, i) => (
-                        <div key={`im-${i}`} className="text-[#8888FF]">
-                          {m}
-                        </div>
-                      ))}
-                    </div>
-                  </>
-                )}
-
-              {/* Main Modifiers (Fractured #A29162, Explicit #8888FF, Crafted #B8DAF2, Desecrated #60C060) */}
-              {meta &&
-                (meta.fracturedMods.length > 0 ||
-                  meta.explicitMods.length > 0 ||
-                  meta.craftedMods.length > 0 ||
-                  meta.desecratedMods.length > 0) && (
-                  <>
-                    <div
-                      className="my-0.5 h-px w-full"
-                      style={{ background: style.barGradient }}
-                    />
-                    <div className="flex flex-col gap-0.5">
-                      {meta.fracturedMods.map((m, i) => (
-                        <div
-                          key={`fr-${i}`}
-                          className="flex items-center justify-center gap-1.5 text-[#A29162]"
-                        >
-                          <span className="font-sans inline-flex h-[14px] w-[14px] shrink-0 items-center justify-center rounded-[2px] border border-[#7A6940] bg-[#221D13] text-[9px] font-bold text-[#A29162]">
-                            F
-                          </span>
-                          <span>{m}</span>
-                        </div>
-                      ))}
-                      {meta.explicitMods.map((m, i) => (
-                        <div key={`ex-${i}`} className="text-[#8888FF]">
-                          {m}
-                        </div>
-                      ))}
-                      {meta.craftedMods.map((m, i) => (
-                        <div
-                          key={`cr-${i}`}
-                          className="flex items-center justify-center gap-1.5 text-[#B8DAF2]"
-                        >
-                          <span className="font-sans inline-flex h-[14px] w-[14px] shrink-0 items-center justify-center rounded-[2px] border border-[#5280A6] bg-[#14202C] text-[9px] font-bold text-[#B8DAF2]">
-                            C
-                          </span>
-                          <span>{m}</span>
-                        </div>
-                      ))}
-                      {meta.desecratedMods.map((m, i) => (
-                        <div
-                          key={`ds-${i}`}
-                          className="flex items-center justify-center gap-1.5 text-[#60C060]"
-                        >
-                          <span className="font-sans inline-flex h-[14px] w-[14px] shrink-0 items-center justify-center rounded-[2px] border border-[#3E7E3E] bg-[#132213] text-[9px] font-bold text-[#60C060]">
-                            D
-                          </span>
-                          <span>{m}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </>
-                )}
-
-              {!hasMods && !meta?.properties.length && (
-                <div className="text-[13px] text-[#7F7F7F]">
-                  {rarity} - {meta?.category || "Path of Exile 2 Item"}
-                </div>
-              )}
-
-              {/* Corrupted / Twice Corrupted Status */}
-              {meta?.corrupted && (
-                <>
-                  <div className="my-0.5 h-px w-full" style={{ background: style.barGradient }} />
-                  <div className="text-[#D20000]">
-                    {meta.properties.some((p) => p.toLowerCase() === "twice corrupted")
-                      ? "Twice Corrupted"
-                      : "Corrupted"}
-                  </div>
-                </>
-              )}
-
-              {/* Flavour Text */}
-              {meta && meta.flavourText.length > 0 && (
-                <>
-                  <div className="my-0.5 h-px w-full" style={{ background: style.barGradient }} />
-                  <div className="space-y-0.5 text-[13.5px] italic text-[#AF6025]">
-                    {meta.flavourText.map((line, i) => (
-                      <div key={`fl-${i}`}>{line}</div>
-                    ))}
-                  </div>
-                </>
-              )}
-
-              {/* Trade Note */}
-              {meta?.note && (
-                <>
-                  <div className="my-0.5 h-px w-full" style={{ background: style.barGradient }} />
-                  <div className="font-sans text-[11px] text-[#AA9E82]">{meta.note}</div>
-                </>
-              )}
+            <PoEItemNameplate {...frame} compact className="rounded-none border-x-0 border-t-0" />
+            <div className="flex flex-col px-3 py-1 text-[14.5px] leading-[1.18]">
+              {blocks.map((node, i) => <Fragment key={i}>{i > 0 && <PoEItemSeparator item={frame} />}{node}</Fragment>)}
             </div>
           </div>,
           document.body,

@@ -73,12 +73,9 @@ const SEVERITY_META: Record<
 interface PropertyFieldDef {
   key: string;
   label: string;
-  unit: string;
   domainHint: string;
   minKey: WaystoneBoundKey;
   maxKey: WaystoneBoundKey;
-  minPlaceholder: string;
-  maxPlaceholder: string;
   supportsZeroAll: boolean;
 }
 
@@ -86,78 +83,57 @@ const WAYSTONE_PROPERTY_FIELDS: readonly PropertyFieldDef[] = [
   {
     key: "tier",
     label: "Waystone Tier",
-    unit: "",
     domainHint: "1–16",
     minKey: "minTier",
     maxKey: "maxTier",
-    minPlaceholder: "15",
-    maxPlaceholder: "16",
     supportsZeroAll: false,
   },
   {
     key: "revives",
     label: "Revives Available",
-    unit: "",
     domainHint: "0–6",
     minKey: "minRevives",
     maxKey: "maxRevives",
-    minPlaceholder: "0",
-    maxPlaceholder: "6",
     supportsZeroAll: true,
   },
   {
     key: "iir",
     label: "Item Rarity %",
-    unit: "%",
     domainHint: "0–999",
     minKey: "minIir",
     maxKey: "maxIir",
-    minPlaceholder: "80",
-    maxPlaceholder: "200",
     supportsZeroAll: true,
   },
   {
     key: "packSize",
     label: "Pack Size %",
-    unit: "%",
     domainHint: "0–999",
     minKey: "minPackSize",
     maxKey: "maxPackSize",
-    minPlaceholder: "20",
-    maxPlaceholder: "40",
     supportsZeroAll: true,
   },
   {
     key: "monsterRarity",
     label: "Monster Rarity %",
-    unit: "%",
     domainHint: "0–999",
     minKey: "minMonsterRarity",
     maxKey: "maxMonsterRarity",
-    minPlaceholder: "20",
-    maxPlaceholder: "100",
     supportsZeroAll: true,
   },
   {
     key: "monsterEffectiveness",
     label: "Monster Effectiveness %",
-    unit: "%",
     domainHint: "0–999",
     minKey: "minMonsterEffectiveness",
     maxKey: "maxMonsterEffectiveness",
-    minPlaceholder: "15",
-    maxPlaceholder: "60",
     supportsZeroAll: true,
   },
   {
     key: "waystoneChance",
     label: "Waystone Drop Chance %",
-    unit: "%",
     domainHint: "0–999",
     minKey: "minWaystoneChance",
     maxKey: "maxWaystoneChance",
-    minPlaceholder: "80",
-    maxPlaceholder: "250",
     supportsZeroAll: true,
   },
 ] as const;
@@ -504,7 +480,7 @@ export function WaystoneRegexPanel() {
   };
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="poe-waystone flex flex-col gap-4">
       {/* Top Compiled Search Output & 250-char Meter */}
       <PoePanel variant="recessed" className="poe-card">
         <div className="poe-strip flex flex-wrap items-center justify-between gap-3">
@@ -671,20 +647,13 @@ export function WaystoneRegexPanel() {
       </PoePanel>
 
       {/* Main 2-Column Workspace: Builder Left + Saved Presets Right */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_316px]">
+      <div className="poe-waystone-tools grid gap-4">
         {/* Left: 7-Property Min/Max Grid, Statuses, Live Tester & Grouped Modifiers */}
         <div className="flex min-w-0 flex-col gap-4">
           {/* 7 PoE 2 Waystone Properties [Min] – [Max] + Status Toggles + Custom Tokens */}
-          <PoePanel variant="recessed" className="poe-card">
-            <div className="poe-strip mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <h3 className="text-[13px] font-semibold text-[#EDE5D5]">
-                  Waystone Properties (Min – Max)
-                </h3>
-                <span className="text-[11px] text-[#857C6E]">
-                  Explicit 0 supported (e.g. 0 Revives or ≤0% Rarity)
-                </span>
-              </div>
+          <PoePanel variant="recessed" className="poe-card poe-waystone-fields">
+            <div className="poe-strip mb-1 flex items-center justify-between">
+              <h3 className="font-poe text-[15px] text-[#EDE5D5]">Waystone Properties</h3>
               <PoeButton
                 type="button"
                 size="xs"
@@ -717,64 +686,40 @@ export function WaystoneRegexPanel() {
                   compileErrorsByField[prop.key] ||
                   null;
 
+                const hintId = `waystone-${prop.key}-hint`;
                 return (
-                  <div
-                    key={prop.key}
-                    className={`poe-inset flex flex-col gap-1.5 border p-2 ${
-                      pairErr ? "border-[#7A3131]" : "border-[#2A251F]"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span className="truncate text-[11px] font-medium text-[#EDE5D5]">
-                        {prop.label}{" "}
-                        <span className="font-normal text-[#857C6E]">({prop.domainHint})</span>
-                      </span>
-                      <div className="flex shrink-0 items-center gap-1">
-                        {zeroAll && (
-                          <span className="text-[10px] text-[#A48B62]">0+ (all)</span>
-                        )}
-                        {hasPairInput && (
-                          <PoeButton
-                            type="button"
-                            size="xs"
-                            variant="ghost"
-                            aria-label={`Clear ${prop.label}`}
-                            onClick={() => void clearPropertyPair(prop.minKey, prop.maxKey)}
-                            className="h-[20px] px-1 text-[10px]"
-                          >
-                            Clear
-                          </PoeButton>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      <PoeInputWell
-                        type="text"
-                        inputMode="numeric"
-                        aria-label={`${prop.label} Min`}
-                        placeholder={`Min (${prop.minPlaceholder})`}
-                        value={minDraft}
-                        onChange={(e) => void setBoundDraft(prop.minKey, e.target.value)}
-                        className="poe-field h-[28px] min-w-0 flex-1 tabular-nums"
-                      />
-                      <span className="text-[11px] text-[#857C6E]">–</span>
-                      <PoeInputWell
-                        type="text"
-                        inputMode="numeric"
-                        aria-label={`${prop.label} Max`}
-                        placeholder={`Max (${prop.maxPlaceholder})`}
-                        value={maxDraft}
-                        onChange={(e) => void setBoundDraft(prop.maxKey, e.target.value)}
-                        className="poe-field h-[28px] min-w-0 flex-1 tabular-nums"
-                      />
-                    </div>
-
-                    {pairErr && (
-                      <div role="alert" className="text-[10.5px] leading-snug text-[#F08C8C]">
-                        {pairErr}
-                      </div>
+                  <div key={prop.key} className="poe-waystone-bound" data-invalid={Boolean(pairErr)}>
+                    <span title={prop.domainHint}>
+                      {prop.label}
+                      {zeroAll && <small className="ml-1 text-[#BBA170]">0+ (all)</small>}
+                    </span>
+                    {(["Min", "Max"] as const).map((side) => {
+                      const key = side === "Min" ? prop.minKey : prop.maxKey;
+                      return (
+                        <PoeInputWell
+                          key={key}
+                          type="text"
+                          inputMode="numeric"
+                          aria-label={`${prop.label} ${side}`}
+                          aria-invalid={Boolean(pairErr)}
+                          aria-describedby={hintId}
+                          placeholder={side}
+                          title={prop.domainHint}
+                          value={boundDrafts[key]}
+                          onChange={(e) => void setBoundDraft(key, e.target.value)}
+                        />
+                      );
+                    })}
+                    {hasPairInput && (
+                      <button type="button" aria-label={`Clear ${prop.label}`}
+                        onClick={() => void clearPropertyPair(prop.minKey, prop.maxKey)}>
+                        <X size={13} />
+                      </button>
                     )}
+                    <span id={hintId} role={pairErr ? "alert" : undefined}
+                      className={pairErr ? "col-span-full text-[#F08C8C]" : "sr-only"}>
+                      {pairErr || prop.domainHint}
+                    </span>
                   </div>
                 );
               })}

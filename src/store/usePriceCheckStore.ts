@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import {
   hasExtraAugmentSockets,
+  rebuildRichMeta,
   isValueBearingBaseType,
   relaxFilterMax,
   relaxFilterMin,
@@ -29,6 +30,7 @@ import type {
   PriceCheckSaleMode,
   PriceCheckSearchResponse,
   QuickValuation,
+  StatAlternativeMatch,
   UnidentifiedUniqueCandidate,
   WaystoneDangerReport,
 } from "@/types/app";
@@ -50,6 +52,10 @@ export const TOGGLE_AUTO_SEARCH_DEBOUNCE_MS = 550;
 export const RANGE_AUTO_SEARCH_DEBOUNCE_MS = 750;
 
 interface PriceCheckStoreState {
+  capabilities: { supportedMiscFilters?: string[]; supportedMapFilters?: string[] };
+  draftEpoch: number;
+  pendingDrafts: ReadonlySet<string>;
+  setDraftPending: (id: string, pending: boolean, epoch: number) => void;
   activeLeague: string;
   requestId: string | null;
   candidatesRevision: number;
@@ -112,6 +118,10 @@ interface PriceCheckStoreState {
     autoSearchDelayMs?: number | null,
   ) => void;
   toggleCombinedMod: (combinedId: string) => void;
+  toggleAmbiguousMatchEither: (
+    modIndex: number,
+    alternatives: StatAlternativeMatch[],
+  ) => void;
   updateCombinedMod: (
     combinedId: string,
     patch: Partial<CombinedModFilter>,
@@ -223,21 +233,43 @@ function buildModIndexMaps(
   return { modIdxToFilterIdx, modIdxToFracturedTwinIdx, filterIdxToModIdx };
 }
 
-function effectiveCombined(row: CombinedModFilter, signedIn: boolean): CombinedModFilter {
+function effectiveCombined(row: CombinedModFilter): CombinedModFilter {
+  const available = Math.max(
+    1,
+    new Set(row.statEntries.map((entry) => entry.id.trim()).filter(Boolean)).size,
+  );
   if (row.pseudoStatId?.trim() || (row.isSameStatMerge && row.singleStatId?.trim())) {
-    return { ...row, mode: "weight" };
+    return {
+      ...row,
+      mode: "weight",
+      countMin: Math.max(1, Math.min(available, Math.round(row.countMin || 1))),
+    };
   }
-  if (signedIn && row.mode !== "count") return row;
-  const available = new Set(row.statEntries.map((entry) => entry.id).filter(Boolean)).size;
+  // Keep authored intent (mode, min, max) independent of sign-in state; only clamp countMin
+  // to distinct active disjoint predicates.
   return {
-    ...row, mode: "count", min: null, max: null,
-    countMin: Math.max(1, Math.min(available, Math.round(row.countMin))),
+    ...row,
+    mode: row.mode === "count" ? "count" : "weight",
+    countMin: Math.max(1, Math.min(available, Math.round(row.countMin || 1))),
   };
+}
+
+function requiresSignedInWeight(row: CombinedModFilter): boolean {
+  if (row.mode === "count") return false;
+  if (row.pseudoStatId?.trim()) return false;
+  if (row.isSameStatMerge && row.singleStatId?.trim()) return false;
+  return row.statEntries.length > 0;
 }
 
 function clearNumericProperties(f: PriceCheckFilterState): PriceCheckFilterState {
   return {
     ...f,
+    minGemLevel: null,
+    maxGemLevel: null,
+    minGemSockets: null,
+    maxGemSockets: null,
+    sanctified: "any",
+    mirrored: "any",
     minItemLevel: null,
     maxItemLevel: null,
     minRequiresLevel: null,
@@ -369,12 +401,13 @@ function applyScoredSelections(
         if (twinIdx !== undefined) coveredFilterIndices.add(twinIdx);
       }
     }
-    if (c.mode === "count") {
-      const perStatMin = c.perStatMin !== null && relaxPct > 0
-        ? relaxFilterMin(c.perStatMin, relaxPct) : c.perStatMin;
-      return { ...c, perStatMin, min: null, max: null };
-    }
-    return { ...c, min: minVal, max: null };
+    const perStatMin =
+      c.perStatMin !== null && relaxPct > 0
+        ? relaxFilterMin(c.perStatMin, relaxPct)
+        : c.perStatMin;
+    // Preserve Sum bounds (`min`/`max`) even when currently viewing Count mode so toggling
+    // back to Sum never loses the original bounds.
+    return { ...c, perStatMin, min: minVal, max: null };
   });
 
   for (const detail of signal.modScores) {
@@ -421,6 +454,23 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
   selectedUnidentifiedUnique: null,
   unidentifiedSearchAny: false,
   initialSuggestedFilters: null,
+  capabilities: {},
+  draftEpoch: 0,
+  pendingDrafts: new Set(),
+  setDraftPending: (id, pending, epoch) => {
+    const s = get();
+    if (epoch !== s.draftEpoch || s.pendingDrafts.has(id) === pending) return;
+    const next = new Set(s.pendingDrafts);
+    if (pending) {
+      next.add(id);
+      clearDebouncedSearchTimer();
+      if (s.searching) s.cancelSearch();
+    } else {
+      next.delete(id);
+    }
+    set({ pendingDrafts: next });
+    if (!next.size && get().dirtyFilters) get().scheduleDebouncedSearch();
+  },
   filters: null,
   preferredSaleMode: loadSavedSaleMode(),
   activePreset: "broad_10",
@@ -465,6 +515,9 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
       unidentifiedSearchAny: false,
       initialSuggestedFilters: null,
       filters: null,
+      capabilities: {},
+      draftEpoch: get().draftEpoch + 1,
+      pendingDrafts: new Set(),
       activePreset: "broad_10",
       dirtyFilters: false,
       parsing: false,
@@ -505,7 +558,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
     clearDebouncedSearchTimer();
     const st = get();
     const targetLeague = league || st.activeLeague;
-    if (!targetLeague || !st.parsedItem || !st.filters) return;
+    if (!targetLeague || !st.parsedItem || !st.filters || st.pendingDrafts.size) return;
     // Do not auto-search while Unidentified Unique artwork picker is awaiting user choice
     if (
       st.parsedItem.rarity === "Unique" &&
@@ -531,7 +584,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
       debouncedSearchTimer = null;
       if (scheduledParseSeq !== activeParseSeq) return;
       const cur = get();
-      if (!cur.parsedItem || !cur.filters) return;
+      if (!cur.parsedItem || !cur.filters || cur.pendingDrafts.size) return;
       if (cur.rateLimitUntilMs !== null && cur.rateLimitUntilMs > Date.now()) return;
       void cur.runSearch(targetLeague);
     }, Math.max(50, delayMs));
@@ -578,18 +631,31 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
           enabled: quick.autoSelectEnabled ? c.enabled : false,
         }));
       }
-      const normalize = (row: CombinedModFilter) => effectiveCombined(row, quick.canUseWeightedSum);
+      const normalize = (row: CombinedModFilter) => {
+        const norm = effectiveCombined(row);
+        // Never coerce unsigned authored mode/bounds; simply avoid auto-enabling an
+        // unauthenticated weighted group on initial open so auto-search stays clean.
+        if (!quick.canUseWeightedSum && norm.enabled && requiresSignedInWeight(norm)) {
+          return { ...norm, enabled: false };
+        }
+        return norm;
+      };
       suggested.combinedMods = (suggested.combinedMods ?? []).map(normalize);
       if (quick.parsedItem.rarity === "Gem") {
         suggested.minSockets = suggested.maxSockets = null;
       } else {
-        suggested.minGemSockets = null;
+        suggested.minGemSockets = suggested.maxGemSockets = null;
+        suggested.minGemLevel = suggested.maxGemLevel = null;
       }
       const candidates = quick.unidentifiedUniqueCandidates ?? [];
       const resolvedLocale: ClientLocale = quick.sourceLocale ?? "en";
       const resolvedMarket = quick.market ?? "global";
       const resolvedLocaleWarning = quick.localeWarning ?? unsupportedSearchMessage(resolvedLocale);
       set({
+        capabilities: {
+          supportedMiscFilters: quick.supportedMiscFilters,
+          supportedMapFilters: quick.supportedMapFilters,
+        },
         requestId: quick.requestId ?? null,
         candidatesRevision: 0,
         rawText: quick.parsedItem.rawText,
@@ -708,6 +774,73 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
     get().updateCombinedMod(combinedId, { enabled: !cur.enabled }, TOGGLE_AUTO_SEARCH_DEBOUNCE_MS);
   },
 
+  toggleAmbiguousMatchEither: (modIndex, alternatives) => {
+    set((s) => {
+      if (!s.filters || !s.parsedItem) return s;
+      const mod = s.parsedItem.mods[modIndex];
+      if (!mod || alternatives.length < 2) return s;
+      const id = `ambiguous_either_${modIndex}`;
+      const curList = cloneCombined(s.filters.combinedMods);
+      const existing = curList.find((c) => c.id === id);
+      if (existing) {
+        const nextCombined = curList.map((c) =>
+          c.id === id ? { ...c, mode: "count" as const, countMin: 1, enabled: !c.enabled } : c,
+        );
+        return {
+          filters: { ...s.filters, combinedMods: nextCombined },
+          activePreset: null,
+          dirtyFilters: true,
+        };
+      }
+      // Only apply numeric bounds when every indistinguishable alternative supports numeric values
+      const allNumeric =
+        mod.primaryValue !== null &&
+        Number.isFinite(mod.primaryValue) &&
+        alternatives.every((a) => {
+          const cap = a.valueCapability ?? (a.options && a.options.length > 0 ? "optionOnly" : "numeric");
+          return cap === "numeric" || cap === "numericAndOption";
+        });
+      const perStatMin = allNumeric ? relaxFilterMin(mod.primaryValue!, 0.1) : null;
+      const entry: CombinedModFilter = {
+        id,
+        family: "ambiguous_either",
+        label: mod.text,
+        summaryText: `Match either: ${mod.text}`,
+        memberModIndices: [modIndex],
+        mode: "count",
+        countMin: 1,
+        totalValue: mod.primaryValue ?? 0,
+        min: null,
+        max: null,
+        perStatMin,
+        statEntries: alternatives.map((alt) => ({
+          id: alt.statId,
+          weight: 1,
+          label: alt.statText,
+          memberValue: allNumeric ? mod.primaryValue : null,
+        })),
+        enabled: true,
+        weightScore: 0,
+        valueReason: `Opt-in match either (${alternatives.length} indistinguishable Trade2 stats, count ≥ 1)`,
+        isSameStatMerge: false,
+        mergedTierLabel: null,
+        mergedScoreBreakdown: null,
+        score5: 0,
+        mergedDisplayText: `Match either: ${mod.text}`,
+        singleStatId: null,
+        pseudoStatId: null,
+      };
+      return {
+        filters: { ...s.filters, combinedMods: [...curList, entry] },
+        activePreset: null,
+        dirtyFilters: true,
+      };
+    });
+    if (get().filters) {
+      get().scheduleDebouncedSearch(undefined, TOGGLE_AUTO_SEARCH_DEBOUNCE_MS);
+    }
+  },
+
   updateCombinedMod: (combinedId, patch, autoSearchDelayMs = TOGGLE_AUTO_SEARCH_DEBOUNCE_MS) => {
     set((s) => {
       if (!s.filters) return s;
@@ -715,7 +848,12 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
       const target = curList.find((c) => c.id === combinedId);
       if (!target) return s;
 
-      const updatedTarget = effectiveCombined({ ...target, ...patch }, s.canUseWeightedSum);
+      // Indistinguishable "Match either" rows MUST stay locked to `count` (never added to a weighted sum!)
+      const safePatch =
+        target.family === "ambiguous_either"
+          ? { ...patch, mode: "count" as const, countMin: Math.max(1, patch.countMin ?? target.countMin) }
+          : patch;
+      const updatedTarget = effectiveCombined({ ...target, ...safePatch });
       const turningOn = updatedTarget.enabled;
       const targetMembers = new Set(updatedTarget.memberModIndices);
 
@@ -810,6 +948,8 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
       return {
         filters: {
           ...f,
+          maxGemLevel: f.maxGemLevel == null ? null : Math.ceil(relaxFilterMax(f.maxGemLevel, pct)),
+          maxGemSockets: f.maxGemSockets == null ? null : Math.ceil(relaxFilterMax(f.maxGemSockets, pct)),
           minDps: relaxOpt(f.minDps),
           minPdps: relaxOpt(f.minPdps),
           minEdps: relaxOpt(f.minEdps),
@@ -856,6 +996,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
   },
 
   applyPreset: async (league, preset) => {
+    set({ draftEpoch: get().draftEpoch + 1, pendingDrafts: new Set() });
     clearDebouncedSearchTimer();
     const { parsedItem, filters, initialSuggestedFilters, couldValue, preferredSaleMode } = get();
     if (!parsedItem || !filters) return;
@@ -1018,20 +1159,18 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
 
     if (preset === "crafting_base") {
       const clean = clearNumericProperties(baseTemplate);
-      const { modIdxToFilterIdx, modIdxToFracturedTwinIdx } = buildModIndexMaps(
+      const { modIdxToFilterIdx } = buildModIndexMaps(
         parsedItem,
         clean.mods,
       );
 
-      // Enable the Fractured filter (`F`, fractured.stat_...) for every fractured mod (even if merged/hidden)
+      // Enable the single Fractured filter (`F`, fractured.stat_...) for every fractured mod
       const fracturedFilterIndices = new Set<number>();
       const beltExtraSlotIndices = new Set<number>();
       parsedItem.mods.forEach((m, modIdx) => {
         if (m.group === "fractured") {
-          const twinIdx = modIdxToFracturedTwinIdx.get(modIdx);
           const primaryIdx = modIdxToFilterIdx.get(modIdx);
-          const chosen = twinIdx ?? primaryIdx;
-          if (chosen !== undefined) fracturedFilterIndices.add(chosen);
+          if (primaryIdx !== undefined) fracturedFilterIndices.add(primaryIdx);
         } else if (
           parsedItem.tradeCategory === "accessory.belt" &&
           m.group === "implicit" &&
@@ -1115,6 +1254,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
         name: candidate.name,
       },
     };
+    rebuildRichMeta(nextItem);
     const nextFilters: PriceCheckFilterState = {
       ...cloneFilters(filters),
       matchBaseType: true,
@@ -1196,6 +1336,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
   },
 
   reopenUnidentifiedPicker: () => {
+    set({ draftEpoch: get().draftEpoch + 1, pendingDrafts: new Set() });
     clearDebouncedSearchTimer();
     activeSearchSeq += 1;
     void cancelPriceCheckSearch();
@@ -1289,6 +1430,11 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
 
   runSearch: async (league) => {
     clearDebouncedSearchTimer();
+    const current = get();
+    if (current.pendingDrafts.size || (current.rateLimitUntilMs ?? 0) > Date.now()) return;
+    if (current.parsedItem?.rarity === "Unique" && current.parsedItem.unidentified &&
+        current.unidentifiedCandidates.length > 1 && !current.selectedUnidentifiedUnique &&
+        !current.unidentifiedSearchAny) return;
     const { parsedItem, filters, sourceLocale, localeWarning } = get();
     if (!parsedItem || !filters) return;
     const blockedMsg = localeWarning ?? unsupportedSearchMessage(sourceLocale);

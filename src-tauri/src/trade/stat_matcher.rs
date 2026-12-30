@@ -3,9 +3,10 @@ use std::collections::{HashMap, HashSet};
 use serde::Deserialize;
 
 use crate::clipboard::locales::{get_locale_profile, normalize_numeric_token, ClientLocale};
-use crate::clipboard::parser::compute_roll_percentile;
+use crate::clipboard::parser::{compute_roll_percentile, RollKind, RollTarget};
 use crate::clipboard::{
-    ParsedItemMod, ParsedPoe2Item, StatAlternativeMatch, StatOptionEntry, StatValueCapability,
+    ParsedItemMod, ParsedPoe2Item, StatAlternativeMatch, StatMatchProvenance, StatOptionEntry,
+    StatValueCapability,
 };
 use crate::error::{AppError, AppResult};
 
@@ -164,7 +165,11 @@ struct TextCaptureTemplate {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct MatchedStat {
+    pub roll_target: Option<RollTarget>,
     pub stat_id: String,
+    pub source_group: String,
+    pub matched_group: String,
+    pub match_provenance: StatMatchProvenance,
     pub explicit_stat_id: Option<String>,
     pub stat_text: String,
     pub values: Vec<f64>,
@@ -537,6 +542,9 @@ impl StatMatcher {
                     let boundary_ok = slice.iter().all(|m| {
                         m.group == first.group
                             && m.section_index == first.section_index
+                            && m.cultivated == first.cultivated
+                            && m.mutated == first.mutated
+                            && m.sanctified == first.sanctified
                             && m.header_seq == first.header_seq
                     }) && slice[1..].iter().all(|m| !m.had_reminder_before);
                     if !boundary_ok {
@@ -658,7 +666,7 @@ impl StatMatcher {
     fn lookup_unique_enchant_option(
         &self,
         stripped_text: &str,
-        trade_category: &str,
+        _trade_category: &str,
         decimal_comma: bool,
     ) -> Option<MatchedStat> {
         if let Some(hh_hit) = self.match_text_capture_enchant(stripped_text) {
@@ -694,13 +702,20 @@ impl StatMatcher {
             stat.is_single_numeric_range,
             false,
         );
-        let explicit_eq =
-            self.resolve_explicit_equivalent(stat, &skeleton, &mod_numbers, trade_category);
+        let explicit_eq = None;
         Some(MatchedStat {
             stat_id: stat.id.clone(),
+            source_group: "enchant".to_string(),
+            matched_group: stat.group.clone(),
+            match_provenance: if stat.group == "enchant" {
+                StatMatchProvenance::SameGroup
+            } else {
+                StatMatchProvenance::Fallback
+            },
             explicit_stat_id: explicit_eq,
             stat_text: stat.text.clone(),
             values,
+            roll_target: roll_target(stat),
             primary_value: primary,
             negated: false,
             value_capability: stat.value_capability,
@@ -757,9 +772,13 @@ impl StatMatcher {
         let (stat, captured) = matches.remove(0);
         Some(MatchedStat {
             stat_id: stat.id.clone(),
+            source_group: "enchant".to_string(),
+            matched_group: stat.group.clone(),
+            match_provenance: StatMatchProvenance::SameGroup,
             explicit_stat_id: None,
             stat_text: stat.text.clone(),
             values: Vec::new(),
+            roll_target: None,
             primary_value: None,
             negated: false,
             value_capability: StatValueCapability::PresenceOnly,
@@ -768,31 +787,32 @@ impl StatMatcher {
         })
     }
 
-    fn resolve_explicit_equivalent(
-        &self,
-        stat: &CompiledStat,
-        skeleton: &str,
-        mod_numbers: &[f64],
-        trade_category: &str,
-    ) -> Option<String> {
-        if stat.is_text_capture {
-            return None;
-        }
-        let exact_suffix_explicit = stat
-            .id
-            .split_once('.')
-            .map(|(_, suf)| format!("explicit.{suf}"))
-            .filter(|cand| self.known_stat_ids.contains(cand));
-        if exact_suffix_explicit.is_some() {
-            return exact_suffix_explicit;
-        }
-        if stat.id.contains('|') {
-            return None;
-        }
-        match self.lookup_with_variants_detailed("explicit", skeleton, mod_numbers, trade_category)
+    /// Resolves an inclusive `explicit.<exact_suffix>` equivalent strictly for verified
+    /// inclusive-explicit subtypes (`fractured`, `crafted`, `desecrated`). Requires a live
+    /// catalog entry with the exact full suffix (preserving any pipe variant), compatible scope,
+    /// value capability, options, and scalar semantics. Never falls back to loose text lookup.
+    fn resolve_explicit_equivalent(&self, stat: &CompiledStat) -> Option<String> {
+        if stat.is_text_capture
+            || stat.value_capability == StatValueCapability::PresenceOnly
+            || !crate::trade::stat_families::is_inclusive_explicit_domain(&stat.group)
         {
-            VariantLookup::Unique(s, _) => Some(s.id.clone()),
-            VariantLookup::Ambiguous(_) | VariantLookup::None => None,
+            return None;
+        }
+        let (_, suf) = stat.id.split_once('.')?;
+        let candidate_id = format!("explicit.{suf}");
+        let indices = self.by_id.get(&candidate_id)?;
+        let compatible = indices.iter().filter_map(|&idx| self.stats.get(idx)).any(|exp| {
+            !exp.is_text_capture
+                && exp.value_capability == stat.value_capability
+                && exp.scope == stat.scope
+                && exp.placeholder_slots == stat.placeholder_slots
+                && exp.is_single_numeric_range == stat.is_single_numeric_range
+                && exp.options == stat.options
+        });
+        if compatible {
+            Some(candidate_id)
+        } else {
+            None
         }
     }
 
@@ -863,21 +883,28 @@ impl StatMatcher {
                         negated,
                     );
 
-                    let explicit_eq = if *grp != "explicit"
-                        && matches!(
-                            group.as_str(),
-                            "fractured" | "desecrated" | "crafted" | "implicit" | "enchant"
-                        ) {
-                        self.resolve_explicit_equivalent(stat, &skeleton, &mod_numbers, trade_category)
+                    let provenance = if *grp == group.as_str() {
+                        StatMatchProvenance::SameGroup
+                    } else {
+                        StatMatchProvenance::Fallback
+                    };
+                    let explicit_eq = if provenance == StatMatchProvenance::SameGroup
+                        && crate::trade::stat_families::is_inclusive_explicit_domain(&group)
+                    {
+                        self.resolve_explicit_equivalent(stat)
                     } else {
                         None
                     };
 
                     return StatMatchOutcome::Matched(MatchedStat {
                         stat_id: stat.id.clone(),
+                        source_group: group.clone(),
+                        matched_group: stat.group.clone(),
+                        match_provenance: provenance,
                         explicit_stat_id: explicit_eq,
                         stat_text: stat.text.clone(),
                         values,
+                        roll_target: roll_target(stat),
                         primary_value: primary,
                         negated,
                         value_capability: stat.value_capability,
@@ -1041,6 +1068,21 @@ enum VariantLookup<'a> {
     None,
 }
 
+fn roll_target(stat: &CompiledStat) -> Option<RollTarget> {
+    let mut slots = stat.placeholder_slots.iter().enumerate()
+        .filter_map(|(i, variable)| variable.then_some(i));
+    let first = slots.next()?;
+    let last = slots.next().unwrap_or(first);
+    if slots.next().is_some() || (first != last && !stat.is_single_numeric_range) {
+        return None;
+    }
+    Some(RollTarget {
+        kind: if first == last { RollKind::Single } else { RollKind::Midpoint },
+        first_token: first.try_into().ok()?,
+        last_token: last.try_into().ok()?,
+    })
+}
+
 fn build_sorted_alternatives(
     stats: &[CompiledStat],
     indices: &[usize],
@@ -1049,9 +1091,13 @@ fn build_sorted_alternatives(
         .iter()
         .filter_map(|&i| stats.get(i))
         .map(|s| StatAlternativeMatch {
+            group: s.group.clone(),
+            value_capability: s.value_capability,
+            options: s.options.clone(),
             stat_id: s.id.clone(),
             stat_text: s.text.clone(),
             scope: s.scope.label().to_string(),
+            roll_target: roll_target(s),
         })
         .collect();
     alts.sort_by(|a, b| a.stat_id.cmp(&b.stat_id));
@@ -1062,10 +1108,13 @@ fn build_sorted_alternatives(
 fn apply_match_outcome_to_mod(m: &mut ParsedItemMod, outcome: StatMatchOutcome) {
     match outcome {
         StatMatchOutcome::Matched(hit) => {
+            m.roll_target = hit.roll_target;
             m.values = hit.values;
             m.primary_value = hit.primary_value;
             m.roll_percentile = compute_roll_percentile(&m.values, &m.roll_ranges);
             m.stat_id = Some(hit.stat_id);
+            m.matched_group = Some(hit.matched_group);
+            m.match_provenance = hit.match_provenance;
             m.explicit_stat_id = hit.explicit_stat_id;
             m.stat_text = Some(hit.stat_text);
             m.negated = hit.negated;
@@ -1076,11 +1125,16 @@ fn apply_match_outcome_to_mod(m: &mut ParsedItemMod, outcome: StatMatchOutcome) 
         }
         StatMatchOutcome::Ambiguous(alts) => {
             m.stat_id = None;
+            m.matched_group = None;
+            m.match_provenance = StatMatchProvenance::Unresolved;
             m.explicit_stat_id = None;
             m.stat_text = None;
             m.ambiguous_matches = alts;
         }
-        StatMatchOutcome::Unmatched => {}
+        StatMatchOutcome::Unmatched => {
+            m.matched_group = None;
+            m.match_provenance = StatMatchProvenance::Unresolved;
+        }
     }
 }
 

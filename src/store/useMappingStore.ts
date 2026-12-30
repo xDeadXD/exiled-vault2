@@ -58,8 +58,10 @@ function mergeDashboardPreservingHistoricalSession(
   prev: MappingDashboardPayload | null,
   curSel: number | null,
   incoming: MappingDashboardPayload,
+  forceSelectIncoming = false,
 ): { dashboard: MappingDashboardPayload; selectedSessionId: number | null } {
   if (
+    forceSelectIncoming ||
     !prev ||
     prev.league !== incoming.league ||
     curSel === null ||
@@ -89,6 +91,59 @@ function mergeDashboardPreservingHistoricalSession(
     },
     selectedSessionId: curSel,
   };
+}
+
+interface CommitDashboardOptions {
+  expectedLeague?: string | null;
+  expectedSeq?: number;
+  forceSelectIncomingSession?: boolean;
+  extraState?: Partial<MappingStoreState>;
+}
+
+/**
+ * Single league- and revision-aware dashboard commit helper shared by live event pushes AND
+ * every async response (hydrate, pin, removal, allow, import, sessions). Prevents reversed
+ * async completions or stale snapshots from reverting newer live identity/class revisions.
+ */
+function commitDashboardState(
+  get: () => MappingStoreState,
+  set: (partial: Partial<MappingStoreState>) => void,
+  incoming: MappingDashboardPayload,
+  opts: CommitDashboardOptions = {},
+): boolean {
+  if (opts.expectedSeq !== undefined && opts.expectedSeq !== hydrateSequence) {
+    if (opts.extraState) set(opts.extraState);
+    return false;
+  }
+  const targetLeague = opts.expectedLeague ?? get().activeLeague;
+  if (targetLeague && incoming.league !== targetLeague) {
+    if (opts.extraState) set(opts.extraState);
+    return false;
+  }
+  const prev = get().dashboard;
+  if (
+    prev &&
+    prev.league === incoming.league &&
+    typeof incoming.identityRevision === "number" &&
+    typeof prev.identityRevision === "number" &&
+    incoming.identityRevision < prev.identityRevision
+  ) {
+    if (opts.extraState) set(opts.extraState);
+    return false;
+  }
+  const merged = mergeDashboardPreservingHistoricalSession(
+    prev,
+    get().selectedSessionId,
+    incoming,
+    Boolean(opts.forceSelectIncomingSession),
+  );
+  set({
+    ...(opts.extraState ?? {}),
+    activeLeague: incoming.league,
+    dashboard: merged.dashboard,
+    selectedSessionId: merged.selectedSessionId,
+  });
+  return true;
 }
 
 export const useMappingStore = create<MappingStoreState>((set, get) => ({
@@ -121,12 +176,14 @@ export const useMappingStore = create<MappingStoreState>((set, get) => ({
         fetchMappingDashboard(league, targetSession),
         fetchClientLogStatus(),
       ]);
-      if (seq !== hydrateSequence || get().activeLeague !== league) return;
-      set({
-        dashboard,
-        logStatus,
-        selectedSessionId: dashboard.selectedSession?.id ?? null,
-        loading: false,
+      commitDashboardState(get, set, dashboard, {
+        expectedLeague: league,
+        expectedSeq: seq,
+        forceSelectIncomingSession: sessionId !== undefined,
+        extraState:
+          seq === hydrateSequence && get().activeLeague === league
+            ? { logStatus, loading: false }
+            : { loading: false },
       });
     } catch (err) {
       if (seq !== hydrateSequence) return;
@@ -152,13 +209,14 @@ export const useMappingStore = create<MappingStoreState>((set, get) => ({
   },
 
   startSession: async (league, notes) => {
+    const seq = ++hydrateSequence;
     set({ error: null, activeLeague: league });
     try {
       const dashboard = await startMappingSession(league, notes);
-      if (get().activeLeague !== league) return;
-      set({
-        dashboard,
-        selectedSessionId: dashboard.selectedSession?.id ?? null,
+      commitDashboardState(get, set, dashboard, {
+        expectedLeague: league,
+        expectedSeq: seq,
+        forceSelectIncomingSession: true,
       });
     } catch (err) {
       set({ error: extractErrorMessage(err, "Failed to start mapping session.") });
@@ -166,13 +224,14 @@ export const useMappingStore = create<MappingStoreState>((set, get) => ({
   },
 
   resetSession: async (league) => {
+    const seq = ++hydrateSequence;
     set({ error: null, activeLeague: league });
     try {
       const dashboard = await resetMappingSession(league);
-      if (get().activeLeague !== league) return;
-      set({
-        dashboard,
-        selectedSessionId: dashboard.selectedSession?.id ?? null,
+      commitDashboardState(get, set, dashboard, {
+        expectedLeague: league,
+        expectedSeq: seq,
+        forceSelectIncomingSession: true,
       });
     } catch (err) {
       set({ error: extractErrorMessage(err, "Failed to reset mapping session.") });
@@ -180,10 +239,13 @@ export const useMappingStore = create<MappingStoreState>((set, get) => ({
   },
 
   removeRun: async (league, runId) => {
+    const seq = ++hydrateSequence;
     try {
       const dashboard = await deleteMapRun(league, runId, get().selectedSessionId);
-      if (get().activeLeague && get().activeLeague !== league) return;
-      set({ dashboard });
+      commitDashboardState(get, set, dashboard, {
+        expectedLeague: league,
+        expectedSeq: seq,
+      });
     } catch (err) {
       set({ error: extractErrorMessage(err, "Failed to delete map run.") });
     }
@@ -196,16 +258,11 @@ export const useMappingStore = create<MappingStoreState>((set, get) => ({
     set({ identityBusy: true, error: null, activeLeague: league });
     try {
       const dashboard = await setPinnedCharacter(league, characterName, selId, rev);
-      if (seq !== hydrateSequence || get().activeLeague !== league) {
-        set({ identityBusy: false });
-        return false;
-      }
-      set({
-        dashboard,
-        selectedSessionId: dashboard.selectedSession?.id ?? selId,
-        identityBusy: false,
+      return commitDashboardState(get, set, dashboard, {
+        expectedLeague: league,
+        expectedSeq: seq,
+        extraState: { identityBusy: false },
       });
-      return true;
     } catch (err) {
       set({
         identityBusy: false,
@@ -228,16 +285,11 @@ export const useMappingStore = create<MappingStoreState>((set, get) => ({
         selId,
         rev,
       );
-      if (seq !== hydrateSequence || get().activeLeague !== league) {
-        set({ identityBusy: false });
-        return false;
-      }
-      set({
-        dashboard,
-        selectedSessionId: dashboard.selectedSession?.id ?? selId,
-        identityBusy: false,
+      return commitDashboardState(get, set, dashboard, {
+        expectedLeague: league,
+        expectedSeq: seq,
+        extraState: { identityBusy: false },
       });
-      return true;
     } catch (err) {
       set({
         identityBusy: false,
@@ -254,16 +306,11 @@ export const useMappingStore = create<MappingStoreState>((set, get) => ({
     set({ identityBusy: true, error: null, activeLeague: league });
     try {
       const dashboard = await allowCharacterDetection(league, characterName, selId, rev);
-      if (seq !== hydrateSequence || get().activeLeague !== league) {
-        set({ identityBusy: false });
-        return false;
-      }
-      set({
-        dashboard,
-        selectedSessionId: dashboard.selectedSession?.id ?? selId,
-        identityBusy: false,
+      return commitDashboardState(get, set, dashboard, {
+        expectedLeague: league,
+        expectedSeq: seq,
+        extraState: { identityBusy: false },
       });
-      return true;
     } catch (err) {
       set({
         identityBusy: false,
@@ -275,23 +322,21 @@ export const useMappingStore = create<MappingStoreState>((set, get) => ({
 
   importToday: async (league) => {
     const seq = ++hydrateSequence;
+    const selId = get().dashboard?.league === league ? get().selectedSessionId : null;
     set({ importing: true, error: null, activeLeague: league });
     try {
       const res = await importTodayClientLog(league);
       const [dashboard, logStatus] = await Promise.all([
-        fetchMappingDashboard(league, null),
+        fetchMappingDashboard(league, selId),
         fetchClientLogStatus(),
       ]);
-      if (seq !== hydrateSequence || get().activeLeague !== league) {
-        set({ importing: false });
-        return res;
-      }
-      set({
-        importing: false,
-        lastImportResult: res,
-        dashboard,
-        logStatus,
-        selectedSessionId: dashboard.selectedSession?.id ?? null,
+      commitDashboardState(get, set, dashboard, {
+        expectedLeague: league,
+        expectedSeq: seq,
+        extraState:
+          seq === hydrateSequence && get().activeLeague === league
+            ? { importing: false, lastImportResult: res, logStatus }
+            : { importing: false },
       });
       return res;
     } catch (err) {
@@ -305,49 +350,26 @@ export const useMappingStore = create<MappingStoreState>((set, get) => ({
 
   importLogTextDev: async (rawText, league, customRegexes = []) => {
     const seq = ++hydrateSequence;
+    const selId = get().dashboard?.league === league ? get().selectedSessionId : null;
     set({ activeLeague: league, error: null });
     const res = importClientLogTextInBrowser(rawText, league, customRegexes);
     const [dashboard, logStatus] = await Promise.all([
-      fetchMappingDashboard(league, null),
+      fetchMappingDashboard(league, selId),
       fetchClientLogStatus(),
     ]);
-    if (seq === hydrateSequence && get().activeLeague === league) {
-      set({
-        lastImportResult: res,
-        dashboard,
-        logStatus,
-        selectedSessionId: dashboard.selectedSession?.id ?? null,
-        error: null,
-      });
-    }
+    commitDashboardState(get, set, dashboard, {
+      expectedLeague: league,
+      expectedSeq: seq,
+      extraState:
+        seq === hydrateSequence && get().activeLeague === league
+          ? { lastImportResult: res, logStatus, error: null }
+          : undefined,
+    });
     return res;
   },
 
   setDashboardDirect: (dashboard, expectedLeague) => {
-    const targetLeague = expectedLeague ?? get().activeLeague;
-    if (targetLeague && dashboard.league !== targetLeague) {
-      return;
-    }
-    const prev = get().dashboard;
-    if (
-      prev &&
-      prev.league === dashboard.league &&
-      typeof dashboard.identityRevision === "number" &&
-      typeof prev.identityRevision === "number" &&
-      dashboard.identityRevision < prev.identityRevision
-    ) {
-      return;
-    }
-    const merged = mergeDashboardPreservingHistoricalSession(
-      prev,
-      get().selectedSessionId,
-      dashboard,
-    );
-    set({
-      activeLeague: dashboard.league,
-      dashboard: merged.dashboard,
-      selectedSessionId: merged.selectedSessionId,
-    });
+    commitDashboardState(get, set, dashboard, { expectedLeague });
   },
 
   clearError: () => set({ error: null }),

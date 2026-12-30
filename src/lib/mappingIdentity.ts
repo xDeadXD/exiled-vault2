@@ -117,6 +117,39 @@ export interface IdentityDecisionContextTs {
   streamUncertain: boolean;
 }
 
+export type ClassObservationRankTs = 0 | 1 | 2 | 3;
+
+export const CLASS_RANK_NONE: ClassObservationRankTs = 0;
+export const CLASS_RANK_REPLAY_OR_DB: ClassObservationRankTs = 1;
+export const CLASS_RANK_CANDIDATE_OR_HYDRATION: ClassObservationRankTs = 2;
+export const CLASS_RANK_LIVE_EVENT: ClassObservationRankTs = 3;
+
+export function shouldReplaceClassObservationTs(
+  currentClass: string | null | undefined,
+  currentObservedAt: number | null | undefined,
+  currentRank: ClassObservationRankTs,
+  candidateClass: string | null | undefined,
+  candidateObservedAt: number,
+  candidateRank: ClassObservationRankTs,
+): boolean {
+  const cand = (candidateClass ?? "").trim();
+  if (!cand) return false;
+  const hasCurrent = Boolean((currentClass ?? "").trim());
+  if (!hasCurrent) return true;
+  if (currentObservedAt === null || currentObservedAt === undefined) return true;
+  return (
+    candidateObservedAt > currentObservedAt ||
+    (candidateObservedAt === currentObservedAt && candidateRank >= currentRank)
+  );
+}
+
+/**
+ * Positive-ownership identity decision function (v1.1.8 §2.1, mirrors Rust `decide_actor_ownership`).
+ * 1. Disqualifications (`knownOther`, `removed`, `disqualifiedReview`, invalid) reject immediately.
+ * 2. Valid non-conflicting pin accepts ONLY matching key; other non-disqualified LevelUps become unverified candidates only.
+ * 3. Independently confirmed Auto (`establishedKey`) accepts ONLY matching key; other non-disqualified LevelUps become unverified candidates only.
+ * 4. Without pin or confirmed Auto, LevelUps are ALWAYS unverified candidates and Deaths reject.
+ */
 export function decideActorOwnershipTs(
   actorName: string,
   ctx: IdentityDecisionContextTs,
@@ -132,37 +165,25 @@ export function decideActorOwnershipTs(
   // Priority 2: explicit pin
   if (ctx.pinnedKey !== null) {
     if (ctx.pinConflict) return { key, decision: "rejectDisqualified" };
-    return { key, decision: key === ctx.pinnedKey ? "acceptCurrent" : "rejectMismatch" };
+    if (key === ctx.pinnedKey) return { key, decision: "acceptCurrent" };
+    return {
+      key,
+      decision: ctx.actorKind === "levelUp" ? "rejectOfferUnverified" : "rejectMismatch",
+    };
   }
 
-  const inProtectedZone =
-    ctx.zoneKind === "map" || ctx.zoneKind === "pinnacle" || ctx.hasUnpausedEndgameRun;
-  const occupied = ctx.otherPlayersInArea > 0;
-  const canSoloSwitchZone = ctx.zoneKind === "town" || ctx.zoneKind === "campaign";
-
-  // Priority 3 & 4: established Auto identity
+  // Priority 3: independently confirmed Auto identity
   if (ctx.establishedKey !== null) {
-    if (key === ctx.establishedKey) {
-      return { key, decision: "acceptCurrent" };
-    }
-    if (ctx.actorKind === "playerDeath") {
-      return { key, decision: "rejectMismatch" };
-    }
-    if (inProtectedZone || occupied || ctx.streamUncertain || !canSoloSwitchZone) {
-      return { key, decision: "rejectMismatch" };
-    }
-    return { key, decision: "acceptSoloSwitch" };
+    if (key === ctx.establishedKey) return { key, decision: "acceptCurrent" };
+    return {
+      key,
+      decision: ctx.actorKind === "levelUp" ? "rejectOfferUnverified" : "rejectMismatch",
+    };
   }
 
-  // Priority 5: no established name
-  if (ctx.actorKind === "playerDeath") {
-    return { key, decision: "rejectOfferUnverified" };
-  }
-  if (inProtectedZone || occupied || ctx.streamUncertain) {
-    return { key, decision: "rejectOfferUnverified" };
-  }
-  if (ctx.awaitingIdentity && !canSoloSwitchZone) {
-    return { key, decision: "rejectOfferUnverified" };
-  }
-  return { key, decision: "acceptSoloSwitch" };
+  // Priority 4: no pin and no confirmed Auto -> positive confirmation required
+  return {
+    key,
+    decision: ctx.actorKind === "levelUp" ? "rejectOfferUnverified" : "rejectMismatch",
+  };
 }

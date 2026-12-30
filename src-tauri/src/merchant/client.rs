@@ -311,6 +311,7 @@ fn extract_item_details(
     let category = infer_item_category(&item_class, &rarity, &display_name, &base_type);
 
     let rich = RichItemMetadata {
+        tooltip_state: None,
         item_class,
         rarity: rarity.clone(),
         name: display_name.clone(),

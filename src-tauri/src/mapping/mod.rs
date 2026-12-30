@@ -29,8 +29,9 @@ use crate::mapping::analytics::{
     CampaignSplitsSummary, LevelingSplitRow, LevelingSummaryMetrics, MappingSummaryMetrics,
 };
 use crate::mapping::identity::{
-    decide_actor_ownership, normalize_character_key, ActorEventKind, IdentityDecision,
-    IdentityDecisionContext, OtherPlayerTracker, UnverifiedCandidateTracker,
+    decide_actor_ownership, normalize_character_key, should_replace_class_observation,
+    ActorEventKind, ClassObservationRank, IdentityDecision, IdentityDecisionContext,
+    OtherPlayerTracker, UnverifiedCandidateTracker,
 };
 use crate::state::OverlayRuntimeState;
 
@@ -172,6 +173,8 @@ struct LiveMappingRuntime {
     last_trusted_key_before_await: Option<String>,
     detected_character_name: Option<String>,
     detected_class_name: Option<String>,
+    detected_class_observed_at: Option<i64>,
+    detected_class_source_rank: ClassObservationRank,
     detected_level: Option<u32>,
     last_level_event_ts: Option<i64>,
     // Party-play isolation state
@@ -180,6 +183,7 @@ struct LiveMappingRuntime {
     other_players: OtherPlayerTracker,
     unverified_candidates: UnverifiedCandidateTracker,
     pinned_character_name: Option<String>,
+    confirmed_auto_character_name: Option<String>,
     pin_conflict: bool,
     removed_character_keys: HashSet<String>,
     removed_character_names: Vec<String>,
@@ -207,10 +211,45 @@ impl LiveMappingRuntime {
             .and_then(normalize_character_key)
     }
 
+    fn confirmed_auto_key(&self) -> Option<String> {
+        if self.awaiting_identity {
+            return None;
+        }
+        self.confirmed_auto_character_name
+            .as_deref()
+            .and_then(normalize_character_key)
+            .filter(|k| !self.is_key_disqualified(k))
+    }
+
     fn established_key(&self) -> Option<String> {
         self.detected_character_name
             .as_deref()
             .and_then(normalize_character_key)
+    }
+
+    fn apply_class_observation(
+        &mut self,
+        class_name: Option<&str>,
+        observed_at: i64,
+        rank: ClassObservationRank,
+    ) -> bool {
+        if should_replace_class_observation(
+            self.detected_class_name.as_deref(),
+            self.detected_class_observed_at,
+            self.detected_class_source_rank,
+            class_name,
+            observed_at,
+            rank,
+        ) {
+            self.detected_class_name = class_name
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string);
+            self.detected_class_observed_at = Some(observed_at);
+            self.detected_class_source_rank = rank;
+            return true;
+        }
+        false
     }
 
     fn is_key_disqualified(&self, key: &str) -> bool {
@@ -229,8 +268,88 @@ impl LiveMappingRuntime {
     fn clear_detected_profile(&mut self) {
         self.detected_character_name = None;
         self.detected_class_name = None;
+        self.detected_class_observed_at = None;
+        self.detected_class_source_rank = ClassObservationRank::None;
         self.detected_level = None;
         self.last_level_event_ts = None;
+    }
+
+    fn resolve_profile_for_key(
+        &self,
+        target_key: &str,
+        fallback_display_name: &str,
+        now: i64,
+    ) -> DetectedCharacterProfile {
+        let db_match = self.cached_db_summaries.iter().find(|s| s.key == target_key);
+        let same_runtime = self.established_key().as_deref() == Some(target_key);
+
+        let mut best_class: Option<String> = None;
+        let mut best_obs_at: Option<i64> = None;
+        let mut best_rank = ClassObservationRank::None;
+
+        if let Some(s) = db_match {
+            if let Some(ref cls) = s.class_name {
+                let ts = s.class_observed_at.unwrap_or(s.last_seen_at);
+                let rank = ClassObservationRank::from_u8(s.class_source_rank)
+                    .max(ClassObservationRank::ReplayOrDb);
+                best_class = Some(cls.clone());
+                best_obs_at = Some(ts);
+                best_rank = rank;
+            }
+        }
+        if same_runtime {
+            if let Some(ref rt_cls) = self.detected_class_name {
+                let rt_ts = self
+                    .detected_class_observed_at
+                    .or(self.last_level_event_ts)
+                    .unwrap_or(now);
+                let rt_rank = self
+                    .detected_class_source_rank
+                    .max(ClassObservationRank::CandidateOrHydration);
+                if should_replace_class_observation(
+                    best_class.as_deref(),
+                    best_obs_at,
+                    best_rank,
+                    Some(rt_cls.as_str()),
+                    rt_ts,
+                    rt_rank,
+                ) {
+                    best_class = Some(rt_cls.clone());
+                }
+            }
+        }
+
+        let level = match (
+            if same_runtime { self.detected_level } else { None },
+            db_match.and_then(|s| s.level),
+        ) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
+
+        DetectedCharacterProfile {
+            character_name: db_match
+                .map(|s| s.character_name.clone())
+                .unwrap_or_else(|| fallback_display_name.to_string()),
+            class_name: best_class,
+            level,
+            last_zone_name: self
+                .current_zone_name
+                .clone()
+                .or_else(|| db_match.and_then(|s| s.last_zone_name.clone())),
+            updated_at: db_match
+                .map(|s| s.last_seen_at)
+                .into_iter()
+                .chain(if same_runtime {
+                    self.last_level_event_ts
+                } else {
+                    None
+                })
+                .max()
+                .unwrap_or(now),
+        }
     }
 
     fn resolve_profile_from_cache(&self, now: i64) -> Option<DetectedCharacterProfile> {
@@ -239,69 +358,23 @@ impl LiveMappingRuntime {
             if self.pin_conflict || self.is_key_disqualified(&pin_key) {
                 return None;
             }
-            let db_match = self.cached_db_summaries.iter().find(|s| s.key == pin_key);
-            let same_runtime = self.established_key().as_deref() == Some(pin_key.as_str());
-            return Some(DetectedCharacterProfile {
-                character_name: db_match
-                    .map(|s| s.character_name.clone())
-                    .unwrap_or_else(|| pin_name.to_string()),
-                class_name: (if same_runtime {
-                    self.detected_class_name.clone()
-                } else {
-                    None
-                })
-                .or_else(|| db_match.and_then(|s| s.class_name.clone())),
-                level: (if same_runtime { self.detected_level } else { None })
-                    .or_else(|| db_match.and_then(|s| s.level)),
-                last_zone_name: self
-                    .current_zone_name
-                    .clone()
-                    .or_else(|| db_match.and_then(|s| s.last_zone_name.clone())),
-                updated_at: db_match.map(|s| s.last_seen_at).unwrap_or(now),
-            });
+            return Some(self.resolve_profile_for_key(&pin_key, pin_name, now));
         }
 
         if self.awaiting_identity {
             return None;
         }
 
-        if let Some(est_name) = self.detected_character_name.as_deref() {
-            if let Some(est_key) = normalize_character_key(est_name) {
-                if !self.is_key_disqualified(&est_key) {
-                    let db_match = self.cached_db_summaries.iter().find(|s| s.key == est_key);
-                    return Some(DetectedCharacterProfile {
-                        character_name: est_name.to_string(),
-                        class_name: self
-                            .detected_class_name
-                            .clone()
-                            .or_else(|| db_match.and_then(|s| s.class_name.clone())),
-                        level: self
-                            .detected_level
-                            .or_else(|| db_match.and_then(|s| s.level)),
-                        last_zone_name: self
-                            .current_zone_name
-                            .clone()
-                            .or_else(|| db_match.and_then(|s| s.last_zone_name.clone())),
-                        updated_at: now,
-                    });
-                }
+        // Positive ownership required: Auto ONLY resolves an independently confirmed Auto
+        // character — NEVER auto-promoting arbitrary historical DB records!
+        if let Some(auto_name) = self.confirmed_auto_character_name.as_deref() {
+            let auto_key = normalize_character_key(auto_name)?;
+            if !self.is_key_disqualified(&auto_key) {
+                return Some(self.resolve_profile_for_key(&auto_key, auto_name, now));
             }
         }
 
-        // Bootstrap from first eligible DB history record (leveling_events first, then session fallback)
-        self.cached_db_summaries
-            .iter()
-            .find(|s| !self.is_key_disqualified(&s.key))
-            .map(|s| DetectedCharacterProfile {
-                character_name: s.character_name.clone(),
-                class_name: s.class_name.clone(),
-                level: s.level,
-                last_zone_name: self
-                    .current_zone_name
-                    .clone()
-                    .or_else(|| s.last_zone_name.clone()),
-                updated_at: s.last_seen_at,
-            })
+        None
     }
 
     fn apply_resolved_profile_to_runtime(&mut self, now: i64) {
@@ -309,15 +382,24 @@ impl LiveMappingRuntime {
             let next_key = normalize_character_key(&profile.character_name);
             let cur_key = self.established_key();
             if cur_key != next_key {
+                self.clear_detected_profile();
                 self.detected_character_name = Some(profile.character_name);
-                self.detected_class_name = profile.class_name;
+                if let Some(ref cls) = profile.class_name {
+                    self.detected_class_name = Some(cls.clone());
+                    self.detected_class_observed_at = Some(profile.updated_at);
+                    self.detected_class_source_rank = ClassObservationRank::ReplayOrDb;
+                }
                 self.detected_level = profile.level;
             } else {
-                if self.detected_class_name.is_none() {
-                    self.detected_class_name = profile.class_name;
+                if let Some(ref cls) = profile.class_name {
+                    self.apply_class_observation(
+                        Some(cls.as_str()),
+                        profile.updated_at,
+                        ClassObservationRank::ReplayOrDb,
+                    );
                 }
-                if self.detected_level.is_none() {
-                    self.detected_level = profile.level;
+                if let Some(pl) = profile.level {
+                    self.detected_level = Some(self.detected_level.map_or(pl, |cur| cur.max(pl)));
                 }
             }
         } else {
@@ -333,11 +415,24 @@ impl LiveMappingRuntime {
         );
     }
 
-    /// Re-evaluates whether an active pin or current Auto profile was just disqualified by
-    /// new presence/trade evidence. Returns `true` if identity state changed.
-    fn handle_newly_disqualified_key(&mut self, key: &str, now: i64) -> bool {
+    /// Re-evaluates whether an active pin, confirmed Auto identity, or current profile was just
+    /// disqualified by new presence/trade evidence. Returns `(state_changed, cleared_confirmed_auto)`.
+    fn handle_newly_disqualified_key(&mut self, key: &str, now: i64) -> (bool, bool) {
         let mut changed = false;
+        let mut cleared_confirmed_auto = false;
         self.unverified_candidates.remove_key(key);
+
+        if self
+            .confirmed_auto_character_name
+            .as_deref()
+            .and_then(normalize_character_key)
+            .as_deref()
+            == Some(key)
+        {
+            self.confirmed_auto_character_name = None;
+            cleared_confirmed_auto = true;
+            changed = true;
+        }
 
         if self.pinned_key().as_deref() == Some(key) {
             if !self.pin_conflict {
@@ -347,17 +442,17 @@ impl LiveMappingRuntime {
                 self.bump_identity_revision();
                 changed = true;
             }
-            return changed;
+            return (changed, cleared_confirmed_auto);
         }
 
-        if self.established_key().as_deref() == Some(key) {
+        if self.established_key().as_deref() == Some(key) || cleared_confirmed_auto {
             self.disqualified_review_keys.insert(key.to_string());
             self.clear_detected_profile();
             self.apply_resolved_profile_to_runtime(now);
             self.bump_identity_revision();
             changed = true;
         }
-        changed
+        (changed, cleared_confirmed_auto)
     }
 
     fn check_campaign_transition(&mut self, confirmed_in_tail: bool) {
@@ -500,6 +595,8 @@ impl Default for LiveMappingRuntime {
             last_trusted_key_before_await: None,
             detected_character_name: None,
             detected_class_name: None,
+            detected_class_observed_at: None,
+            detected_class_source_rank: ClassObservationRank::None,
             detected_level: None,
             last_level_event_ts: None,
             active_league: None,
@@ -507,6 +604,7 @@ impl Default for LiveMappingRuntime {
             other_players: OtherPlayerTracker::new(),
             unverified_candidates: UnverifiedCandidateTracker::default(),
             pinned_character_name: None,
+            confirmed_auto_character_name: None,
             pin_conflict: false,
             removed_character_keys: HashSet::new(),
             removed_character_names: Vec::new(),
@@ -634,6 +732,26 @@ impl MappingService {
             rt.removed_character_names = removed_names;
         }
 
+        let current_log_ctx = db
+            .get_settings()
+            .map(|s| s.client_txt_path.trim().to_string())
+            .unwrap_or_default();
+        match db.get_confirmed_auto_character(league) {
+            Ok(Some(rec)) => {
+                let path_mismatch = !current_log_ctx.is_empty()
+                    && !rec.log_path_context.is_empty()
+                    && !rec.log_path_context.eq_ignore_ascii_case(&current_log_ctx);
+                if path_mismatch || rt.is_key_disqualified(&rec.key) {
+                    rt.confirmed_auto_character_name = None;
+                } else {
+                    rt.confirmed_auto_character_name = Some(rec.character_name);
+                }
+            }
+            _ => {
+                rt.confirmed_auto_character_name = None;
+            }
+        }
+
         if let Ok(summaries) = db.list_league_character_summaries(league) {
             rt.cached_db_summaries = summaries;
             rt.cached_db_league = Some(league.to_string());
@@ -668,7 +786,9 @@ impl MappingService {
             rt.other_players.reset_all();
             rt.unverified_candidates.clear();
             rt.disqualified_review_keys.clear();
+            rt.confirmed_auto_character_name = None;
             rt.stream_uncertain = false;
+            let _ = db.clear_all_confirmed_auto_characters();
         }
         Self::sync_league_state_from_db_locked(db, league, &mut rt, true);
         rt.bump_identity_revision();
@@ -918,6 +1038,7 @@ impl MappingService {
             let mut iso = LiveMappingRuntime {
                 active_league: Some(league.to_string()),
                 pinned_character_name: live_rt.pinned_character_name.clone(),
+                confirmed_auto_character_name: live_rt.confirmed_auto_character_name.clone(),
                 pin_conflict: live_rt.pin_conflict,
                 removed_character_keys: live_rt.removed_character_keys.clone(),
                 removed_character_names: live_rt.removed_character_names.clone(),
@@ -931,6 +1052,8 @@ impl MappingService {
             if let Some(prof) = live_rt.resolve_profile_from_cache(now_ts) {
                 iso.detected_character_name = Some(prof.character_name);
                 iso.detected_class_name = prof.class_name;
+                iso.detected_class_observed_at = live_rt.detected_class_observed_at.or(Some(prof.updated_at));
+                iso.detected_class_source_rank = live_rt.detected_class_source_rank;
                 iso.detected_level = prof.level;
             }
             iso
@@ -976,7 +1099,7 @@ impl MappingService {
 
         // Check if any prepass counterparty disqualifies the seeded pin/profile
         for key in &batch_known_others {
-            replay_rt.handle_newly_disqualified_key(key, now_ts);
+            let _ = replay_rt.handle_newly_disqualified_key(key, now_ts);
         }
 
         // Pass 2: Chronologically replay onto the isolated runtime (NEVER mutating live runtime!)
@@ -1032,6 +1155,7 @@ impl MappingService {
 
         // Merge newly learned bounded counterparties into live runtime without replacing live
         // occupancy, evicting newer live evidence, or rewinding a newer live profile!
+        let mut clear_auto_in_db = false;
         {
             let mut live_rt = self
                 .runtime
@@ -1041,37 +1165,49 @@ impl MappingService {
                 .other_players
                 .merge_historical_known_without_evicting_live(&replay_learned_others);
             for key in &batch_known_others {
-                live_rt.handle_newly_disqualified_key(key, now_ts);
+                let (_, cleared_auto) = live_rt.handle_newly_disqualified_key(key, now_ts);
+                if cleared_auto {
+                    clear_auto_in_db = true;
+                }
+            }
+            // Surface any eligible unverified candidates discovered during replay for one-click confirmation
+            for cand in replay_rt.unverified_candidates.list_newest_first() {
+                if !live_rt.is_key_disqualified(&cand.key) && !batch_known_others.contains(&cand.key) {
+                    live_rt.unverified_candidates.record(
+                        &cand.character_name,
+                        cand.class_name.as_deref(),
+                        cand.level,
+                        cand.last_seen_at,
+                    );
+                }
             }
             Self::sync_league_state_from_db_locked(db, league, &mut live_rt, true);
 
-            // Fill unknown live profile or advance to newer replay identity without rewinding live
-            if live_rt.pinned_character_name.is_none() && !live_rt.awaiting_identity {
-                if let Some(rep_name) = replay_rt.detected_character_name.clone() {
-                    if let Some(rep_key) = normalize_character_key(&rep_name) {
-                        if !live_rt.is_key_disqualified(&rep_key) {
-                            let rep_ts = replay_rt.last_level_event_ts.unwrap_or(0);
-                            let live_ts = live_rt.last_level_event_ts.unwrap_or(0);
-                            let same_live =
-                                live_rt.established_key().as_deref() == Some(rep_key.as_str());
-                            if live_rt.detected_character_name.is_none()
-                                || (rep_ts > live_ts && !same_live)
-                            {
-                                live_rt.detected_character_name = Some(rep_name);
-                                live_rt.detected_class_name = replay_rt.detected_class_name.clone();
-                                live_rt.detected_level = replay_rt.detected_level;
-                                live_rt.last_level_event_ts = replay_rt.last_level_event_ts;
-                            } else if same_live {
-                                if live_rt.detected_class_name.is_none() {
-                                    live_rt.detected_class_name =
-                                        replay_rt.detected_class_name.clone();
-                                }
-                                if let Some(rl) = replay_rt.detected_level {
-                                    live_rt.detected_level = Some(
-                                        live_rt.detected_level.map_or(rl, |cur| cur.max(rl)),
-                                    );
-                                }
-                            }
+            // Merge newer same-key replay class & max level (INCLUDING when pinned!), while
+            // never rewinding newer live values and never switching Auto to an unconfirmed name.
+            if let Some(rep_name) = replay_rt.detected_character_name.clone() {
+                if let Some(rep_key) = normalize_character_key(&rep_name) {
+                    let active_key = live_rt
+                        .pinned_key()
+                        .filter(|_| !live_rt.pin_conflict)
+                        .or_else(|| live_rt.confirmed_auto_key());
+                    if active_key.as_deref() == Some(rep_key.as_str())
+                        && !live_rt.is_key_disqualified(&rep_key)
+                    {
+                        if let Some(ref rep_cls) = replay_rt.detected_class_name {
+                            let rep_cls_ts = replay_rt
+                                .detected_class_observed_at
+                                .or(replay_rt.last_level_event_ts)
+                                .unwrap_or(0);
+                            live_rt.apply_class_observation(
+                                Some(rep_cls.as_str()),
+                                rep_cls_ts,
+                                ClassObservationRank::ReplayOrDb,
+                            );
+                        }
+                        if let Some(rl) = replay_rt.detected_level {
+                            live_rt.detected_level =
+                                Some(live_rt.detected_level.map_or(rl, |cur| cur.max(rl)));
                         }
                     }
                 }
@@ -1088,6 +1224,9 @@ impl MappingService {
             stats.detected_character = live_rt
                 .resolve_profile_from_cache(now_ts)
                 .map(|p| p.character_name);
+        }
+        if clear_auto_in_db {
+            let _ = db.set_confirmed_auto_character(league, None, "");
         }
 
         Ok(stats)
@@ -1224,7 +1363,17 @@ impl MappingService {
 
         // Write DB FIRST (never update runtime before DB commits!)
         let saved_pin = db.set_pinned_character(league_trimmed, target_display.as_deref())?;
+        // Explicit pin confirmation seeds this league's confirmed Auto identity;
+        // unpinning (None -> Auto) retains that confirmed Auto identity!
+        if let Some(ref pin_name) = saved_pin {
+            let log_ctx = db
+                .get_settings()
+                .map(|s| s.client_txt_path.trim().to_string())
+                .unwrap_or_default();
+            let _ = db.set_confirmed_auto_character(league_trimmed, Some(pin_name), &log_ctx);
+        }
 
+        let mut cand_class_to_persist: Option<(String, String, i64)> = None;
         {
             let mut rt = self
                 .runtime
@@ -1234,12 +1383,21 @@ impl MappingService {
             rt.pin_conflict = false;
             rt.clear_detected_profile();
             if let Some(ref pin_name) = saved_pin {
+                rt.confirmed_auto_character_name = Some(pin_name.clone());
                 rt.awaiting_identity = false;
                 rt.last_trusted_key_before_await = None;
                 if let Some(k) = normalize_character_key(pin_name) {
                     if let Some(cand) = rt.unverified_candidates.find_by_key(&k).cloned() {
                         rt.detected_character_name = Some(pin_name.clone());
-                        rt.detected_class_name = cand.class_name;
+                        if let Some(ref cls) = cand.class_name {
+                            rt.apply_class_observation(
+                                Some(cls.as_str()),
+                                cand.last_seen_at,
+                                ClassObservationRank::CandidateOrHydration,
+                            );
+                            cand_class_to_persist =
+                                Some((k.clone(), cls.clone(), cand.last_seen_at));
+                        }
                         rt.detected_level = cand.level;
                         rt.unverified_candidates.remove_key(&k);
                     }
@@ -1248,6 +1406,15 @@ impl MappingService {
             Self::sync_league_state_from_db_locked(db, league_trimmed, &mut rt, true);
             rt.apply_resolved_profile_to_runtime(now);
             rt.bump_identity_revision();
+        }
+        if let Some((k, cls, ts)) = cand_class_to_persist {
+            let _ = db.record_class_observation(
+                league_trimmed,
+                &k,
+                &cls,
+                ts,
+                ClassObservationRank::CandidateOrHydration,
+            );
         }
 
         self.get_dashboard(db, league_trimmed, requested_session_id)
@@ -1314,12 +1481,30 @@ impl MappingService {
                     "No leveling records exist to remove for that character.".to_string(),
                 ));
             }
-            // Compute the next eligible replacement name for active session repair (if needed)
-            let next_eligible = rt
-                .cached_db_summaries
-                .iter()
-                .find(|s| s.key != norm_key && !rt.is_key_disqualified(&s.key))
-                .map(|s| s.character_name.clone());
+            // v1.1.8 §2.1-2.2: Never auto-promote an unconfirmed DB history row onto the active
+            // session label — only use a remaining valid pinned or confirmed Auto identity!
+            let next_eligible = if !rt.pin_conflict {
+                rt.pinned_character_name
+                    .as_ref()
+                    .filter(|p| {
+                        normalize_character_key(p)
+                            .as_deref()
+                            .is_some_and(|k| k != norm_key && !rt.is_key_disqualified(k))
+                    })
+                    .cloned()
+                    .or_else(|| {
+                        rt.confirmed_auto_character_name
+                            .as_ref()
+                            .filter(|c| {
+                                normalize_character_key(c)
+                                    .as_deref()
+                                    .is_some_and(|k| k != norm_key && !rt.is_key_disqualified(k))
+                            })
+                            .cloned()
+                    })
+            } else {
+                None
+            };
             (target.character_name.clone(), next_eligible)
         };
 
@@ -1877,7 +2062,12 @@ impl MappingService {
                             timestamp,
                         } => {
                             if let Some(key) = rt.other_players.on_presence(player_name, joined) {
-                                if rt.handle_newly_disqualified_key(&key, timestamp) {
+                                let (changed, cleared_auto) =
+                                    rt.handle_newly_disqualified_key(&key, timestamp);
+                                if cleared_auto && !is_historical_replay {
+                                    let _ = db.set_confirmed_auto_character(league, None, "");
+                                }
+                                if changed {
                                     combined.state_changed = true;
                                 }
                             }
@@ -1907,7 +2097,12 @@ impl MappingService {
                     batch_known_others,
                 )?;
                 if let Some(key) = rt.other_players.on_trade_counterparty(player_name) {
-                    if rt.handle_newly_disqualified_key(&key, *timestamp) {
+                    let (changed, cleared_auto) =
+                        rt.handle_newly_disqualified_key(&key, *timestamp);
+                    if cleared_auto && !is_historical_replay {
+                        let _ = db.set_confirmed_auto_character(league, None, "");
+                    }
+                    if changed {
                         combined.state_changed = true;
                     }
                 }
@@ -1943,7 +2138,7 @@ impl MappingService {
                     .is_some_and(|k| rt.disqualified_review_keys.contains(k));
 
                 let pinned_key = rt.pinned_key();
-                let established_key = rt.established_key();
+                let established_key = rt.confirmed_auto_key();
                 let ctx = IdentityDecisionContext {
                     actor_kind: ActorEventKind::PlayerDeath,
                     pinned_key: pinned_key.as_deref(),
@@ -2052,7 +2247,7 @@ impl MappingService {
                     .is_some_and(|k| rt.disqualified_review_keys.contains(k));
 
                 let pinned_key = rt.pinned_key();
-                let established_key = rt.established_key();
+                let established_key = rt.confirmed_auto_key();
                 let ctx = IdentityDecisionContext {
                     actor_kind: ActorEventKind::LevelUp,
                     pinned_key: pinned_key.as_deref(),
@@ -2091,26 +2286,35 @@ impl MappingService {
                         }
 
                         if decision == IdentityDecision::AcceptSoloSwitch {
+                            rt.clear_detected_profile();
                             rt.awaiting_identity = false;
                             rt.last_trusted_key_before_await = None;
                             rt.detected_character_name = Some(saved_rec.character_name.clone());
-                            rt.detected_class_name = class_name
-                                .as_deref()
-                                .map(str::trim)
-                                .filter(|s| !s.is_empty())
-                                .map(ToString::to_string);
+                            rt.apply_class_observation(
+                                class_name.as_deref(),
+                                *timestamp,
+                                if is_historical_replay {
+                                    ClassObservationRank::ReplayOrDb
+                                } else {
+                                    ClassObservationRank::LiveEvent
+                                },
+                            );
                             rt.detected_level = Some(*level);
                             rt.last_level_event_ts = Some(*timestamp);
                         } else {
                             rt.awaiting_identity = false;
                             rt.detected_character_name = Some(saved_rec.character_name.clone());
-                            if let Some(cls) = class_name
-                                .as_deref()
-                                .map(str::trim)
-                                .filter(|s| !s.is_empty())
-                            {
-                                rt.detected_class_name = Some(cls.to_string());
-                            }
+                            // Single class freshness rule: NEVER let an older observation overwrite a newer class
+                            // or a blank overwrite a nonblank class (permits ascendancy/respec at equal level).
+                            rt.apply_class_observation(
+                                class_name.as_deref(),
+                                *timestamp,
+                                if is_historical_replay {
+                                    ClassObservationRank::ReplayOrDb
+                                } else {
+                                    ClassObservationRank::LiveEvent
+                                },
+                            );
                             // Monotonic display level/time for same character on older replay rows
                             let should_advance_display =
                                 rt.last_level_event_ts.is_none_or(|prev| *timestamp >= prev);
@@ -2146,13 +2350,13 @@ impl MappingService {
                         Ok(combined)
                     }
                     IdentityDecision::RejectOfferUnverified => {
+                        rt.unverified_candidates.record(
+                            character_name,
+                            class_name.as_deref(),
+                            Some(*level),
+                            *timestamp,
+                        );
                         if !is_historical_replay {
-                            rt.unverified_candidates.record(
-                                character_name,
-                                class_name.as_deref(),
-                                Some(*level),
-                                *timestamp,
-                            );
                             rt.bump_identity_revision();
                             combined.state_changed = true;
                         }
@@ -2194,7 +2398,12 @@ impl MappingService {
                     timestamp,
                 } => {
                     if let Some(key) = rt.other_players.on_presence(player_name, *joined) {
-                        if rt.handle_newly_disqualified_key(&key, *timestamp) {
+                        let (changed, cleared_auto) =
+                            rt.handle_newly_disqualified_key(&key, *timestamp);
+                        if cleared_auto && !is_historical_replay {
+                            let _ = db.set_confirmed_auto_character(league, None, "");
+                        }
+                        if changed {
                             combined.state_changed = true;
                         }
                     }
@@ -2250,7 +2459,10 @@ impl MappingService {
                 }
             }
             for key in &batch_others {
-                rt.handle_newly_disqualified_key(key, now);
+                let (_, cleared_auto) = rt.handle_newly_disqualified_key(key, now);
+                if cleared_auto {
+                    let _ = db.set_confirmed_auto_character(league, None, "");
+                }
             }
 
             // Pass 2: Replay chronologically to derive occupancy, zone, phase, and eligible identity
@@ -2286,7 +2498,10 @@ impl MappingService {
                         timestamp,
                     } => {
                         if let Some(k) = rt.other_players.on_presence(player_name, *joined) {
-                            rt.handle_newly_disqualified_key(&k, *timestamp);
+                            let (_, cleared_auto) = rt.handle_newly_disqualified_key(&k, *timestamp);
+                            if cleared_auto {
+                                let _ = db.set_confirmed_auto_character(league, None, "");
+                            }
                         }
                     }
                     HydrationEvidenceEvent::TradeCounterparty {
@@ -2294,7 +2509,10 @@ impl MappingService {
                         timestamp,
                     } => {
                         if let Some(k) = rt.other_players.on_trade_counterparty(player_name) {
-                            rt.handle_newly_disqualified_key(&k, *timestamp);
+                            let (_, cleared_auto) = rt.handle_newly_disqualified_key(&k, *timestamp);
+                            if cleared_auto {
+                                let _ = db.set_confirmed_auto_character(league, None, "");
+                            }
                         }
                     }
                     HydrationEvidenceEvent::LevelCandidate {
@@ -2314,7 +2532,7 @@ impl MappingService {
                             .as_deref()
                             .is_some_and(|k| rt.disqualified_review_keys.contains(k));
                         let pinned_key = rt.pinned_key();
-                        let established_key = rt.established_key();
+                        let established_key = rt.confirmed_auto_key();
                         let ctx = IdentityDecisionContext {
                             actor_kind: ActorEventKind::LevelUp,
                             pinned_key: pinned_key.as_deref(),
@@ -2334,17 +2552,30 @@ impl MappingService {
                             IdentityDecision::AcceptCurrent => {
                                 rt.awaiting_identity = false;
                                 rt.detected_character_name = Some(character_name.clone());
-                                if let Some(cls) = class_name {
-                                    rt.detected_class_name = Some(cls.clone());
-                                }
-                                rt.detected_level = Some(*level);
-                                rt.last_level_event_ts = Some(*timestamp);
+                                rt.apply_class_observation(
+                                    class_name.as_deref(),
+                                    *timestamp,
+                                    ClassObservationRank::CandidateOrHydration,
+                                );
+                                // Never regress level or class on older hydration lines
+                                rt.detected_level = Some(
+                                    rt.detected_level.map_or(*level, |cur| cur.max(*level)),
+                                );
+                                rt.last_level_event_ts = Some(
+                                    rt.last_level_event_ts
+                                        .map_or(*timestamp, |cur| cur.max(*timestamp)),
+                                );
                             }
                             IdentityDecision::AcceptSoloSwitch => {
+                                rt.clear_detected_profile();
                                 rt.awaiting_identity = false;
                                 rt.last_trusted_key_before_await = None;
                                 rt.detected_character_name = Some(character_name.clone());
-                                rt.detected_class_name = class_name.clone();
+                                rt.apply_class_observation(
+                                    class_name.as_deref(),
+                                    *timestamp,
+                                    ClassObservationRank::CandidateOrHydration,
+                                );
                                 rt.detected_level = Some(*level);
                                 rt.last_level_event_ts = Some(*timestamp);
                             }
@@ -2386,7 +2617,7 @@ impl MappingService {
                     .as_deref()
                     .is_some_and(|k| rt.disqualified_review_keys.contains(k));
                 let pinned_key = rt.pinned_key();
-                let established_key = rt.established_key();
+                let established_key = rt.confirmed_auto_key();
                 let ctx = IdentityDecisionContext {
                     actor_kind: ActorEventKind::LevelUp,
                     pinned_key: pinned_key.as_deref(),
@@ -2406,15 +2637,23 @@ impl MappingService {
                     IdentityDecision::AcceptCurrent => {
                         rt.awaiting_identity = false;
                         rt.detected_character_name = Some(name.to_string());
-                        if let Some(ref cls) = state.detected_class_name {
-                            rt.detected_class_name = Some(cls.clone());
-                        }
-                        rt.detected_level = Some(level);
+                        rt.apply_class_observation(
+                            state.detected_class_name.as_deref(),
+                            now,
+                            ClassObservationRank::CandidateOrHydration,
+                        );
+                        rt.detected_level =
+                            Some(rt.detected_level.map_or(level, |cur| cur.max(level)));
                     }
                     IdentityDecision::AcceptSoloSwitch => {
+                        rt.clear_detected_profile();
                         rt.awaiting_identity = false;
                         rt.detected_character_name = Some(name.to_string());
-                        rt.detected_class_name = state.detected_class_name.clone();
+                        rt.apply_class_observation(
+                            state.detected_class_name.as_deref(),
+                            now,
+                            ClassObservationRank::CandidateOrHydration,
+                        );
                         rt.detected_level = Some(level);
                     }
                     IdentityDecision::RejectOfferUnverified => {
@@ -2964,7 +3203,7 @@ mod tests {
         let svc = MappingService::default();
         let league = "Forbidden Rites";
 
-        // Seed established local character identity before entering map (§6.2)
+        // Seed confirmed local character identity before entering map (v1.1.8 §2.1-2.2)
         db.upsert_leveling_event(
             league,
             "xDeadGEM",
@@ -2975,6 +3214,8 @@ mod tests {
             1_759_999_000,
         )
         .expect("seed self");
+        db.set_confirmed_auto_character(league, Some("xDeadGEM"), "")
+            .expect("confirm self");
         svc.hydrate_character_from_db(&db, league);
 
         // 1. Open map instance (level 81, seed 4242)
@@ -3088,7 +3329,7 @@ mod tests {
     }
 
     #[test]
-    fn unknown_identity_death_in_map_is_rejected_and_offered_as_unverified_candidate_only() {
+    fn unknown_identity_death_in_map_is_rejected_and_never_establishes_candidate_or_counts_death() {
         let db = Database::open_in_memory().expect("open db");
         let svc = MappingService::default();
         let league = "Conquerors of Wraeclast";
@@ -3123,10 +3364,8 @@ mod tests {
         let dash = svc.get_dashboard(&db, league, None).unwrap();
         assert!(dash.character_profile.is_none());
         assert_eq!(dash.map_runs[0].deaths, 0);
-        assert!(dash
-            .character_choices
-            .iter()
-            .any(|c| c.character_name == "UnknownHost" && c.unverified && c.can_pin));
+        // v1.1.8 §2.1: Deaths alone NEVER establish ownership or create unverified candidates
+        assert!(dash.character_choices.is_empty());
     }
 
     #[test]
@@ -3268,7 +3507,7 @@ mod tests {
         let svc = MappingService::default();
         let league = "Conquerors of Wraeclast";
 
-        // Seed established local character identity before entering map
+        // Seed confirmed local character identity before entering map (v1.1.8 §2.1-2.2)
         db.upsert_leveling_event(
             league,
             "xDeadonuyom",
@@ -3279,6 +3518,8 @@ mod tests {
             1_760_000_000,
         )
         .expect("seed self");
+        db.set_confirmed_auto_character(league, Some("xDeadonuyom"), "")
+            .expect("confirm self");
         svc.hydrate_character_from_db(&db, league);
 
         let lines = [
@@ -3501,6 +3742,8 @@ mod tests {
         );
 
         let svc = MappingService::default();
+        db.set_confirmed_auto_character(league, Some("xDeadonuyom"), "")
+            .expect("confirm lv92 self");
         svc.hydrate_character_from_db(&db, league);
         assert_eq!(svc.current_zone_snapshot().1, GamePhase::Endgame);
 
@@ -3593,11 +3836,23 @@ mod tests {
             false,
         )
         .unwrap();
-        let alt_prof = svc
-            .get_dashboard(&db, league, None)
-            .unwrap()
-            .character_profile
+        // v1.1.8 §2.1-2.2: Unseen alt in G1_town requires explicit confirmation (never auto-adopted!)
+        let pre_confirm = svc.get_dashboard(&db, league, None).unwrap();
+        assert!(pre_confirm.character_profile.is_none());
+        assert!(pre_confirm
+            .character_choices
+            .iter()
+            .any(|c| c.character_name == "Alt" && c.unverified));
+        let confirmed_alt = svc
+            .set_pinned_character(
+                &db,
+                league,
+                Some("Alt"),
+                None,
+                Some(pre_confirm.identity_revision),
+            )
             .unwrap();
+        let alt_prof = confirmed_alt.character_profile.unwrap();
         assert_eq!(alt_prof.character_name, "Alt");
         assert_eq!(alt_prof.level, Some(3));
         assert!(alt_prof.class_name.is_none());

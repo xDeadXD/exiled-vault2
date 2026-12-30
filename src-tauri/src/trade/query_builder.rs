@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -11,14 +11,21 @@ use crate::clipboard::parser::extract_numbers_locale;
 use crate::clipboard::relax_filter_min;
 use crate::economy::types::CurrencyRates;
 use crate::error::{AppError, AppResult};
-use crate::merchant::client::{extract_indexed_str_array, extract_str_array};
+use crate::merchant::client::extract_indexed_str_array;
 use crate::net::ggg_client::{is_www_session_origin, GggHttpClient};
 use crate::net::rate_limiter::GggRateLimiter;
+use crate::trade::combined_mods::is_genuine_auth_trade_error;
 use crate::trade::search::{
     build_safe_trade2_url_for_origin, compute_price_stats, encode_path_segment,
-    parse_trade2_listing_row, PriceCheckStats, TradeListingRow,
+    parse_trade2_listing_row, ListingGroupScore, PriceCheckStats, TradeListingRow,
 };
-use crate::trade::stat_matcher::{is_headhunter_stealing_enchant_id, StatMatcher};
+use crate::trade::stat_families::{
+    analyze_weighted_group, is_inclusive_explicit_domain, normalize_domain_alias,
+    split_stat_domain_and_suffix,
+};
+use crate::trade::stat_matcher::{
+    is_headhunter_stealing_enchant_id, normalize_poe2_bracket_markup, StatMatcher,
+};
 
 /// Versioned local persistence envelope stored inside v11 `saved_queries.query_json` so
 /// source locale, market, realm, league, origin, and catalog generation survive save/restart
@@ -182,6 +189,7 @@ pub fn validate_complex_query_document(
             }
         }
         let is_weight = matches!(g.group_type.as_str(), "weight" | "weight2");
+        let mut seen_weight_ids: HashSet<String> = HashSet::new();
         for row in &g.filters {
             if row.disabled {
                 continue;
@@ -189,6 +197,21 @@ pub fn validate_complex_query_document(
             let sid = row.id.trim();
             if sid.is_empty() {
                 continue;
+            }
+            if is_weight {
+                if !seen_weight_ids.insert(sid.to_string()) {
+                    return Err(AppError::InvalidInput(format!(
+                        "Duplicate enabled modifier in weighted group #{}. Disable or remove duplicate rows before searching.",
+                        g_idx + 1
+                    )));
+                }
+                if let Some(w) = row.weight {
+                    if !w.is_finite() {
+                        return Err(AppError::InvalidInput(
+                            "Invalid modifier weight value.".to_string(),
+                        ));
+                    }
+                }
             }
             if let Some(lo) = row.min {
                 if !lo.is_finite() {
@@ -320,6 +343,8 @@ pub struct ComplexQueryDocument {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub type_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub type_discriminator: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub term: Option<String>,
     #[serde(default)]
     pub filters: BTreeMap<String, ComplexFilterGroup>,
@@ -348,6 +373,7 @@ impl Default for ComplexQueryDocument {
             status: default_status(),
             name: None,
             type_name: None,
+            type_discriminator: None,
             term: None,
             filters: BTreeMap::new(),
             stats: vec![ComplexStatGroup {
@@ -468,7 +494,19 @@ impl ComplexQueryDocument {
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            query.insert("type".to_string(), json!(t));
+            if let Some(disc) = self
+                .type_discriminator
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                query.insert(
+                    "type".to_string(),
+                    json!({ "option": t, "discriminator": disc }),
+                );
+            } else {
+                query.insert("type".to_string(), json!(t));
+            }
         }
         if let Some(term) = self.term.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             query.insert("term".to_string(), json!(term));
@@ -653,7 +691,7 @@ impl ComplexQueryDocument {
             .to_string();
 
         let name = extract_string_or_option(query_obj.get("name"));
-        let type_name = extract_string_or_option(query_obj.get("type"));
+        let (type_name, type_discriminator) = extract_type_option_and_discriminator(query_obj.get("type"));
         let term = extract_string_or_option(query_obj.get("term"));
 
         let mut filters: BTreeMap<String, ComplexFilterGroup> = BTreeMap::new();
@@ -797,6 +835,7 @@ impl ComplexQueryDocument {
             status,
             name,
             type_name,
+            type_discriminator,
             term,
             filters,
             stats,
@@ -931,140 +970,615 @@ pub fn auto_relax_query(doc: &ComplexQueryDocument, relax_pct: f64) -> AutoRelax
     }
 }
 
-/// Computes the exact weighted sum score for a fetched PoE 2 trade listing whenever the query
-/// contains at least one enabled `weight` / `weight2` group:
-/// 1. Prefers GGG's own `"Sum: X"` line in `item.pseudoMods` if returned (never overwritten).
-/// 2. Otherwise deterministically matches `item.extended.hashes` stat IDs against hole-preserving
-///    listing mod arrays (`extract_indexed_str_array`) using ID-aware `StatMatcher` extraction.
-/// 3. Presence-only, text-capture, pseudo, hole-indexed, or multi-slot non-range weighted terms
-///    return `None` (unavailable) instead of scraping prose digits or emitting a partial sum / `0`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ListingWeightedEvaluation {
+    pub primary_score: Option<f64>,
+    pub primary_source: Option<String>,
+    pub group_scores: Vec<ListingGroupScore>,
+}
+
+#[derive(Debug, Clone)]
+struct ResolvedListingMod {
+    domain: String,
+    stat_id: String,
+    scalar: f64,
+}
+
+fn parse_signed_sum_from_text(raw: &str, decimal_comma: bool) -> Option<f64> {
+    let stripped = normalize_poe2_bracket_markup(raw).unwrap_or_else(|| raw.to_string());
+    let lower = stripped.to_ascii_lowercase();
+    let pos = lower.find("sum:")?;
+    let after = stripped[pos + 4..].trim_start();
+    // Parse an explicit optional leading sign + digits (supports negative sums like `-12.5` or `-12,5`).
+    let mut token = String::new();
+    for (idx, ch) in after.chars().enumerate() {
+        if (idx == 0 && (ch == '-' || ch == '+')) || ch.is_ascii_digit() {
+            token.push(ch);
+        } else if ch == '.' || (decimal_comma && ch == ',') {
+            token.push('.');
+        } else if !token.is_empty() {
+            break;
+        } else {
+            return None;
+        }
+    }
+    if token.is_empty() || token == "-" || token == "+" {
+        return None;
+    }
+    let v = token.parse::<f64>().ok()?;
+    if v.is_finite() {
+        Some(round2(v))
+    } else {
+        None
+    }
+}
+
+fn parse_official_sums(item: &Value, decimal_comma: bool) -> Vec<(Option<usize>, f64)> {
+    let mut out = Vec::new();
+    let Some(arr) = item.get("pseudoMods").and_then(Value::as_array) else {
+        return out;
+    };
+    for entry in arr {
+        if let Some(s) = entry.as_str() {
+            if let Some(v) = parse_signed_sum_from_text(s, decimal_comma) {
+                out.push((None, v));
+            }
+        } else if let Some(obj) = entry.as_object() {
+            let domain_ok = obj
+                .get("domain")
+                .and_then(Value::as_str)
+                .map(|d| d.trim().eq_ignore_ascii_case("pseudo"))
+                .unwrap_or(true);
+            if !domain_ok {
+                continue;
+            }
+            let ordinal = obj
+                .get("hash")
+                .or_else(|| obj.get("id"))
+                .and_then(Value::as_str)
+                .and_then(|h| h.strip_prefix("statgroup."))
+                .and_then(|n| n.parse::<usize>().ok());
+            let txt = obj
+                .get("description")
+                .or_else(|| obj.get("text"))
+                .or_else(|| obj.get("line"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if let Some(v) = parse_signed_sum_from_text(txt, decimal_comma) {
+                out.push((ordinal, v));
+            }
+        }
+    }
+    out
+}
+
+fn strip_single_stat_prefix(raw: &str) -> &str {
+    let t = raw.trim();
+    t.strip_prefix("stat.").unwrap_or(t)
+}
+
+fn extract_object_flag_domain(obj: &Map<String, Value>) -> Option<&'static str> {
+    let flags = obj.get("flags").and_then(Value::as_object);
+    let has = |k: &str| -> bool {
+        flags
+            .and_then(|f| f.get(k))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+            || obj.get(k).and_then(Value::as_bool).unwrap_or(false)
+    };
+    if has("fractured") {
+        Some("fractured")
+    } else if has("desecrated") {
+        Some("desecrated")
+    } else if has("crafted") {
+        Some("crafted")
+    } else if has("rune") || has("augment") {
+        Some("rune")
+    } else if has("enchant") {
+        Some("enchant")
+    } else if has("implicit") {
+        Some("implicit")
+    } else {
+        None
+    }
+}
+
+fn extract_scalar_checked(
+    stat_id: &str,
+    mod_text: &str,
+    matcher: Option<&StatMatcher>,
+    decimal_comma: bool,
+) -> Option<f64> {
+    let unbracketed = normalize_poe2_bracket_markup(mod_text)?;
+    if let Some(m) = matcher {
+        m.extract_scalar_for_stat_id(stat_id, &unbracketed, decimal_comma)
+    } else {
+        extract_strict_unindexed_scalar(&unbracketed, decimal_comma)
+    }
+}
+
+/// Evaluates EVERY enabled `weight` / `weight2` group independently on a fetched Trade2 listing:
+/// 1. Parses locale-aware official GGG `"Sum: X"` descriptions (strings + objects, signed decimals)
+///    and binds unambiguously ONLY when a single active weight group is present.
+/// 2. Parses raw listing objects by validated domain/flags, single-`stat.` stripped full hash, and
+///    matcher-verified scalar description (supporting subtype wrappers inside `explicitMods`,
+///    dedicated arrays, and mirrored dedup while preserving distinct physical lines).
+/// 3. Falls back to hole-preserving legacy string arrays + `extended.hashes` ONLY when text
+///    validates against that exact stat ID (failing closed on holes, conflicts, out-of-bounds,
+///    unresolvable `null` indices, or unsupported terms).
+/// 4. Applies Trade2's exact inclusive-explicit coverage (`fractured`/`crafted`/`desecrated` rolls
+///    receive `W_direct + W_explicit`) and preserves true `Some(0.0)` vs `None` (unavailable).
+pub fn compute_listing_weighted_scores(
+    entry: &Value,
+    doc: &ComplexQueryDocument,
+    matcher: Option<&StatMatcher>,
+    decimal_comma: bool,
+) -> ListingWeightedEvaluation {
+    let active_groups: Vec<(usize, &ComplexStatGroup)> = doc
+        .stats
+        .iter()
+        .enumerate()
+        .filter(|(_, g)| {
+            !g.disabled
+                && matches!(g.group_type.as_str(), "weight" | "weight2")
+                && g.filters.iter().any(|r| !r.disabled && !r.id.trim().is_empty())
+        })
+        .collect();
+
+    if active_groups.is_empty() {
+        return ListingWeightedEvaluation {
+            primary_score: None,
+            primary_source: None,
+            group_scores: Vec::new(),
+        };
+    }
+
+    let Some(item) = entry.get("item") else {
+        let group_scores = active_groups
+            .iter()
+            .enumerate()
+            .map(|(ord, (g_idx, _))| ListingGroupScore {
+                group_index: *g_idx,
+                active_weight_ordinal: ord,
+                score: None,
+                source: "unavailable".to_string(),
+                server_sum: None,
+                local_item_total: None,
+                has_stacked_overlap: false,
+            })
+            .collect();
+        return ListingWeightedEvaluation {
+            primary_score: None,
+            primary_source: Some("unavailable".to_string()),
+            group_scores,
+        };
+    };
+
+    let official_sums = parse_official_sums(item, decimal_comma);
+    let unambiguous_single_server_sum: Option<f64> = if active_groups.len() == 1 {
+        let distinct_vals: Vec<f64> = {
+            let mut v = Vec::new();
+            for (_, val) in &official_sums {
+                if !v.iter().any(|x: &f64| (*x - *val).abs() < 1e-9) {
+                    v.push(*val);
+                }
+            }
+            v
+        };
+        if distinct_vals.len() == 1 {
+            Some(distinct_vals[0])
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    // Inspect all 10 possible listing mod arrays, preserving raw objects AND legacy string holes.
+    const MOD_ARRAYS: [(&str, &str); 10] = [
+        ("explicit", "explicitMods"),
+        ("implicit", "implicitMods"),
+        ("enchant", "enchantMods"),
+        ("rune", "runeMods"),
+        ("rune", "augmentMods"),
+        ("fractured", "fracturedMods"),
+        ("desecrated", "desecratedMods"),
+        ("crafted", "craftedMods"),
+        ("sanctum", "sanctumMods"),
+        ("skill", "skillMods"),
+    ];
+
+    let mut has_any_mod_array = false;
+    let mut has_any_object_entries = false;
+    let mut object_domains_present: HashSet<String> = HashSet::new();
+    let mut raw_objects: Vec<(String, String, String, String, bool)> = Vec::new();
+    let mut object_conflict = false;
+    let mut legacy_strings_by_domain: HashMap<&str, Vec<Option<String>>> = HashMap::new();
+
+    for (norm_dom, key) in MOD_ARRAYS {
+        let Some(arr) = item.get(key).and_then(Value::as_array) else {
+            continue;
+        };
+        has_any_mod_array = true;
+        let mut saw_obj_in_this_arr = false;
+        let mut saw_str_in_this_arr = false;
+        for elem in arr {
+            if let Some(obj) = elem.as_object() {
+                saw_obj_in_this_arr = true;
+                has_any_object_entries = true;
+                let explicit_dom = obj
+                    .get("domain")
+                    .and_then(Value::as_str)
+                    .map(|s| normalize_domain_alias(s).to_ascii_lowercase());
+                let flag_dom = extract_object_flag_domain(obj).map(str::to_string);
+                let raw_hash = obj
+                    .get("hash")
+                    .or_else(|| obj.get("id"))
+                    .and_then(Value::as_str)
+                    .map(strip_single_stat_prefix)
+                    .filter(|s| !s.is_empty());
+                let hash_dom = raw_hash
+                    .and_then(split_stat_domain_and_suffix)
+                    .map(|(d, _)| normalize_domain_alias(d).to_ascii_lowercase());
+                let raw_desc = obj
+                    .get("description")
+                    .or_else(|| obj.get("text"))
+                    .or_else(|| obj.get("line"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let Some(norm_desc) = normalize_poe2_bracket_markup(raw_desc) else {
+                    object_conflict = true;
+                    continue;
+                };
+
+                // Domain consistency check: detect conflicting domain/hash/non-explicit container
+                if let (Some(ref ed), Some(ref hd)) = (&explicit_dom, &hash_dom) {
+                    if ed != hd {
+                        object_conflict = true;
+                        continue;
+                    }
+                }
+                if let (Some(ref fd), Some(ref hd)) = (&flag_dom, &hash_dom) {
+                    if fd != hd {
+                        object_conflict = true;
+                        continue;
+                    }
+                }
+                let resolved_dom = explicit_dom
+                    .or(flag_dom)
+                    .or(hash_dom.clone())
+                    .unwrap_or_else(|| norm_dom.to_string());
+                if norm_dom != "explicit" && resolved_dom != norm_dom {
+                    object_conflict = true;
+                    continue;
+                }
+                object_domains_present.insert(resolved_dom.clone());
+                let stat_id = raw_hash.map(str::to_string).unwrap_or_default();
+                let is_wrapped_in_explicit = key == "explicitMods" && resolved_dom != "explicit";
+                raw_objects.push((
+                    resolved_dom,
+                    stat_id,
+                    norm_desc,
+                    key.to_string(),
+                    is_wrapped_in_explicit,
+                ));
+            } else if elem.is_string() {
+                saw_str_in_this_arr = true;
+            }
+        }
+        if saw_str_in_this_arr || (!saw_obj_in_this_arr && arr.is_empty()) {
+            let indexed = extract_indexed_str_array(Some(&Value::Array(arr.clone())));
+            legacy_strings_by_domain
+                .entry(norm_dom)
+                .and_modify(|existing| {
+                    if existing.is_empty() {
+                        *existing = indexed.clone();
+                    }
+                })
+                .or_insert(indexed);
+        }
+    }
+
+    // Deduplicate provably mirrored subtype objects (same domain + stat_id + description appearing
+    // in BOTH `explicitMods` wrapper AND its dedicated `<domain>Mods` array), while strictly
+    // preserving genuine duplicate physical lines inside the same array!
+    let mut dedicated_counts: HashMap<(String, String, String), usize> = HashMap::new();
+    for (dom, sid, desc, _key, is_wrapped) in &raw_objects {
+        if !*is_wrapped && dom != "explicit" && !sid.is_empty() {
+            *dedicated_counts
+                .entry((dom.clone(), sid.clone(), desc.clone()))
+                .or_insert(0) += 1;
+        }
+    }
+    let mut deduped_objects: Vec<(String, String, String)> = Vec::with_capacity(raw_objects.len());
+    for (dom, sid, desc, _key, is_wrapped) in raw_objects {
+        if is_wrapped && !sid.is_empty() {
+            let k = (dom.clone(), sid.clone(), desc.clone());
+            if let Some(cnt) = dedicated_counts.get_mut(&k) {
+                if *cnt > 0 {
+                    *cnt -= 1;
+                    continue;
+                }
+            }
+        }
+        deduped_objects.push((dom, sid, desc));
+    }
+
+    let hashes_obj = item
+        .get("extended")
+        .and_then(|e| e.get("hashes"))
+        .and_then(Value::as_object);
+    let has_hashes = hashes_obj.is_some();
+
+    let mut group_scores: Vec<ListingGroupScore> = Vec::with_capacity(active_groups.len());
+
+    for (ord, &(g_idx, grp)) in active_groups.iter().enumerate() {
+        let analysis = analyze_weighted_group(grp);
+        let has_stacked_overlap = !analysis.overlaps.is_empty();
+        let server_sum = if active_groups.len() == 1 {
+            unambiguous_single_server_sum
+        } else {
+            None
+        };
+
+        let local_eval = evaluate_single_weight_group_locally(
+            grp,
+            &analysis.duplicate_enabled_ids,
+            has_any_mod_array,
+            has_any_object_entries,
+            object_conflict,
+            &deduped_objects,
+            &object_domains_present,
+            &legacy_strings_by_domain,
+            hashes_obj,
+            has_hashes,
+            matcher,
+            decimal_comma,
+        );
+
+        let (score, source, local_item_total) = if let Some(s_val) = server_sum {
+            (
+                Some(s_val),
+                "server_sum".to_string(),
+                local_eval.map(|(_, unstacked)| unstacked),
+            )
+        } else if let Some((l_score, unstacked)) = local_eval {
+            (
+                Some(l_score),
+                "local_computed".to_string(),
+                Some(unstacked),
+            )
+        } else {
+            (None, "unavailable".to_string(), None)
+        };
+
+        group_scores.push(ListingGroupScore {
+            group_index: g_idx,
+            active_weight_ordinal: ord,
+            score,
+            source,
+            server_sum,
+            local_item_total,
+            has_stacked_overlap,
+        });
+    }
+
+    let (primary_score, primary_source) = if group_scores.len() == 1 {
+        (
+            group_scores[0].score,
+            Some(group_scores[0].source.clone()),
+        )
+    } else {
+        // Check if doc.sort explicitly picks one statgroup ordinal
+        let selected_ord = doc
+            .sort
+            .keys()
+            .find_map(|k| k.strip_prefix("statgroup.").and_then(|n| n.parse::<usize>().ok()));
+        if let Some(sel) = selected_ord.and_then(|o| group_scores.get(o)) {
+            (sel.score, Some(sel.source.clone()))
+        } else {
+            (None, Some("unavailable".to_string()))
+        }
+    };
+
+    ListingWeightedEvaluation {
+        primary_score,
+        primary_source,
+        group_scores,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn evaluate_single_weight_group_locally(
+    grp: &ComplexStatGroup,
+    duplicate_enabled_ids: &[String],
+    has_any_mod_array: bool,
+    has_any_object_entries: bool,
+    object_conflict: bool,
+    deduped_objects: &[(String, String, String)],
+    object_domains_present: &HashSet<String>,
+    legacy_strings_by_domain: &HashMap<&str, Vec<Option<String>>>,
+    hashes_obj: Option<&Map<String, Value>>,
+    has_hashes: bool,
+    matcher: Option<&StatMatcher>,
+    decimal_comma: bool,
+) -> Option<(f64, f64)> {
+    if !duplicate_enabled_ids.is_empty() || object_conflict {
+        return None;
+    }
+    if !has_any_mod_array && !has_hashes {
+        return None;
+    }
+
+    // Collect enabled stat_id -> weight for this group only; reject unsupported terms, caps, options.
+    let mut weights: HashMap<&str, f64> = HashMap::new();
+    for row in &grp.filters {
+        if row.disabled {
+            continue;
+        }
+        let sid = row.id.trim();
+        if sid.is_empty() {
+            continue;
+        }
+        // Per-term min/max/option constraints can alter server eligibility locally -> fail closed.
+        if row.min.is_some() || row.max.is_some() || row.option.is_some() {
+            return None;
+        }
+        let w = row.weight.filter(|v| v.is_finite()).unwrap_or(1.0);
+        if is_headhunter_stealing_enchant_id(sid) || sid.starts_with("pseudo.") {
+            return None;
+        }
+        if let Some(m) = matcher {
+            if !m.is_stat_supported_for_local_weighted_score(sid) {
+                return None;
+            }
+        }
+        weights.insert(sid, w);
+    }
+    if weights.is_empty() {
+        return None;
+    }
+
+    // Helper: does this group care about a listing modifier with `(domain, stat_id)`?
+    let stat_relevant = |domain: &str, stat_id: &str| -> bool {
+        if weights.contains_key(stat_id) {
+            return true;
+        }
+        if is_inclusive_explicit_domain(domain) {
+            if let Some((_, suf)) = split_stat_domain_and_suffix(stat_id) {
+                let exp_id = format!("explicit.{suf}");
+                return weights.contains_key(exp_id.as_str());
+            }
+        }
+        false
+    };
+
+    let mut resolved_mods: Vec<ResolvedListingMod> = Vec::new();
+    let mut object_resolved_stat_ids: HashSet<(String, String)> = HashSet::new();
+
+    // 1. Score from validated raw listing objects (immune to `extended.hashes` index drift).
+    for (dom, sid, desc) in deduped_objects {
+        if sid.is_empty() {
+            continue;
+        }
+        if !stat_relevant(dom, sid) {
+            continue;
+        }
+        let val = extract_scalar_checked(sid, desc, matcher, decimal_comma)?;
+        resolved_mods.push(ResolvedListingMod {
+            domain: dom.clone(),
+            stat_id: sid.clone(),
+            scalar: val,
+        });
+        object_resolved_stat_ids.insert((dom.clone(), sid.clone()));
+    }
+
+    // 2. Score from legacy string arrays + `extended.hashes` for domains not already represented by raw objects.
+    if let Some(h_obj) = hashes_obj {
+        let mut seen_legacy_refs: HashSet<(String, String, usize)> = HashSet::new();
+        for (group_key, hash_entries) in h_obj {
+            let Some(entries) = hash_entries.as_array() else {
+                continue;
+            };
+            let norm_dom = normalize_domain_alias(group_key).to_ascii_lowercase();
+            // If raw listing objects already represent this domain cleanly, do not double-score
+            // via legacy hash offsets (which can have drifted indices like Bold Sabatons).
+            if has_any_object_entries && object_domains_present.contains(&norm_dom) {
+                continue;
+            }
+            for pair in entries {
+                let arr = pair.as_array()?;
+                if arr.len() < 2 {
+                    return None;
+                }
+                let Some(raw_sid) = arr.first().and_then(Value::as_str) else {
+                    continue;
+                };
+                let sid = strip_single_stat_prefix(raw_sid);
+                if !stat_relevant(&norm_dom, sid) {
+                    continue;
+                }
+                if object_resolved_stat_ids.contains(&(norm_dom.clone(), sid.to_string())) {
+                    continue;
+                }
+                let mods_opt = legacy_strings_by_domain.get(norm_dom.as_str());
+                let idx_val = arr.get(1)?;
+                if idx_val.is_null() {
+                    // Null index (e.g. Rune `[ID, null]`): allow ONLY if one rendered line in
+                    // that domain uniquely validates against `sid`; otherwise fail closed.
+                    let mods = mods_opt?;
+                    let mut validated: Vec<f64> = Vec::new();
+                    for line in mods.iter().flatten() {
+                        if let Some(v) = extract_scalar_checked(sid, line, matcher, decimal_comma) {
+                            validated.push(v);
+                        }
+                    }
+                    if validated.len() != 1 {
+                        return None;
+                    }
+                    resolved_mods.push(ResolvedListingMod {
+                        domain: norm_dom.clone(),
+                        stat_id: sid.to_string(),
+                        scalar: validated[0],
+                    });
+                    continue;
+                }
+                let indices = idx_val.as_array()?;
+                let mods = mods_opt?;
+                for iv in indices {
+                    let idx = iv.as_u64().map(|n| n as usize)?;
+                    // Deduplicate repeated hash pair/index references to the same rendered line.
+                    if !seen_legacy_refs.insert((norm_dom.clone(), sid.to_string(), idx)) {
+                        continue;
+                    }
+                    let Some(Some(mod_text)) = mods.get(idx) else {
+                        return None;
+                    };
+                    let val = extract_scalar_checked(sid, mod_text, matcher, decimal_comma)?;
+                    resolved_mods.push(ResolvedListingMod {
+                        domain: norm_dom.clone(),
+                        stat_id: sid.to_string(),
+                        scalar: val,
+                    });
+                }
+            }
+        }
+    }
+
+    // 3. Apply compiled inclusive + direct weights once and round only the final signed sum.
+    let mut weighted_total = 0.0f64;
+    let mut unstacked_total = 0.0f64;
+    for rm in &resolved_mods {
+        let direct_w = weights.get(rm.stat_id.as_str()).copied().unwrap_or(0.0);
+        let inclusive_w = if is_inclusive_explicit_domain(&rm.domain) {
+            split_stat_domain_and_suffix(&rm.stat_id)
+                .and_then(|(_, suf)| {
+                    let exp_id = format!("explicit.{suf}");
+                    weights.get(exp_id.as_str()).copied()
+                })
+                .unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        let eff_w = direct_w + inclusive_w;
+        weighted_total += rm.scalar * eff_w;
+        if eff_w != 0.0 || direct_w != 0.0 || inclusive_w != 0.0 {
+            unstacked_total += rm.scalar;
+        }
+    }
+
+    Some((round2(weighted_total), round2(unstacked_total)))
+}
+
+/// Compatibility scalar entry point returning the primary weighted score (`None` when unavailable
+/// or ambiguous across multiple active weight groups, `Some(0.0)` for verified absent modifiers).
 pub fn compute_listing_weighted_score(
     entry: &Value,
     doc: &ComplexQueryDocument,
     matcher: Option<&StatMatcher>,
     decimal_comma: bool,
 ) -> Option<f64> {
-    if !doc.has_active_weight_group() {
-        return None;
-    }
-    let item = entry.get("item")?;
-
-    // 1. Check GGG-returned pseudoMods ("Sum: 142.5" or "[Sum: 142.5]")
-    for pmod in extract_str_array(item.get("pseudoMods")) {
-        let lower = pmod.to_ascii_lowercase();
-        if let Some(pos) = lower.find("sum:") {
-            let nums = extract_numbers_locale(&pmod[pos + 4..], decimal_comma);
-            if let Some(&val) = nums.first() {
-                if val.is_finite() {
-                    return Some(round2(val));
-                }
-            }
-        }
-    }
-
-    // 2. Collect stat_id -> weight across active weight groups
-    let mut weights: HashMap<&str, f64> = HashMap::new();
-    for g in &doc.stats {
-        if g.disabled || !matches!(g.group_type.as_str(), "weight" | "weight2") {
-            continue;
-        }
-        for row in &g.filters {
-            if row.disabled || row.id.trim().is_empty() {
-                continue;
-            }
-            let w = row.weight.filter(|v| v.is_finite()).unwrap_or(1.0);
-            *weights.entry(row.id.trim()).or_insert(0.0) += w;
-        }
-    }
-    if weights.is_empty() {
-        return None;
-    }
-
-    // 3. Reject unsupported requested weighted terms (presence-only, text-capture, pseudo, multi-slot)
-    for &stat_id in weights.keys() {
-        if is_headhunter_stealing_enchant_id(stat_id) || stat_id.starts_with("pseudo.") {
-            return None;
-        }
-        if let Some(m) = matcher {
-            if !m.is_stat_supported_for_local_weighted_score(stat_id) {
-                return None;
-            }
-        }
-    }
-
-    let hashes_obj = item
-        .get("extended")
-        .and_then(|e| e.get("hashes"))
-        .and_then(Value::as_object)?;
-
-    let mod_arrays: [(&str, Vec<Option<String>>); 9] = [
-        ("explicit", extract_indexed_str_array(item.get("explicitMods"))),
-        ("implicit", extract_indexed_str_array(item.get("implicitMods"))),
-        ("enchant", extract_indexed_str_array(item.get("enchantMods"))),
-        ("rune", extract_indexed_str_array(item.get("runeMods"))),
-        ("fractured", extract_indexed_str_array(item.get("fracturedMods"))),
-        ("desecrated", extract_indexed_str_array(item.get("desecratedMods"))),
-        ("crafted", extract_indexed_str_array(item.get("craftedMods"))),
-        ("sanctum", extract_indexed_str_array(item.get("sanctumMods"))),
-        ("skill", extract_indexed_str_array(item.get("skillMods"))),
-    ];
-    let mod_lookup: HashMap<&str, &Vec<Option<String>>> =
-        mod_arrays.iter().map(|(k, v)| (*k, v)).collect();
-
-    let mut total_score = 0.0f64;
-    let mut matched_any = false;
-
-    for (group_key, hash_entries) in hashes_obj {
-        let Some(entries) = hash_entries.as_array() else {
-            continue;
-        };
-        let norm_key = if group_key == "augment" {
-            "rune"
-        } else {
-            group_key.as_str()
-        };
-        let mods_opt = mod_lookup.get(norm_key);
-
-        for pair in entries {
-            let Some(arr) = pair.as_array() else {
-                continue;
-            };
-            let Some(stat_id) = arr.first().and_then(Value::as_str) else {
-                continue;
-            };
-            let Some(&weight) = weights.get(stat_id) else {
-                continue;
-            };
-            let mods = mods_opt?;
-            let indices = arr
-                .get(1)
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-
-            for idx_val in indices {
-                let idx = idx_val.as_u64().map(|v| v as usize)?;
-                let Some(Some(mod_text)) = mods.get(idx) else {
-                    // Missing index or empty hole — refuse to guess or emit a partial sum.
-                    return None;
-                };
-                let extracted = if let Some(m) = matcher {
-                    m.extract_scalar_for_stat_id(stat_id, mod_text, decimal_comma)
-                } else {
-                    extract_strict_unindexed_scalar(mod_text, decimal_comma)
-                };
-                let val = extracted?;
-                total_score += val * weight;
-                matched_any = true;
-            }
-        }
-    }
-
-    if matched_any {
-        Some(round2(total_score))
-    } else {
-        None
-    }
+    compute_listing_weighted_scores(entry, doc, matcher, decimal_comma).primary_score
 }
 
 /// Executes a live Complex Query against PoE 2 Trade2 (`POST /search` + chunked `GET /fetch`),
@@ -1131,6 +1645,30 @@ pub async fn run_complex_trade2_search_with_harvest(
     let search_url = format!("{origin}/api/trade2/search/poe2/{enc_league}");
     let has_weighted = req.query.has_active_weight_group();
 
+    // Enforce consistent no-unauth-weight preflight before spending any GGG Trade2 quota.
+    if has_weighted && effective_cookie.is_none() {
+        return Ok((
+            ComplexQuerySearchResponse {
+                league: req.league.clone(),
+                query_id: String::new(),
+                trade_url: build_safe_trade2_url_for_origin(origin, &req.league, None, &query_json),
+                total_matches: 0,
+                fetched_count: 0,
+                stats: compute_price_stats(&[], rates.divine_to_exalt),
+                listings: Vec::new(),
+                query_json,
+                has_weighted_groups: has_weighted,
+                requires_auth_hint: true,
+                warning: Some(
+                    "Connect your GGG account in Settings to run Weighted Sum queries, or switch to Count (Match at least N filters)."
+                        .to_string(),
+                ),
+                source_locale: req.source_locale,
+            },
+            Vec::new(),
+        ));
+    }
+
     let interactive_wait = std::time::Duration::from_secs(4);
     let search_resp = match ggg_client
         .post_json_interactive(
@@ -1145,8 +1683,7 @@ pub async fn run_complex_trade2_search_with_harvest(
     {
         Ok(resp) => resp,
         Err(AppError::Network(msg))
-            if msg.contains("Logging in will increase this limit")
-                || msg.contains("Query is too complex") =>
+            if is_genuine_auth_trade_error(&msg, effective_cookie.is_some()) =>
         {
             return Ok((
                 ComplexQuerySearchResponse {
@@ -1161,7 +1698,29 @@ pub async fn run_complex_trade2_search_with_harvest(
                     has_weighted_groups: has_weighted,
                     requires_auth_hint: true,
                     warning: Some(
-                        "Path of Exile 2 Trade requires a connected GGG account (POESESSID) for Weighted Sum and high-complexity queries. Connect your GGG account in Settings and retry."
+                        "Connect your GGG account in Settings to run Weighted Sum queries, or switch to Count (Match at least N filters)."
+                            .to_string(),
+                    ),
+                    source_locale: req.source_locale,
+                },
+                Vec::new(),
+            ));
+        }
+        Err(AppError::Network(msg)) if msg.to_ascii_lowercase().contains("too complex") => {
+            return Ok((
+                ComplexQuerySearchResponse {
+                    league: req.league.clone(),
+                    query_id: String::new(),
+                    trade_url: build_safe_trade2_url_for_origin(origin, &req.league, None, &query_json),
+                    total_matches: 0,
+                    fetched_count: 0,
+                    stats: compute_price_stats(&[], rates.divine_to_exalt),
+                    listings: Vec::new(),
+                    query_json,
+                    has_weighted_groups: has_weighted,
+                    requires_auth_hint: false,
+                    warning: Some(
+                        "Query is too complex for Path of Exile 2 Trade. Reduce active filters or stat groups and retry."
                             .to_string(),
                     ),
                     source_locale: req.source_locale,
@@ -1245,8 +1804,12 @@ pub async fn run_complex_trade2_search_with_harvest(
             if let Some(mut row) =
                 parse_trade2_listing_row(&entry, rates, extra_currency_exalt)
             {
-                row.weighted_score =
-                    compute_listing_weighted_score(&entry, &req.query, matcher, decimal_comma);
+                let eval = compute_listing_weighted_scores(&entry, &req.query, matcher, decimal_comma);
+                row.weighted_score = eval.primary_score;
+                row.weighted_score_source = eval.primary_source;
+                if !eval.group_scores.is_empty() {
+                    row.weighted_group_scores = Some(eval.group_scores);
+                }
                 listings.push(row);
             }
         }
@@ -1331,6 +1894,33 @@ fn value_as_option_string(v: &Value) -> Option<String> {
         Value::Number(n) => Some(n.to_string()),
         _ => None,
     }
+}
+
+fn extract_type_option_and_discriminator(v: Option<&Value>) -> (Option<String>, Option<String>) {
+    let Some(val) = v else {
+        return (None, None);
+    };
+    if let Some(s) = val.as_str() {
+        let t = s.trim();
+        return if t.is_empty() {
+            (None, None)
+        } else {
+            (Some(t.to_string()), None)
+        };
+    }
+    let opt = val
+        .get("option")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let disc = val
+        .get("discriminator")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    (opt, disc)
 }
 
 fn extract_string_or_option(v: Option<&Value>) -> Option<String> {
@@ -1485,6 +2075,7 @@ mod tests {
             status: "securable".to_string(),
             name: None,
             type_name: None,
+            type_discriminator: None,
             term: None,
             filters: BTreeMap::new(),
             stats: vec![

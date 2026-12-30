@@ -6,10 +6,15 @@ import {
   parseLocalizedTradeWhisper,
 } from "@/lib/clientLogLocales";
 import {
+  CLASS_RANK_CANDIDATE_OR_HYDRATION,
+  CLASS_RANK_NONE,
+  CLASS_RANK_REPLAY_OR_DB,
   MAX_UNVERIFIED_CANDIDATES,
   OtherPlayerTrackerTs,
   decideActorOwnershipTs,
   normalizeCharacterKey,
+  shouldReplaceClassObservationTs,
+  type ClassObservationRankTs,
 } from "@/lib/mappingIdentity";
 import { copyTextToClipboard } from "@/lib/priceCheck";
 import { isTauriRuntime } from "@/lib/tauri";
@@ -52,10 +57,18 @@ interface DevUnverifiedCandidate {
   lastSeenAt: number;
 }
 
+interface DevClassObservation {
+  className: string;
+  observedAt: number;
+  sourceRank: ClassObservationRankTs;
+}
+
 interface DevLeagueIdentityData {
   leveling: LevelingSplitRow[];
   characterProfile: DetectedCharacterProfile | null;
   pinnedCharacterName: string | null;
+  confirmedAutoCharacterName?: string | null;
+  classFreshnessByKey?: Record<string, DevClassObservation>;
   removedCharacterNames: string[];
   pinConflict: boolean;
   identityRevision: number;
@@ -105,6 +118,8 @@ function emptyDevLeagueIdentity(): DevLeagueIdentityData {
     leveling: [],
     characterProfile: null,
     pinnedCharacterName: null,
+    confirmedAutoCharacterName: null,
+    classFreshnessByKey: {},
     removedCharacterNames: [],
     pinConflict: false,
     identityRevision: 0,
@@ -177,6 +192,10 @@ function ensureDevLeagueData(
   if (!Array.isArray(ld.unverifiedCandidates)) ld.unverifiedCandidates = [];
   if (typeof ld.identityRevision !== "number") ld.identityRevision = 0;
   if (typeof ld.pinConflict !== "boolean") ld.pinConflict = false;
+  if (ld.confirmedAutoCharacterName === undefined) ld.confirmedAutoCharacterName = null;
+  if (!ld.classFreshnessByKey || typeof ld.classFreshnessByKey !== "object") {
+    ld.classFreshnessByKey = {};
+  }
   return ld;
 }
 
@@ -289,6 +308,47 @@ function resolveDevLeagueIdentity(
   const effectiveConflict = Boolean(
     pinnedKey && (ld.pinConflict || removedKeySet.has(pinnedKey)),
   );
+  const confirmedAutoName = ld.confirmedAutoCharacterName?.trim() || null;
+  const confirmedAutoKey =
+    confirmedAutoName && !removedKeySet.has(normalizeCharacterKey(confirmedAutoName) ?? "")
+      ? normalizeCharacterKey(confirmedAutoName)
+      : null;
+
+  const resolveClassForKey = (key: string, grp: GroupSummary | undefined, sameProf: DetectedCharacterProfile | null): string | null => {
+    let bestClass: string | null = grp?.className ?? null;
+    let bestTs: number | null = bestClass ? (grp?.latestLevelTs ?? grp?.lastSeenAt ?? 0) : null;
+    let bestRank: ClassObservationRankTs = bestClass ? CLASS_RANK_REPLAY_OR_DB : CLASS_RANK_NONE;
+    const storedFresh = ld.classFreshnessByKey?.[key];
+    if (
+      storedFresh &&
+      shouldReplaceClassObservationTs(
+        bestClass,
+        bestTs,
+        bestRank,
+        storedFresh.className,
+        storedFresh.observedAt,
+        storedFresh.sourceRank,
+      )
+    ) {
+      bestClass = storedFresh.className;
+      bestTs = storedFresh.observedAt;
+      bestRank = storedFresh.sourceRank;
+    }
+    if (
+      sameProf?.className &&
+      shouldReplaceClassObservationTs(
+        bestClass,
+        bestTs,
+        bestRank,
+        sameProf.className,
+        sameProf.updatedAt,
+        CLASS_RANK_CANDIDATE_OR_HYDRATION,
+      )
+    ) {
+      bestClass = sameProf.className;
+    }
+    return bestClass;
+  };
 
   let resolvedKey: string | null = null;
   let characterProfile: DetectedCharacterProfile | null = null;
@@ -303,54 +363,28 @@ function resolveDevLeagueIdentity(
       const sameProf = profKey === pinnedKey ? ld.characterProfile : null;
       characterProfile = {
         characterName: grp?.displayName ?? sameProf?.characterName ?? pinnedName!,
-        className: grp?.className ?? sameProf?.className ?? null,
-        level: grp?.level ?? sameProf?.level ?? null,
+        className: resolveClassForKey(pinnedKey, grp, sameProf),
+        level: Math.max(grp?.level ?? 0, sameProf?.level ?? 0) || null,
         lastZoneName: grp?.lastZoneName ?? sameProf?.lastZoneName ?? null,
         updatedAt: Math.max(grp?.lastSeenAt ?? 0, sameProf?.updatedAt ?? 0),
       };
     }
-  } else {
-    // Auto mode: newest eligible leveling row first, then newest eligible session, then live profile
-    for (const row of orderedRows) {
-      const k = normalizeCharacterKey(row.characterName);
-      if (k && !removedKeySet.has(k)) {
-        resolvedKey = k;
-        break;
-      }
-    }
-    if (!resolvedKey) {
-      for (const sess of leagueSessions) {
-        const k = normalizeCharacterKey(sess.characterName);
-        if (k && !removedKeySet.has(k)) {
-          resolvedKey = k;
-          break;
-        }
-      }
-    }
-    if (!resolvedKey && ld.characterProfile) {
-      const k = normalizeCharacterKey(ld.characterProfile.characterName);
-      if (k && !removedKeySet.has(k)) {
-        resolvedKey = k;
-      }
-    }
-    if (resolvedKey) {
-      const grp = groups.get(resolvedKey);
-      const profKey = ld.characterProfile
-        ? normalizeCharacterKey(ld.characterProfile.characterName)
-        : null;
-      const sameProf = profKey === resolvedKey ? ld.characterProfile : null;
-      if (grp) {
-        characterProfile = {
-          characterName: grp.displayName,
-          className: grp.className ?? sameProf?.className ?? null,
-          level: grp.level ?? sameProf?.level ?? null,
-          lastZoneName: grp.lastZoneName ?? sameProf?.lastZoneName ?? null,
-          updatedAt: Math.max(grp.lastSeenAt, sameProf?.updatedAt ?? 0),
-        };
-      } else if (sameProf) {
-        characterProfile = { ...sameProf };
-      }
-    }
+  } else if (confirmedAutoKey) {
+    // Positive ownership required: Auto ONLY resolves an independently confirmed Auto
+    // character — NEVER auto-promoting arbitrary historical DB records!
+    resolvedKey = confirmedAutoKey;
+    const grp = groups.get(confirmedAutoKey);
+    const profKey = ld.characterProfile
+      ? normalizeCharacterKey(ld.characterProfile.characterName)
+      : null;
+    const sameProf = profKey === confirmedAutoKey ? ld.characterProfile : null;
+    characterProfile = {
+      characterName: grp?.displayName ?? sameProf?.characterName ?? confirmedAutoName!,
+      className: resolveClassForKey(confirmedAutoKey, grp, sameProf),
+      level: Math.max(grp?.level ?? 0, sameProf?.level ?? 0) || null,
+      lastZoneName: grp?.lastZoneName ?? sameProf?.lastZoneName ?? null,
+      updatedAt: Math.max(grp?.lastSeenAt ?? 0, sameProf?.updatedAt ?? 0),
+    };
   }
 
   // Compute leveling splits ONLY for resolvedKey (empty when characterProfile === null)
@@ -830,7 +864,11 @@ export function importClientLogTextInBrowser(
   let whispersImported = 0;
   let identityChanged = false;
 
-  let replayEstablishedKey: string | null = resolvedBefore.resolvedKey;
+  const confirmedAutoKeyBefore =
+    ld.confirmedAutoCharacterName && !removedKeySet.has(normalizeCharacterKey(ld.confirmedAutoCharacterName) ?? "")
+      ? normalizeCharacterKey(ld.confirmedAutoCharacterName)
+      : null;
+  let replayEstablishedKey: string | null = confirmedAutoKeyBefore;
   let replayEstablishedLevel: number | null = resolvedBefore.characterProfile?.level ?? null;
   let replayAwaitingIdentity = false;
   let replayZoneKind: string | null = null;
@@ -1760,6 +1798,15 @@ export function importClientLogTextInBrowser(
         ld.pinConflict = true;
         identityChanged = true;
       }
+      if (
+        ld.confirmedAutoCharacterName &&
+        normalizeCharacterKey(ld.confirmedAutoCharacterName) === key &&
+        isKnownOther
+      ) {
+        ld.confirmedAutoCharacterName = null;
+        replayEstablishedKey = null;
+        identityChanged = true;
+      }
       const curRun = getActiveRun();
       const hasUnpausedEndgameRun = Boolean(
         curRun &&
@@ -1792,9 +1839,34 @@ export function importClientLogTextInBrowser(
       const canonicalName =
         ld.leveling.find((r) => normalizeCharacterKey(r.characterName) === key)?.characterName ??
         ev.characterName.trim();
+      const switchedKey = replayEstablishedKey !== key;
       replayEstablishedKey = key;
-      replayEstablishedLevel = Math.max(replayEstablishedLevel ?? 0, ev.level);
+      replayEstablishedLevel = switchedKey
+        ? ev.level
+        : Math.max(replayEstablishedLevel ?? 0, ev.level);
       replayAwaitingIdentity = false;
+
+      if (ev.className.trim()) {
+        const curObs = ld.classFreshnessByKey?.[key];
+        if (
+          shouldReplaceClassObservationTs(
+            curObs?.className,
+            curObs?.observedAt,
+            curObs?.sourceRank ?? CLASS_RANK_NONE,
+            ev.className,
+            ev.ts,
+            CLASS_RANK_REPLAY_OR_DB,
+          )
+        ) {
+          ld.classFreshnessByKey = ld.classFreshnessByKey ?? {};
+          ld.classFreshnessByKey[key] = {
+            className: ev.className.trim(),
+            observedAt: ev.ts,
+            sourceRank: CLASS_RANK_REPLAY_OR_DB,
+          };
+          identityChanged = true;
+        }
+      }
 
       const existingRow = ld.leveling.find(
         (e) => normalizeCharacterKey(e.characterName) === key && e.level === ev.level,
@@ -1820,8 +1892,8 @@ export function importClientLogTextInBrowser(
         levelingEventsImported++;
         identityChanged = true;
       } else {
-        if (!existingRow.className && ev.className) {
-          existingRow.className = ev.className;
+        if (ev.className.trim() && (!existingRow.className.trim() || ev.ts >= existingRow.recordedAt)) {
+          existingRow.className = ev.className.trim();
           identityChanged = true;
         }
         if (ev.ts < existingRow.recordedAt) {
@@ -1830,28 +1902,40 @@ export function importClientLogTextInBrowser(
         }
       }
 
-      // Never rewind a newer live profile!
+      // Apply single class freshness rule & monotonic level (INCLUDING when pinned!)
       const prevProfKey = ld.characterProfile
         ? normalizeCharacterKey(ld.characterProfile.characterName)
         : null;
-      if (
-        !ld.characterProfile ||
-        ev.ts >= ld.characterProfile.updatedAt ||
-        (prevProfKey === key && ev.level > (ld.characterProfile.level ?? 0))
-      ) {
-        const preservedClass =
-          ev.className || (prevProfKey === key ? ld.characterProfile?.className ?? null : null);
+      const freshObs = ld.classFreshnessByKey?.[key];
+      if (!ld.characterProfile || prevProfKey !== key) {
         ld.characterProfile = {
           characterName: canonicalName,
-          className: preservedClass,
-          level:
-            prevProfKey === key
-              ? Math.max(ld.characterProfile?.level ?? 0, ev.level)
-              : ev.level,
-          lastZoneName: replayZoneName ?? ld.characterProfile?.lastZoneName ?? null,
-          updatedAt: Math.max(ld.characterProfile?.updatedAt ?? 0, ev.ts),
+          className: freshObs?.className ?? (ev.className.trim() || null),
+          level: ev.level,
+          lastZoneName: replayZoneName ?? null,
+          updatedAt: ev.ts,
         };
         identityChanged = true;
+      } else {
+        const nextClass = freshObs?.className ?? ld.characterProfile.className;
+        const nextLevel = Math.max(ld.characterProfile.level ?? 0, ev.level);
+        if (
+          nextClass !== ld.characterProfile.className ||
+          nextLevel !== ld.characterProfile.level ||
+          ev.ts > ld.characterProfile.updatedAt
+        ) {
+          ld.characterProfile = {
+            characterName: canonicalName,
+            className: nextClass,
+            level: nextLevel,
+            lastZoneName:
+              ev.ts >= ld.characterProfile.updatedAt
+                ? (replayZoneName ?? ld.characterProfile.lastZoneName)
+                : ld.characterProfile.lastZoneName,
+            updatedAt: Math.max(ld.characterProfile.updatedAt, ev.ts),
+          };
+          identityChanged = true;
+        }
       }
       if (activeSession && (!activeSession.characterName || decision === "acceptSoloSwitch")) {
         activeSession.characterName = canonicalName;
@@ -1866,6 +1950,15 @@ export function importClientLogTextInBrowser(
       const isKnownOther = tracker.isKnownOther(key) || prepassKnownOthers.has(key);
       if (pinnedKey && key === pinnedKey && isKnownOther) {
         ld.pinConflict = true;
+        identityChanged = true;
+      }
+      if (
+        ld.confirmedAutoCharacterName &&
+        normalizeCharacterKey(ld.confirmedAutoCharacterName) === key &&
+        isKnownOther
+      ) {
+        ld.confirmedAutoCharacterName = null;
+        replayEstablishedKey = null;
         identityChanged = true;
       }
       const curRun = getActiveRun();
@@ -2068,7 +2161,46 @@ export async function setPinnedCharacter(
       throw new Error("Character is not available to pin in this league.");
     }
     ld.pinnedCharacterName = matchingChoice.characterName;
+    // Explicit confirmation seeds this league's confirmed Auto identity; unpinning retains it.
+    ld.confirmedAutoCharacterName = matchingChoice.characterName;
     ld.pinConflict = false;
+    const candMatch = ld.unverifiedCandidates.find(
+      (c) => normalizeCharacterKey(c.displayName) === key,
+    );
+    if (candMatch) {
+      if (candMatch.className?.trim()) {
+        ld.classFreshnessByKey = ld.classFreshnessByKey ?? {};
+        const curObs = ld.classFreshnessByKey[key];
+        if (
+          shouldReplaceClassObservationTs(
+            curObs?.className,
+            curObs?.observedAt,
+            curObs?.sourceRank ?? CLASS_RANK_NONE,
+            candMatch.className,
+            candMatch.lastSeenAt,
+            CLASS_RANK_CANDIDATE_OR_HYDRATION,
+          )
+        ) {
+          ld.classFreshnessByKey[key] = {
+            className: candMatch.className.trim(),
+            observedAt: candMatch.lastSeenAt,
+            sourceRank: CLASS_RANK_CANDIDATE_OR_HYDRATION,
+          };
+        }
+      }
+      ld.characterProfile = {
+        characterName: matchingChoice.characterName,
+        className:
+          ld.classFreshnessByKey?.[key]?.className ??
+          candMatch.className ??
+          matchingChoice.className,
+        level: candMatch.level ?? matchingChoice.level,
+        lastZoneName: null,
+        updatedAt: candMatch.lastSeenAt,
+      };
+    } else {
+      ld.characterProfile = null;
+    }
     ld.unverifiedCandidates = ld.unverifiedCandidates.filter(
       (c) => normalizeCharacterKey(c.displayName) !== key,
     );
@@ -2115,6 +2247,15 @@ export async function removeCharacterHistory(
   ld.leveling = ld.leveling.filter((r) => normalizeCharacterKey(r.characterName) !== key);
   if (ld.characterProfile && normalizeCharacterKey(ld.characterProfile.characterName) === key) {
     ld.characterProfile = null;
+  }
+  if (
+    ld.confirmedAutoCharacterName &&
+    normalizeCharacterKey(ld.confirmedAutoCharacterName) === key
+  ) {
+    ld.confirmedAutoCharacterName = null;
+  }
+  if (ld.classFreshnessByKey) {
+    delete ld.classFreshnessByKey[key];
   }
   ld.unverifiedCandidates = ld.unverifiedCandidates.filter(
     (c) => normalizeCharacterKey(c.displayName) !== key,

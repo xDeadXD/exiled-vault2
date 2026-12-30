@@ -1,7 +1,13 @@
+import { useEffect, useState } from "react";
 import { PoeButton, PoePanel, PoeInputWell, PoePlate } from "@/components/poe2";
-import { Eye, EyeOff, Plus, Scale, Trash2 } from "lucide-react";
+import { AlertTriangle, Eye, EyeOff, Plus, Scale, Trash2 } from "lucide-react";
 import { StatSearchCombobox } from "@/components/query/StatSearchCombobox";
 import { FlatSelect } from "@/components/ui/FlatSelect";
+import {
+  analyzeWeightedGroup,
+  findStatFamilyById,
+} from "@/lib/tradeStatFamilies";
+import { useAppStore } from "@/store/useAppStore";
 import type {
   ComplexStatFilterRow,
   ComplexStatGroup,
@@ -39,12 +45,15 @@ interface StatGroupEditorProps {
     patch: Partial<ComplexStatFilterRow>,
   ) => void;
   onRemoveRow: (groupIndex: number, rowIndex: number) => void;
+  onApplyFamilyTotal?: (groupIndex: number, familyId: string, weight?: number) => void;
+  onDeduplicateOverlap?: (groupIndex: number, suffix: string) => void;
 }
 
 const COMBINATORS: { id: StatCombinatorType; label: string; desc: string }[] = [
   { id: "and", label: "AND", desc: "All enabled stats must match" },
-  { id: "count", label: "COUNT", desc: "At least N enabled stats must match" },
+  { id: "count", label: "COUNT", desc: "Match at least N enabled filters" },
   { id: "weight", label: "WEIGHT", desc: "Weighted sum score threshold (requires GGG login)" },
+  { id: "weight2", label: "WEIGHT 2", desc: "Weighted sum v2 group (preserved separately from weight)" },
   { id: "not", label: "NOT", desc: "Exclude items matching these stats" },
   { id: "if", label: "IF", desc: "Conditional filter if stat is present" },
 ];
@@ -53,16 +62,113 @@ const GROUP_ACCENT_BORDER: Record<string, string> = {
   and: "border-[#2A251F]",
   count: "border-[#3B4B66]/70",
   weight: "border-[#6E5D42]/80",
-  weight2: "border-[#6E5D42]/80",
+  weight2: "border-[#8A6D3B]/85",
   not: "border-[#6B2D2D]/70",
   if: "border-[#2F5239]/70",
 };
 
-function parseOptNum(raw: string): number | null {
-  const t = raw.trim();
-  if (!t) return null;
-  const n = Number(t);
-  return Number.isFinite(n) ? n : null;
+interface BufferedNumberInputProps {
+  value: number | null | undefined;
+  defaultOnBlank?: number | null;
+  min?: number;
+  ariaLabel: string;
+  placeholder: string;
+  title?: string;
+  className?: string;
+  onCommit: (val: number | null) => void;
+}
+
+/**
+ * Buffers signed decimal edits (e.g. `""`, `"-"`, `"0."`, `"-0.5"`, `"0"`) while focused so
+ * typing decimals or zero never gets prematurely coerced back to `1` or wiped mid-keystroke.
+ */
+function BufferedNumberInput({
+  value,
+  defaultOnBlank = null,
+  min,
+  ariaLabel,
+  placeholder,
+  title,
+  className,
+  onCommit,
+}: BufferedNumberInputProps) {
+  const formatted =
+    value !== null && value !== undefined && Number.isFinite(value) ? String(value) : "";
+  const [draft, setDraft] = useState(formatted);
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) {
+      setDraft(formatted);
+    }
+  }, [formatted, focused]);
+
+  const commitDraft = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      onCommit(defaultOnBlank);
+      setDraft(defaultOnBlank !== null ? String(defaultOnBlank) : "");
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) {
+      setDraft(formatted);
+      return;
+    }
+    const clamped = min !== undefined ? Math.max(min, parsed) : parsed;
+    onCommit(clamped);
+    setDraft(String(clamped));
+  };
+
+  return (
+    <PoeInputWell
+      type="text"
+      inputMode="decimal"
+      aria-label={ariaLabel}
+      value={focused ? draft : formatted}
+      onFocus={() => {
+        setFocused(true);
+        setDraft(formatted);
+      }}
+      onChange={(e) => {
+        const next = e.target.value;
+        setDraft(next);
+        const t = next.trim();
+        // Commit live only when clearly complete (not intermediate "-", ".", trailing ".", or "-0")
+        if (
+          t !== "" &&
+          t !== "-" &&
+          t !== "+" &&
+          t !== "." &&
+          t !== "-." &&
+          !t.endsWith(".") &&
+          !(t === "-0")
+        ) {
+          const n = Number(t);
+          if (Number.isFinite(n) && (min === undefined || n >= min)) {
+            onCommit(n);
+          }
+        }
+      }}
+      onBlur={() => {
+        setFocused(false);
+        commitDraft(draft);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          commitDraft(draft);
+          (e.currentTarget as HTMLInputElement).blur();
+        } else if (e.key === "Escape") {
+          setDraft(formatted);
+          setFocused(false);
+          (e.currentTarget as HTMLInputElement).blur();
+        }
+      }}
+      placeholder={placeholder}
+      title={title}
+      className={className}
+    />
+  );
 }
 
 export function StatGroupEditor({
@@ -75,7 +181,11 @@ export function StatGroupEditor({
   onAddRow,
   onUpdateRow,
   onRemoveRow,
+  onApplyFamilyTotal,
+  onDeduplicateOverlap,
 }: StatGroupEditorProps) {
+  const developerMode = useAppStore((s) => s.settings.developerMode);
+  const [keptCustomGroups, setKeptCustomGroups] = useState<Record<string, boolean>>({});
   return (
     <PoePanel variant="recessed" className="poe-card flex shrink-0 flex-col gap-2.5">
       <div className="poe-strip flex flex-wrap items-center justify-between gap-2">
@@ -107,6 +217,10 @@ export function StatGroupEditor({
         const isWeight = group.type === "weight" || group.type === "weight2";
         const isCount = group.type === "count";
         const accent = GROUP_ACCENT_BORDER[group.type] ?? "border-[#2A251F]";
+        const weightAnalysis = isWeight ? analyzeWeightedGroup(group) : null;
+        const recognizedFamily = weightAnalysis?.recognizedTotalFamilyId
+          ? findStatFamilyById(weightAnalysis.recognizedTotalFamilyId)
+          : null;
 
         return (
           <div
@@ -137,8 +251,7 @@ export function StatGroupEditor({
 
                 <div className="poe-inset flex overflow-hidden border border-[#2A251F] bg-[#110F0D]">
                   {COMBINATORS.map((c) => {
-                    const active =
-                      group.type === c.id || (c.id === "weight" && group.type === "weight2");
+                    const active = group.type === c.id;
                     return (
                       <PoeButton
                         size="xs"
@@ -155,26 +268,20 @@ export function StatGroupEditor({
 
                 {isCount && (
                   <div className="flex items-center gap-1.5 text-[11px] text-[#C5BCB0]">
-                    <span>Match:</span>
-                    <PoeInputWell
-                      type="number"
-                      min="1"
-                      aria-label={`Group ${gIdx + 1} min count`}
-                      value={group.min ?? ""}
-                      onChange={(e) =>
-                        onUpdateGroup(gIdx, { min: parseOptNum(e.target.value) })
-                      }
+                    <span>Match at least:</span>
+                    <BufferedNumberInput
+                      min={1}
+                      ariaLabel={`Group ${gIdx + 1} min count`}
+                      value={group.min}
+                      onCommit={(v) => onUpdateGroup(gIdx, { min: v })}
                       placeholder="Min"
                       className="poe-field h-[24px] w-[54px] tabular-nums text-right"
                     />
-                    <PoeInputWell
-                      type="number"
-                      min="1"
-                      aria-label={`Group ${gIdx + 1} max count`}
-                      value={group.max ?? ""}
-                      onChange={(e) =>
-                        onUpdateGroup(gIdx, { max: parseOptNum(e.target.value) })
-                      }
+                    <BufferedNumberInput
+                      min={1}
+                      ariaLabel={`Group ${gIdx + 1} max count`}
+                      value={group.max}
+                      onCommit={(v) => onUpdateGroup(gIdx, { max: v })}
                       placeholder="Max"
                       className="poe-field h-[24px] w-[54px] tabular-nums text-right"
                     />
@@ -184,26 +291,18 @@ export function StatGroupEditor({
                 {isWeight && (
                   <div className="flex items-center gap-1.5 text-[11px] text-[#DFC38E]">
                     <Scale className="h-3 w-3 text-[#C2A677]" />
-                    <span>Sum:</span>
-                    <PoeInputWell
-                      type="number"
-                      step="any"
-                      aria-label={`Group ${gIdx + 1} min weighted sum`}
-                      value={group.min ?? ""}
-                      onChange={(e) =>
-                        onUpdateGroup(gIdx, { min: parseOptNum(e.target.value) })
-                      }
+                    <span>{group.type === "weight2" ? "Sum (v2):" : "Sum:"}</span>
+                    <BufferedNumberInput
+                      ariaLabel={`Group ${gIdx + 1} min weighted sum`}
+                      value={group.min}
+                      onCommit={(v) => onUpdateGroup(gIdx, { min: v })}
                       placeholder="Min"
                       className="poe-field h-[24px] w-[62px] tabular-nums text-right"
                     />
-                    <PoeInputWell
-                      type="number"
-                      step="any"
-                      aria-label={`Group ${gIdx + 1} max weighted sum`}
-                      value={group.max ?? ""}
-                      onChange={(e) =>
-                        onUpdateGroup(gIdx, { max: parseOptNum(e.target.value) })
-                      }
+                    <BufferedNumberInput
+                      ariaLabel={`Group ${gIdx + 1} max weighted sum`}
+                      value={group.max}
+                      onCommit={(v) => onUpdateGroup(gIdx, { max: v })}
                       placeholder="Max"
                       className="poe-field h-[24px] w-[62px] tabular-nums text-right"
                     />
@@ -232,6 +331,134 @@ export function StatGroupEditor({
                 )}
               </div>
             </div>
+
+            {/* 1.0.1 Reassigned Allocation Review Notice (27417: Prospero's Pact -> Explosives Expert) */}
+            {group.filters.some((f) => f.id.endsWith(".stat_2954116742|27417")) && (
+              <div className="mt-2 flex items-start gap-2 border border-[#6B5024] bg-[#241A10] px-2.5 py-1.5 text-[11px] text-[#E6C58B]">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#D99B38]" />
+                <div>
+                  <strong className="text-[#F2D59B]">Review Allocation Filter:</strong> PoE 2 1.0.1
+                  changed this Passive allocation from{" "}
+                  <span className="text-[#EDE5D5]">Prospero&apos;s Pact</span> to{" "}
+                  <span className="text-[#EDE5D5]">Explosives Expert</span>. If this saved query
+                  was authored before 1.0.1 for Prospero&apos;s Pact, re-select Prospero&apos;s
+                  Pact from the modifier search.
+                  {developerMode && " (27417 → Explosives Expert; Prospero's Pact is now 9609)"}
+                </div>
+              </div>
+            )}
+
+            {/* Weighted Group Breakdown & Overlap Notices */}
+            {isWeight && weightAnalysis && (
+              <div className="mt-2 flex flex-col gap-1.5">
+                {recognizedFamily && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 border border-[#4E422E] bg-[#1C1812] px-2.5 py-1.5 text-[11px] text-[#E6D3AA]">
+                    <span>
+                      <strong>{recognizedFamily.label}</strong> · Explicit (+Fractured/Crafted/Desecrated) + Implicit + Rune + Enchant
+                      {weightAnalysis.recognizedTotalWeight !== null
+                        ? ` × ${weightAnalysis.recognizedTotalWeight}`
+                        : ""}
+                    </span>
+                    <span className="text-[10.5px] text-[#A48B62] tabular-nums">
+                      Bounds:{" "}
+                      {group.min !== null && group.min !== undefined ? `≥ ${group.min}` : "any"}
+                      {group.max !== null && group.max !== undefined ? ` · ≤ ${group.max}` : ""}
+                    </span>
+                  </div>
+                )}
+
+                {weightAnalysis.hasInclusiveExplicitRow &&
+                  weightAnalysis.overlaps.length === 0 &&
+                  !recognizedFamily && (
+                    <div className="px-0.5 text-[10.5px] text-[#9F927B]">
+                      All explicit rolls (includes fractured, crafted and desecrated).
+                    </div>
+                  )}
+
+                {weightAnalysis.duplicateEnabledIds.length > 0 && (
+                  <div className="flex items-center gap-2 border border-[#6B2D2D] bg-[#241313] px-2.5 py-1.5 text-[11px] text-[#F19A9A]">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      Duplicate enabled modifiers detected in this group — disable or remove duplicate rows before searching.
+                      {developerMode && ` (${weightAnalysis.duplicateEnabledIds.join(", ")})`}
+                    </span>
+                  </div>
+                )}
+
+                {weightAnalysis.overlaps.map((ov) => {
+                  const keepKey = `${gIdx}:${ov.suffix}:${ov.overlappingSubtypes
+                    .map((s) => `${s.domain}=${s.wireWeight}`)
+                    .join(",")}`;
+                  const kept = Boolean(keptCustomGroups[keepKey]);
+                  const summaryParts = ov.overlappingSubtypes.map(
+                    (s) =>
+                      `${s.domain[0].toUpperCase()}${s.domain.slice(1)} counts as ${s.effectiveWeight}× (${ov.explicitWeight} Explicit + ${s.wireWeight} ${s.domain})`,
+                  );
+                  return (
+                    <div
+                      key={`overlap-${gIdx}-${ov.suffix}`}
+                      className="flex flex-wrap items-center justify-between gap-2 border border-[#6B5024] bg-[#241A10] px-2.5 py-2 text-[11px] text-[#E6C58B]"
+                    >
+                      <div className="flex min-w-0 flex-1 items-start gap-2">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#D99B38]" />
+                        <div className="min-w-0">
+                          <div className="font-medium text-[#F2D59B]">
+                            {ov.verified
+                              ? "These rolls already count — All explicit rolls (includes fractured, crafted and desecrated)"
+                              : "Possible overlap — All explicit rolls (includes fractured, crafted and desecrated)"}
+                          </div>
+                          <div className="mt-0.5 text-[10.5px] text-[#D1BC95]">
+                            {summaryParts.join(" · ")}
+                            {ov.hasPerTermConstraints &&
+                              " · Per-stat bounds present: review manually before changing."}
+                            {kept && " · Keeping custom stacked weights."}
+                          </div>
+                        </div>
+                      </div>
+
+                      {!kept && !ov.hasPerTermConstraints && (
+                        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                          {ov.familyId && onApplyFamilyTotal ? (
+                            <PoeButton
+                              size="xs"
+                              variant="gold"
+                              onClick={() =>
+                                onApplyFamilyTotal(
+                                  gIdx,
+                                  ov.familyId!,
+                                  ov.explicitWeight || 1,
+                                )
+                              }
+                              title="Replace overlapping terms with Explicit + Implicit + Rune + Enchant"
+                            >
+                              Use {ov.familyLabel ?? "Total"} (4 terms)
+                            </PoeButton>
+                          ) : onDeduplicateOverlap ? (
+                            <PoeButton
+                              size="xs"
+                              variant="gold"
+                              onClick={() => onDeduplicateOverlap(gIdx, ov.suffix)}
+                              title="Disable overlapping fractured/crafted/desecrated rows"
+                            >
+                              Remove duplicate overlap
+                            </PoeButton>
+                          ) : null}
+                          <PoeButton
+                            size="xs"
+                            variant="iron"
+                            onClick={() =>
+                              setKeptCustomGroups((prev) => ({ ...prev, [keepKey]: true }))
+                            }
+                          >
+                            Keep custom weights
+                          </PoeButton>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
 
             {/* Stat Rows */}
             <div className="mt-2.5 flex flex-col gap-2">
@@ -282,6 +509,12 @@ export function StatGroupEditor({
                         stats={statsCatalog}
                         statById={statById}
                         valueId={row.id}
+                        inWeightGroup={isWeight}
+                        onSelectFamilyTotal={
+                          onApplyFamilyTotal
+                            ? (familyId) => onApplyFamilyTotal(gIdx, familyId, 1)
+                            : undefined
+                        }
                         onSelect={(statId) => onUpdateRow(gIdx, rIdx, { id: statId })}
                       />
 
@@ -328,26 +561,18 @@ export function StatGroupEditor({
 
                       {showNumeric && (
                         <>
-                          <PoeInputWell
-                            type="number"
-                            step="any"
-                            aria-label="Stat min"
-                            value={row.min !== null && row.min !== undefined ? String(row.min) : ""}
-                            onChange={(e) =>
-                              onUpdateRow(gIdx, rIdx, { min: parseOptNum(e.target.value) })
-                            }
+                          <BufferedNumberInput
+                            ariaLabel="Stat min"
+                            value={row.min}
+                            onCommit={(v) => onUpdateRow(gIdx, rIdx, { min: v })}
                             placeholder="Min"
                             className="poe-field h-[32px] w-[66px] shrink-0 tabular-nums text-right"
                           />
 
-                          <PoeInputWell
-                            type="number"
-                            step="any"
-                            aria-label="Stat max"
-                            value={row.max !== null && row.max !== undefined ? String(row.max) : ""}
-                            onChange={(e) =>
-                              onUpdateRow(gIdx, rIdx, { max: parseOptNum(e.target.value) })
-                            }
+                          <BufferedNumberInput
+                            ariaLabel="Stat max"
+                            value={row.max}
+                            onCommit={(v) => onUpdateRow(gIdx, rIdx, { max: v })}
                             placeholder="Max"
                             className="poe-field h-[32px] w-[66px] shrink-0 tabular-nums text-right"
                           />
@@ -355,22 +580,15 @@ export function StatGroupEditor({
                       )}
 
                       {canWeight && (
-                        <PoeInputWell
-                          type="number"
-                          step="any"
-                          aria-label="Stat weight"
+                        <BufferedNumberInput
+                          ariaLabel="Stat weight"
                           value={
-                            row.weight !== null && row.weight !== undefined
-                              ? String(row.weight)
-                              : "1"
+                            row.weight !== null && row.weight !== undefined ? row.weight : 1
                           }
-                          onChange={(e) =>
-                            onUpdateRow(gIdx, rIdx, {
-                              weight: parseOptNum(e.target.value) ?? 1,
-                            })
-                          }
+                          defaultOnBlank={1}
+                          onCommit={(v) => onUpdateRow(gIdx, rIdx, { weight: v ?? 1 })}
                           placeholder="Wt"
-                          title="Weight multiplier"
+                          title="Weight multiplier (0 and signed decimals supported)"
                           className="poe-field h-[32px] w-[56px] shrink-0 tabular-nums text-right"
                         />
                       )}

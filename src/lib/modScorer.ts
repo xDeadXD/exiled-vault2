@@ -1,6 +1,16 @@
 import { relaxFilterMin } from "@/lib/clipboardParser";
+import {
+  isFamilyExcludedStat,
+  isFamilySuppressorStat,
+  isInclusiveExplicitDomain,
+  normalizeDomainAlias,
+  splitStatDomainAndSuffix,
+  TRADE_STAT_FAMILY_MANIFEST,
+} from "@/lib/tradeStatFamilies";
 import type {
   AutoSelectPropertySuggestion,
+  CombinedModFilter,
+  CombinedStatEntry,
   CouldValueSignal,
   ModScoreDetail,
   ParsedItemMod,
@@ -168,7 +178,18 @@ function classifyMod(
     const w = val >= 25 ? 84 : val >= 15 ? 74 : val >= 10 ? 66 : 52;
     return { weight: w, reason: `${Math.round(val)}% Extra Damage`, discrete: false };
   }
-  if (low.includes("increased rarity of items found")) {
+  if (
+    low.includes("increased rarity of items found") &&
+    !low.includes("in this area") &&
+    !low.includes("map boss") &&
+    !low.includes("low life") &&
+    !low.includes("per socket") &&
+    !low.includes("critical") &&
+    !low.includes("monster") &&
+    !low.includes("other modifier") &&
+    !low.includes("prevent") &&
+    !low.includes("cannot be increased")
+  ) {
     const highSlot = ["Ring", "Amulet", "Helmet", "Boots", "Gloves"].includes(slot);
     const w = highSlot ? (val >= 25 ? 82 : val >= 18 ? 72 : val >= 14 ? 62 : 44) : 48;
     return { weight: w, reason: `${Math.round(val)}% Item Rarity`, discrete: false };
@@ -332,6 +353,363 @@ function rollPercentile(m: ParsedItemMod): number | null {
   return n > 0 ? sum / n : null;
 }
 
+const PSEUDO_BY_SKEL: Record<string, { id: string; excludeArmour?: boolean }> = {
+  "#% to fire resistance": { id: "pseudo.pseudo_total_fire_resistance" },
+  "#% to cold resistance": { id: "pseudo.pseudo_total_cold_resistance" },
+  "#% to lightning resistance": { id: "pseudo.pseudo_total_lightning_resistance" },
+  "#% to chaos resistance": { id: "pseudo.pseudo_total_chaos_resistance" },
+  "#% to all elemental resistances": { id: "pseudo.pseudo_total_all_elemental_resistances" },
+  "# to strength": { id: "pseudo.pseudo_total_strength" },
+  "# to dexterity": { id: "pseudo.pseudo_total_dexterity" },
+  "# to intelligence": { id: "pseudo.pseudo_total_intelligence" },
+  "# to all attributes": { id: "pseudo.pseudo_total_all_attributes" },
+  "# to maximum life": { id: "pseudo.pseudo_total_life" },
+  "# to maximum mana": { id: "pseudo.pseudo_total_mana" },
+  "# to maximum energy shield": { id: "pseudo.pseudo_total_energy_shield", excludeArmour: true },
+  "#% increased maximum energy shield": { id: "pseudo.pseudo_increased_energy_shield", excludeArmour: true },
+  "#% increased movement speed": { id: "pseudo.pseudo_increased_movement_speed" },
+};
+
+function canonicalSkeletonTs(text: string): string {
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(/[+-]?\d+(?:\.\d+)?/g, "#")
+    .replace(/\s+/g, " ")
+    .replace(/^\+#/, "#");
+}
+
+function formatCompactNumTs(v: number): string {
+  const r = Math.round(v * 100) / 100;
+  if (Math.abs(r - Math.round(r)) < 1e-6) return String(Math.round(r));
+  if (Math.abs(r * 10 - Math.round(r * 10)) < 1e-6) return r.toFixed(1);
+  return r.toFixed(2);
+}
+
+function formatSourceLabelTs(group: string): string {
+  switch (normalizeDomainAlias(group)) {
+    case "implicit":
+      return "Implicit";
+    case "explicit":
+      return "Explicit";
+    case "fractured":
+      return "Fractured";
+    case "crafted":
+      return "Crafted";
+    case "desecrated":
+      return "Desecrated";
+    case "rune":
+      return "Rune";
+    case "enchant":
+      return "Enchant";
+    default:
+      return "Mod";
+  }
+}
+
+function looksLikeRaritySuppressorTs(lower: string): boolean {
+  return (
+    lower.includes("rarity of items found") &&
+    (lower.includes("other modifier") ||
+      lower.includes("do not apply") ||
+      lower.includes("cannot be increased") ||
+      lower.includes("prevent") ||
+      lower.includes("unaffected"))
+  );
+}
+
+function looksLikeExcludedRarityTs(lower: string): boolean {
+  return (
+    lower.includes("in this area") ||
+    lower.includes("map boss") ||
+    lower.includes("low life") ||
+    lower.includes("per socket") ||
+    lower.includes("critical") ||
+    lower.includes("monster")
+  );
+}
+
+function buildMergedTierLabelTs(members: ParsedItemMod[]): string | null {
+  const parts = members.map((m) => {
+    if (m.affixKind === "Prefix") return m.tier !== null ? `P${m.tier}` : "P";
+    if (m.affixKind === "Suffix") return m.tier !== null ? `S${m.tier}` : "S";
+    switch (normalizeDomainAlias(m.group)) {
+      case "fractured":
+        return "F";
+      case "desecrated":
+        return "D";
+      case "implicit":
+        return "Im";
+      case "enchant":
+        return "En";
+      case "crafted":
+        return "C";
+      case "rune":
+        return "R";
+      default:
+        return m.tier !== null ? `T${m.tier}` : "E";
+    }
+  });
+  return parts.length > 0 ? parts.join(" + ") : null;
+}
+
+function replaceFirstNumberTs(text: string, val: number): string {
+  return text.replace(/([+-]?)\d+(?:\.\d+)?/, (_m, sign: string) => {
+    const prefix = sign === "+" && val >= 0 ? "+" : "";
+    return `${prefix}${formatCompactNumTs(val)}`;
+  });
+}
+
+export function synthesizeSameStatMergesTs(
+  item: ParsedPoe2Item,
+  relaxPct: number,
+  slot: Poe2Slot,
+): CombinedModFilter[] {
+  if (
+    item.rarity === "Currency" ||
+    item.rarity === "Gem" ||
+    slot === "Waystone" ||
+    slot === "Tablet" ||
+    slot === "FlaskOrCharm"
+  ) {
+    return [];
+  }
+
+  const out: CombinedModFilter[] = [];
+  const claimed = new Set<number>();
+  const isArmourSlot = ["BodyArmour", "Helmet", "Gloves", "Boots", "Shield", "Focus"].includes(slot);
+
+  // 1. Verified multi-domain additive families (`data/trade_stat_families.json`, e.g. Total Item Rarity)
+  for (const fam of TRADE_STAT_FAMILY_MANIFEST.families) {
+    let hasSuppressor = false;
+    let hasUnresolvedConflict = false;
+    const eligible: { idx: number; mod: ParsedItemMod; val: number }[] = [];
+    const touched: number[] = [];
+
+    item.mods.forEach((m, idx) => {
+      if (m.group === "skill") return;
+      const lower = m.text.toLowerCase();
+      if (m.statId) {
+        if (isFamilySuppressorStat(fam, m.statId)) {
+          hasSuppressor = true;
+          touched.push(idx);
+          return;
+        }
+        if (isFamilyExcludedStat(fam, m.statId)) return;
+        const parts = splitStatDomainAndSuffix(m.statId);
+        if (parts && parts[1] === fam.suffix) {
+          touched.push(idx);
+          const normGrp = normalizeDomainAlias(m.group);
+          const cap = m.valueCapability ?? (m.primaryValue !== null ? "numeric" : "presenceOnly");
+          const numericOk = cap === "numeric" || cap === "numericAndOption";
+          if (!numericOk || !fam.includedSourceGroups.includes(normGrp)) {
+            hasUnresolvedConflict = true;
+            return;
+          }
+          if (typeof m.primaryValue === "number" && Number.isFinite(m.primaryValue)) {
+            eligible.push({ idx, mod: m, val: m.primaryValue });
+          } else {
+            hasUnresolvedConflict = true;
+          }
+        }
+      } else if (fam.id === "item_rarity") {
+        if (looksLikeRaritySuppressorTs(lower)) {
+          hasSuppressor = true;
+          touched.push(idx);
+        } else if (lower.includes("rarity of items found") && !looksLikeExcludedRarityTs(lower)) {
+          hasUnresolvedConflict = true;
+          touched.push(idx);
+        }
+      }
+    });
+
+    if (hasSuppressor || hasUnresolvedConflict) {
+      for (const idx of touched) claimed.add(idx);
+      continue;
+    }
+    if (eligible.length === 0) continue;
+
+    const totalValue = Math.round(eligible.reduce((acc, e) => acc + e.val, 0) * 100) / 100;
+    if (eligible.length === 1 && totalValue <= 0) continue;
+
+    for (const e of eligible) claimed.add(e.idx);
+
+    const domainTotals = new Map<string, number>();
+    for (const e of eligible) {
+      const normGrp = normalizeDomainAlias(e.mod.group);
+      const targetDom =
+        normGrp === "explicit" || isInclusiveExplicitDomain(normGrp) ? "explicit" : normGrp;
+      domainTotals.set(
+        targetDom,
+        Math.round(((domainTotals.get(targetDom) ?? 0) + e.val) * 100) / 100,
+      );
+    }
+
+    const statEntries: CombinedStatEntry[] = [];
+    let distinctActive = 0;
+    for (const tid of fam.totalGroupTermIds) {
+      const dom = splitStatDomainAndSuffix(tid)?.[0] ?? "";
+      const present = domainTotals.has(dom);
+      const realVal = present ? (domainTotals.get(dom) ?? 0) : null;
+      if (present) distinctActive += 1;
+      statEntries.push({
+        id: tid,
+        weight: 1,
+        label: `${fam.displayTemplate} (${formatSourceLabelTs(dom)})`,
+        memberValue: realVal !== null && realVal > 0 ? realVal : null,
+      });
+    }
+
+    const members = eligible.map((e) => e.mod);
+    const positiveAbs = eligible.map((e) => Math.abs(e.val)).filter((v) => v > 0);
+    const minMember = positiveAbs.length > 0 ? Math.min(...positiveAbs) : null;
+    const partsSummary = eligible.map(
+      (e) => `${formatCompactNumTs(e.val)}% ${formatSourceLabelTs(e.mod.group)}`,
+    );
+    const displayText =
+      fam.id === "item_rarity"
+        ? `${formatCompactNumTs(totalValue)}% Total Item Rarity`
+        : replaceFirstNumberTs(members[0].text, totalValue);
+
+    out.push({
+      id: `combined_${fam.id}`,
+      family: fam.id,
+      label: fam.label,
+      summaryText: displayText,
+      memberModIndices: eligible.map((e) => e.idx),
+      mode: "weight",
+      countMin: Math.max(1, Math.min(statEntries.length, distinctActive)),
+      totalValue,
+      min: totalValue > 0 ? relaxFilterMin(totalValue, relaxPct) : null,
+      max: null,
+      perStatMin: minMember !== null ? relaxFilterMin(minMember, 0.15) : null,
+      statEntries,
+      enabled: false,
+      weightScore: 0,
+      valueReason: `${fam.label} (${partsSummary.join(" + ")})`,
+      isSameStatMerge: true,
+      mergedTierLabel: buildMergedTierLabelTs(members),
+      mergedScoreBreakdown: null,
+      score5: 0,
+      mergedDisplayText: displayText,
+      singleStatId: null,
+      pseudoStatId: null,
+    });
+  }
+
+  // 2. Generic same-stat merges (resolved numeric statId only, exact suffix, includes rune & enchant)
+  const unresolvedSkels = new Set<string>();
+  item.mods.forEach((m, idx) => {
+    if (claimed.has(idx) || m.group === "skill") return;
+    if (!m.statId) {
+      const sk = canonicalSkeletonTs(m.text);
+      if (sk && sk.includes("#")) unresolvedSkels.add(sk);
+    }
+  });
+
+  const groups = new Map<string, number[]>();
+  item.mods.forEach((m, idx) => {
+    if (claimed.has(idx) || m.group === "skill" || !m.statId) return;
+    const cap = m.valueCapability ?? (m.primaryValue !== null ? "numeric" : "presenceOnly");
+    if (cap !== "numeric" && cap !== "numericAndOption") return;
+    if (typeof m.primaryValue !== "number" || !Number.isFinite(m.primaryValue)) return;
+    const sk = canonicalSkeletonTs(m.text);
+    if (!sk || !sk.includes("#") || unresolvedSkels.has(sk)) return;
+    const parts = splitStatDomainAndSuffix(m.statId);
+    if (!parts) return;
+    const list = groups.get(parts[1]) ?? [];
+    list.push(idx);
+    groups.set(parts[1], list);
+  });
+
+  for (const [suffix, indices] of groups.entries()) {
+    if (indices.length < 2) continue;
+    const members = indices.map((i) => item.mods[i]);
+    const skel = canonicalSkeletonTs(members[0].text);
+    const memberGroups = new Set(members.map((m) => normalizeDomainAlias(m.group)));
+    const rawStatIds = [...new Set(members.map((m) => m.statId!).filter(Boolean))];
+    const allSameGroup = memberGroups.size === 1;
+
+    const pseudoSpec = PSEUDO_BY_SKEL[skel];
+    const pseudoStatId =
+      pseudoSpec && !(pseudoSpec.excludeArmour && isArmourSlot) ? pseudoSpec.id : null;
+
+    const statEntries: CombinedStatEntry[] = [];
+    for (const m of members) {
+      const sid = m.statId!;
+      const normGrp = normalizeDomainAlias(m.group);
+      const roll = typeof m.primaryValue === "number" ? Math.abs(m.primaryValue) : null;
+      const effectiveId =
+        !allSameGroup && isInclusiveExplicitDomain(normGrp) ? (m.explicitStatId ?? sid) : sid;
+      const existing = statEntries.find((e) => e.id === effectiveId);
+      if (existing) {
+        if (roll !== null) {
+          existing.memberValue =
+            Math.round(((existing.memberValue ?? 0) + roll) * 100) / 100;
+        }
+      } else {
+        statEntries.push({
+          id: effectiveId,
+          weight: 1,
+          label: m.statText ?? m.text,
+          memberValue: roll,
+        });
+      }
+    }
+    if (statEntries.length === 0) continue;
+
+    const totalValue =
+      Math.round(members.reduce((acc, m) => acc + (m.primaryValue ?? 0), 0) * 100) / 100;
+    const absVals = members
+      .map((m) => Math.abs(m.primaryValue ?? 0))
+      .filter((v) => v > 0);
+    const minMember = absVals.length > 0 ? Math.min(...absVals) : null;
+    const templateMod = members.find((m) => m.group === "explicit") ?? members[0];
+    const displayText = replaceFirstNumberTs(templateMod.text, totalValue);
+    const singleStatId =
+      pseudoStatId ?? (allSameGroup && rawStatIds.length === 1 ? rawStatIds[0] : null);
+    const domainTag = allSameGroup ? [...memberGroups][0] : "multi";
+    const slug = `${domainTag}_${suffix.replace(/[^a-zA-Z0-9]/g, "_")}`;
+
+    out.push({
+      id: `merge_same_${slug}`,
+      family: "same_stat_merge",
+      label: displayText,
+      summaryText: displayText,
+      memberModIndices: indices,
+      mode: "weight",
+      countMin: Math.max(1, statEntries.length),
+      totalValue,
+      min: relaxFilterMin(totalValue, relaxPct),
+      max: null,
+      perStatMin: minMember !== null ? relaxFilterMin(minMember, 0.15) : null,
+      statEntries,
+      enabled: false,
+      weightScore: 0,
+      valueReason: `Merged ${members.length} matching rolls (${members
+        .map((m) => formatCompactNumTs(m.primaryValue ?? 0))
+        .join(" + ")})`,
+      isSameStatMerge: true,
+      mergedTierLabel: buildMergedTierLabelTs(members),
+      mergedScoreBreakdown: null,
+      score5: 0,
+      mergedDisplayText: displayText,
+      singleStatId,
+      pseudoStatId,
+    });
+  }
+
+  return out;
+}
+
+const HEADHUNTER_STEALING_ENCHANT_ID_SET = new Set([
+  "enchant.stat_1030618737",
+  "enchant.stat_507999380",
+  "enchant.stat_4029996157",
+  "enchant.stat_1263439668",
+  "enchant.stat_3139889462",
+]);
+
 export function scoreItemDev(
   item: ParsedPoe2Item,
   quickVal: QuickValuation | null,
@@ -388,14 +766,6 @@ export function scoreItemDev(
       modScores,
     };
   }
-
-const HEADHUNTER_STEALING_ENCHANT_ID_SET = new Set([
-  "enchant.stat_1030618737",
-  "enchant.stat_507999380",
-  "enchant.stat_4029996157",
-  "enchant.stat_1263439668",
-  "enchant.stat_3139889462",
-]);
 
   if (item.rarity === "Unique") {
     const selectedModIndices: number[] = [];
@@ -465,6 +835,10 @@ const HEADHUNTER_STEALING_ENCHANT_ID_SET = new Set([
           : finalScore >= 30 || !quickVal
             ? "Niche / Check"
             : "Likely Low Value";
+    const displayTotals = synthesizeSameStatMergesTs(item, 0.1, slot).map((c) => ({
+      ...c,
+      enabled: false,
+    }));
     return {
       tier,
       score: finalScore,
@@ -472,6 +846,7 @@ const HEADHUNTER_STEALING_ENCHANT_ID_SET = new Set([
       selectedModIndices,
       selectedProperties: [],
       modScores,
+      combinedMods: displayTotals,
     };
   }
 
@@ -722,7 +1097,7 @@ const HEADHUNTER_STEALING_ENCHANT_ID_SET = new Set([
     });
   }
 
-  const combinedMods: import("@/types/app").CombinedModFilter[] = [];
+  const combinedMods: CombinedModFilter[] = synthesizeSameStatMergesTs(item, 0.1, slot);
   const eleResCovered = new Set<number>();
   if (eleResMembers.length > 0) {
     const total = Math.round(eleResMembers.reduce((acc, [, v]) => acc + v, 0) * 10) / 10;
@@ -762,6 +1137,36 @@ const HEADHUNTER_STEALING_ENCHANT_ID_SET = new Set([
     }
     eleWeight = Math.max(0, Math.min(100, eleWeight));
     const shouldEnableEleRes = slot !== "Waystone" && eleWeight >= 66;
+    const resEntries: CombinedStatEntry[] = [
+      { id: "explicit.stat_3372524247", weight: 1, label: "+#% to Fire Resistance" },
+      { id: "explicit.stat_4220027924", weight: 1, label: "+#% to Cold Resistance" },
+      { id: "explicit.stat_1671376347", weight: 1, label: "+#% to Lightning Resistance" },
+      { id: "explicit.stat_2901986750", weight: 3, label: "+#% to all Elemental Resistances" },
+    ];
+    const activeResIds = new Set<string>();
+    for (const [mIdx] of eleResMembers) {
+      const m = item.mods[mIdx];
+      const low = m.text.toLowerCase();
+      const roll = Math.abs(m.primaryValue ?? 0);
+      if (normalizeDomainAlias(m.group) === "implicit" && m.statId) {
+        const w = low.includes("to all elemental resistances") ? 3 : 1;
+        const ex = resEntries.find((e) => e.id === m.statId);
+        if (ex) ex.memberValue = Math.round(((ex.memberValue ?? 0) + roll) * 100) / 100;
+        else resEntries.push({ id: m.statId, weight: w, label: m.statText ?? m.text, memberValue: roll });
+        activeResIds.add(m.statId);
+      } else {
+        const expId = low.includes("to all elemental resistances")
+          ? "explicit.stat_2901986750"
+          : low.includes("to fire resistance")
+            ? "explicit.stat_3372524247"
+            : low.includes("to cold resistance")
+              ? "explicit.stat_4220027924"
+              : "explicit.stat_1671376347";
+        const ex = resEntries.find((e) => e.id === expId);
+        if (ex) ex.memberValue = Math.round(((ex.memberValue ?? 0) + roll) * 100) / 100;
+        activeResIds.add(expId);
+      }
+    }
     combinedMods.push({
       id: "combined_ele_res",
       family: "ele_res",
@@ -772,17 +1177,12 @@ const HEADHUNTER_STEALING_ENCHANT_ID_SET = new Set([
           : `+${Math.round(total)}% Total Elemental Resistance (${eleResMembers.length} mods)`,
       memberModIndices: eleResMembers.map(([i]) => i),
       mode: "weight",
-      countMin: eleResMembers.length,
+      countMin: Math.max(1, Math.min(resEntries.length, activeResIds.size)),
       totalValue: total,
       min: relaxFilterMin(total, 0.1),
       max: null,
       perStatMin: relaxFilterMin(Math.min(...eleResMembers.map(([, v]) => v), 45), 0.15),
-      statEntries: [
-        { id: "explicit.stat_3372524247", weight: 1, label: "+#% to Fire Resistance" },
-        { id: "explicit.stat_4220027924", weight: 1, label: "+#% to Cold Resistance" },
-        { id: "explicit.stat_1671376347", weight: 1, label: "+#% to Lightning Resistance" },
-        { id: "explicit.stat_2901986750", weight: 3, label: "+#% to all Elemental Resistances" },
-      ],
+      statEntries: resEntries,
       enabled: shouldEnableEleRes,
       weightScore: eleWeight,
       valueReason: `Total Elemental Resistance (+${Math.round(total)}%)`,
@@ -790,6 +1190,35 @@ const HEADHUNTER_STEALING_ENCHANT_ID_SET = new Set([
       score5: Math.round(Math.min(5, Math.max(0, eleWeight / 20)) * 10) / 10,
       pseudoStatId: "pseudo.pseudo_total_elemental_resistance",
     });
+  }
+
+  // Calibrate same-stat merges & verified family totals against strongest member (never summing importance scores)
+  const coveredByEnabledCombined = new Set<number>(eleResCovered);
+  for (const cf of combinedMods) {
+    if (!cf.isSameStatMerge) continue;
+    const members = cf.memberModIndices.map((idx) => modScores[idx]).filter(Boolean);
+    const mergedText = (cf.mergedDisplayText ?? cf.summaryText).toLowerCase();
+    const mergedCls = classifyMod(mergedText, cf.totalValue, slot);
+    const maxMemberW = members.reduce((m, d) => Math.max(m, d.weight), 0);
+    const finalW = Math.max(0, Math.min(100, Math.max(mergedCls.weight, maxMemberW)));
+    cf.weightScore = finalW;
+    cf.score5 = Math.round((finalW / 20) * 10) / 10;
+    const parts = members.map((d) => (Math.round((d.weight / 20) * 10) / 10).toFixed(1));
+    if (parts.length >= 2) cf.mergedScoreBreakdown = parts.join(" + ");
+    const coveredByEleRes =
+      eleResCovered.size > 0 &&
+      cf.memberModIndices.length > 0 &&
+      cf.memberModIndices.every((mIdx) => eleResCovered.has(mIdx));
+    if (
+      !coveredByEleRes &&
+      slot !== "Waystone" &&
+      finalW >= 66 &&
+      !cf.memberModIndices.some((mIdx) => coveredByEnabledCombined.has(mIdx)) &&
+      selectedProperties.length + combinedMods.filter((c) => c.enabled).length < MAX_AUTO_FILTERS
+    ) {
+      cf.enabled = true;
+      for (const mIdx of cf.memberModIndices) coveredByEnabledCombined.add(mIdx);
+    }
   }
 
   const propUsed = selectedProperties.length + combinedMods.filter((c) => c.enabled).length;
@@ -800,7 +1229,7 @@ const HEADHUNTER_STEALING_ENCHANT_ID_SET = new Set([
       (d) =>
         !d.isDeadMod &&
         !d.isRedundantWithAggregate &&
-        !eleResCovered.has(d.modIndex) &&
+        !coveredByEnabledCombined.has(d.modIndex) &&
         d.weight >= 44 &&
         !["rune", "enchant", "skill"].includes(item.mods[d.modIndex].group),
     )

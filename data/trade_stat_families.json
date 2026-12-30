@@ -1,0 +1,73 @@
+{
+  "version": "1.0.0",
+  "inclusiveExplicitDomains": [
+    "fractured",
+    "crafted",
+    "desecrated"
+  ],
+  "families": [
+    {
+      "id": "item_rarity",
+      "label": "Total Item Rarity",
+      "displayTemplate": "#% increased Rarity of Items found",
+      "suffix": "stat_3917489142",
+      "inclusiveExplicitId": "explicit.stat_3917489142",
+      "coveredByExplicitIds": [
+        "fractured.stat_3917489142",
+        "crafted.stat_3917489142",
+        "desecrated.stat_3917489142"
+      ],
+      "independentIds": [
+        "implicit.stat_3917489142",
+        "rune.stat_3917489142",
+        "enchant.stat_3917489142"
+      ],
+      "totalGroupTermIds": [
+        "explicit.stat_3917489142",
+        "implicit.stat_3917489142",
+        "rune.stat_3917489142",
+        "enchant.stat_3917489142"
+      ],
+      "includedSourceGroups": [
+        "explicit",
+        "implicit",
+        "fractured",
+        "crafted",
+        "desecrated",
+        "rune",
+        "enchant"
+      ],
+      "excludedSuffixes": [
+        "stat_2306002879",
+        "stat_4255069232",
+        "stat_2929867083",
+        "stat_313223231",
+        "stat_21824003",
+        "stat_4142653832",
+        "stat_2905096233"
+      ],
+      "suppressorSuffixes": [
+        "stat_1602191394",
+        "stat_2261942307",
+        "stat_993866933"
+      ],
+      "searchAliases": [
+        "rarity",
+        "item rarity",
+        "total rarity",
+        "total item rarity",
+        "iir",
+        "seltenheit",
+        "レアリティ",
+        "아이템 희귀도",
+        "rareté",
+        "rareza",
+        "raridade",
+        "редкость",
+        "ความหายาก"
+      ],
+      "verifiedDeltaOverlap": true,
+      "negativeDeltaSupported": false
+    }
+  ]
+}

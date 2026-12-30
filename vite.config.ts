@@ -10,16 +10,16 @@ const APP_VERSION: string = (() => {
     const pkg = JSON.parse(fs.readFileSync(resolve(__dirname, "package.json"), "utf8")) as {
       version?: string;
     };
-    return typeof pkg.version === "string" && pkg.version.trim() ? pkg.version.trim() : "1.1.7";
+    return typeof pkg.version === "string" && pkg.version.trim() ? pkg.version.trim() : "1.1.9";
   } catch {
-    return "1.1.7";
+    return "1.1.9";
   }
 })();
 const DEV_UA = `ExileVaultII/${APP_VERSION} (https://github.com/xDeadXD/exiled-vault2; contact: github.com/xDeadXD/exiled-vault2/issues; dev-preview)`;
 
 const DEV_STASH_REF_FILES: Record<string, string> = {
   abyss: "20261207195726_1.jpg",
-  currency: "20261207195705_1.jpg",
+  currency: "v1_0_1_currency.jpg",
   socketables: "v1_0_socketables_runes.jpg",
   "socketables:runes": "v1_0_socketables_runes.jpg",
   "socketables:kalguuran_runes": "v1_0_socketables_kalguuran_runes.jpg",

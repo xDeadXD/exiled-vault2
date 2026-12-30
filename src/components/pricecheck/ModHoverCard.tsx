@@ -15,6 +15,18 @@ interface ModHoverCardProps {
 }
 
 function groupLabel(mod: ParsedItemMod): { text: string; tone: PoePlateTone } {
+  if (mod.cultivated) {
+    return {
+      text: "Cultivated",
+      tone: "crimson",
+    };
+  }
+  if (mod.mutated) {
+    return {
+      text: "Mutated",
+      tone: "crimson",
+    };
+  }
   if (mod.group === "fractured") {
     return {
       text: mod.affixKind ? `Fractured ${mod.affixKind}` : "Fractured",
@@ -118,7 +130,7 @@ export function ModHoverCard({ anchor }: ModHoverCardProps) {
   return createPortal(
     <div
       style={{ left: `${Math.round(left)}px`, top: `${Math.round(top)}px`, width: `${cardW}px` }}
-      className="pointer-events-none fixed z-[9999] poe-frame p-2.5 text-[#EDE5D5] shadow-[0_14px_34px_rgba(0,0,0,0.88)] backdrop-blur-[4px]"
+      className="pointer-events-none fixed z-[9999] border border-[#342C21] bg-[#080706]/[0.96] p-2.5 text-[#EDE5D5] shadow-[0_14px_34px_rgba(0,0,0,0.92)] backdrop-blur-[4px]"
     >
       <PoeDivider />
 
@@ -149,7 +161,7 @@ export function ModHoverCard({ anchor }: ModHoverCardProps) {
             <div className="mt-1 flex flex-col gap-0.5 border-t border-[#25201A] pt-1 text-[10.5px] text-[#9E9587]">
               {combined.statEntries.map((entry) => (
                 <div key={entry.id} className="flex items-center justify-between gap-2">
-                  <span className="truncate">{entry.label}</span>
+                  <span className="truncate">{/\bstat_\d+/.test(entry.label) ? "Matching modifier" : entry.label}</span>
                   {entry.weight > 1 && (
                     <span className="shrink-0 text-[#DFC38E] tabular-nums">×{entry.weight}</span>
                   )}
@@ -158,6 +170,11 @@ export function ModHoverCard({ anchor }: ModHoverCardProps) {
             </div>
           </div>
 
+          {(combined.mergedTierLabel || combined.mergedScoreBreakdown) && (
+            <div className="text-[11px] text-[#D7BC86] tabular-nums">
+              {[combined.mergedTierLabel, combined.mergedScoreBreakdown].filter(Boolean).join(" · ")}
+            </div>
+          )}
           <p className="text-[10.5px] leading-relaxed text-[#A89E8E]">
             {combined.valueReason}
           </p>
@@ -251,6 +268,11 @@ export function ModHoverCard({ anchor }: ModHoverCardProps) {
                 </div>
               )}
 
+              {anchor.scoreDetail?.score5 != null && (
+                <div className="flex justify-between text-[11px] text-[#D7BC86]">
+                  <span>Smart Value</span><span>{anchor.scoreDetail.score5.toFixed(1)} / 5</span>
+                </div>
+              )}
               {/* Plain-English Value Reason */}
               <div className="flex items-start gap-1.5 text-[10.5px] leading-relaxed">
                 <span

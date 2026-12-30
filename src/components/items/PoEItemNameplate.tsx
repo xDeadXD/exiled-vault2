@@ -1,5 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { POE2_NAMEPLATE_TEXTURES, resolveAssetUrl } from "@/lib/assets";
+import { useEffect, useState } from "react";
+import { POE2_MARKS, POE2_NAMEPLATE_TEXTURES, POE2_SEPARATORS, resolveTooltipArt } from "@/lib/assets";
+import type { TooltipState } from "@/types/app";
 
 export type NameplateThemeKey =
   | "Rare"
@@ -7,8 +8,7 @@ export type NameplateThemeKey =
   | "Magic"
   | "Normal"
   | "Currency"
-  | "Gem"
-  | "Waystone";
+  | "Gem";
 
 interface NameplatePalette {
   outerBorder: string;
@@ -101,21 +101,6 @@ const NAMEPLATE_PALETTES: Record<NameplateThemeKey, NameplatePalette> = {
     jewelFill: "#46D6CD",
     glowRgba: "rgba(38, 158, 150, 0.34)",
   },
-  Waystone: {
-    outerBorder: "#7B6B4F",
-    innerBorder: "rgba(176, 154, 114, 0.34)",
-    topHighlight: "rgba(218, 198, 158, 0.38)",
-    bottomShadow: "rgba(10, 10, 10, 0.90)",
-    plateBg:
-      "linear-gradient(180deg, #2D2822 0%, #1F1C18 52%, #13110F 100%)",
-    titleColor: "#EFE2B4",
-    subtitleColor: "#C8B894",
-    metalPrimary: "#9A8767",
-    metalBright: "#D8C5A0",
-    metalDark: "#3B342A",
-    jewelFill: "#D9A443",
-    glowRgba: "rgba(138, 116, 78, 0.28)",
-  },
   Normal: {
     outerBorder: "#645D53",
     innerBorder: "rgba(162, 152, 138, 0.28)",
@@ -123,7 +108,7 @@ const NAMEPLATE_PALETTES: Record<NameplateThemeKey, NameplatePalette> = {
     bottomShadow: "rgba(10, 9, 8, 0.86)",
     plateBg:
       "linear-gradient(180deg, #292622 0%, #1D1B18 50%, #131210 100%)",
-    titleColor: "#C8C8C8",
+    titleColor: "#D6D6D6",
     subtitleColor: "#C8C8C8",
     metalPrimary: "#8E8579",
     metalBright: "#CFC7BA",
@@ -133,348 +118,94 @@ const NAMEPLATE_PALETTES: Record<NameplateThemeKey, NameplatePalette> = {
   },
 };
 
-export function resolveNameplateTheme(
-  rarity: string,
-  tradeCategory?: string | null,
-  baseType?: string,
-): NameplateThemeKey {
-  const isWaystone =
-    tradeCategory === "map.waystone" ||
-    Boolean(baseType && baseType.toLowerCase().includes("waystone"));
-  if (isWaystone && rarity !== "Unique") {
-    return "Waystone";
-  }
-  switch (rarity) {
-    case "Rare":
-      return "Rare";
-    case "Unique":
-      return "Unique";
-    case "Magic":
-      return "Magic";
-    case "Currency":
-      return "Currency";
-    case "Gem":
-      return "Gem";
-    default:
-      return "Normal";
-  }
-}
-
-interface PoEItemNameplateProps {
+export interface ItemFrameProps {
   name: string;
   baseType?: string;
   rarity: string;
   tradeCategory?: string | null;
-  waystoneTier?: number | null;
-  /** Optional custom subtitle renderer (e.g. Base vs Category toggle in Price Check). */
-  subtitleNode?: ReactNode;
-  /** Compact variant for hover PoEItemTooltip headers. */
-  compact?: boolean;
-  className?: string;
+  state?: TooltipState;
+  itemClass?: string;
 }
 
-function resolveOfficialTextures(
-  themeKey: NameplateThemeKey,
-  rarity: string,
-  isTwoLine: boolean,
-): { left: string; middle: string; right: string } {
-  if (themeKey === "Waystone") {
-    if (rarity === "Rare") return isTwoLine ? POE2_NAMEPLATE_TEXTURES.rareDouble : POE2_NAMEPLATE_TEXTURES.rareSingle;
-    if (rarity === "Magic") return POE2_NAMEPLATE_TEXTURES.magic;
-    return POE2_NAMEPLATE_TEXTURES.normal;
-  }
-  switch (themeKey) {
-    case "Rare":
-      return isTwoLine ? POE2_NAMEPLATE_TEXTURES.rareDouble : POE2_NAMEPLATE_TEXTURES.rareSingle;
-    case "Unique":
-      return isTwoLine ? POE2_NAMEPLATE_TEXTURES.uniqueDouble : POE2_NAMEPLATE_TEXTURES.uniqueSingle;
-    case "Magic":
-      return POE2_NAMEPLATE_TEXTURES.magic;
-    case "Currency":
-      return POE2_NAMEPLATE_TEXTURES.currency;
-    case "Gem":
-      return POE2_NAMEPLATE_TEXTURES.gem;
-    default:
-      return POE2_NAMEPLATE_TEXTURES.normal;
-  }
-}
-
-/**
- * Authentic 3-part Path of Exile 2 in-game item nameplate:
- * - Uses verified official PoE 2 3-part header textures (left cap, center bar, right cap)
- *   cached locally via `evasset://localhost` / Vite dev proxy.
- * - Falls back seamlessly to the hand-crafted beveled metallic SVG filigree frame if offline.
- */
-export function PoEItemNameplate({
-  name,
-  baseType,
-  rarity,
-  tradeCategory,
-  waystoneTier,
-  subtitleNode,
-  compact = false,
-  className = "",
-}: PoEItemNameplateProps) {
-  const themeKey = resolveNameplateTheme(rarity, tradeCategory, baseType);
-  const p = NAMEPLATE_PALETTES[themeKey];
-  const titleText = name.trim() || baseType?.trim() || "Unknown Item";
-  const hasSubtitle = Boolean(
-    subtitleNode || (baseType && baseType.trim() !== "" && baseType.trim() !== titleText),
+export function resolveItemFrame({ rarity, name, baseType, tradeCategory, itemClass, state }: ItemFrameProps) {
+  const title = name.trim() || baseType?.trim() || "Unknown Item";
+  const foil = rarity === "Relic" || rarity === "Foil" || state?.foil;
+  const theme: NameplateThemeKey = rarity === "Currency" || rarity === "Gem" ? rarity
+    : foil ? "Unique" : rarity === "Rare" || rarity === "Magic" || rarity === "Unique" ? rarity : "Normal";
+  const subtitle = (theme === "Rare" || theme === "Unique") && baseType?.trim() !== title ? baseType?.trim() : "";
+  const family = theme === "Normal" ? "White" : theme === "Unique" && foil ? "Foil" : theme;
+  const armour = tradeCategory?.startsWith("armour.") ||
+    /^(?:body armours|helmets|gloves|boots|shields|bucklers|foci)$/i.test(itemClass ?? "") ||
+    /\b(?:shield|buckler|focus|greathelm|plate|cuirass|mail|boots|gloves|mitts|helmet)$/i.test(baseType ?? "");
+  const runic = theme !== "Currency" && theme !== "Gem" && armour &&
+    (state?.isVerisium ?? /^(?:Runeforged|Runemastered) /i.test(baseType ?? ""));
+  const single = !subtitle && (theme === "Rare" || theme === "Unique");
+  const key = `${runic ? "Runic" : ""}ItemsHeader${family}${single ? "SingleLine" : ""}` as keyof typeof POE2_NAMEPLATE_TEXTURES;
+  const isVaal = Boolean(
+    state?.vaalUnique || state?.cultivated || (rarity === "Unique" && state?.mutated),
   );
-  const isTwoLine = hasSubtitle;
+  const marks = [
+    isVaal && POE2_MARKS.vaal,
+    state?.fractured && POE2_MARKS.fractured,
+    state?.desecrated && POE2_MARKS.desecrated,
+  ].filter((s): s is string => typeof s === "string");
+  return {
+    title, subtitle, key, palette: NAMEPLATE_PALETTES[theme],
+    textures: POE2_NAMEPLATE_TEXTURES[key], divider: POE2_SEPARATORS[family], marks,
+  };
+}
 
-  const rawTex = resolveOfficialTextures(themeKey, rarity, isTwoLine);
-  const leftUrl = resolveAssetUrl(rawTex.left);
-  const midUrl = resolveAssetUrl(rawTex.middle);
-  const rightUrl = resolveAssetUrl(rawTex.right);
-
-  const [texFailed, setTexFailed] = useState(false);
+export function PoEItemNameplate(props: ItemFrameProps & { compact?: boolean; className?: string }) {
+  const { compact, className = "" } = props;
+  const { title, subtitle, key, palette, textures, marks } = resolveItemFrame(props);
+  const [loadedKey, setLoadedKey] = useState("");
+  const left = resolveTooltipArt(textures.left);
+  const middle = resolveTooltipArt(textures.middle);
+  const right = resolveTooltipArt(textures.right);
   useEffect(() => {
-    setTexFailed(false);
-  }, [leftUrl, midUrl, rightUrl]);
-
-  const useOfficialTextures = !texFailed && Boolean(leftUrl && midUrl && rightUrl);
-
-  // Tint Waystone title subtly by rarity (Rare gold vs Magic blue vs Normal ivory)
-  const resolvedTitleColor =
-    themeKey === "Waystone"
-      ? rarity === "Magic"
-        ? "#8888FF"
-        : rarity === "Normal"
-          ? "#C8C8C8"
-          : rarity === "Rare"
-            ? "#FFFF77"
-            : p.titleColor
-      : p.titleColor;
-
-  const endcapW = compact ? 30 : 38;
-  const minH = compact ? (isTwoLine ? 52 : 38) : isTwoLine ? 72 : 48;
-
-  if (useOfficialTextures) {
-    return (
-      <div
-        style={{
-          minHeight: `${minH}px`,
-          backgroundColor: "#120F0C",
-        }}
-        className={`relative flex w-full items-stretch justify-between overflow-hidden select-none ${className}`}
-      >
-        {/* Center repeating official PoE 2 bar texture */}
-        <div
-          aria-hidden="true"
-          style={{
-            backgroundImage: `url("${midUrl}")`,
-            backgroundRepeat: "repeat-x",
-            backgroundPosition: "center",
-            backgroundSize: "auto 100%",
-          }}
-          className="pointer-events-none absolute inset-y-0 right-4 left-4"
-        />
-
-        {/* Official Left Cap */}
-        <img
-          src={leftUrl!}
-          alt=""
-          aria-hidden="true"
-          onError={() => setTexFailed(true)}
-          className="pointer-events-none relative z-[1] shrink-0 object-contain object-left"
-          style={{ height: `${minH}px`, width: "auto" }}
-        />
-
-        {/* Subtle radial readability vignette behind title */}
-        <div
-          aria-hidden="true"
-          style={{
-            background:
-              "radial-gradient(ellipse 75% 110% at 50% 50%, rgba(8,7,6,0.34) 0%, transparent 78%)",
-          }}
-          className="pointer-events-none absolute inset-0 z-[2]"
-        />
-
-        {/* Centered Embossed Cinzel Serif Typography */}
-        <div
-          className={`relative z-[3] flex min-w-0 flex-1 flex-col items-center justify-center px-1.5 text-center ${
-            compact ? "py-1" : "py-1.5"
-          }`}
-        >
-          <div
-            style={{
-              color: resolvedTitleColor,
-              textShadow: "0 1px 3px rgba(0,0,0,0.96), 0 0 10px rgba(0,0,0,0.75)",
-            }}
-            className={`font-poe w-full truncate font-normal leading-[1.15] tracking-[0.03em] ${
-              compact ? "text-[16px]" : "text-[21px]"
-            }`}
-          >
-            {titleText}
-          </div>
-
-          {subtitleNode ? (
-            <div className="mt-0.5 max-w-full">{subtitleNode}</div>
-          ) : (
-            baseType &&
-            baseType.trim() !== titleText && (
-              <div
-                style={{
-                  color: p.subtitleColor,
-                  textShadow: "0 1px 2px rgba(0,0,0,0.95)",
-                }}
-                className={`font-poe mt-0.5 w-full truncate font-normal leading-[1.15] tracking-[0.025em] opacity-95 ${
-                  compact ? "text-[13px]" : "text-[15.5px]"
-                }`}
-              >
-                {baseType}
-              </div>
-            )
-          )}
-        </div>
-
-        {/* Optional Carved Waystone Tier Pill */}
-        {themeKey === "Waystone" &&
-          waystoneTier !== null &&
-          waystoneTier !== undefined &&
-          !compact && (
-            <span
-              style={{
-                borderColor: p.outerBorder,
-                color: "#F3D999",
-              }}
-              className="absolute top-1.5 right-9 z-[4] rounded-[2px] border bg-[#14110D]/90 px-1.5 py-[1px] text-[9.5px] font-bold tracking-wider uppercase tabular-nums shadow-sm"
-            >
-              T{waystoneTier}
-            </span>
-          )}
-
-        {/* Official Right Cap */}
-        <img
-          src={rightUrl!}
-          alt=""
-          aria-hidden="true"
-          onError={() => setTexFailed(true)}
-          className="pointer-events-none relative z-[1] shrink-0 object-contain object-right"
-          style={{ height: `${minH}px`, width: "auto" }}
-        />
-      </div>
-    );
-  }
-
+    let live = true;
+    if (!left || !middle || !right) return;
+    const images = [left, middle, right].map(src => {
+      const image = new Image();
+      image.src = src;
+      return image.decode();
+    });
+    void Promise.all(images).then(() => { if (live) setLoadedKey(key); }, () => {
+      if (live) setLoadedKey("");
+    });
+    return () => { live = false; };
+  }, [left, middle, right, key]);
+  const ready = loadedKey === key && left && middle && right;
+  const height = subtitle ? (compact ? 50 : 58) : (compact ? 32 : 36);
+  const cap = Math.round(height * (subtitle ? 70 / 87 : 46 / 54));
   return (
-    <div
+    <div className={`font-poe relative isolate flex w-full shrink-0 flex-col items-center justify-center overflow-hidden text-center leading-[1.08] ${className}`}
       style={{
-        minHeight: `${minH}px`,
-        background: p.plateBg,
-        borderColor: p.outerBorder,
-        boxShadow: `inset 0 1px 0 ${p.topHighlight}, inset 0 -1px 0 ${p.bottomShadow}, inset 0 0 0 1px ${p.innerBorder}, 0 4px 14px rgba(0,0,0,0.65)`,
-      }}
-      className={`relative flex w-full items-center justify-center overflow-hidden rounded-[2px] border ${className}`}
-    >
-      {/* Subtle radial metallic sheen behind the serif title */}
-      <div
-        aria-hidden="true"
-        style={{
-          background: `radial-gradient(ellipse 64% 120% at 50% 48%, ${p.glowRgba} 0%, transparent 74%)`,
-        }}
-        className="pointer-events-none absolute inset-0"
-      />
-
-      {/* Inner double-ruled top & bottom antique metallic hairlines */}
-      <div
-        aria-hidden="true"
-        style={{
-          background: `linear-gradient(90deg, transparent 4%, ${p.metalPrimary} 22%, ${p.metalBright} 50%, ${p.metalPrimary} 78%, transparent 96%)`,
-        }}
-        className="pointer-events-none absolute top-[3px] right-8 left-8 h-px opacity-50"
-      />
-      <div
-        aria-hidden="true"
-        style={{
-          background: `linear-gradient(90deg, transparent 4%, ${p.metalPrimary} 22%, ${p.metalBright} 50%, ${p.metalPrimary} 78%, transparent 96%)`,
-        }}
-        className="pointer-events-none absolute right-8 bottom-[3px] left-8 h-px opacity-40"
-      />
-
-      {/* Left Ornamental Filigree Endcap */}
-      <NameplateEndcap
-        side="left"
-        width={endcapW}
-        metalPrimary={p.metalPrimary}
-        metalBright={p.metalBright}
-        metalDark={p.metalDark}
-        jewelFill={p.jewelFill}
-      />
-
-      {/* Right Mirrored Ornamental Filigree Endcap */}
-      <NameplateEndcap
-        side="right"
-        width={endcapW}
-        metalPrimary={p.metalPrimary}
-        metalBright={p.metalBright}
-        metalDark={p.metalDark}
-        jewelFill={p.jewelFill}
-      />
-
-      {/* Optional Carved Waystone Tier Pill */}
-      {themeKey === "Waystone" && waystoneTier !== null && waystoneTier !== undefined && !compact && (
-        <span
-          style={{
-            borderColor: p.outerBorder,
-            color: "#F3D999",
-          }}
-          className="absolute top-1.5 right-9 z-10 rounded-[2px] border bg-[#14110D]/90 px-1.5 py-[1px] text-[9.5px] font-bold tracking-wider uppercase tabular-nums shadow-sm"
-        >
-          T{waystoneTier}
-        </span>
-      )}
-
-      {/* Centered Embossed Cinzel Serif Typography */}
-      <div
-        style={{
-          paddingLeft: `${endcapW + 8}px`,
-          paddingRight: `${endcapW + 8}px`,
-        }}
-        className={`relative z-10 flex min-w-0 flex-1 flex-col items-center justify-center text-center ${
-          compact ? "py-1.5" : "py-2"
-        }`}
-      >
-        <div
-          style={{
-            color: resolvedTitleColor,
-            textShadow: "0 1px 3px rgba(0,0,0,0.92), 0 0 12px rgba(0,0,0,0.45)",
-          }}
-          className={`font-poe w-full truncate font-normal leading-tight tracking-[0.03em] ${
-            compact ? "text-[16px]" : "text-[21px]"
-          }`}
-        >
-          {titleText}
-        </div>
-
-        {subtitleNode ? (
-          <div className="mt-0.5 max-w-full">{subtitleNode}</div>
-        ) : (
-          baseType &&
-          baseType.trim() !== titleText && (
-            <div
-              style={{
-                color: p.subtitleColor,
-                textShadow: "0 1px 2px rgba(0,0,0,0.9)",
-              }}
-              className={`font-poe mt-0.5 w-full truncate font-normal leading-tight tracking-[0.025em] opacity-95 ${
-                compact ? "text-[13px]" : "text-[15.5px]"
-              }`}
-            >
-              {baseType}
-            </div>
-          )
-        )}
-      </div>
+        minHeight: height, padding: `4px ${cap + 4}px`, color: palette.titleColor,
+        background: ready ? "#060606" : palette.plateBg, textShadow: "0 1px 3px black",
+        boxShadow: ready ? undefined : `inset 0 0 0 1px ${palette.outerBorder}`,
+      }}>
+      {ready && <span aria-hidden className="absolute inset-y-0 -z-10" style={{
+        insetInline: cap - 1, background: `url("${middle}") center / auto 100% repeat-x`,
+      }} />}
+      {(["left", "right"] as const).map((side, i) => {
+        const mark = resolveTooltipArt(marks[i] ?? marks[0] ?? "");
+        const markSize = Math.min(28, height - 6);
+        return (
+          <span key={side} aria-hidden className="pointer-events-none absolute inset-y-0 flex items-center" style={{ [side]: 0, width: cap }}>
+            {ready ? <span className="absolute inset-0" style={{ background: `url("${i ? right : left}") center / 100% 100%` }} />
+              : <NameplateEndcap side={side} width={cap} {...palette} />}
+            {mark && <img key={mark} alt="" src={mark} className="absolute z-10 object-contain" style={{ [side]: subtitle ? 4 : 2, width: markSize, height: markSize }}
+              onError={e => { e.currentTarget.hidden = true; }} />}
+          </span>
+        );
+      })}
+      <div className="max-w-full [overflow-wrap:anywhere]" style={{ fontSize: compact || title.length > 32 ? 16 : 21 }}>{title}</div>
+      {subtitle && <div className="max-w-full [overflow-wrap:anywhere]" style={{ fontSize: compact || subtitle.length > 34 ? 16 : 19 }}>{subtitle}</div>}
     </div>
   );
 }
 
-/**
- * Multi-layered gothic filigree endcap modeled directly on Path of Exile 2's in-game tooltip frames:
- * layered dark shadow base, double-scroll metallic volutes, inset medallion crest, and corner rivets.
- */
 function NameplateEndcap({
   side,
   width,

@@ -16,7 +16,7 @@ use crate::merchant::convert_price_to_ex_div;
 use crate::net::ggg_client::GggHttpClient;
 use crate::net::rate_limiter::GggRateLimiter;
 use crate::trade::combined_mods::{
-    build_trade2_combined_stat_group, is_unauth_weight_rejection, CombinedModFilter,
+    build_trade2_combined_stat_group, is_genuine_auth_trade_error, CombinedModFilter,
 };
 
 /// Maximum listings fetched per live price check when signed in (`POESESSID`: 2 fetch chunks × 10).
@@ -129,6 +129,14 @@ pub struct PriceCheckFilterState {
     pub min_waystone_drop_chance: Option<f64>,
     #[serde(default)]
     pub max_waystone_drop_chance: Option<f64>,
+    #[serde(default)]
+    pub max_gem_level: Option<u32>,
+    #[serde(default)]
+    pub max_gem_sockets: Option<u32>,
+    #[serde(default = "default_any_tri_state")]
+    pub sanctified: String,
+    #[serde(default = "default_any_tri_state")]
+    pub mirrored: String,
     pub min_gem_level: Option<u32>,
     pub min_gem_sockets: Option<u32>,
     /// `"any" | "no" | "yes"`
@@ -205,6 +213,10 @@ impl Default for PriceCheckFilterState {
             max_waystone_monster_effectiveness: None,
             min_waystone_drop_chance: None,
             max_waystone_drop_chance: None,
+            max_gem_level: None,
+            max_gem_sockets: None,
+            sanctified: default_any_tri_state(),
+            mirrored: default_any_tri_state(),
             min_gem_level: None,
             min_gem_sockets: None,
             corrupted: "any".to_string(),
@@ -262,6 +274,21 @@ pub struct PriceCheckStats {
     pub excluded_outlier_count: usize,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ListingGroupScore {
+    pub group_index: usize,
+    pub active_weight_ordinal: usize,
+    pub score: Option<f64>,
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_sum: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_item_total: Option<f64>,
+    #[serde(default)]
+    pub has_stacked_overlap: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TradeListingRow {
@@ -289,6 +316,10 @@ pub struct TradeListingRow {
     pub icon_url: String,
     #[serde(default)]
     pub weighted_score: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weighted_score_source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weighted_group_scores: Option<Vec<ListingGroupScore>>,
     pub item_json: String,
 }
 
@@ -333,6 +364,24 @@ pub struct MiscFilterSchemaKeys<'a> {
     pub identified: Option<&'a str>,
     pub unidentified_tier: Option<&'a str>,
     pub supported_map_filters: Option<&'a HashSet<String>>,
+    pub supported_misc_filters: Option<&'a HashSet<String>>,
+}
+
+impl MiscFilterSchemaKeys<'_> {
+    pub fn validate(&self, f: &PriceCheckFilterState) -> AppResult<()> {
+        validate_price_check_filters(f, self.supported_map_filters)?;
+        for (key, value) in [("sanctified", &f.sanctified), ("mirrored", &f.mirrored)] {
+            if value != "any" && (!matches!(value.as_str(), "yes" | "no")
+                || !self.supported_misc_filters.is_some_and(|ids| ids.contains(key)))
+            {
+                return Err(AppError::InvalidInput(format!("The {key} filter is unavailable.")));
+            }
+        }
+        if f.fractured != "any" && self.fractured.is_none() && self.supported_misc_filters.is_some() {
+            return Err(AppError::InvalidInput("The fractured filter is unavailable.".into()));
+        }
+        Ok(())
+    }
 }
 
 impl Default for MiscFilterSchemaKeys<'_> {
@@ -342,6 +391,7 @@ impl Default for MiscFilterSchemaKeys<'_> {
             identified: Some("identified"),
             unidentified_tier: Some("unidentified_tier"),
             supported_map_filters: None,
+            supported_misc_filters: None,
         }
     }
 }
@@ -443,6 +493,43 @@ pub fn validate_price_check_filters(
     supported_map_filters: Option<&HashSet<String>>,
 ) -> AppResult<()> {
     validate_waystone_map_filters(f)?;
+    let invalid = |lo: Option<f64>, hi: Option<f64>, floor: f64| {
+        lo.into_iter().chain(hi).any(|v| !v.is_finite() || v < floor)
+            || matches!((lo, hi), (Some(a), Some(b)) if a > b)
+    };
+    let ranges = [
+        (f.min_item_level.map(f64::from), f.max_item_level.map(f64::from), 1.0),
+        (f.min_requires_level.map(f64::from), f.max_requires_level.map(f64::from), 1.0),
+        (f.min_quality.map(f64::from), f.max_quality.map(f64::from), 0.0),
+        (f.min_sockets.map(f64::from), f.max_sockets.map(f64::from), 0.0),
+        (f.min_gem_level.map(f64::from), f.max_gem_level.map(f64::from), 1.0),
+        (f.min_gem_sockets.map(f64::from), f.max_gem_sockets.map(f64::from), 0.0),
+        (f.min_unidentified_tier.map(f64::from), f.max_unidentified_tier.map(f64::from), 1.0),
+        (f.min_waystone_tier.map(f64::from), f.max_waystone_tier.map(f64::from), 1.0),
+        (f.min_armour, f.max_armour, 0.0),
+        (f.min_evasion, f.max_evasion, 0.0),
+        (f.min_energy_shield, f.max_energy_shield, 0.0),
+        (f.min_runic_ward, f.max_runic_ward, 0.0),
+        (f.min_spirit, f.max_spirit, 0.0),
+        (f.min_block, f.max_block, 0.0),
+        (f.min_dps, f.max_dps, 0.0),
+        (f.min_pdps, f.max_pdps, 0.0),
+        (f.min_edps, f.max_edps, 0.0),
+        (f.min_aps, f.max_aps, 0.0),
+        (f.min_crit, f.max_crit, 0.0),
+    ];
+    if ranges.into_iter().any(|(lo, hi, floor)| invalid(lo, hi, floor)) {
+        return Err(AppError::InvalidInput("Invalid property range.".into()));
+    }
+    if f.combined_mods.iter().filter(|c| c.enabled).any(|c| {
+        if c.mode == "count" {
+            c.per_stat_min.is_some_and(|v| !v.is_finite())
+        } else {
+            invalid(c.min, c.max, f64::NEG_INFINITY)
+        }
+    }) {
+        return Err(AppError::InvalidInput("Invalid combined modifier range.".into()));
+    }
 
     if let Some(supported) = supported_map_filters {
         let map_checks: [(&str, &str, bool); 7] = [
@@ -723,7 +810,9 @@ pub fn build_trade2_search_payload_with_options(
     // totals with zero complexity overhead; fall back to `weight`/`count` groups otherwise.
     let mut extra_groups: Vec<Value> = Vec::new();
     for cf in &f.combined_mods {
-        if !cf.enabled || (cf.stat_entries.is_empty() && cf.pseudo_stat_id.is_none()) {
+        if (!cf.enabled && !include_disabled_mods)
+            || (cf.stat_entries.is_empty() && cf.pseudo_stat_id.is_none())
+        {
             continue;
         }
         let direct_stat_id: Option<&str> = if let Some(pid) = cf
@@ -760,15 +849,18 @@ pub fn build_trade2_search_payload_with_options(
             if !val_obj.is_empty() {
                 entry.insert("value".to_string(), Value::Object(val_obj));
             }
-            entry.insert("disabled".to_string(), json!(false));
+            entry.insert("disabled".to_string(), json!(!cf.enabled));
             stat_filters.push(Value::Object(entry));
             continue;
         }
         if !cf.stat_entries.is_empty() {
-            extra_groups.push(build_trade2_combined_stat_group(
-                cf,
-                force_combined_count_mode,
-            ));
+            let mut grp = build_trade2_combined_stat_group(cf, force_combined_count_mode);
+            if !cf.enabled {
+                if let Some(obj) = grp.as_object_mut() {
+                    obj.insert("disabled".to_string(), json!(true));
+                }
+            }
+            extra_groups.push(grp);
         }
     }
 
@@ -950,11 +1042,16 @@ pub fn build_trade2_search_payload_with_options(
             f.max_unidentified_tier,
         );
     }
-    if let Some(lvl) = f.min_gem_level.filter(|v| *v > 0) {
-        misc_f.insert("gem_level".to_string(), json!({ "min": lvl }));
+    for (key, value) in [("sanctified", &f.sanctified), ("mirrored", &f.mirrored)] {
+        if misc_keys.supported_misc_filters.is_some_and(|s| s.contains(key))
+            && matches!(value.as_str(), "yes" | "no")
+        {
+            misc_f.insert(key.to_string(), json!({ "option": (value == "yes").to_string() }));
+        }
     }
-    if let Some(gs) = f.min_gem_sockets.filter(|v| is_gem && *v > 0) {
-        misc_f.insert("gem_sockets".to_string(), json!({ "min": gs }));
+    if is_gem {
+        insert_range_u32(&mut misc_f, "gem_level", f.min_gem_level, f.max_gem_level);
+        insert_range_u32(&mut misc_f, "gem_sockets", f.min_gem_sockets, f.max_gem_sockets);
     }
     if !misc_f.is_empty() {
         filters.insert(
@@ -1059,10 +1156,10 @@ fn insert_range_f64(
     max_opt: Option<f64>,
 ) {
     let mut obj = serde_json::Map::new();
-    if let Some(v) = min_opt.filter(|n| n.is_finite() && *n > 0.0) {
+    if let Some(v) = min_opt.filter(|n| n.is_finite() && *n >= 0.0) {
         obj.insert("min".to_string(), json!(v));
     }
-    if let Some(v) = max_opt.filter(|n| n.is_finite() && *n > 0.0) {
+    if let Some(v) = max_opt.filter(|n| n.is_finite() && *n >= 0.0) {
         obj.insert("max".to_string(), json!(v));
     }
     if !obj.is_empty() {
@@ -1077,10 +1174,10 @@ fn insert_range_i32(
     max_opt: Option<i32>,
 ) {
     let mut obj = serde_json::Map::new();
-    if let Some(v) = min_opt.filter(|n| *n > 0) {
+    if let Some(v) = min_opt.filter(|n| *n >= 0) {
         obj.insert("min".to_string(), json!(v));
     }
-    if let Some(v) = max_opt.filter(|n| *n > 0) {
+    if let Some(v) = max_opt.filter(|n| *n >= 0) {
         obj.insert("max".to_string(), json!(v));
     }
     if !obj.is_empty() {
@@ -1095,10 +1192,10 @@ fn insert_range_u32(
     max_opt: Option<u32>,
 ) {
     let mut obj = serde_json::Map::new();
-    if let Some(v) = min_opt.filter(|n| *n > 0) {
+    if let Some(v) = min_opt {
         obj.insert("min".to_string(), json!(v));
     }
-    if let Some(v) = max_opt.filter(|n| *n > 0) {
+    if let Some(v) = max_opt {
         obj.insert("max".to_string(), json!(v));
     }
     if !obj.is_empty() {
@@ -1281,7 +1378,7 @@ pub async fn run_live_trade2_search_with_misc_schema_and_harvest(
     };
 
     // Validate Waystone, stat bounds, ambiguous rows, options & active map schema BEFORE spending any quota.
-    validate_price_check_filters(&req.filters, misc_keys.supported_map_filters)?;
+    misc_keys.validate(&req.filters)?;
 
     let sign_in_error = || AppError::InvalidInput(
         "Sign in to use Weighted Sum or switch to Count and search again.".into(),
@@ -1355,16 +1452,21 @@ pub async fn run_live_trade2_search_with_misc_schema_and_harvest(
                 Vec::new(),
             ));
         }
-        Err(err) if has_active_weight_combined && is_unauth_weight_rejection(&err.to_string()) => {
+        Err(err)
+            if has_active_weight_combined
+                && is_genuine_auth_trade_error(&err.to_string(), effective_cookie.is_some()) =>
+        {
             return Err(sign_in_error());
         }
         Err(err) => {
             let msg = err.to_string();
             if msg.to_ascii_lowercase().contains("too complex") {
-                return Err(AppError::Network(
+                let text = if effective_cookie.is_some() {
+                    "Query is too complex for Path of Exile 2 Trade. Please reduce the number of active filters or stat groups."
+                } else {
                     "Query is too complex. Please reduce the amount of filters used. Logging in will increase this limit."
-                        .to_string(),
-                ));
+                };
+                return Err(AppError::Network(text.to_string()));
             }
             return Err(err);
         }
@@ -1618,6 +1720,8 @@ pub fn parse_trade2_listing_row(
         twice_corrupted,
         icon_url,
         weighted_score: None,
+        weighted_score_source: None,
+        weighted_group_scores: None,
         item_json,
     })
 }
@@ -1678,6 +1782,7 @@ struct PartitionedTradeMods {
     explicit: Vec<String>,
     crafted: Vec<String>,
     desecrated: Vec<String>,
+    mutated: Vec<String>,
 }
 
 fn format_trade2_properties(val: Option<&Value>) -> Vec<String> {
@@ -1759,6 +1864,7 @@ fn route_trade_mod_array(
                 Some("fractured") => bucket = "fractured",
                 Some("desecrated") => bucket = "desecrated",
                 Some("crafted") => bucket = "crafted",
+                Some("mutated") | Some("cultivated") => bucket = "mutated",
                 Some("rune") | Some("augment") | Some("socketed") => bucket = "rune",
                 Some("enchant") | Some("enchantment") => bucket = "enchant",
                 Some("implicit") => bucket = "implicit",
@@ -1773,6 +1879,8 @@ fn route_trade_mod_array(
                     };
                     if has_flag("fractured") {
                         bucket = "fractured";
+                    } else if has_flag("mutated") || has_flag("cultivated") {
+                        bucket = "mutated";
                     } else if has_flag("desecrated") {
                         bucket = "desecrated";
                     } else if has_flag("crafted") {
@@ -1805,6 +1913,7 @@ fn route_trade_mod_array(
             "fractured" => out.fractured.push(cleaned),
             "crafted" => out.crafted.push(cleaned),
             "desecrated" => out.desecrated.push(cleaned),
+            "mutated" => out.mutated.push(cleaned),
             _ => out.explicit.push(cleaned),
         }
     }
@@ -1859,6 +1968,8 @@ fn build_rich_meta_from_trade_item(item: &Value, item_quality: Option<i32>) -> R
     route_trade_mod_array(item.get("explicitMods"), "explicit", &mut mods);
     route_trade_mod_array(item.get("craftedMods"), "crafted", &mut mods);
     route_trade_mod_array(item.get("desecratedMods"), "desecrated", &mut mods);
+    route_trade_mod_array(item.get("mutatedMods"), "mutated", &mut mods);
+    route_trade_mod_array(item.get("cultivatedMods"), "mutated", &mut mods);
 
     let mut props = format_trade2_properties(item.get("properties"));
     for skill in format_trade2_properties(item.get("grantedSkills")) {
@@ -1898,7 +2009,47 @@ fn build_rich_meta_from_trade_item(item: &Value, item_quality: Option<i32>) -> R
         }
     }
 
+    let flag = |key: &str| item.get(key).and_then(Value::as_bool).unwrap_or_default();
+    let has_mutated = flag("mutated") || !mods.mutated.is_empty();
+    let has_cultivated = flag("cultivated");
+    let mut display_mods = Vec::new();
+    for (group, list) in [
+        ("enchant", &mods.enchant),
+        ("rune", &mods.rune),
+        ("implicit", &mods.implicit),
+        ("fractured", &mods.fractured),
+        ("explicit", &mods.explicit),
+        ("desecrated", &mods.desecrated),
+        ("crafted", &mods.crafted),
+        ("mutated", &mods.mutated),
+    ] {
+        for text in list {
+            display_mods.push(crate::clipboard::tooltip::DisplayMod {
+                group: group.to_string(),
+                text: text.clone(),
+            });
+        }
+    }
+    let mut state = crate::clipboard::tooltip::TooltipState {
+        foil: item.get("frameType").and_then(Value::as_i64) == Some(9)
+            || item.get("frameTypeId").and_then(Value::as_str).is_some_and(|s| s.eq_ignore_ascii_case("foil")),
+        sanctified: flag("sanctified"),
+        fractured: flag("fractured") || !mods.fractured.is_empty(),
+        desecrated: flag("desecrated") || !mods.desecrated.is_empty(),
+        crafted: flag("crafted") || !mods.crafted.is_empty(),
+        cultivated: has_cultivated,
+        mutated: has_mutated,
+        vaal_unique: flag("vaalUnique")
+            || has_cultivated
+            || (rarity == "Unique"
+                && (has_mutated || crate::clipboard::tooltip::is_vaal_unique_name(name))),
+        display_mods,
+        ..Default::default()
+    };
+    state.set_base(base_type, rarity);
+    if flag("mirrored") { props.push("Mirrored".to_string()); }
     RichItemMetadata {
+        tooltip_state: Some(state),
         item_class: String::new(),
         rarity: rarity.to_string(),
         name: name.to_string(),
@@ -2757,6 +2908,8 @@ mod tests {
             twice_corrupted: false,
             icon_url: String::new(),
             weighted_score: None,
+            weighted_score_source: None,
+            weighted_group_scores: None,
             item_json: "{}".to_string(),
         };
 
@@ -2815,5 +2968,23 @@ mod tests {
         assert_eq!(rich.fractured_mods, vec!["20% increased Attack Speed".to_string()]);
         assert_eq!(rich.desecrated_mods, vec!["+40 to maximum Life".to_string()]);
         assert_eq!(rich.rune_mods, vec!["Adds 10 to 20 Fire Damage".to_string()]);
+
+        let vaal_json = json!({
+            "name": "Soul Tether",
+            "typeLine": "Long Belt",
+            "baseType": "Long Belt",
+            "frameTypeId": "unique",
+            "mutated": true,
+            "explicitMods": ["+29 to Intelligence"],
+            "mutatedMods": ["Life Regeneration is applied to Energy Shield instead"]
+        });
+        let vaal_rich = build_rich_meta_from_trade_item(&vaal_json, None);
+        let state = vaal_rich.tooltip_state.expect("tooltip_state");
+        assert!(state.mutated);
+        assert!(state.vaal_unique);
+        assert!(state
+            .display_mods
+            .iter()
+            .any(|m| m.group == "mutated" && m.text.contains("Energy Shield")));
     }
 }

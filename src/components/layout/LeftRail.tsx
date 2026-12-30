@@ -5,11 +5,11 @@ import {
   Gavel,
   Home,
   Map,
+  Regex,
   Scale,
   Settings,
   User,
 } from "lucide-react";
-import { PoeDivider } from "@/components/poe2";
 import "@/components/poe2/navigation.css";
 import { useAppStore } from "@/store/useAppStore";
 import type { RouteId } from "@/types/app";
@@ -31,6 +31,7 @@ const TOP_ROUTES: RailItem[] = [
 ];
 
 const BOTTOM_ROUTES: RailItem[] = [
+  { id: "waystone", label: "Waystone Regex", caption: "Regex", icon: Regex },
   { id: "trade", label: "Trade & Price Check Hub", caption: "Trade", icon: Gavel },
   { id: "settings", label: "Settings", icon: Settings },
 ];
@@ -66,7 +67,6 @@ export function LeftRail() {
     >
       <div>{TOP_ROUTES.map(renderItem)}</div>
       <div>
-        <PoeDivider />
         {BOTTOM_ROUTES.map(renderItem)}
       </div>
     </nav>

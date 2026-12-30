@@ -15,8 +15,34 @@ export interface AscendancyArtDef {
   objectPosition: string;
 }
 
-export const CLASS_OVERRIDE_STORAGE_KEY = "exilevault2.class_override.v1";
+export const CLASS_OVERRIDE_STORAGE_KEY_V1 = "exilevault2.class_override.v1";
+export const CLASS_OVERRIDE_STORAGE_KEY = "exilevault2.class_override.v2";
 export const CLASS_OVERRIDE_EVENT = "exilevault-class-override";
+
+export interface ScopedClassOverrideRecord {
+  v: 2;
+  className: string;
+  league: string;
+  characterKey: string;
+  observedClassCanonical: string | null;
+  updatedAt: number;
+}
+
+export interface ResolvedCharacterArt {
+  splashUrl: string;
+  parentSplashUrl: string | null;
+  crestUrl: string;
+  objectPosition: string;
+  displayLabel: string;
+  canonicalId: string | null;
+  isAscended: boolean;
+  isNeutral: boolean;
+}
+
+export interface ResolvedPortraitState extends ResolvedCharacterArt {
+  mode: "auto" | "manual";
+  manualClassName: string | null;
+}
 
 /**
  * Modular PoE 2 Base Class Registry (all remote `cdn.poe2db.tw` URLs — zero local art files).
@@ -228,62 +254,139 @@ export const POE2_ACT_MAP_BACKGROUNDS: Record<string, string> = {
 };
 
 const BASE_BY_ID = new Map(POE2_BASE_CLASSES.map((c) => [c.id, c]));
+const ASC_BY_ID = new Map(POE2_ASCENDANCIES.map((a) => [a.id, a]));
 
-function normalizeClassKey(raw?: string | null): string {
+/**
+ * NFKC-normalizes, case-folds, normalizes Unicode dash punctuation (`\u2010`–`\u2015`, `\u2212`,
+ * `\uFE58`, `\uFE63`, `\uFF0D`) and apostrophes (`\u2018`, `\u2019`, `\u201B`, `\u02BC`, `\uFF07`),
+ * collapses underscores/hyphens/whitespace into single spaces.
+ */
+export function normalizeClassKey(raw?: string | null): string {
   return (raw ?? "")
+    .normalize("NFKC")
     .trim()
     .toLowerCase()
-    .replace(/[_-]+/g, " ")
-    .replace(/\s+/g, " ");
+    .replace(/[\u2018\u2019\u201B\u02BC\uFF07]/g, "'")
+    .replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D_-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
-export function resolveCharacterArt(className?: string | null): {
-  splashUrl: string;
-  crestUrl: string;
-  objectPosition: string;
-  displayLabel: string;
-  isAscended: boolean;
-} {
-  const norm = normalizeClassKey(className);
+function normalizeScopeCharacterKey(raw?: string | null): string | null {
+  const t = (raw ?? "").trim();
+  if (!t) return null;
+  let out = "";
+  for (const ch of t) out += ch.toLowerCase();
+  return out;
+}
+
+function matchExactClassToken(normToken: string): ResolvedCharacterArt | null {
+  if (!normToken) return null;
+  const asc = ASC_BY_ID.get(normToken);
+  if (asc) {
+    const parent = BASE_BY_ID.get(asc.baseClass) ?? POE2_BASE_CLASSES[0];
+    return {
+      splashUrl: asc.splashUrl || parent.splashUrl,
+      parentSplashUrl: parent.splashUrl,
+      crestUrl: parent.crestUrl,
+      objectPosition: asc.objectPosition,
+      displayLabel: asc.name,
+      canonicalId: asc.id,
+      isAscended: true,
+      isNeutral: false,
+    };
+  }
+  const base = BASE_BY_ID.get(normToken);
+  if (base) {
+    return {
+      splashUrl: base.splashUrl,
+      parentSplashUrl: null,
+      crestUrl: base.crestUrl,
+      objectPosition: base.objectPosition,
+      displayLabel: base.name,
+      canonicalId: base.id,
+      isAscended: false,
+      isNeutral: false,
+    };
+  }
+  return null;
+}
+
+/**
+ * Resolves class/ascendancy art deterministically:
+ * 1. Exact Ascendancy or Base Class match after NFKC + dash/apostrophe normalization.
+ * 2. Explicitly parsed composite labels (e.g. `"Witch (Lich)"`, `"Duelist / Master-at-Arms"`,
+ *    `"Sorceress: Stormweaver"`) checking Ascendancy tokens first, then Base tokens.
+ * 3. NEVER uses reverse substring matching (`"Witch"` NEVER maps to `"Witchhunter"`, `"Lich"`
+ *    NEVER maps to `"Abyssal Lich"`).
+ * 4. Unknown or empty labels return neutral art without faking Mercenary, keeping original display text.
+ */
+export function resolveCharacterArt(className?: string | null): ResolvedCharacterArt {
+  const rawTrimmed = (className ?? "").trim();
+  const norm = normalizeClassKey(rawTrimmed);
   if (norm) {
-    // 1. Exact or substring Ascendancy match (ascended characters get their Ascendancy splash!)
-    const asc =
-      POE2_ASCENDANCIES.find((a) => a.id === norm) ??
-      POE2_ASCENDANCIES.find((a) => norm.includes(a.id) || a.id.includes(norm));
-    if (asc) {
-      const parent = BASE_BY_ID.get(asc.baseClass) ?? POE2_BASE_CLASSES[0];
-      return {
-        splashUrl: asc.splashUrl || parent.splashUrl,
-        crestUrl: parent.crestUrl,
-        objectPosition: asc.objectPosition,
-        displayLabel: asc.name,
-        isAscended: true,
-      };
+    // 1. Exact Ascendancy or Base Class match
+    const exact = matchExactClassToken(norm);
+    if (exact) return exact;
+
+    // 2. Explicitly parsed composite labels (`Base (Ascendancy)`, `Base / Ascendancy`, `Base: Ascendancy`, `Base — Ascendancy`)
+    // Require surrounding spaces around dashes so hyphen/en-dash words like `Master–at–Arms` stay intact!
+    const compositeParts = rawTrimmed
+      .normalize("NFKC")
+      .split(/(?:\s*[/:|]\s*|\s*\(\s*|\s*\)\s*|\s+[-–—]\s+)/)
+      .map((part) => normalizeClassKey(part))
+      .filter(Boolean);
+
+    if (compositeParts.length > 1) {
+      // Prefer exact ascendancy token in composite label
+      for (const part of compositeParts) {
+        const ascHit = ASC_BY_ID.get(part);
+        if (ascHit) {
+          const hit = matchExactClassToken(ascHit.id);
+          if (hit) return hit;
+        }
+      }
+      // Fall back to exact base token in composite label (parent art for unknown ascendancy)
+      for (const part of compositeParts) {
+        const baseHit = BASE_BY_ID.get(part);
+        if (baseHit) {
+          return {
+            splashUrl: baseHit.splashUrl,
+            parentSplashUrl: null,
+            crestUrl: baseHit.crestUrl,
+            objectPosition: baseHit.objectPosition,
+            displayLabel: rawTrimmed,
+            canonicalId: baseHit.id,
+            isAscended: false,
+            isNeutral: false,
+          };
+        }
+      }
     }
 
-    // 2. Unascended Base Class match (uses Base Class splash art!)
-    const base =
-      BASE_BY_ID.get(norm) ??
-      POE2_BASE_CLASSES.find((b) => norm.includes(b.id));
-    if (base) {
-      return {
-        splashUrl: base.splashUrl,
-        crestUrl: base.crestUrl,
-        objectPosition: base.objectPosition,
-        displayLabel: base.name,
-        isAscended: false,
-      };
-    }
+    // 3. Unknown localized or custom label: preserve original display text with neutral art
+    return {
+      splashUrl: "",
+      parentSplashUrl: null,
+      crestUrl: "",
+      objectPosition: "50% 20%",
+      displayLabel: rawTrimmed,
+      canonicalId: null,
+      isAscended: false,
+      isNeutral: true,
+    };
   }
 
-  // Fallback before first Client.txt level-up is seen
-  const def = POE2_BASE_CLASSES[0];
+  // No profile / no class observed yet -> neutral art (never carries over or fakes Mercenary)
   return {
-    splashUrl: def.splashUrl,
-    crestUrl: def.crestUrl,
-    objectPosition: def.objectPosition,
-    displayLabel: def.name,
+    splashUrl: "",
+    parentSplashUrl: null,
+    crestUrl: "",
+    objectPosition: "50% 20%",
+    displayLabel: "Unassigned",
+    canonicalId: null,
     isAscended: false,
+    isNeutral: true,
   };
 }
 
@@ -300,24 +403,168 @@ export function resolveActMapBackgroundUrl(actId?: string | null): string {
   return POE2_ACT_MAP_BACKGROUNDS["act-1"];
 }
 
-export function getStoredClassOverride(): string | null {
+function getSafeStorage(): Storage | null {
   try {
-    const v = window.localStorage.getItem(CLASS_OVERRIDE_STORAGE_KEY);
-    return v && v.trim() ? v.trim() : null;
+    if (typeof window === "undefined" || !window.localStorage) return null;
+    return window.localStorage;
   } catch {
     return null;
   }
 }
 
-export function setStoredClassOverride(className: string | null): void {
+/**
+ * Clears any legacy unscoped `exilevault2.class_override.v1` key without assigning it to any
+ * character (safe no-op if storage is unavailable or denied).
+ */
+export function migrateLegacyClassOverrideV1(): void {
+  const storage = getSafeStorage();
+  if (!storage) return;
   try {
-    if (className && className.trim()) {
-      window.localStorage.setItem(CLASS_OVERRIDE_STORAGE_KEY, className.trim());
-    } else {
-      window.localStorage.removeItem(CLASS_OVERRIDE_STORAGE_KEY);
+    if (storage.getItem(CLASS_OVERRIDE_STORAGE_KEY_V1) !== null) {
+      storage.removeItem(CLASS_OVERRIDE_STORAGE_KEY_V1);
     }
-    window.dispatchEvent(new CustomEvent(CLASS_OVERRIDE_EVENT, { detail: className }));
   } catch {
-    // ignore storage errors
+    // ignore denied storage
+  }
+}
+
+export function getScopedClassOverride(): ScopedClassOverrideRecord | null {
+  migrateLegacyClassOverrideV1();
+  const storage = getSafeStorage();
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(CLASS_OVERRIDE_STORAGE_KEY);
+    if (!raw || !raw.trim()) return null;
+    const parsed = JSON.parse(raw) as Partial<ScopedClassOverrideRecord>;
+    if (
+      parsed &&
+      parsed.v === 2 &&
+      typeof parsed.className === "string" &&
+      parsed.className.trim() &&
+      typeof parsed.league === "string" &&
+      typeof parsed.characterKey === "string" &&
+      parsed.characterKey.trim()
+    ) {
+      return {
+        v: 2,
+        className: parsed.className.trim(),
+        league: parsed.league.trim().toLowerCase(),
+        characterKey: parsed.characterKey.trim().toLowerCase(),
+        observedClassCanonical:
+          typeof parsed.observedClassCanonical === "string" && parsed.observedClassCanonical.trim()
+            ? parsed.observedClassCanonical.trim()
+            : null,
+        updatedAt: typeof parsed.updatedAt === "number" ? parsed.updatedAt : 0,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export interface PortraitScopeContext {
+  league?: string | null;
+  characterName?: string | null;
+  observedClassName?: string | null;
+  pinConflict?: boolean;
+}
+
+export function setScopedClassOverride(
+  className: string | null,
+  ctx: PortraitScopeContext,
+): void {
+  migrateLegacyClassOverrideV1();
+  const storage = getSafeStorage();
+  const cleanClass = className?.trim() || null;
+  const charKey = normalizeScopeCharacterKey(ctx.characterName);
+  const leagueKey = (ctx.league ?? "").trim().toLowerCase();
+  const observedCanon = resolveCharacterArt(ctx.observedClassName).canonicalId;
+
+  if (storage) {
+    try {
+      if (cleanClass && charKey && !ctx.pinConflict) {
+        const rec: ScopedClassOverrideRecord = {
+          v: 2,
+          className: cleanClass,
+          league: leagueKey,
+          characterKey: charKey,
+          observedClassCanonical: observedCanon,
+          updatedAt: Date.now(),
+        };
+        storage.setItem(CLASS_OVERRIDE_STORAGE_KEY, JSON.stringify(rec));
+      } else {
+        storage.removeItem(CLASS_OVERRIDE_STORAGE_KEY);
+      }
+    } catch {
+      // ignore denied storage
+    }
+  }
+  try {
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent(CLASS_OVERRIDE_EVENT, { detail: cleanClass }));
+    }
+  } catch {
+    // ignore in non-DOM test environments
+  }
+}
+
+/**
+ * Shared reactive portrait resolver used identically by HomeScreen and CharacterMappingScreen.
+ * Applies a v2 manual override ONLY when league, normalized character key, and canonical observed
+ * class all match (auto-invalidating on identity change, pin conflict, removal, new trusted class
+ * such as ascending, or explicit Auto reset). Never reads unscoped v1.
+ */
+export function resolveCharacterPortrait(
+  ctx: PortraitScopeContext,
+  overrideRec: ScopedClassOverrideRecord | null = getScopedClassOverride(),
+): ResolvedPortraitState {
+  const charKey = normalizeScopeCharacterKey(ctx.characterName);
+  const leagueKey = (ctx.league ?? "").trim().toLowerCase();
+
+  if (!charKey || ctx.pinConflict) {
+    return {
+      ...resolveCharacterArt(null),
+      mode: "auto",
+      manualClassName: null,
+    };
+  }
+
+  const autoArt = resolveCharacterArt(ctx.observedClassName);
+  const observedCanon = autoArt.canonicalId;
+
+  if (
+    overrideRec &&
+    overrideRec.league === leagueKey &&
+    overrideRec.characterKey === charKey &&
+    overrideRec.observedClassCanonical === observedCanon
+  ) {
+    return {
+      ...resolveCharacterArt(overrideRec.className),
+      mode: "manual",
+      manualClassName: overrideRec.className,
+    };
+  }
+
+  return {
+    ...autoArt,
+    mode: "auto",
+    manualClassName: null,
+  };
+}
+
+/** Legacy compatibility exports (v2-backed; never reads unscoped v1). */
+export function getStoredClassOverride(): string | null {
+  return getScopedClassOverride()?.className ?? null;
+}
+
+export function setStoredClassOverride(
+  className: string | null,
+  ctx?: PortraitScopeContext,
+): void {
+  if (ctx) {
+    setScopedClassOverride(className, ctx);
+  } else {
+    setScopedClassOverride(null, {});
   }
 }

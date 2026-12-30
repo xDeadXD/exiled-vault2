@@ -169,6 +169,8 @@ export function ComplexQueryScreen() {
   const addStatRow = useComplexQueryStore((s) => s.addStatRow);
   const updateStatRow = useComplexQueryStore((s) => s.updateStatRow);
   const removeStatRow = useComplexQueryStore((s) => s.removeStatRow);
+  const applyFamilyTotalToGroup = useComplexQueryStore((s) => s.applyFamilyTotalToGroup);
+  const deduplicateWeightedOverlap = useComplexQueryStore((s) => s.deduplicateWeightedOverlap);
 
   const loadFromTradeJson = useComplexQueryStore((s) => s.loadFromTradeJson);
   const exportActiveJson = useComplexQueryStore((s) => s.exportActiveJson);
@@ -262,14 +264,14 @@ export function ComplexQueryScreen() {
   const activeLiveState = activeQueryId ? liveStatuses[activeQueryId] : undefined;
   const activeIsRunning = isRunningStatus(activeLiveState?.status);
 
-  const firstWeightGroupIndex = useMemo(
+  const activeWeightGroupCount = useMemo(
     () =>
-      doc.stats.findIndex(
+      doc.stats.filter(
         (g) =>
           !g.disabled &&
           (g.type === "weight" || g.type === "weight2") &&
           g.filters.some((f) => !f.disabled && f.id.trim().length > 0),
-      ),
+      ).length,
     [doc.stats],
   );
 
@@ -287,14 +289,16 @@ export function ComplexQueryScreen() {
       { value: "indexed:desc", label: "Sort: Listed (Newest)" },
       { value: "ilvl:desc", label: "Sort: Item Level (High)" },
     ];
-    if (firstWeightGroupIndex >= 0) {
+    // Official GGG statgroup.0 ordinal is verified for a single active weighted sum group
+    // (even after a preceding AND group); avoid unverified multi-sum statgroup.N guessing.
+    if (activeWeightGroupCount === 1) {
       opts.splice(1, 0, {
-        value: `statgroup.${firstWeightGroupIndex}:desc`,
-        label: `Sort: Weighted Sum #${firstWeightGroupIndex + 1} (High)`,
+        value: "statgroup.0:desc",
+        label: "Sort: Weighted Sum (High)",
       });
     }
     return opts;
-  }, [firstWeightGroupIndex]);
+  }, [activeWeightGroupCount]);
 
   const activeCategory = doc.filters.type_filters?.filters.category?.option ?? "";
   const activeRarity = doc.filters.type_filters?.filters.rarity?.option ?? "";
@@ -785,7 +789,10 @@ export function ComplexQueryScreen() {
               items={catalog?.items ?? []}
               name={doc.name}
               typeName={doc.typeName}
-              onSelect={({ name, typeName }) => setQueryTopLevel({ name, typeName })}
+              typeDiscriminator={doc.typeDiscriminator}
+              onSelect={({ name, typeName, typeDiscriminator }) =>
+                setQueryTopLevel({ name, typeName, typeDiscriminator })
+              }
             />
           </div>
 
@@ -868,6 +875,8 @@ export function ComplexQueryScreen() {
           onAddRow={addStatRow}
           onUpdateRow={updateStatRow}
           onRemoveRow={removeStatRow}
+          onApplyFamilyTotal={applyFamilyTotalToGroup}
+          onDeduplicateOverlap={deduplicateWeightedOverlap}
         />
 
         {/* Action Bar (Run Search, Auto-Relax, Live Search, Polite Poll Fallback, Open on Trade) */}

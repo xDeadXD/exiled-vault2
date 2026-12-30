@@ -104,6 +104,15 @@ pub async fn price_check_parse_item(
 }
 
 #[tauri::command]
+pub fn price_check_build_complex_query_json(
+    db: State<'_, Database>,
+    trade: State<'_, TradeService>,
+    request: PriceCheckSearchRequest,
+) -> AppResult<String> {
+    trade.build_complex_query_export_json(&db, &request)
+}
+
+#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn price_check_search(
     app: AppHandle,

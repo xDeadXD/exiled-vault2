@@ -714,7 +714,9 @@ test("§6.2 mappingIdentity rules: presence 1,1,2,1,1, 501+ LRU, pin conflict, m
   assert.equal(tracker.otherPlayersInCurrentArea(), 0);
   assert.equal(tracker.isKnownOther("trader_519"), true);
 
-  // Priority rules: already-open map protects established self; solo Town allows alt switch; cold-start map offers unverified
+  // Priority rules (v1.1.8 §2.1 mandatory positive ownership):
+  // Any non-matching non-disqualified LevelUp is rejected & offered strictly as an unverified candidate
+  // (never auto-switched even in solo Town); non-matching PlayerDeath rejects outright.
   const inMapOther = mappingIdentity.decideActorOwnershipTs("Stranger", {
     actorKind: "levelUp",
     pinnedKey: null,
@@ -729,7 +731,23 @@ test("§6.2 mappingIdentity rules: presence 1,1,2,1,1, 501+ LRU, pin conflict, m
     hasUnpausedEndgameRun: true,
     streamUncertain: false,
   });
-  assert.equal(inMapOther.decision, "rejectMismatch");
+  assert.equal(inMapOther.decision, "rejectOfferUnverified");
+
+  const inMapOtherDeath = mappingIdentity.decideActorOwnershipTs("Stranger", {
+    actorKind: "playerDeath",
+    pinnedKey: null,
+    pinConflict: false,
+    establishedKey: "xdeadonuyom",
+    awaitingIdentity: false,
+    isKnownOther: false,
+    isRemoved: false,
+    isDisqualifiedReview: false,
+    otherPlayersInArea: 0,
+    zoneKind: "map",
+    hasUnpausedEndgameRun: true,
+    streamUncertain: false,
+  });
+  assert.equal(inMapOtherDeath.decision, "rejectMismatch");
 
   const soloAltSwitch = mappingIdentity.decideActorOwnershipTs("MyNewAlt", {
     actorKind: "levelUp",
@@ -745,7 +763,7 @@ test("§6.2 mappingIdentity rules: presence 1,1,2,1,1, 501+ LRU, pin conflict, m
     hasUnpausedEndgameRun: false,
     streamUncertain: false,
   });
-  assert.equal(soloAltSwitch.decision, "acceptSoloSwitch");
+  assert.equal(soloAltSwitch.decision, "rejectOfferUnverified");
 
   const coldMap = mappingIdentity.decideActorOwnershipTs("MysteryMapper", {
     actorKind: "levelUp",
@@ -780,6 +798,45 @@ test("§6.2 slice5 browser 2-pass import, per-league isolation, cleanup & useMap
     "2026/12/20 11:02:00 9 aaa [INFO Client 1] : xDeadonuyom has been slain.",
     '2026/12/20 11:03:00 10 aaa [DEBUG Client 1] Generating level 65 area "HideoutSummit" with seed 99',
   ].join("\n");
+
+  // Cold-start without confirmation refuses to auto-adopt unknown names, while surfacing clean candidates
+  // and disqualifying PartyMate via late leave!
+  const coldImp = slice5.importClientLogTextInBrowser(log, "ColdStartCheck");
+  assert.equal(coldImp.detectedCharacter, null);
+  assert.equal(coldImp.levelingEventsImported, 0);
+  const coldDash = await slice5.fetchMappingDashboard("ColdStartCheck");
+  assert.equal(coldDash.characterProfile, null);
+  assert.ok(
+    coldDash.characterChoices.some((c) => c.characterName === "xDeadonuyom" && c.unverified),
+    "Unconfirmed self appears as clean candidate",
+  );
+  assert.ok(
+    !coldDash.characterChoices.some((c) => c.characterName.toLowerCase() === "partymate"),
+    "Late-leave party member must be disqualified from candidates",
+  );
+
+  // Confirm xDeadonuyom (surfaced from town-only line so the map run isn't pre-imported), then switch
+  // back to Auto so confirmed Auto ownership is exercised before importing the full day's log!
+  slice5.importClientLogTextInBrowser(
+    [
+      '2026/12/20 10:59:00 1 aaa [DEBUG Client 1] Generating level 10 area "G1_town" with seed 1',
+      "2026/12/20 10:59:02 2 aaa [INFO Client 1] : xDeadonuyom (Deadeye) is now level 91",
+    ].join("\n"),
+    "Conquerors of Wraeclast",
+  );
+  const initDash = await slice5.fetchMappingDashboard("Conquerors of Wraeclast");
+  const seededPin = await slice5.setPinnedCharacter(
+    "Conquerors of Wraeclast",
+    "xDeadonuyom",
+    null,
+    initDash.identityRevision,
+  );
+  await slice5.setPinnedCharacter(
+    "Conquerors of Wraeclast",
+    null,
+    null,
+    seededPin.identityRevision,
+  );
 
   const imp1 = slice5.importClientLogTextInBrowser(log, "Conquerors of Wraeclast");
   assert.equal(imp1.detectedCharacter, "xDeadonuyom");

@@ -1,0 +1,211 @@
+{
+  "cases": [
+    {
+      "clipboard": "Item Class: Shields\nRarity: Rare\nAegis Guard\nRuneforged Deified Crest Shield\n--------\nItem Level: 82\n--------\n+10 to maximum Life (fractured)\n+20 to maximum Mana (crafted)\n+32% to Fire Resistance (desecrated)\n--------\nSanctified\nMirrored",
+      "expected": {
+        "forgeKind": "runeforged",
+        "isVerisium": true,
+        "fractured": true,
+        "crafted": true,
+        "desecrated": true,
+        "sanctified": true,
+        "mirrored": true
+      }
+    },
+    {
+      "clipboard": "Item Class: Bucklers\nRarity: Normal\nRunemastered Laminate Buckler\n--------\nItem Level: 82",
+      "expected": {
+        "isVerisium": true,
+        "forgeKind": "runemastered"
+      }
+    },
+    {
+      "clipboard": "Item Class: Daggers\nRarity: Normal\nRuneforged Glass Shank\n--------\nItem Level: 82",
+      "expected": {
+        "isVerisium": true,
+        "forgeKind": "runeforged"
+      }
+    },
+    {
+      "clipboard": "Item Class: Helmets\nRarity: Unique\nAbyssus\nRunemastered Goliath Greathelm\n--------\nItem Level: 82\n--------\nFoil Unique",
+      "expected": {
+        "isVerisium": true,
+        "foil": true
+      }
+    },
+    {
+      "clipboard": "Item Class: Stackable Currency\nRarity: Currency\nVerisium\n--------\nStack Size: 3/20",
+      "expected": {
+        "isVerisium": false,
+        "forgeKind": null
+      }
+    },
+    {
+      "clipboard": "Item Class: Body Armours\nRarity: Rare\nRunic Wind\nFur Plate\n--------\nRunic Ward: 18\n--------\nItem Level: 72\n--------\nDesecrated Prefix",
+      "expected": {
+        "unrevealed": true,
+        "desecrated": true,
+        "isVerisium": false,
+        "crafted": false
+      }
+    },
+    {
+      "clipboard": "Item Class: Gloves\nRarity: Unique\nAtziri's Acuity\nVaal Gauntlets\n--------\nItem Level: 80\n--------\n+10 to maximum Life (implicit) (cultivated)\n+20 to maximum Mana (mutated) (sanctified)\n--------\nTwice Corrupted",
+      "expected": {
+        "cultivated": true,
+        "mutated": true,
+        "sanctified": true,
+        "vaalUnique": true,
+        "corrupted": true,
+        "twiceCorrupted": true
+      }
+    },
+    {
+      "clipboard": "Item Class: One Hand Swords\nRarity: Normal\nJewelled Foil\n--------\nItem Level: 83\n--------\nNote: mutated wildlife",
+      "expected": {
+        "foil": false,
+        "mutated": false
+      }
+    },
+    {
+      "clipboard": "Item Class: Sanctum Relics\nRarity: Normal\nVase Relic\n--------\nItem Level: 68",
+      "expected": {
+        "foil": false,
+        "isVerisium": false
+      }
+    },
+    {
+      "clipboard": "Item Class: Stackable Currency\nRarity: Currency\nDivine Orb\n--------\nStack Size: 1/10\n--------\nRandomises the numeric values of modifiers on an item\n--------\nRight click this item then left click a magic, rare or unique item to apply it.",
+      "expected": {
+        "isVerisium": false
+      }
+    },
+    {
+      "clipboard": "Gegenstandsklasse: Bögen\nSeltenheit: Normal\nKurzbogen\n--------\nKritische Trefferchance: 5,50%\nAngriffe pro Sekunde: 1,25\n--------\nGegenstandsstufe: 62\n--------\nVerderbt",
+      "expected": {
+        "itemLevel": 62,
+        "corrupted": true
+      }
+    },
+    {
+      "clipboard": "Item Class: Wands\nRarity: Rare\nSol Splinter\nSiphoning Wand\n--------\nItem Level: 80\n--------\nGrants Skill: Level 18 Spellslinger (fractured)",
+      "expected": {
+        "fractured": true,
+        "grantedSkills": [
+          "Grants Skill: Level 18 Spellslinger"
+        ]
+      }
+    },
+    {
+      "clipboard": "Item Class: Bows\nRarity: Rare\nGale Flight\nShortbow\n--------\nSockets: S S\n--------\n+12 to maximum Life (rune)\nBonded: +8 to maximum Mana (rune)\n--------\n{ Prefix Modifier \"Burning\" (Tier: 2) — Fire }\nAdds 18(12-20) to 29(25-35) Fire Damage",
+      "expected": {
+        "socketedRuneCount": 1,
+        "bondedRuneCount": 1,
+        "openAugmentSockets": 1
+      }
+    },
+    {
+      "clipboard": "Item Class: Amulets\nRarity: Rare\nGale Charm\nGold Amulet\n--------\nQuality (Defence Modifiers): +20%\n--------\nItem Level: 79",
+      "expected": {
+        "quality": 20,
+        "qualityType": "Defence Modifiers"
+      }
+    },
+    {
+      "clipboard": "Item Class: Skill Gems\nRarity: Gem\nFireball\n--------\nLevel: 16\nQuality: +0%",
+      "expected": {
+        "isVerisium": false,
+        "quality": 0
+      }
+    },
+    {
+      "clipboard": "Item Class: Belts\nRarity: Unique\nSoul Tether\nLong Belt\n--------\nRequires: Level 20\n--------\nItem Level: 81\n--------\n{ Unique Modifier — Attribute }\n+29(20-30) to Intelligence\n{ Vaal Unique Modifier — Life, Defences }\nLife Regeneration is applied to Energy Shield instead\n--------\nCorrupted",
+      "expected": {
+        "cultivated": true,
+        "mutated": true,
+        "vaalUnique": true,
+        "corrupted": true
+      }
+    },
+    {
+      "clipboard": "Item Class: Body Armours\nRarity: Unique\nThe Covenant\nAltar Robe\n--------\nItem Level: 80\n--------\n+200 to maximum Energy Shield",
+      "expected": {
+        "cultivated": false,
+        "mutated": false,
+        "vaalUnique": true
+      }
+    },
+    {
+      "clipboard": "Item Class: Spears\nRarity: Rare\nGolem Edge\nSoaring Spear\n--------\nItem Level: 81\n--------\n{ Fractured Suffix Modifier \"of Augments\" (Tier: 1) }\n30% increased effect of Socketed Augment Items (crafted)\n{ Suffix Modifier \"of the Spirit\" (Tier: 1) }\n+50 to Spirit (fractured) (crafted)\n{ Suffix Modifier \"of Precision\" (Tier: 1) }\n+503 to Accuracy Rating (crafted)",
+      "expected": {
+        "fractured": true,
+        "crafted": true
+      }
+    }
+  ],
+  "rolls": [
+    {
+      "template": "+#% to Fire Resistance",
+      "text": "+38% to Fire Resistance",
+      "value": 38,
+      "target": {
+        "kind": "single",
+        "firstToken": 0,
+        "lastToken": 0
+      }
+    },
+    {
+      "template": "Adds # to # Fire Damage",
+      "text": "Adds 18 to 29 Fire Damage",
+      "value": 23.5,
+      "target": {
+        "kind": "midpoint",
+        "firstToken": 0,
+        "lastToken": 1
+      }
+    },
+    {
+      "template": "Gain 1 Rage every # seconds",
+      "text": "Gain 1 Rage every 2 seconds",
+      "value": 2,
+      "target": {
+        "kind": "single",
+        "firstToken": 1,
+        "lastToken": 1
+      }
+    },
+    {
+      "template": "Cannot be Frozen",
+      "text": "Cannot be Frozen",
+      "value": null,
+      "target": null
+    },
+    {
+      "template": "When stealing a modifier, gain Onslaught for 20 seconds",
+      "text": "When stealing a modifier, gain Onslaught for 20 seconds",
+      "value": null,
+      "target": null
+    },
+    {
+      "template": "Gain # Life and # Mana",
+      "text": "Gain 20 Life and 10 Mana",
+      "value": null,
+      "target": null
+    }
+  ],
+  "misc": {
+    "gem_level": {
+      "max": 19
+    },
+    "gem_sockets": {
+      "min": 0,
+      "max": 0
+    },
+    "sanctified": {
+      "option": "true"
+    },
+    "mirrored": {
+      "option": "false"
+    }
+  }
+}

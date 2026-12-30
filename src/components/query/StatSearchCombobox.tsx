@@ -1,6 +1,7 @@
 import { PoeButton, PoePlate, PoeInputWell, type PoePlateTone } from "@/components/poe2";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Search, X } from "lucide-react";
+import { TRADE_STAT_FAMILY_MANIFEST } from "@/lib/tradeStatFamilies";
 import { useAppStore } from "@/store/useAppStore";
 import type { TradeCatalogStat } from "@/types/app";
 
@@ -9,6 +10,8 @@ interface StatSearchComboboxProps {
   statById: Record<string, TradeCatalogStat>;
   valueId: string;
   onSelect: (statId: string) => void;
+  inWeightGroup?: boolean;
+  onSelectFamilyTotal?: (familyId: string) => void;
 }
 
 const STAT_GROUP_BADGES: Record<string, { label: string; tone: PoePlateTone }> = {
@@ -72,6 +75,8 @@ export function StatSearchCombobox({
   statById,
   valueId,
   onSelect,
+  inWeightGroup = false,
+  onSelectFamilyTotal,
 }: StatSearchComboboxProps) {
   const selectedStat = valueId ? statById[valueId] : undefined;
   const developerMode = useAppStore((s) => s.settings.developerMode);
@@ -181,6 +186,17 @@ export function StatSearchCombobox({
     setHighlightIdx(0);
     setVisibleLimit(PAGE_INITIAL);
   }, [query, groupFilter]);
+
+  const matchingFamilies = useMemo(() => {
+    if (!inWeightGroup || !onSelectFamilyTotal) return [];
+    const raw = query.trim().toLowerCase();
+    if (!raw) return TRADE_STAT_FAMILY_MANIFEST.families;
+    const tokens = raw.split(/\s+/).filter(Boolean);
+    return TRADE_STAT_FAMILY_MANIFEST.families.filter((fam) => {
+      const hay = [fam.label, fam.displayTemplate, ...fam.searchAliases].join(" ").toLowerCase();
+      return tokens.every((tok) => hay.includes(tok));
+    });
+  }, [inWeightGroup, onSelectFamilyTotal, query]);
 
   const visibleMatches = useMemo(
     () => allMatches.slice(0, visibleLimit),
@@ -292,6 +308,31 @@ export function StatSearchCombobox({
           </div>
 
           <div role="listbox" className="max-h-[260px] overflow-y-auto py-1">
+            {matchingFamilies.length > 0 && onSelectFamilyTotal && (
+              <div className="border-b border-[#2A251F] bg-[#181511] pb-1">
+                {matchingFamilies.map((fam) => (
+                  <button
+                    key={`family-total-${fam.id}`}
+                    type="button"
+                    role="option"
+                    aria-selected={false}
+                    onClick={() => {
+                      onSelectFamilyTotal(fam.id);
+                      setOpen(false);
+                    }}
+                    className="poe-option flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[11.5px] text-[#EDE5D5] transition-colors hover:bg-[#3E362A]/85"
+                  >
+                    <PoePlate tone="gold" className="poe-tag w-[68px] shrink-0">
+                      Total (4)
+                    </PoePlate>
+                    <span className="min-w-0 flex-1 truncate font-medium">
+                      {fam.label} — Explicit (+Frac/Craft/Des) + Implicit + Rune + Enchant
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+
             {visibleMatches.length === 0 ? (
               <div className="px-3 py-4 text-center text-[11.5px] text-[#857C6E]">
                 No matching PoE 2 stats found.
@@ -326,7 +367,14 @@ export function StatSearchCombobox({
                       <PoePlate tone={badge.tone} className="poe-tag w-[68px] shrink-0">
                         {badge.label}
                       </PoePlate>
-                      <span className="min-w-0 flex-1 truncate">{label}</span>
+                      <span className="min-w-0 flex-1 truncate">
+                        {label}
+                        {inWeightGroup && st.group === "explicit" && (
+                          <span className="ml-1.5 text-[10px] text-[#A48B62]">
+                            · All explicit rolls (includes fractured, crafted and desecrated)
+                          </span>
+                        )}
+                      </span>
                     </button>
                   );
                 })}

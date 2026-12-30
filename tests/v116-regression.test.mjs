@@ -13,6 +13,7 @@ const uniqueIconManifest = readJson("../data/unique_icon_urls_poe2.json");
 const waystoneCatalog = readJson("../data/waystone_mods_poe2.json");
 const waystoneExamples = readJson("../data/waystone_examples_poe2.json");
 const campaignData = readJson("../data/campaign_poe2.json");
+const tradeStatFamiliesManifest = readJson("../data/trade_stat_families.json");
 
 const v116Stats = readJson("../src-tauri/tests/fixtures/v116/stats.json");
 const v116Items = readJson("../src-tauri/tests/fixtures/v116/items.json");
@@ -79,8 +80,12 @@ const slice6 = loadTs("lib/slice6", {
   },
   "@/lib/tauri": { isTauriRuntime: () => false },
 });
+const tradeStatFamilies = loadTs("lib/tradeStatFamilies", {
+  "../../data/trade_stat_families.json": { default: tradeStatFamiliesManifest },
+});
 const modScorer = loadTs("lib/modScorer", {
   "@/lib/clipboardParser": clipboardParser,
+  "@/lib/tradeStatFamilies": tradeStatFamilies,
 });
 const assetsLib = loadTs("lib/assets", {
   "@/lib/campaignIcons": { CAMPAIGN_REWARD_ICON_URLS: [] },
@@ -105,6 +110,7 @@ const priceCheck = loadTs("lib/priceCheck", {
   "@/lib/slice6": slice6,
   "@/lib/tauri": { isTauriRuntime: () => false },
   "@/lib/tradePrefs": { loadSavedSaleMode: () => "available" },
+  "@/lib/tradeStatFamilies": tradeStatFamilies,
   "@/store/useAppStore": { useAppStore: { getState: () => appSettingsState } },
   "@/store/useEconomyStore": {
     categoryCacheKey: (l, c) => `${l}::${c}`,
@@ -127,6 +133,7 @@ const complexQuery = loadTs("lib/complexQuery", {
   "@/lib/priceCheck": priceCheck,
   "@/lib/tauri": { isTauriRuntime: () => false },
   "@/lib/tradePrefs": { loadSavedSaleMode: () => "available" },
+  "@/lib/tradeStatFamilies": tradeStatFamilies,
   "@/store/useEconomyStore": {
     categoryCacheKey: (l, c) => `${l}::${c}`,
     useEconomyStore: { getState: () => ({ categories: {}, ratesByLeague: {} }) },

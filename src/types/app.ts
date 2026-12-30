@@ -5,6 +5,7 @@ export type RouteId =
   | "character"
   | "campaign"
   | "query"
+  | "waystone"
   | "trade"
   | "settings";
 
@@ -323,7 +324,27 @@ export interface GggAuthStatus {
   lastError: string | null;
 }
 
+export interface TooltipState {
+  forgeKind?: "runeforged" | "runemastered" | null;
+  isVerisium?: boolean;
+  foil?: boolean;
+  sanctified?: boolean;
+  fractured?: boolean;
+  desecrated?: boolean;
+  crafted?: boolean;
+  cultivated?: boolean;
+  mutated?: boolean;
+  vaalUnique?: boolean;
+  unrevealed?: boolean;
+  veiledLines?: string[];
+  descriptions?: string[];
+  instructions?: string[];
+  displayProperties?: { kind: string; text: string; augmented: boolean }[];
+  displayMods?: { group: string; text: string }[];
+}
+
 export interface RichItemMetadata {
+  tooltipState?: TooltipState;
   itemClass: string;
   rarity: string;
   name: string;
@@ -899,7 +920,16 @@ export interface StatOptionEntry {
   text: string;
 }
 
+export type StatMatchProvenance = "sameGroup" | "fallback" | "unresolved";
+
+export interface RollTarget {
+  kind: "single" | "midpoint";
+  firstToken: number;
+  lastToken: number;
+}
+
 export interface StatAlternativeMatch {
+  rollTarget?: RollTarget | null;
   statId: string;
   explicitStatId?: string | null;
   statText: string;
@@ -910,6 +940,10 @@ export interface StatAlternativeMatch {
 }
 
 export interface ParsedItemMod {
+  rollTarget?: RollTarget | null;
+  cultivated?: boolean;
+  mutated?: boolean;
+  sanctified?: boolean;
   key: string;
   text: string;
   rawText: string;
@@ -936,6 +970,8 @@ export interface ParsedItemMod {
   rollRanges: ModRollRange[];
   rollPercentile?: number | null;
   statId: string | null;
+  matchedGroup?: string | null;
+  matchProvenance?: StatMatchProvenance;
   explicitStatId: string | null;
   statText: string | null;
   negated: boolean;
@@ -950,7 +986,8 @@ export interface ParsedItemMod {
   _hadReminderBefore?: boolean;
 }
 
-export interface ParsedPoe2Item {
+export interface ParsedPoe2Item extends TooltipState {
+  _tooltipFooter?: Pick<TooltipState, "fractured" | "sanctified" | "mutated" | "cultivated" | "vaalUnique">;
   rawText: string;
   itemClass: string;
   tradeCategory: string | null;
@@ -1126,6 +1163,10 @@ export interface PriceCheckFilterState {
   minWaystoneDropChance?: number | null;
   maxWaystoneDropChance?: number | null;
   minGemLevel: number | null;
+  maxGemLevel?: number | null;
+  maxGemSockets?: number | null;
+  sanctified?: PriceCheckTriState;
+  mirrored?: PriceCheckTriState;
   minGemSockets: number | null;
   corrupted: PriceCheckTriState;
   twiceCorrupted: PriceCheckTriState;
@@ -1214,6 +1255,8 @@ export interface PriceCheckCandidatesUpdatedPayload {
 }
 
 export interface QuickPriceCheckResult {
+  supportedMiscFilters?: string[];
+  supportedMapFilters?: string[];
   requestId?: string;
   exchangeUnavailable: boolean;
   canUseWeightedSum: boolean;
@@ -1259,6 +1302,16 @@ export interface PriceCheckStats {
   excludedOutlierCount?: number;
 }
 
+export interface ListingGroupScore {
+  groupIndex: number;
+  activeWeightOrdinal: number;
+  score: number | null;
+  source: "server_sum" | "local_computed" | "unavailable" | string;
+  serverSum?: number | null;
+  localItemTotal?: number | null;
+  hasStackedOverlap?: boolean;
+}
+
 export interface TradeListingRow {
   id: string;
   itemName?: string;
@@ -1280,6 +1333,8 @@ export interface TradeListingRow {
   twiceCorrupted: boolean;
   iconUrl: string;
   weightedScore?: number | null;
+  weightedScoreSource?: "server_sum" | "local_computed" | "unavailable" | string | null;
+  weightedGroupScores?: ListingGroupScore[];
   itemJson: string;
 }
 
@@ -1354,6 +1409,7 @@ export interface TradeCatalogStat {
 export interface TradeCatalogItem {
   baseType: string;
   name: string | null;
+  disc?: string | null;
   tradeCategory: string;
   groupLabel: string;
   isUnique: boolean;
@@ -1401,6 +1457,7 @@ export interface ComplexQueryDocument {
   status: string;
   name?: string | null;
   typeName?: string | null;
+  typeDiscriminator?: string | null;
   term?: string | null;
   filters: Record<string, ComplexFilterGroup>;
   stats: ComplexStatGroup[];
