@@ -312,8 +312,9 @@ fn smart_default_filters_and_payloads_cover_all_6_gameplay_buckets() {
         assert_eq!(p2["query"]["type"], "Heavy Belt");
     }
 
-    // 7. Fractured/Crafted Reaping Staff (v1.1.8 §1.4): `68% more Spell Damage (crafted)` defaults to
-    //    exact `crafted.stat_2886964002` while exposing opt-in `explicit.stat_2886964002`.
+    // 7. Fractured/Crafted Reaping Staff: `68% more Spell Damage (crafted)` defaults to
+    //    inclusive "Any" (`explicit.stat_2886964002`, `use_explicit_stat: true`) while preserving
+    //    exact `crafted.stat_2886964002` as an opt-in origin toggle.
     {
         let (parsed, mut filters, payload) =
             parse_and_prepare(&by_id["craft_01_fractured"].clipboard, &stat_matcher, &items_index);
@@ -324,8 +325,8 @@ fn smart_default_filters_and_payloads_cover_all_6_gameplay_buckets() {
             .filter_map(|f| f["id"].as_str())
             .collect();
         assert!(
-            stat_ids.contains(&"crafted.stat_2886964002"),
-            "Crafted more Spell Damage must default to exact crafted.stat_2886964002, got {:?}",
+            stat_ids.contains(&"explicit.stat_2886964002"),
+            "Crafted more Spell Damage must default to inclusive explicit.stat_2886964002 (Any), got {:?}",
             stat_ids
         );
         let crafted_f = filters
@@ -337,10 +338,10 @@ fn smart_default_filters_and_payloads_cover_all_6_gameplay_buckets() {
             crafted_f.explicit_stat_id.as_deref(),
             Some("explicit.stat_2886964002")
         );
-        assert!(!crafted_f.use_explicit_stat);
-        // Opting in to inclusive explicit matching emits explicit.stat_2886964002
-        crafted_f.use_explicit_stat = true;
-        let opt_in_payload = build_trade2_search_payload_with_schema(
+        assert!(crafted_f.use_explicit_stat);
+        // Opting in to origin-specific crafted matching emits crafted.stat_2886964002
+        crafted_f.use_explicit_stat = false;
+        let origin_payload = build_trade2_search_payload_with_schema(
             &PriceCheckSearchRequest {
                 league: "Conquerors of Wraeclast".to_string(),
                 parsed_item: parsed,
@@ -351,13 +352,13 @@ fn smart_default_filters_and_payloads_cover_all_6_gameplay_buckets() {
             false,
             MiscFilterSchemaKeys::default(),
         );
-        let opt_in_ids: Vec<&str> = opt_in_payload["query"]["stats"][0]["filters"]
+        let origin_ids: Vec<&str> = origin_payload["query"]["stats"][0]["filters"]
             .as_array()
             .unwrap()
             .iter()
             .filter_map(|f| f["id"].as_str())
             .collect();
-        assert!(opt_in_ids.contains(&"explicit.stat_2886964002"));
+        assert!(origin_ids.contains(&"crafted.stat_2886964002"));
     }
 
     // 8. Exceptional Crafting Base (Q23 Brigand Mask): Base-locked, nonunique, Q>=23, iLvl>=82

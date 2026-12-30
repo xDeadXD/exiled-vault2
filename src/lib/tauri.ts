@@ -32,6 +32,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   hudDevPreview: false,
   autoCopyOnPriceCheck: true,
   priceCheckAutoSelect: true,
+  priceCheckBroadPercent: 5,
   whisperSoundEnabled: false,
   customWhisperRegexes: [],
   activeCampaignRouteId: "builtin:recommended",
@@ -123,6 +124,10 @@ export async function loadSettings(): Promise<AppSettings> {
     return {
       ...DEFAULT_SETTINGS,
       ...raw,
+      priceCheckBroadPercent: Math.min(
+        50,
+        Math.max(1, Math.round(raw?.priceCheckBroadPercent ?? DEFAULT_SETTINGS.priceCheckBroadPercent)),
+      ),
       gameLanguage: normalizeGameLanguageSetting(raw?.gameLanguage),
       hotkeys: {
         ...DEFAULT_SETTINGS.hotkeys,
@@ -137,6 +142,10 @@ export async function loadSettings(): Promise<AppSettings> {
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
+      priceCheckBroadPercent: Math.min(
+        50,
+        Math.max(1, Math.round(parsed.priceCheckBroadPercent ?? DEFAULT_SETTINGS.priceCheckBroadPercent)),
+      ),
       gameLanguage: normalizeGameLanguageSetting(parsed.gameLanguage),
       hotkeys: {
         ...DEFAULT_SETTINGS.hotkeys,
@@ -153,6 +162,10 @@ export async function persistSettings(settings: AppSettings): Promise<AppSetting
     ...settings,
     gameLanguage: normalizeGameLanguageSetting(settings.gameLanguage),
     hudOpacity: Math.min(100, Math.max(30, Math.round(settings.hudOpacity))),
+    priceCheckBroadPercent: Math.min(
+      50,
+      Math.max(1, Math.round(settings.priceCheckBroadPercent ?? DEFAULT_SETTINGS.priceCheckBroadPercent)),
+    ),
   };
   if (isTauriRuntime()) {
     return tauriInvoke<AppSettings>("save_settings", { settings: normalized });

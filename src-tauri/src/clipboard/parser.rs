@@ -1576,6 +1576,54 @@ fn is_tablet_text(base_or_hdr: &str, item_class: &str, trade_category: Option<&s
         || combined.contains("แท็บเล็ต")
 }
 
+/// Returns true when a modifier represents a Precursor Tablet remaining-uses count
+/// (e.g. `10 uses remaining`, `Adds a Kalguuran Expedition to a Map\n10 uses remaining`,
+/// `implicit.stat_1714888636`, or localized tablet remaining-uses implicit).
+/// Discrete tablet usage counts must never be relaxed downward by Broad search tolerance.
+pub fn is_tablet_usage_mod(item: &ParsedPoe2Item, m: &ParsedItemMod) -> bool {
+    let low = m.text.to_lowercase();
+    if low.contains("uses remaining")
+        || low.contains("use remaining")
+        || low.contains("remaining uses")
+        || low.contains("remaining use")
+    {
+        return true;
+    }
+    if !is_tablet_text(&item.base_type, &item.item_class, item.trade_category.as_deref()) {
+        return false;
+    }
+    if m.group == "implicit" {
+        if m.stat_id
+            .as_deref()
+            .is_some_and(|id| id.ends_with(".stat_1714888636"))
+        {
+            return true;
+        }
+        if let (Some(rem), Some(val)) = (
+            item.waystone_stats.as_ref().and_then(|w| w.remaining_uses),
+            m.primary_value,
+        ) {
+            if (val - f64::from(rem)).abs() < 1e-6 {
+                return true;
+            }
+        }
+        if low.contains("nutzungen")
+            || low.contains("残り使用")
+            || low.contains("남은 사용")
+            || low.contains("utilisations restantes")
+            || low.contains("usos restantes")
+            || low.contains("осталось использований")
+            || low.contains("剩餘使用次數")
+            || low.contains("剩余使用次数")
+            || low.contains("kalan kullanım")
+            || low.contains("เหลือการใช้งาน")
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn is_waystone_text(base_or_hdr: &str, item_class: &str, trade_category: Option<&str>) -> bool {
     if is_tablet_text(base_or_hdr, item_class, trade_category) {
         return false;

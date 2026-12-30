@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import {
   hasExtraAugmentSockets,
+  isTabletUsageMod,
   rebuildRichMeta,
   isValueBearingBaseType,
   relaxFilterMax,
@@ -17,7 +18,14 @@ import {
   listPriceCheckHistory,
   parsePriceCheckItem,
 } from "@/lib/priceCheck";
-import { loadSavedSaleMode, normalizeSaleMode, saveSaleMode } from "@/lib/tradePrefs";
+import {
+  loadSavedBroadPercent,
+  loadSavedSaleMode,
+  normalizeBroadPercent,
+  normalizeSaleMode,
+  saveBroadPercent,
+  saveSaleMode,
+} from "@/lib/tradePrefs";
 import type {
   ClientLocale,
   CombinedModFilter,
@@ -76,6 +84,7 @@ interface PriceCheckStoreState {
   initialSuggestedFilters: PriceCheckFilterState | null;
   filters: PriceCheckFilterState | null;
   preferredSaleMode: PriceCheckSaleMode;
+  broadPercent: number;
   activePreset: PriceCheckPresetId | null;
   dirtyFilters: boolean;
   parsing: boolean;
@@ -99,6 +108,8 @@ interface PriceCheckStoreState {
   cancelSearch: () => void;
   clearRateLimit: () => void;
   syncPreferredSaleMode: (mode: PriceCheckSaleMode) => void;
+  syncBroadPercent: (percent: number) => void;
+  setBroadPercent: (league: string, percent: number) => Promise<void>;
   parseAndCheck: (
     league: string,
     rawText: string,
@@ -418,7 +429,7 @@ function applyScoredSelections(
       const bounds = relaxedBoundsForMod(
         mod?.primaryValue ?? null,
         Boolean(mod?.negated),
-        Boolean(detail.discreteExactMin),
+        Boolean(detail.discreteExactMin) || Boolean(mod && isTabletUsageMod(item, mod)),
         relaxPct,
       );
       next.mods[fIdx] = {
@@ -473,6 +484,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
   },
   filters: null,
   preferredSaleMode: loadSavedSaleMode(),
+  broadPercent: loadSavedBroadPercent(),
   activePreset: "broad_10",
   dirtyFilters: false,
   parsing: false,
@@ -601,6 +613,21 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
         ? { ...s.initialSuggestedFilters, saleMode: clean }
         : s.initialSuggestedFilters,
     }));
+  },
+
+  syncBroadPercent: (percent) => {
+    const clean = normalizeBroadPercent(percent);
+    saveBroadPercent(clean);
+    set({ broadPercent: clean });
+  },
+
+  setBroadPercent: async (league, percent) => {
+    const clean = normalizeBroadPercent(percent);
+    saveBroadPercent(clean);
+    set({ broadPercent: clean });
+    if (get().parsedItem && get().filters) {
+      await get().applyPreset(league || get().activeLeague, "broad_10");
+    }
   },
 
   parseAndCheck: async (league, rawText, allowAutoSearch = true) => {
@@ -800,7 +827,12 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
           const cap = a.valueCapability ?? (a.options && a.options.length > 0 ? "optionOnly" : "numeric");
           return cap === "numeric" || cap === "numericAndOption";
         });
-      const perStatMin = allNumeric ? relaxFilterMin(mod.primaryValue!, 0.1) : null;
+      const broadPct = normalizeBroadPercent(s.broadPercent) / 100;
+      const perStatMin = allNumeric
+        ? isTabletUsageMod(s.parsedItem, mod)
+          ? mod.primaryValue!
+          : relaxFilterMin(mod.primaryValue!, broadPct)
+        : null;
       const entry: CombinedModFilter = {
         id,
         family: "ambiguous_either",
@@ -937,19 +969,21 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
     }
   },
 
-  relaxAllFilters: (pct = 0.1, autoSearchDelayMs = TOGGLE_AUTO_SEARCH_DEBOUNCE_MS) => {
+  relaxAllFilters: (pct, autoSearchDelayMs = TOGGLE_AUTO_SEARCH_DEBOUNCE_MS) => {
     set((s) => {
       if (!s.filters) return s;
+      const effectivePct = pct ?? normalizeBroadPercent(s.broadPercent) / 100;
       const f = s.filters;
+      const { filterIdxToModIdx } = buildModIndexMaps(s.parsedItem, f.mods);
       const relaxOpt = (v?: number | null) =>
-        v !== null && v !== undefined ? (v === 0 ? 0 : relaxFilterMin(v, pct)) : null;
+        v !== null && v !== undefined ? (v === 0 ? 0 : relaxFilterMin(v, effectivePct)) : null;
       const relaxInt = (v?: number | null) =>
-        v !== null && v !== undefined ? (v === 0 ? 0 : Math.floor(relaxFilterMin(v, pct))) : null;
+        v !== null && v !== undefined ? (v === 0 ? 0 : Math.floor(relaxFilterMin(v, effectivePct))) : null;
       return {
         filters: {
           ...f,
-          maxGemLevel: f.maxGemLevel == null ? null : Math.ceil(relaxFilterMax(f.maxGemLevel, pct)),
-          maxGemSockets: f.maxGemSockets == null ? null : Math.ceil(relaxFilterMax(f.maxGemSockets, pct)),
+          maxGemLevel: f.maxGemLevel == null ? null : Math.ceil(relaxFilterMax(f.maxGemLevel, effectivePct)),
+          maxGemSockets: f.maxGemSockets == null ? null : Math.ceil(relaxFilterMax(f.maxGemSockets, effectivePct)),
           minDps: relaxOpt(f.minDps),
           minPdps: relaxOpt(f.minPdps),
           minEdps: relaxOpt(f.minEdps),
@@ -966,22 +1000,26 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
           minWaystoneMonsterRarity: relaxInt(f.minWaystoneMonsterRarity),
           minWaystoneMonsterEffectiveness: relaxInt(f.minWaystoneMonsterEffectiveness),
           minWaystoneDropChance: relaxInt(f.minWaystoneDropChance),
-          mods: f.mods.map((m) =>
-            m.enabled
-              ? {
-                  ...m,
-                  min: m.min !== null ? relaxFilterMin(m.min, pct) : null,
-                  max: m.max !== null ? relaxFilterMax(m.max, pct) : null,
-                }
-              : m,
-          ),
+          mods: f.mods.map((m, idx) => {
+            if (!m.enabled) return m;
+            const modIdx = filterIdxToModIdx.get(idx);
+            const srcMod = modIdx !== undefined ? s.parsedItem?.mods[modIdx] : undefined;
+            if (srcMod && s.parsedItem && isTabletUsageMod(s.parsedItem, srcMod)) {
+              return m;
+            }
+            return {
+              ...m,
+              min: m.min !== null ? relaxFilterMin(m.min, effectivePct) : null,
+              max: m.max !== null ? relaxFilterMax(m.max, effectivePct) : null,
+            };
+          }),
           combinedMods: cloneCombined(f.combinedMods).map((c) =>
             c.enabled
               ? {
                   ...c,
                   perStatMin: c.mode === "count" ? relaxOpt(c.perStatMin) : c.perStatMin,
-                  min: c.min !== null ? relaxFilterMin(c.min, pct) : null,
-                  max: c.max !== null ? relaxFilterMax(c.max, pct) : null,
+                  min: c.min !== null ? relaxFilterMin(c.min, effectivePct) : null,
+                  max: c.max !== null ? relaxFilterMax(c.max, effectivePct) : null,
                 }
               : c,
           ),
@@ -1123,6 +1161,18 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
     }
 
     if (preset === "broad_10") {
+      const broadPct = normalizeBroadPercent(get().broadPercent) / 100;
+      const { filterIdxToModIdx: prevFilterToMod } = buildModIndexMaps(parsedItem, filters.mods);
+      const activeTabletUsageModIndices = new Set<number>();
+      filters.mods.forEach((mf, idx) => {
+        if (!mf.enabled) return;
+        const modIdx = prevFilterToMod.get(idx);
+        const srcMod = modIdx !== undefined ? parsedItem.mods[modIdx] : undefined;
+        if (srcMod && isTabletUsageMod(parsedItem, srcMod)) {
+          activeTabletUsageModIndices.add(modIdx!);
+        }
+      });
+
       const clean = clearNumericProperties(baseTemplate);
       clean.matchBaseType = isValueBearingBaseType(parsedItem);
       clean.corrupted = parsedItem.corrupted ? "any" : "no";
@@ -1140,8 +1190,29 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
         clean.minQuality =
           parsedItem.quality !== null && parsedItem.quality >= 15 ? parsedItem.quality : null;
       }
+      const { filterIdxToModIdx } = buildModIndexMaps(parsedItem, clean.mods);
+      clean.mods = clean.mods.map((mf, idx) => {
+        const modIdx = filterIdxToModIdx.get(idx);
+        const srcMod = modIdx !== undefined ? parsedItem.mods[modIdx] : undefined;
+        if (!srcMod) return mf;
+        const cap = srcMod.valueCapability ?? mf.valueCapability;
+        if (cap === "presenceOnly" || cap === "optionOnly") return mf;
+        const isTabletUsage = isTabletUsageMod(parsedItem, srcMod);
+        const bounds = relaxedBoundsForMod(
+          srcMod.primaryValue,
+          Boolean(srcMod.negated),
+          isTabletUsage,
+          broadPct,
+        );
+        return {
+          ...mf,
+          enabled: isTabletUsage && activeTabletUsageModIndices.has(modIdx!) ? true : mf.enabled,
+          min: bounds.min,
+          max: bounds.max,
+        };
+      });
       const next = couldValue
-        ? applyScoredSelections(parsedItem, couldValue, clean, 0.1, false)
+        ? applyScoredSelections(parsedItem, couldValue, clean, broadPct, false)
         : clean;
       preserveBaseBounds(next);
       set({ filters: next, activePreset: "broad_10", dirtyFilters: true });
@@ -1151,7 +1222,8 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
           couldValue.selectedProperties.length > 0 ||
           (couldValue.combinedMods ?? []).some((c) => c.enabled));
       if (!hasAnySelected) {
-        get().relaxAllFilters(0.1, null);
+        get().relaxAllFilters(broadPct, null);
+        set({ activePreset: "broad_10" });
       }
       await get().runSearch(league);
       return;

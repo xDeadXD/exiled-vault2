@@ -1,4 +1,4 @@
-import { PoeDivider, PoePlate, type PoePlateTone } from "@/components/poe2";
+import { PoePlate, type PoePlateTone } from "@/components/poe2";
 import { createPortal } from "react-dom";
 import type { CombinedModFilter, ModScoreDetail, ParsedItemMod } from "@/types/app";
 
@@ -132,8 +132,6 @@ export function ModHoverCard({ anchor }: ModHoverCardProps) {
       style={{ left: `${Math.round(left)}px`, top: `${Math.round(top)}px`, width: `${cardW}px` }}
       className="pointer-events-none fixed z-[9999] border border-[#342C21] bg-[#080706]/[0.96] p-2.5 text-[#EDE5D5] shadow-[0_14px_34px_rgba(0,0,0,0.92)] backdrop-blur-[4px]"
     >
-      <PoeDivider />
-
       {combined ? (
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between gap-1.5">
@@ -201,7 +199,7 @@ export function ModHoverCard({ anchor }: ModHoverCardProps) {
                 <div className="flex items-center gap-1.5">
                   <PoePlate tone={grp.tone}>{grp.text}</PoePlate>
                   {mod.modName && (
-                    <span className="truncate text-[11px] font-semibold text-[#EDE5D5]">
+                    <span className="font-poe truncate text-[12px] text-[#EDE5D5]">
                       "{mod.modName}"
                     </span>
                   )}
@@ -216,7 +214,7 @@ export function ModHoverCard({ anchor }: ModHoverCardProps) {
               </div>
 
               {/* Mod text */}
-              <div className="text-[11.5px] leading-snug text-[#EDE5D5]">{mod.text}</div>
+              <div className="font-poe text-[12.5px] leading-snug text-[#EDE5D5]">{mod.text}</div>
 
               {/* Mod Level & Roll Range Grid */}
               {(mod.modLevel || rangeText) && (

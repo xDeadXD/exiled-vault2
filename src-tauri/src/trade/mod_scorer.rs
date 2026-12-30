@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::clipboard::{relax_filter_min, ParsedItemMod, ParsedPoe2Item};
+use crate::clipboard::{is_tablet_usage_mod, relax_filter_min, ParsedItemMod, ParsedPoe2Item};
 use crate::trade::combined_mods::{
     synthesize_combined_mods_with_known_stats, CombinedModFilter,
 };
@@ -170,6 +170,17 @@ pub fn score_and_select_item_with_known_stats(
     quick_val: Option<&QuickValuation>,
     known_stat_ids: Option<&HashSet<String>>,
 ) -> CouldValueSignal {
+    score_and_select_item_with_known_stats_and_relax(item, quick_val, known_stat_ids, 0.10)
+}
+
+/// Same as `score_and_select_item_with_known_stats`, applying the caller's configured Broad
+/// tolerance (`relax_pct`) to synthesized combined modifier floors.
+pub fn score_and_select_item_with_known_stats_and_relax(
+    item: &ParsedPoe2Item,
+    quick_val: Option<&QuickValuation>,
+    known_stat_ids: Option<&HashSet<String>>,
+    relax_pct: f64,
+) -> CouldValueSignal {
     let slot = classify_poe2_slot(item);
 
     // Map each parsed mod index -> its index inside `filters.mods` (only matched stat_id mods)
@@ -194,7 +205,7 @@ pub fn score_and_select_item_with_known_stats(
     if item.rarity.eq_ignore_ascii_case("Unique") {
         let mut sig = score_unique_item(item, quick_val, &filter_idx_by_mod);
         let mut display_totals =
-            synthesize_combined_mods_with_known_stats(item, 0.10, known_stat_ids);
+            synthesize_combined_mods_with_known_stats(item, relax_pct, known_stat_ids);
         for cf in &mut display_totals {
             cf.enabled = false;
         }
@@ -213,12 +224,13 @@ pub fn score_and_select_item_with_known_stats(
 
     // 2. Synthesize Same-Stat Merged (`⟑`) + Cross-Element Combined Complex-Query rows
     let mut combined_mods =
-        synthesize_combined_mods_with_known_stats(item, 0.10, known_stat_ids);
+        synthesize_combined_mods_with_known_stats(item, relax_pct, known_stat_ids);
 
     // 3. Score every modifier with PoE 2 slot-aware rules (supporting BOTH Ctrl+Alt+C and plain Ctrl+C!)
     let mut mod_scores: Vec<ModScoreDetail> = Vec::with_capacity(item.mods.len());
     for (idx, m) in item.mods.iter().enumerate() {
         let mut detail = score_single_mod(
+            item,
             m,
             idx,
             filter_idx_by_mod[idx],
@@ -636,7 +648,7 @@ pub fn apply_could_value_to_filters(
             let (min_b, max_b) = relaxed_bounds_for_mod(
                 src_mod.primary_value,
                 src_mod.negated,
-                detail.discrete_exact_min,
+                detail.discrete_exact_min || is_tablet_usage_mod(item, src_mod),
                 relax_pct,
             );
             mf.min = min_b;
@@ -813,7 +825,7 @@ fn score_unique_item(
                     && val >= 3.0));
 
         let mut auto_sel = false;
-        let mut discrete_exact = false;
+        let mut discrete_exact = is_tablet_usage_mod(item, m);
         let mut reason = None;
         let weight = if is_pipe_variant {
             auto_sel = true;
@@ -1207,6 +1219,7 @@ fn has_extra_sockets(item: &ParsedPoe2Item, slot: Poe2ItemSlot) -> bool {
 }
 
 fn score_single_mod(
+    item: &ParsedPoe2Item,
     m: &ParsedItemMod,
     mod_index: usize,
     filter_index: Option<usize>,
@@ -1216,6 +1229,7 @@ fn score_single_mod(
 ) -> ModScoreDetail {
     let low = m.text.to_ascii_lowercase();
     let val = m.primary_value.unwrap_or(0.0);
+    let tablet_usage = is_tablet_usage_mod(item, m);
 
     // Waystone explicit mods are difficulty/danger modifiers, never positive gear value filters
     if slot == Poe2ItemSlot::Waystone {
@@ -1261,7 +1275,7 @@ fn score_single_mod(
     }
 
     // 2. Dead / low-impact mod penalties
-    if is_dead_or_low_impact_mod(&low, val, slot) {
+    if !tablet_usage && is_dead_or_low_impact_mod(&low, val, slot) {
         return ModScoreDetail {
             mod_index,
             filter_index,
@@ -1276,7 +1290,8 @@ fn score_single_mod(
     }
 
     // 3. Base slot-aware importance + plain Ctrl+C numeric roll thresholds
-    let (mut weight, mut reason, discrete_exact_min) = classify_mod_for_slot(&low, val, slot);
+    let (mut weight, mut reason, base_discrete) = classify_mod_for_slot(&low, val, slot);
+    let discrete_exact_min = base_discrete || tablet_usage;
 
     // 4. Ctrl+Alt+C Tier & Roll Percentile bonuses when present
     if let Some(tier) = m.tier {

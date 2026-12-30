@@ -17,7 +17,10 @@ import {
   isTauriRuntime,
   listenTauriEvent,
 } from "@/lib/tauri";
-import { subscribeSaleModeStorage } from "@/lib/tradePrefs";
+import {
+  subscribeBroadPercentStorage,
+  subscribeSaleModeStorage,
+} from "@/lib/tradePrefs";
 import { CampaignGuideScreen } from "@/screens/CampaignGuideScreen";
 import { CharacterMappingScreen } from "@/screens/CharacterMappingScreen";
 import { ComplexQueryScreen } from "@/screens/ComplexQueryScreen";
@@ -127,6 +130,7 @@ export function App() {
           .hydrate(useAppStore.getState().settings.campaignAutoAdvance);
         void useTradeCompanionStore.getState().hydrate();
         const s = useAppStore.getState().settings;
+        usePriceCheckStore.getState().syncBroadPercent(s.priceCheckBroadPercent);
         void useSlice6Store.getState().hydrateObs({
           enabled: s.obsEnabled,
           host: s.obsHost,
@@ -171,6 +175,7 @@ export function App() {
       }),
       listenTauriEvent<AppSettings>("settings-updated", (s) => {
         setSettingsDirect(s);
+        usePriceCheckStore.getState().syncBroadPercent(s.priceCheckBroadPercent);
       }),
       listenTauriEvent<HudWidgetLayout[]>("hud-layouts-updated", (layouts) =>
         setHudLayoutsDirect(layouts),
@@ -288,6 +293,9 @@ export function App() {
       usePriceCheckStore.getState().syncPreferredSaleMode(mode);
       useComplexQueryStore.getState().syncPreferredSaleMode(mode);
     });
+    const unsubBroadPercent = subscribeBroadPercentStorage((pct) => {
+      usePriceCheckStore.getState().syncBroadPercent(pct);
+    });
 
     return () => {
       disposed = true;
@@ -296,6 +304,7 @@ export function App() {
       unsubDevLive?.();
       unsubSettings();
       unsubSaleMode();
+      unsubBroadPercent();
       for (const unlisten of unlisteners) unlisten();
       unlisteners.length = 0;
     };

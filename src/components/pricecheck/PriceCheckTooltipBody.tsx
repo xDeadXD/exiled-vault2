@@ -53,6 +53,27 @@ export function CurrencyDescription({ item }: { item: ParsedPoe2Item }) {
 }
 
 const triOptions = [{ value: "any", label: "Any" }, { value: "yes", label: "Yes" }, { value: "no", label: "No" }];
+const RARITY_LABELS: Record<string, string> = {
+  rare: "Rare",
+  magic: "Magic",
+  normal: "Normal",
+  nonunique: "Non-Unique",
+  unique: "Unique",
+};
+const TRI_LABELS: Record<string, string> = {
+  any: "Any",
+  yes: "Yes",
+  no: "No",
+};
+const SCOPE_GROUP_LABELS: Record<string, string> = {
+  crafted: "Crafted",
+  fractured: "Fractured",
+  desecrated: "Desecrated",
+};
+
+function formatCapitalized(raw: string): string {
+  return raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : raw;
+}
 
 function StatusFilters({ item, filters, tier }: Pick<BodyProps, "item" | "filters"> & { tier?: ReactNode }) {
   const update = usePriceCheckStore(s => s.updateFilters);
@@ -81,9 +102,9 @@ function StatusFilters({ item, filters, tier }: Pick<BodyProps, "item" | "filter
         {label}
       </Line>{key === "identified" && tier}</Fragment>;
     })}
-    <details className="poe-extra">
-      <summary>More filters{filters.rarityFilter && ` · ${filters.rarityFilter}`}
-        {constraints.map(k => ` · ${statusNames[k]} ${filters[k]}`)}</summary>
+    <details className="poe-extra font-poe">
+      <summary>More Filters{filters.rarityFilter && ` · ${RARITY_LABELS[filters.rarityFilter] ?? formatCapitalized(filters.rarityFilter)}`}
+        {constraints.map(k => ` · ${statusNames[k]} ${TRI_LABELS[filters[k] ?? ""] ?? formatCapitalized(filters[k] ?? "")}`)}</summary>
       <div className="grid grid-cols-2 gap-1 p-1">
         <label>Rarity<FlatSelect ariaLabel="Filter rarity" compact value={filters.rarityFilter ?? ""}
           onChange={v => update({ rarityFilter: v || null })}
@@ -222,9 +243,9 @@ export function PriceCheckTooltipBody({ item, filters, properties, league, score
             policy={{ domain: mod.negated && !(filter.min !== null && filter.max === null) ? "negated" : "signed", decimalComma }}
             commit={(bounds, delay) => state.updateModFilter(i, bounds, delay)} />
           {span.average && <small> avg</small>}{span.after}</> : mod.text}
-        {scope && <button type="button" className="poe-scope" aria-label="Include all explicit rolls"
+        {scope && <button type="button" className="poe-scope font-poe" aria-label="Include all explicit rolls"
           aria-pressed={filter.useExplicitStat} onClick={() => state.updateModFilter(i, { useExplicitStat: !filter.useExplicitStat })}>
-          {filter.useExplicitStat ? "Any" : mod.group}
+          {filter.useExplicitStat ? "Any" : (SCOPE_GROUP_LABELS[mod.group] ?? formatCapitalized(mod.group))}
         </button>}
         {alternatives.length > 1 && !choices && <small> · Match either</small>}
       </Line>
@@ -233,7 +254,10 @@ export function PriceCheckTooltipBody({ item, filters, properties, league, score
         onChange={v => {
           const alt = alternatives.find(a => a.statId === v);
           if (!alt) return;
-          state.updateModFilter(i, { statId: v, explicitStatId: alt.explicitStatId ?? null, useExplicitStat: false,
+          const defaultAny = Boolean(
+            alt.explicitStatId && ["crafted", "fractured", "desecrated"].includes(mod.group),
+          );
+          state.updateModFilter(i, { statId: v, explicitStatId: alt.explicitStatId ?? null, useExplicitStat: defaultAny,
             valueCapability: alt.valueCapability ?? "presenceOnly", statOptions: alt.options ?? [],
             min: null, max: null, option: null, enabled: true });
         }} /></div>}
@@ -264,7 +288,7 @@ export function PriceCheckTooltipBody({ item, filters, properties, league, score
             plus={merged?.plus} policy={{ domain: "signed", decimalComma }} commit={update} />
           {merged?.average && <small> avg</small>}{merged?.after ?? unit}</>
           : embeddedTotal ? c.label : c.label + ": " + c.totalValue + unit}
-        {modeChoice && <button type="button" className="poe-scope"
+        {modeChoice && <button type="button" className="poe-scope font-poe"
           title={count ? "Switch to Sum" : "Switch to approximate Count"}
           onClick={() => update({ mode: count ? "weight" : "count", countMin: Math.min(entries, Math.max(1, c.countMin)) })}>
           {count ? "Count ≈" : state.canUseWeightedSum ? "Sum" : "Sum · Sign in"}

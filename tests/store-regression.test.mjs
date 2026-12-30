@@ -55,12 +55,23 @@ function quick(id, extra = "") {
   };
 }
 
-function priceStore(parsePriceCheckItem, pendingSearch) {
+function priceStore(parsePriceCheckItem, pendingSearch, initialBroadPercent = 10) {
   const searches = [];
+  let savedBroadPercent = initialBroadPercent;
   const { usePriceCheckStore } = load("store/usePriceCheckStore", {
     "@/lib/clipboardLocales": clipboardLocales,
     "@/lib/clipboardParser": parser,
-    "@/lib/tradePrefs": { loadSavedSaleMode: () => "available" },
+    "@/lib/tradePrefs": {
+      loadSavedSaleMode: () => "available",
+      loadSavedBroadPercent: () => savedBroadPercent,
+      normalizeBroadPercent: (v, fb = 5) => {
+        const n = Number(v);
+        return Number.isFinite(n) ? Math.min(50, Math.max(1, Math.round(n))) : fb;
+      },
+      saveBroadPercent: (v) => {
+        savedBroadPercent = Math.min(50, Math.max(1, Math.round(Number(v))));
+      },
+    },
     "@/lib/priceCheck": {
       parsePriceCheckItem,
       cancelPriceCheckSearch: async () => {},
@@ -71,7 +82,12 @@ function priceStore(parsePriceCheckItem, pendingSearch) {
       },
     },
   });
-  return { state: usePriceCheckStore.getState, searches, usePriceCheckStore };
+  return {
+    state: usePriceCheckStore.getState,
+    searches,
+    usePriceCheckStore,
+    getSavedBroadPercent: () => savedBroadPercent,
+  };
 }
 
 test("Exact and Broad isolate support sockets and retain exceptional crafting bounds", async () => {
@@ -169,7 +185,17 @@ function loadPriceCheckPopup(usePriceCheckStore, renderElement) {
     "@/lib/formatPrice": {},
     "@/lib/priceCheck": {},
     "@/lib/tauri": { isTauriRuntime: () => true },
-    "@/store/useAppStore": { useAppStore: (select) => select({ settings: { developerMode: false } }) },
+    "@/lib/tradePrefs": {
+      BROAD_PERCENT_OPTIONS: [1, 2, 3, 5, 8, 10, 15, 20, 25, 30],
+      normalizeBroadPercent: (v, fb = 5) => {
+        const n = Number(v);
+        return Number.isFinite(n) ? Math.min(50, Math.max(1, Math.round(n))) : fb;
+      },
+    },
+    "@/store/useAppStore": {
+      useAppStore: (select) =>
+        select({ settings: { developerMode: false }, updateSettings: async () => {} }),
+    },
     "@/store/useComplexQueryStore": {},
     "@/store/useEconomyStore": {
       categoryCacheKey: () => "currency",
@@ -633,4 +659,60 @@ test("a rate limit preserves the last page and blocks an early retry", async () 
   await state().runSearch("A");
   assert.equal(searches.length,1);
   state().resetSession();
+});
+
+test("configurable broadPercent persists across sessions and never lowers tablet usage", async () => {
+  const tablet = quick("non_04_precursor_tablet");
+  const usageIdx = tablet.parsedItem.mods.findIndex((m) => /uses remaining/i.test(m.text));
+  const explicitIdx = tablet.parsedItem.mods.findIndex((m) => /duplicate runic monsters/i.test(m.text));
+  assert.ok(usageIdx >= 0 && explicitIdx >= 0);
+  tablet.parsedItem.mods[usageIdx].statId = "implicit.stat_1714888636";
+  tablet.parsedItem.mods[usageIdx].valueCapability = "numeric";
+  tablet.parsedItem.mods[explicitIdx].statId = "explicit.stat_779964546";
+  tablet.parsedItem.mods[explicitIdx].valueCapability = "numeric";
+  tablet.suggestedFilters = {
+    matchBaseType: true,
+    saleMode: "available",
+    mods: [
+      { statId: "implicit.stat_1714888636", sourceModIndex: usageIdx, enabled: true, min: 10, max: null, valueCapability: "numeric" },
+      { statId: "explicit.stat_779964546", sourceModIndex: explicitIdx, enabled: true, min: 32, max: null, valueCapability: "numeric" },
+    ],
+    combinedMods: [],
+  };
+  tablet.couldValue = {
+    modScores: [
+      { modIndex: usageIdx, filterIndex: 0, autoSelected: false, discreteExactMin: true },
+      { modIndex: explicitIdx, filterIndex: 1, autoSelected: true, discreteExactMin: false },
+    ],
+    selectedProperties: [],
+    selectedModIndices: [explicitIdx],
+    combinedMods: [],
+  };
+  tablet.autoSelectEnabled = true;
+
+  const { state, searches, getSavedBroadPercent } = priceStore(() => tablet, undefined, 5);
+  assert.equal(state().broadPercent, 5);
+  await state().parseAndCheck("A", "tablet", false);
+
+  // Switch Broad % to 20%: persists, relaxes explicit mod (34 -> 27), keeps tablet usage exact (10) & enabled!
+  await state().setBroadPercent("A", 20);
+  assert.equal(state().broadPercent, 20);
+  assert.equal(getSavedBroadPercent(), 20);
+  const fAfter20 = searches.at(-1).filters;
+  assert.equal(fAfter20.mods[0].enabled, true);
+  assert.equal(fAfter20.mods[0].min, 10, "tablet usage stays exact at -20% broad");
+  assert.equal(fAfter20.mods[1].min, 27, "explicit tablet mod relaxes at -20% broad");
+
+  // Switch Broad % to 5%: explicit mod tightens (34 -> 32), tablet usage still exact (10)
+  await state().setBroadPercent("A", 5);
+  assert.equal(state().broadPercent, 5);
+  assert.equal(getSavedBroadPercent(), 5);
+  const fAfter5 = searches.at(-1).filters;
+  assert.equal(fAfter5.mods[0].min, 10);
+  assert.equal(fAfter5.mods[1].min, 32);
+
+  // Direct relaxAllFilters(0.25) also leaves tablet usage untouched at 10
+  state().relaxAllFilters(0.25, null);
+  assert.equal(state().filters.mods[0].min, 10);
+  assert.equal(state().filters.mods[1].min, 24);
 });

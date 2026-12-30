@@ -194,7 +194,7 @@ test("v1.1.8 §1: mixed-source Total Item Rarity, suppressor withholding, weight
   const filters = priceCheck.buildDevSuggestedFilters(ring);
   const fracFilters = filters.mods.filter((m) => m.statId === "fractured.stat_3917489142");
   assert.equal(fracFilters.length, 1, "No fractured twin split in TS");
-  assert.equal(fracFilters[0].useExplicitStat, false);
+  assert.equal(fracFilters[0].useExplicitStat, true);
   assert.ok(!filters.mods.some((m) => m.isFracturedTwin));
 
   const merges = modScorer.synthesizeSameStatMergesTs(ring, 0.1, modScorer.classifyPoe2Slot(ring));

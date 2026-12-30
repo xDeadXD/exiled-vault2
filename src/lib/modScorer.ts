@@ -1,4 +1,4 @@
-import { relaxFilterMin } from "@/lib/clipboardParser";
+import { isTabletUsageMod, relaxedBoundsForMod, relaxFilterMin } from "@/lib/clipboardParser";
 import {
   isFamilyExcludedStat,
   isFamilySuppressorStat,
@@ -713,6 +713,7 @@ const HEADHUNTER_STEALING_ENCHANT_ID_SET = new Set([
 export function scoreItemDev(
   item: ParsedPoe2Item,
   quickVal: QuickValuation | null,
+  relaxPct = 0.1,
 ): CouldValueSignal {
   const slot = classifyPoe2Slot(item);
   const filterIdxByMod: (number | null)[] = [];
@@ -792,7 +793,7 @@ export function scoreItemDev(
               : null,
         isRedundantWithAggregate: false,
         isDeadMod: false,
-        discreteExactMin: false,
+        discreteExactMin: isTabletUsageMod(item, m),
       });
     });
     if (quickVal) {
@@ -1022,7 +1023,7 @@ export function scoreItemDev(
         discreteExactMin: false,
       };
     }
-    if (isDeadMod(low, val, slot)) {
+    if (!isTabletUsageMod(item, m) && isDeadMod(low, val, slot)) {
       return {
         modIndex: idx,
         filterIndex: filterIdxByMod[idx],
@@ -1072,7 +1073,7 @@ export function scoreItemDev(
       reason,
       isRedundantWithAggregate: false,
       isDeadMod: false,
-      discreteExactMin: base.discrete,
+      discreteExactMin: base.discrete || isTabletUsageMod(item, m),
     };
   });
 
@@ -1097,7 +1098,7 @@ export function scoreItemDev(
     });
   }
 
-  const combinedMods: CombinedModFilter[] = synthesizeSameStatMergesTs(item, 0.1, slot);
+  const combinedMods: CombinedModFilter[] = synthesizeSameStatMergesTs(item, relaxPct, slot);
   const eleResCovered = new Set<number>();
   if (eleResMembers.length > 0) {
     const total = Math.round(eleResMembers.reduce((acc, [, v]) => acc + v, 0) * 10) / 10;
@@ -1401,9 +1402,14 @@ export function applyCouldValueToFiltersTs(
       const rawVal =
         cap === "presenceOnly" || cap === "optionOnly" ? null : (mod?.primaryValue ?? null);
       if (rawVal !== null) {
-        next.mods[d.filterIndex].min = d.discreteExactMin
-          ? rawVal
-          : relaxFilterMin(rawVal, relaxPct);
+        const bounds = relaxedBoundsForMod(
+          rawVal,
+          Boolean(mod?.negated),
+          d.discreteExactMin || Boolean(mod && isTabletUsageMod(item, mod)),
+          relaxPct,
+        );
+        next.mods[d.filterIndex].min = bounds.min;
+        next.mods[d.filterIndex].max = bounds.max;
       }
     }
   }

@@ -52,6 +52,7 @@ export interface AppSettings {
   hudDevPreview: boolean;
   autoCopyOnPriceCheck: boolean;
   priceCheckAutoSelect: boolean;
+  priceCheckBroadPercent: number;
   whisperSoundEnabled: boolean;
   customWhisperRegexes: string[];
   activeCampaignRouteId: string;

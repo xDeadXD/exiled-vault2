@@ -30,7 +30,10 @@ import {
   setHudPointerDragging,
   type HudInteractiveRect,
 } from "@/lib/tauri";
-import { subscribeSaleModeStorage } from "@/lib/tradePrefs";
+import {
+  subscribeBroadPercentStorage,
+  subscribeSaleModeStorage,
+} from "@/lib/tradePrefs";
 import { subscribeSettingsChanges, useAppStore } from "@/store/useAppStore";
 import { useCampaignStore } from "@/store/useCampaignStore";
 import { useComplexQueryStore } from "@/store/useComplexQueryStore";
@@ -102,7 +105,9 @@ export function HudApp() {
   useEffect(() => {
     void hydrate()
       .then(() => {
-        const lg = useAppStore.getState().settings.league;
+        const s = useAppStore.getState().settings;
+        const lg = s.league;
+        usePriceCheckStore.getState().syncBroadPercent(s.priceCheckBroadPercent);
         void fetchStashOverlayPayload(lg)
           .then(setStashOverlay)
           .catch(() => {});
@@ -137,6 +142,7 @@ export function HudApp() {
       listenTauriEvent<AppSettings>("settings-updated", (s) => {
         const prevLeague = useAppStore.getState().settings.league;
         setSettingsDirect(s);
+        usePriceCheckStore.getState().syncBroadPercent(s.priceCheckBroadPercent);
         void fetchStashOverlayPayload(s.league)
           .then(setStashOverlay)
           .catch(() => {});
@@ -243,12 +249,16 @@ export function HudApp() {
       usePriceCheckStore.getState().syncPreferredSaleMode(mode);
       useComplexQueryStore.getState().syncPreferredSaleMode(mode);
     });
+    const unsubBroadPercent = subscribeBroadPercentStorage((pct) => {
+      usePriceCheckStore.getState().syncBroadPercent(pct);
+    });
 
     return () => {
       disposed = true;
       if (hudToastTimerRef.current) clearTimeout(hudToastTimerRef.current);
       if (liveAlertTimerRef.current) clearTimeout(liveAlertTimerRef.current);
       unsubSaleMode();
+      unsubBroadPercent();
       for (const unlisten of unlisteners) unlisten();
       unlisteners.length = 0;
     };

@@ -8,10 +8,11 @@ pub use locales::{
     ClientLocale, GameLanguageSetting, LocaleDetectionResult, TradeMarket,
 };
 pub use parser::{
-    extract_numbers, infer_trade_category, item_class_from_trade_category, parse_full_poe2_item,
-    parse_full_poe2_item_with_locale, pick_more_specific_trade_category, relax_filter_max,
-    relax_filter_min, ItemBaseResolver, ParsedItemMod, ParsedPoe2Item, ResolvedBaseInfo,
-    StatAlternativeMatch, StatMatchProvenance, StatOptionEntry, StatValueCapability, WaystoneStats,
+    extract_numbers, infer_trade_category, is_tablet_usage_mod, item_class_from_trade_category,
+    parse_full_poe2_item, parse_full_poe2_item_with_locale, pick_more_specific_trade_category,
+    relax_filter_max, relax_filter_min, ItemBaseResolver, ParsedItemMod, ParsedPoe2Item,
+    ResolvedBaseInfo, StatAlternativeMatch, StatMatchProvenance, StatOptionEntry,
+    StatValueCapability, WaystoneStats,
 };
 
 use serde::{Deserialize, Serialize};

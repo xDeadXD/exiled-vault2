@@ -1489,6 +1489,59 @@ function isTabletText(baseOrHdr: string, itemClass: string, tradeCategory: strin
   );
 }
 
+/**
+ * Mirror of Rust `clipboard::parser::is_tablet_usage_mod`: identifies discrete Precursor
+ * Tablet remaining-uses modifiers (e.g. `10 uses remaining`, `implicit.stat_1714888636`,
+ * or localized tablet usage implicits) so Broad search tolerance never lowers them.
+ */
+export function isTabletUsageMod(
+  item: Pick<ParsedPoe2Item, "baseType" | "itemClass" | "tradeCategory" | "waystoneStats">,
+  mod: Pick<ParsedItemMod, "text" | "group" | "statId" | "primaryValue">,
+): boolean {
+  const low = mod.text.toLowerCase();
+  if (
+    low.includes("uses remaining") ||
+    low.includes("use remaining") ||
+    low.includes("remaining uses") ||
+    low.includes("remaining use")
+  ) {
+    return true;
+  }
+  if (!isTabletText(item.baseType, item.itemClass, item.tradeCategory)) {
+    return false;
+  }
+  if (mod.group === "implicit") {
+    if (mod.statId?.endsWith(".stat_1714888636")) {
+      return true;
+    }
+    const rem = item.waystoneStats?.remainingUses;
+    if (
+      rem !== null &&
+      rem !== undefined &&
+      mod.primaryValue !== null &&
+      mod.primaryValue !== undefined &&
+      Math.abs(mod.primaryValue - rem) < 1e-6
+    ) {
+      return true;
+    }
+    if (
+      low.includes("nutzungen") ||
+      low.includes("残り使用") ||
+      low.includes("남은 사용") ||
+      low.includes("utilisations restantes") ||
+      low.includes("usos restantes") ||
+      low.includes("осталось использований") ||
+      low.includes("剩餘使用次數") ||
+      low.includes("剩余使用次数") ||
+      low.includes("kalan kullanım") ||
+      low.includes("เหลือการใช้งาน")
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function isWaystoneText(baseOrHdr: string, itemClass: string, tradeCategory: string | null): boolean {
   if (isTabletText(baseOrHdr, itemClass, tradeCategory)) return false;
   if (tradeCategory === "map.waystone") return true;

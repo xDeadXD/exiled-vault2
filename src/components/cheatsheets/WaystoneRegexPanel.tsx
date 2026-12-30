@@ -1,4 +1,5 @@
 import { PoeButton, PoePanel, PoePlate, PoeInputWell, type PoePlateTone } from "@/components/poe2";
+import { WaystoneTier15Icon } from "@/components/ui/WaystoneTier15Icon";
 import { sanitizeUserError } from "@/lib/errors";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -14,8 +15,6 @@ import {
   RotateCcw,
   Save,
   Search,
-  ShieldAlert,
-  Sparkles,
   Trash2,
   X,
   XCircle,
@@ -485,7 +484,7 @@ export function WaystoneRegexPanel() {
       <PoePanel variant="recessed" className="poe-card">
         <div className="poe-strip flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5">
-            <ShieldAlert className="h-4 w-4 text-[#DFC38E]" />
+            <WaystoneTier15Icon className="text-[#DFC38E]" />
             <h2 className="font-display text-[16px] font-semibold text-[#EDE5D5]">
               PoE 2 Stash Search Filter
             </h2>
@@ -627,8 +626,8 @@ export function WaystoneRegexPanel() {
         {/* Quick Starter Presets Strip */}
         {catalog && catalog.starterPresets.length > 0 && (
           <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[#2A251F] pt-3">
-            <span className="inline-flex items-center gap-1 text-[11px] font-medium tracking-wide text-[#857C6E] uppercase">
-              <Sparkles className="h-3 w-3 text-[#A48B62]" />
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium tracking-wide text-[#857C6E] uppercase">
+              <WaystoneTier15Icon size={16} className="text-[#A48B62]" />
               Starter Presets:
             </span>
             {catalog.starterPresets.map((starter) => (

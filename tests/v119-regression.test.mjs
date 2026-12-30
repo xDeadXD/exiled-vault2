@@ -293,6 +293,7 @@ test("Regex renders seven independent property pairs including 0, with the dedic
   const app = { settings:{ gameLanguage:"en", developerMode:false }, activeRoute:"waystone" };
   const deps = {
     "@/components/poe2": { PoeInputWell:"input", PoeButton: "button", PoePanel:"div", PoePlate:"span" },
+    "@/components/ui/WaystoneTier15Icon": load("components/ui/WaystoneTier15Icon.tsx"),
     "@/lib/errors":{}, "@/lib/priceCheck":{}, "@/lib/slice6":{getBuiltinWaystoneExamples:()=>[]},
     "@/store/useAppStore":{useAppStore:fn=>fn(app)}, "@/store/useSlice6Store":{useSlice6Store:fn=>fn(panelState)},
     "@/components/poe2/navigation.css":{},
@@ -304,9 +305,15 @@ test("Regex renders seven independent property pairs including 0, with the dedic
   assert.match(controls, /Clear Revives Available/);
   assert.match(controls, /Clear Properties/);
   assert.match(controls, /Live Waystone Tester/);
+  assert.doesNotMatch(read("src/components/cheatsheets/WaystoneRegexPanel.tsx"), /\b(?:Star|Sparkles)\b/);
   const rail = load("components/layout/LeftRail.tsx", deps);
   const nav = render(React.createElement(rail.LeftRail));
   assert.match(nav, /aria-label="Waystone Regex" aria-current="page".*?<\/button><button[^>]*aria-label="Trade &amp; Price Check Hub"/s);
+  const icon = nav.match(/aria-label="Waystone Regex".*?<\/button>/s)[0];
+  assert.match(icon, /<svg [^>]*width="20" height="20"[^>]*stroke="currentColor"/);
+  const carving = icon.match(/<g [^>]*>.*?<\/g>/s)?.[0];
+  assert.ok(carving && controls.includes(carving), "The rail and Regex panel share the Waystone design");
+  assert.doesNotMatch(icon, /<img|<filter|<polygon/);
   assert.doesNotMatch(nav, /◆|divider/i);
   assert.match(read("src/App.tsx"), /case "waystone":[\s\S]*?<WaystoneRegexPanel/);
   assert.match(read("src/screens/TradeHubScreen.tsx"), /<CheatSheetsPanel onOpenWaystoneBuilder=\{\(\) => setActiveRoute\("waystone"\)/);
@@ -321,11 +328,69 @@ test("v1.1.9 fallback counts, update surfaces, unchanged v11 schema and dedicate
   assert.equal(read("vite.config.ts").match(/1\.1\.9/g).length,2);
   assert.equal([...read("src-tauri/src/db/migrations.rs").matchAll(/version: (\d+),/g)].at(-1)[1], "11");
   const popup = read("src/components/pricecheck/PriceCheckPopup.tsx");
+  const hoverCard = read("src/components/pricecheck/ModHoverCard.tsx");
   const css = read("src/components/poe2/pricecheck.css");
-  assert.doesNotMatch(popup, /<PoePanel\b|startResize|pc_size\.|cursor-nwse-resize|cursor-ew-resize/);
+  assert.doesNotMatch(popup, /<PoePanel\b|<PoeDivider\b|startResize|pc_size\.|cursor-nwse-resize|cursor-ew-resize/);
+  assert.doesNotMatch(hoverCard, /\bPoeDivider\b/);
   assert.match(popup, /fixedWidth/);
+  assert.match(popup, /ariaLabel="Broad tolerance percentage"/);
   assert.doesNotMatch(popup, /InlineRangeInputs|gridColsClass|<select\b/);
   assert.match(css, /\.poe-evaluate\s+\.poe-tooltip-body\s*\{[^}]*overflow:\s*visible;[^}]*max-height:\s*none;/s);
   assert.match(css, /\.poe-listings\s*\{[^}]*overflow-y:\s*auto;/s);
+  assert.match(css, /\.poe-evaluate\s+\.poe-extra,\s*\.poe-disclosure,\s*\.poe-scope\s*\{[^}]*Fontin SmallCaps/s);
   assert.doesNotMatch(css, /market-section\.webp|market-tab\.webp|hud-frame-9slice\.webp/);
+});
+
+test("More Filters uses Fontin capitalization, mod origin scopes use Fontin, and tablet usage ignores broad", () => {
+  const item = parser.parseFullPoe2ClipboardText(data.cases.find(c => c.clipboard.includes("Golem Edge")).clipboard);
+  item.mods[0].statId = "fractured.stat_1";
+  item.mods[0].explicitStatId = "explicit.stat_1";
+  item.mods[2].statId = "crafted.stat_2";
+  item.mods[2].explicitStatId = "explicit.stat_2";
+  const html = tooltip(item, {
+    rarityFilter: "rare",
+    corrupted: "no",
+    mods: [
+      { statId: "fractured.stat_1", explicitStatId: "explicit.stat_1", sourceModIndex: 0, enabled: false, min: null, max: null, useExplicitStat: true },
+      { statId: "crafted.stat_2", explicitStatId: "explicit.stat_2", sourceModIndex: 2, enabled: false, min: null, max: null, useExplicitStat: false },
+    ],
+  });
+  assert.match(html, /class="poe-extra font-poe"/);
+  assert.match(html, /<summary>More Filters · Rare · Corrupted No<\/summary>/);
+  assert.match(html, /class="poe-scope font-poe"[^>]*>Any<\/button>/);
+  assert.match(html, /class="poe-scope font-poe"[^>]*>Crafted<\/button>/);
+
+  // Crafted / Fractured / Desecrated mods default to Any (`useExplicitStat: true`) in TS buildDevSuggestedFilters
+  const defaultScopeItem = parser.parseFullPoe2ClipboardText(
+    "Item Class: Body Armours\nRarity: Rare\nViper Shell\nVaal Regalia\n--------\nItem Level: 82\n--------\n+80 to maximum Life (fractured)\n+30% to Fire Resistance (desecrated)\n+40 to maximum Mana (crafted)",
+  );
+  defaultScopeItem.mods[0].statId = "fractured.stat_1";
+  defaultScopeItem.mods[0].explicitStatId = "explicit.stat_1";
+  defaultScopeItem.mods[1].statId = "desecrated.stat_2";
+  defaultScopeItem.mods[1].explicitStatId = "explicit.stat_2";
+  defaultScopeItem.mods[2].statId = "crafted.stat_3";
+  defaultScopeItem.mods[2].explicitStatId = "explicit.stat_3";
+  const defaultScopeFilters = price.buildDevSuggestedFilters(defaultScopeItem, 0.05);
+  assert.deepEqual(
+    defaultScopeFilters.mods.map(m => m.useExplicitStat),
+    [true, true, true],
+  );
+
+  // Tablet usage detection & immunity in TS parser + buildDevSuggestedFilters
+  const tabletClip = "Item Class: Tablets\nRarity: Magic\nExpedition Tablet of Twins\n--------\nItem Level: 81\n--------\nAdds a Kalguuran Expedition to a Map \n10 uses remaining (implicit)\n--------\nExpeditions have +34% Surpassing chance to Duplicate Runic Monsters in Map";
+  const tablet = parser.parseFullPoe2ClipboardText(tabletClip);
+  const usageMod = tablet.mods.find(m => /uses remaining/i.test(m.text));
+  const explicitMod = tablet.mods.find(m => /duplicate runic monsters/i.test(m.text));
+  assert.ok(usageMod && explicitMod);
+  usageMod.statId = "implicit.stat_1714888636";
+  usageMod.valueCapability = "numeric";
+  explicitMod.statId = "explicit.stat_779964546";
+  explicitMod.valueCapability = "numeric";
+  assert.equal(parser.isTabletUsageMod(tablet, usageMod), true);
+  assert.equal(parser.isTabletUsageMod(tablet, explicitMod), false);
+  const f20 = price.buildDevSuggestedFilters(tablet, 0.2);
+  const usageFilter = f20.mods.find(m => m.statId === "implicit.stat_1714888636");
+  const explicitFilter = f20.mods.find(m => m.statId === "explicit.stat_779964546");
+  assert.equal(usageFilter.min, 10, "tablet usage must not be lowered by -20% broad");
+  assert.equal(explicitFilter.min, 27, "explicit tablet mod relaxes by -20%");
 });

@@ -20,7 +20,7 @@ use tracing::warn;
 use crate::auth::AuthService;
 use crate::clipboard::{
     detect_clipboard_locale, get_locale_profile, global_trade2_search_origin_for_locale,
-    is_approved_trade2_host, pick_more_specific_trade_category,
+    is_approved_trade2_host, is_tablet_usage_mod, pick_more_specific_trade_category,
     relax_filter_max, relax_filter_min, unsupported_search_message, ClientLocale,
     GameLanguageSetting, LocaleDetectionResult, ParsedPoe2Item,
 };
@@ -34,7 +34,8 @@ use crate::stash::poe2scout::{Poe2ScoutClient, UniquePriceEntry};
 use crate::stash::valuation::{normalize_item_lookup_key, StashPriceIndex};
 use crate::trade::mod_levels::annotate_item_mod_levels;
 use crate::trade::mod_scorer::{
-    apply_could_value_to_filters, score_and_select_item_with_known_stats, CouldValueSignal,
+    apply_could_value_to_filters, score_and_select_item_with_known_stats_and_relax,
+    CouldValueSignal,
 };
 use crate::trade::query_builder::{ComplexQuerySearchRequest, ComplexQuerySearchResponse};
 use crate::waystone::{detect_dangerous_waystone_mods, WaystoneDangerReport, WaystoneService};
@@ -689,15 +690,17 @@ impl TradeService {
             .unwrap_or_default();
 
         let auto_select_enabled = settings.price_check_auto_select;
+        let relax_pct = f64::from(settings.price_check_broad_percent.clamp(1, 50)) / 100.0;
 
-        let mut suggested_filters = build_suggested_filters(&parsed);
+        let mut suggested_filters = build_suggested_filters_with_relax(&parsed, relax_pct);
         let known_stat_ids = static_data
             .as_ref()
             .map(|c| c.stat_matcher.known_stat_ids());
-        let could_value = score_and_select_item_with_known_stats(
+        let could_value = score_and_select_item_with_known_stats_and_relax(
             &parsed,
             quick_val.as_ref(),
             known_stat_ids,
+            relax_pct,
         );
         // Always attach synthesized combined rows so the UI displays them even if auto-select is off
         suggested_filters.combined_mods = could_value
@@ -712,7 +715,7 @@ impl TradeService {
             })
             .collect();
         if auto_select_enabled {
-            apply_could_value_to_filters(&parsed, &could_value, &mut suggested_filters, 0.10);
+            apply_could_value_to_filters(&parsed, &could_value, &mut suggested_filters, relax_pct);
         }
 
         let ws_catalog = waystone.load_catalog();
@@ -1890,6 +1893,15 @@ pub fn relaxed_bounds_for_mod(
 /// Builds clean initial filter suggestions so the user gets meaningful matches on open
 /// without over-constraining the initial search to 0 results.
 pub fn build_suggested_filters(item: &ParsedPoe2Item) -> PriceCheckFilterState {
+    build_suggested_filters_with_relax(item, 0.10)
+}
+
+/// Same as `build_suggested_filters`, relaxing numeric floors by the caller's configured Broad
+/// tolerance (`relax_pct`) while always keeping discrete tablet usage counts exact.
+pub fn build_suggested_filters_with_relax(
+    item: &ParsedPoe2Item,
+    relax_pct: f64,
+) -> PriceCheckFilterState {
     let is_unique = item.rarity.eq_ignore_ascii_case("Unique");
     let is_waystone = item.trade_category.as_deref() == Some("map.waystone");
     let is_gem = item.rarity.eq_ignore_ascii_case("Gem");
@@ -1989,16 +2001,25 @@ pub fn build_suggested_filters(item: &ParsedPoe2Item) -> PriceCheckFilterState {
                 | crate::clipboard::StatValueCapability::NumericAndOption
         );
         let (min_val, max_val) = if numeric_allowed {
-            relaxed_bounds_for_mod(m.primary_value, m.negated, false, 0.10)
+            relaxed_bounds_for_mod(
+                m.primary_value,
+                m.negated,
+                is_tablet_usage_mod(item, m),
+                relax_pct,
+            )
         } else {
             (None, None)
         };
+        let default_any_explicit = m.explicit_stat_id.is_some()
+            && matches!(m.group.as_str(), "crafted" | "fractured" | "desecrated");
         f.mods.push(PriceCheckModFilter {
             stat_id: stat_id.clone(),
             explicit_stat_id: m.explicit_stat_id.clone(),
-            // Default to exact source full ID (`fractured.stat_*`, `desecrated.stat_*`,
-            // `crafted.stat_*`) so origin is never lost; inclusive explicit is an opt-in toggle.
-            use_explicit_stat: false,
+            // Default to inclusive `explicit.stat_*` ("Any") whenever available so pricing
+            // matches equivalent rolls regardless of crafted/fractured/desecrated origin;
+            // origin-specific filtering (`Desecrated` / `Fractured` / `Crafted`) is opt-in
+            // (and enabled automatically by the `Crafting Base` preset for fractured bases).
+            use_explicit_stat: default_any_explicit,
             enabled: is_key_unique_variant,
             min: min_val,
             max: max_val,

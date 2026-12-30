@@ -122,6 +122,12 @@ fn default_price_check_auto_select() -> bool {
     true
 }
 
+pub const DEFAULT_PRICE_CHECK_BROAD_PERCENT: u8 = 5;
+
+fn default_price_check_broad_percent() -> u8 {
+    DEFAULT_PRICE_CHECK_BROAD_PERCENT
+}
+
 fn default_obs_enabled() -> bool {
     false
 }
@@ -175,6 +181,8 @@ pub struct AppSettings {
     pub auto_copy_on_price_check: bool,
     #[serde(default = "default_price_check_auto_select")]
     pub price_check_auto_select: bool,
+    #[serde(default = "default_price_check_broad_percent")]
+    pub price_check_broad_percent: u8,
     #[serde(default = "default_whisper_sound_enabled")]
     pub whisper_sound_enabled: bool,
     #[serde(default)]
@@ -222,6 +230,7 @@ impl Default for AppSettings {
             hud_dev_preview: false,
             auto_copy_on_price_check: true,
             price_check_auto_select: true,
+            price_check_broad_percent: DEFAULT_PRICE_CHECK_BROAD_PERCENT,
             whisper_sound_enabled: false,
             custom_whisper_regexes: Vec::new(),
             active_campaign_route_id: default_active_campaign_route_id(),
@@ -464,6 +473,11 @@ impl Database {
         if let Some(v) = map.get("price_check_auto_select") {
             settings.price_check_auto_select = v == "true" || v == "1";
         }
+        if let Some(v) = map.get("price_check_broad_percent") {
+            if let Ok(parsed) = v.parse::<u8>() {
+                settings.price_check_broad_percent = parsed.clamp(1, 50);
+            }
+        }
         if let Some(v) = map.get("whisper_sound_enabled") {
             settings.whisper_sound_enabled = v == "true" || v == "1";
         }
@@ -538,6 +552,7 @@ impl Database {
     pub fn save_settings(&self, settings: &AppSettings) -> AppResult<AppSettings> {
         let mut normalized = settings.clone();
         normalized.hud_opacity = normalized.hud_opacity.clamp(30, 100);
+        normalized.price_check_broad_percent = normalized.price_check_broad_percent.clamp(1, 50);
         if normalized.league.trim().is_empty() {
             normalized.league = AppSettings::default().league;
         }
@@ -579,7 +594,7 @@ impl Database {
         let custom_regexes_json = serde_json::to_string(&normalized.custom_whisper_regexes)?;
         let now = unix_timestamp();
 
-        let entries: [(&str, String); 25] = [
+        let entries: [(&str, String); 26] = [
             ("client_txt_path", normalized.client_txt_path.clone()),
             ("league", normalized.league.clone()),
             ("hotkeys", hotkeys_json),
@@ -593,6 +608,10 @@ impl Database {
             (
                 "price_check_auto_select",
                 normalized.price_check_auto_select.to_string(),
+            ),
+            (
+                "price_check_broad_percent",
+                normalized.price_check_broad_percent.to_string(),
             ),
             (
                 "whisper_sound_enabled",
@@ -1067,6 +1086,7 @@ mod tests {
             hud_dev_preview: true,
             auto_copy_on_price_check: false,
             price_check_auto_select: false,
+            price_check_broad_percent: 80, // should clamp to 50
             whisper_sound_enabled: true,
             custom_whisper_regexes: vec![r"WTB (?P<item>.+) for (?P<price>\d+) (?P<currency>\w+)".to_string()],
             active_campaign_route_id: "builtin:speedrun".to_string(),
@@ -1081,6 +1101,7 @@ mod tests {
 
         let saved = db.save_settings(&updated).expect("save settings");
         assert_eq!(saved.hud_opacity, 30);
+        assert_eq!(saved.price_check_broad_percent, 50);
         assert_eq!(saved.obs_cooldown_secs, 5);
         assert_eq!(saved.trade_whispers_hud_mode, "always");
 

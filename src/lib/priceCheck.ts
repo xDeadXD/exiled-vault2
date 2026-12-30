@@ -15,6 +15,7 @@ import {
   extractNumbers,
   finalizeUniqueFlavourAfterMatching,
   hasExtraAugmentSockets,
+  isTabletUsageMod,
   isVaalUniqueName,
   isValueBearingBaseType,
   parseFullPoe2ClipboardText,
@@ -1667,11 +1668,13 @@ async function devQuickParseAndValue(
   }
 
   const quickValuation = sourceLocale === "en" ? await resolveDevFastValuation(league, parsed) : null;
-  const autoSelectEnabled = useAppStore.getState().settings.priceCheckAutoSelect;
-  const baseFilters = buildDevSuggestedFilters(parsed);
-  const couldValue = scoreItemDev(parsed, quickValuation);
+  const appSettings = useAppStore.getState().settings;
+  const autoSelectEnabled = appSettings.priceCheckAutoSelect;
+  const relaxPct = Math.min(50, Math.max(1, Math.round(appSettings.priceCheckBroadPercent ?? 5))) / 100;
+  const baseFilters = buildDevSuggestedFilters(parsed, relaxPct);
+  const couldValue = scoreItemDev(parsed, quickValuation, relaxPct);
   const suggestedFilters = autoSelectEnabled
-    ? applyCouldValueToFiltersTs(parsed, couldValue, baseFilters, 0.1)
+    ? applyCouldValueToFiltersTs(parsed, couldValue, baseFilters, relaxPct)
     : baseFilters;
   const waystoneDanger = detectDangerousWaystoneModsLocal(parsed);
   const awaitingUniqueDisambiguation =
@@ -2927,7 +2930,10 @@ async function resolveDevFastValuation(
   return hit;
 }
 
-export function buildDevSuggestedFilters(item: ParsedPoe2Item): PriceCheckFilterState {
+export function buildDevSuggestedFilters(
+  item: ParsedPoe2Item,
+  relaxPct = 0.1,
+): PriceCheckFilterState {
   const isUnique = item.rarity === "Unique";
   const isWaystone = item.tradeCategory === "map.waystone";
   const isGem = item.rarity === "Gem";
@@ -2963,15 +2969,20 @@ export function buildDevSuggestedFilters(item: ParsedPoe2Item): PriceCheckFilter
       (m.primaryValue !== null ? "numeric" : "presenceOnly");
     const numericAllowed = cap === "numeric" || cap === "numericAndOption";
     const bounds = numericAllowed
-      ? relaxedBoundsForMod(m.primaryValue, Boolean(m.negated), false, 0.1)
+      ? relaxedBoundsForMod(m.primaryValue, Boolean(m.negated), isTabletUsageMod(item, m), relaxPct)
       : { min: null, max: null };
     const isVariant =
       m.statId.includes("|") || isHeadhunterStealingEnchantId(m.statId);
+    const defaultAnyExplicit =
+      Boolean(m.explicitStatId) &&
+      (m.group === "crafted" || m.group === "fractured" || m.group === "desecrated");
     mods.push({
       statId: m.statId,
       explicitStatId: m.explicitStatId,
-      // Default to exact source full ID so origin is preserved; inclusive explicit is opt-in.
-      useExplicitStat: false,
+      // Default to inclusive `explicit.stat_*` ("Any") whenever available so pricing
+      // matches equivalent rolls regardless of crafted/fractured/desecrated origin;
+      // origin-specific filtering is opt-in (or enabled by Crafting Base for fractured bases).
+      useExplicitStat: defaultAnyExplicit,
       enabled: isUnique && isVariant,
       min: bounds.min,
       max: bounds.max,

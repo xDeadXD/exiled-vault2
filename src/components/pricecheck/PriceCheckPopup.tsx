@@ -17,10 +17,8 @@ import {
 import {
   PoeButton,
   PoeCloseButton,
-  PoeDivider,
   PoeHeaderBanner,
   PoePlate,
-  PoeTabBar,
 } from "@/components/poe2";
 import "@/components/poe2/pricecheck.css";
 import { CurrencyConverterWidget } from "@/components/economy/CurrencyConverterWidget";
@@ -46,14 +44,12 @@ import {
   type DevSampleFixture,
 } from "@/lib/priceCheck";
 import { isTauriRuntime, type HudInteractiveRect } from "@/lib/tauri";
+import { BROAD_PERCENT_OPTIONS, normalizeBroadPercent } from "@/lib/tradePrefs";
 import { sanitizeUserError } from "@/lib/errors";
 import { useAppStore } from "@/store/useAppStore";
 import { useComplexQueryStore } from "@/store/useComplexQueryStore";
 import { categoryCacheKey, useEconomyStore } from "@/store/useEconomyStore";
-import {
-  usePriceCheckStore,
-  type PriceCheckPresetId,
-} from "@/store/usePriceCheckStore";
+import { usePriceCheckStore } from "@/store/usePriceCheckStore";
 import type {
   ModScoreDetail,
   ParsedPoe2Item,
@@ -136,6 +132,7 @@ export function PriceCheckPopup({
 }: PriceCheckPopupProps) {
   const editing = usePriceCheckStore(s => s.pendingDrafts.size > 0);
   const developerMode = useAppStore((s) => s.settings.developerMode);
+  const updateSettings = useAppStore((s) => s.updateSettings);
   const parsedItem = usePriceCheckStore((s) => s.parsedItem);
   const sourceLocale = usePriceCheckStore((s) => s.sourceLocale);
   const localeWarning = usePriceCheckStore((s) => s.localeWarning);
@@ -147,6 +144,7 @@ export function PriceCheckPopup({
   const selectedUnidentifiedUnique = usePriceCheckStore((s) => s.selectedUnidentifiedUnique);
   const unidentifiedSearchAny = usePriceCheckStore((s) => s.unidentifiedSearchAny);
   const filters = usePriceCheckStore((s) => s.filters);
+  const broadPercent = usePriceCheckStore((s) => s.broadPercent);
   const activePreset = usePriceCheckStore((s) => s.activePreset);
   const parsing = usePriceCheckStore((s) => s.parsing);
   const searching = usePriceCheckStore((s) => s.searching);
@@ -162,6 +160,7 @@ export function PriceCheckPopup({
   const updateModFilter = usePriceCheckStore((s) => s.updateModFilter);
   const updateCombinedMod = usePriceCheckStore((s) => s.updateCombinedMod);
   const applyPreset = usePriceCheckStore((s) => s.applyPreset);
+  const setBroadPercent = usePriceCheckStore((s) => s.setBroadPercent);
   const selectUnidentifiedUnique = usePriceCheckStore((s) => s.selectUnidentifiedUnique);
   const searchAnyUnidentifiedUnique = usePriceCheckStore((s) => s.searchAnyUnidentifiedUnique);
   const reopenUnidentifiedPicker = usePriceCheckStore((s) => s.reopenUnidentifiedPicker);
@@ -1346,7 +1345,10 @@ export function PriceCheckPopup({
                   <p>
                     Choose the matching artwork to search unidentified listings.
                   </p>
-                  <PoeDivider />
+                  <div
+                    aria-hidden="true"
+                    className="mx-auto my-1.5 h-px w-[82%] bg-gradient-to-r from-transparent via-[#4A3D2B] to-transparent"
+                  />
                 </div>
 
                 <div className="min-h-0 flex-1 overflow-y-auto px-3 py-1.5">
@@ -1564,21 +1566,69 @@ export function PriceCheckPopup({
                     )} />
                 )}
 
-                {/* 4. Three Clean Presets + Prominent 1-Click Base ⇄ Class Toggle */}
+                {/* 4. Three Clean Presets (with Configurable Persistent Broad %) + Fontin Base ⇄ Class Toggle */}
                 {!isCurrency && (
                   <div className="poe-presets">
-                    <PoeTabBar<PriceCheckPresetId | "">
-                      aria-label="Search presets"
-                      value={activePreset ?? ""}
-                      onValueChange={(id) => {
-                        if (id) void applyPreset(league, id);
-                      }}
-                      tabs={[
-                        { value: "exact_match", label: "◇ Exact Match" },
-                        { value: "broad_10", label: "◇ Broad (-10%)" },
-                        { value: "crafting_base", label: "◇ Crafting Base" },
-                      ]}
-                    />
+                    <div role="tablist" aria-label="Search presets" className="poe-tabs">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activePreset === "exact_match"}
+                        onClick={() => void applyPreset(league, "exact_match")}
+                        className="poe-tab font-poe"
+                      >
+                        ◇ Exact Match
+                      </button>
+
+                      <div
+                        className="poe-broad-tab"
+                        data-active={activePreset === "broad_10"}
+                      >
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={activePreset === "broad_10"}
+                          onClick={() => void applyPreset(league, "broad_10")}
+                          className="poe-tab poe-broad-trigger font-poe"
+                        >
+                          ◇ Broad
+                        </button>
+                        <div className="poe-broad-select-wrap">
+                          <FlatSelect
+                            compact
+                            ariaLabel="Broad tolerance percentage"
+                            className="poe-broad-select"
+                            value={String(normalizeBroadPercent(broadPercent))}
+                            onChange={(val) => {
+                              const next = normalizeBroadPercent(val);
+                              void updateSettings?.({ priceCheckBroadPercent: next });
+                              void setBroadPercent(league, next);
+                            }}
+                            options={Array.from(
+                              new Set<number>([
+                                ...BROAD_PERCENT_OPTIONS,
+                                normalizeBroadPercent(broadPercent),
+                              ]),
+                            )
+                              .sort((a, b) => a - b)
+                              .map((pct) => ({
+                                value: String(pct),
+                                label: `(-${pct}%)`,
+                              }))}
+                          />
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activePreset === "crafting_base"}
+                        onClick={() => void applyPreset(league, "crafting_base")}
+                        className="poe-tab font-poe"
+                      >
+                        ◇ Crafting Base
+                      </button>
+                    </div>
 
                     {canToggleBaseVsCat && (
                       <PoeButton
@@ -1594,7 +1644,7 @@ export function PriceCheckPopup({
                         }
                         className="poe-match-mode"
                       >
-                        <span className="shrink-0 text-[9px] font-semibold tracking-wider text-[#9A8B74] uppercase">
+                        <span className="font-poe shrink-0 text-[12px] font-normal tracking-[0.02em]">
                           {filters.matchBaseType ? "Base" : "Class"}
                         </span>
                       </PoeButton>

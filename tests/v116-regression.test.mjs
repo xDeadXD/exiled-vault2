@@ -413,7 +413,7 @@ test("P3 candidate_census_no_wrong_art & warm_is_progressive_and_lossless (TS)",
   const { usePriceCheckStore } = loadTs("store/usePriceCheckStore", {
     "@/lib/clipboardLocales": clipboardLocales,
     "@/lib/clipboardParser": clipboardParser,
-    "@/lib/tradePrefs": { loadSavedSaleMode: () => "available" },
+    "@/lib/tradePrefs": loadTs("lib/tradePrefs"),
     "@/lib/priceCheck": {
       parsePriceCheckItem: async () => ({
         requestId: "req-42",

@@ -112,7 +112,8 @@ fn v118_s1_rarity_family_total_mixed_sources_suppressors_and_weight_overlap() {
         Some("explicit.stat_3917489142")
     );
 
-    // Default individual filter uses actual full ID (`fractured.stat_3917489142`), zero twin rows!
+    // Single filter row defaults to inclusive "Any" (`use_explicit_stat = true`) while
+    // preserving `fractured.stat_3917489142` for opt-in toggle & Crafting Base, zero twin rows!
     let filters = build_suggested_filters(&ring);
     let frac_filters: Vec<_> = filters
         .mods
@@ -120,7 +121,7 @@ fn v118_s1_rarity_family_total_mixed_sources_suppressors_and_weight_overlap() {
         .filter(|m| m.stat_id == "fractured.stat_3917489142")
         .collect();
     assert_eq!(frac_filters.len(), 1, "No fractured twin row split!");
-    assert!(!frac_filters[0].use_explicit_stat);
+    assert!(frac_filters[0].use_explicit_stat);
     assert!(
         !filters.mods.iter().any(|m| m.is_fractured_twin),
         "Zero fractured twin rows emitted"

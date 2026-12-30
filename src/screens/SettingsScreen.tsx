@@ -1043,7 +1043,7 @@ export function SettingsScreen() {
                 </div>
                 <div className="mt-0.5 text-[10.5px] text-[#857C6E]">
                   Automatically scores &amp; checks the top 2–4 slot-aware PoE 2 value modifiers
-                  with −10% relaxed floors so first-look trade queries return real comps
+                  with −{settings.priceCheckBroadPercent}% relaxed floors so first-look trade queries return real comps
                 </div>
               </div>
               <input
