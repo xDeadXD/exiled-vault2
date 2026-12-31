@@ -629,16 +629,16 @@ test("v1.1.8 §4: all 164 incoming/changed 1.0.1 stats, 68 items, discriminator 
 });
 
 // ===========================================================================
-// §5 — Version 1.1.9 Sync Parity
+// §5 — Version 1.2.0 Sync Parity
 // ===========================================================================
 
-test("v1.1.9 §5: strict 1.1.9 version sync across manifests, locks, and fallbacks", async () => {
-  assert.equal(pkgJson.version, "1.1.9");
-  assert.equal(pkgLockJson.version, "1.1.9");
-  assert.equal(pkgLockJson.packages[""].version, "1.1.9");
-  assert.equal(tauriConfJson.version, "1.1.9");
-  assert.match(cargoTomlText, /^version\s*=\s*"1\.1\.9"/m);
+test("v1.2.0 §5: strict 1.2.0 version sync across manifests, locks, and fallbacks", async () => {
+  assert.equal(pkgJson.version, "1.2.0");
+  assert.equal(pkgLockJson.version, "1.2.0");
+  assert.equal(pkgLockJson.packages[""].version, "1.2.0");
+  assert.equal(tauriConfJson.version, "1.2.0");
+  assert.match(cargoTomlText, /^version\s*=\s*"1\.2\.0"/m);
   const upd = await updaterLib.checkForAppUpdates();
-  assert.equal(upd.currentVersion, "1.1.9");
-  assert.equal(upd.releaseName, "ExileVault II v1.1.9");
+  assert.equal(upd.currentVersion, "1.2.0");
+  assert.equal(upd.releaseName, "ExileVault II v1.2.0");
 });

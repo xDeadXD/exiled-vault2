@@ -687,6 +687,16 @@ pub struct MappingService {
 }
 
 impl MappingService {
+    pub fn advisor_identity(&self, league: &str) -> Option<String> {
+        let rt = self.runtime.lock().ok()?;
+        if rt.active_league.as_deref() != Some(league) || rt.pin_conflict {
+            return None;
+        }
+        rt.pinned_key()
+            .or_else(|| rt.confirmed_auto_key())
+            .filter(|k| !rt.is_key_disqualified(k))
+    }
+
     fn sync_league_state_from_db_locked(
         db: &Database,
         league: &str,

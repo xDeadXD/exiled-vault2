@@ -1,5 +1,5 @@
+import { Fragment, lazy, Suspense, useMemo, useState } from "react";
 import { PoeButton, PoePanel, PoePlate } from "@/components/poe2";
-import { useMemo, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -18,6 +18,7 @@ import { copyTextToClipboard, openTradeUrlExternal } from "@/lib/priceCheck";
 import type { ComplexQuerySearchResponse, TradeListingRow } from "@/types/app";
 
 interface QueryResultsTableProps {
+  compare?: boolean;
   result: ComplexQuerySearchResponse;
   onTriggerAutoRelax?: () => void;
   autoRelaxPct: number;
@@ -48,8 +49,11 @@ function formatAge(iso: string): string {
   return `${Math.floor(hrs / 24)}d`;
 }
 
+const UpgradeComparison = lazy(() => import("@/components/build/ComparisonHost"));
+
 export function QueryResultsTable({
   result,
+  compare,
   onTriggerAutoRelax,
   autoRelaxPct,
 }: QueryResultsTableProps) {
@@ -175,7 +179,7 @@ export function QueryResultsTable({
       </div>
 
       <div className="poe-query-ledger max-h-[414px] overflow-x-auto">
-        <div className="min-w-[890px]">
+        <div className={compare ? "min-w-[850px]" : "min-w-[890px]"}>
           <div
             className={`poe-strip sticky top-0 z-10 grid ${gridCols} items-center gap-2 border-b border-[#221E19] bg-[#1A1815] px-4 py-2 text-[10.5px] font-semibold text-[#857C6E] uppercase`}
           >
@@ -247,8 +251,8 @@ export function QueryResultsTable({
                 const rarity = row.rarity || "Rare";
 
                 return (
+                  <Fragment key={row.id}>
                   <div
-                    key={row.id}
                     className={`grid ${gridCols} items-center gap-2 px-4 py-2 text-[12px] transition-colors hover:bg-[#1D1A16]`}
                   >
                     {/* Item + Tooltip */}
@@ -414,6 +418,10 @@ export function QueryResultsTable({
                       )}
                     </div>
                   </div>
+                  {compare && <Suspense fallback={null}>
+                    <UpgradeComparison key={row.itemJson} listing={row} />
+                  </Suspense>}
+                  </Fragment>
                 );
               })
             )}

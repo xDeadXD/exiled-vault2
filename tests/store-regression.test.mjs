@@ -24,7 +24,7 @@ function load(path, imports = {}) {
     "@/lib/errors": { sanitizeUserError: (error) => error.message },
     ...imports,
   };
-  new Function("exports", "require", outputText)(exports, (name) => {
+  new Function("exports", "require", outputText.replaceAll("import.meta.env", "({DEV:false})"))(exports, (name) => {
     assert.ok(name in modules, "Missing dependency " + name);
     return modules[name];
   });
@@ -207,7 +207,9 @@ function loadPriceCheckPopup(usePriceCheckStore, renderElement) {
 
 function mountPriceCheckPopup(t, usePriceCheckStore) {
   let pasteVisible = false;
+  let advisorMounts = 0;
   const PriceCheckPopup = loadPriceCheckPopup(usePriceCheckStore, (type) => {
+    if (type?.$typeof === Symbol.for("react.lazy")) advisorMounts++;
     if (type === "textarea") pasteVisible = true;
     return null;
   });
@@ -249,7 +251,7 @@ function mountPriceCheckPopup(t, usePriceCheckStore) {
     root.render(React.createElement(React.StrictMode, null, popup));
   });
   const dismiss = () => React.act(async () => root.render(null));
-  return { render, dismiss, lifecycle, sawPasteDrawer: () => pasteVisible };
+  return { render, dismiss, lifecycle, advisorMounts: () => advisorMounts, sawPasteDrawer: () => pasteVisible };
 }
 
 test("StrictMode replays the Price Check mount without losing the initial item", async (t) => {
@@ -715,4 +717,77 @@ test("configurable broadPercent persists across sessions and never lowers tablet
   state().relaxAllFilters(0.25, null);
   assert.equal(state().filters.mods[0].min, 10);
   assert.equal(state().filters.mods[1].min, 24);
+});
+
+test("disabled Price Check never mounts the lazy comparison, including StrictMode replay", async (t) => {
+  const item = quick("acc_01_breach_ring");
+  const { usePriceCheckStore } = priceStore(async () => ({ ...item, shouldAutoSearch: false }));
+  const host = mountPriceCheckPopup(t, usePriceCheckStore);
+  await host.render(item.parsedItem.rawText);
+  await host.render(item.parsedItem.rawText, 2);
+  assert.equal(host.advisorMounts(), 0);
+});
+
+test("advisor batches visible rows, cancels detached consumers and drops stale responses", async () => {
+  const calls = [];
+  const pending = Promise.withResolvers();
+  const ipc = load("lib/buildAdvisor/ipc", {
+    "@tauri-apps/api/core": {
+      invoke: (command, args) => {
+        calls.push([command, args]);
+        return calls.length === 1 ? pending.promise : Promise.resolve(args.candidates.map(c => [c.text]));
+      },
+    },
+    "@/lib/tauri": {},
+  });
+  const context = { token: "first" };
+  const received = [];
+  const ask = text => ipc.requestComparison(context, { source: "clipboard", text }, false, rows => received.push(rows));
+  await Promise.resolve();
+  assert.equal(calls.length, 0);
+  ask("discard")();
+  ask("duplicate");
+  ask("duplicate");
+  await Promise.resolve();
+  assert.equal(calls[0][0], "build_compare_batch");
+  assert.equal(calls[0][1].candidates.length, 1);
+  ipc.invalidate();
+  pending.resolve([["stale"]]);
+  ask("duplicate");
+  for (let i = 0; i < 17; i++) ask("item" + i);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls.map(([, args]) => args.candidates.length), [1, 16, 2]);
+  assert.equal(received.length, 18);
+  assert.deepEqual(received[0], ["duplicate"]);
+  ask("duplicate");
+  assert.equal(received.length, 19);
+  assert.equal(calls.length, 3);
+  ipc.invalidate();
+});
+
+test("advisor shares a single context and releases its listener on final unmount", async () => {
+  let listens = 0, stops = 0, requests = 0, changed;
+  const ipc = load("lib/buildAdvisor/ipc", {
+    "@tauri-apps/api/core": { invoke: async () => ({ token: String(++requests) }) },
+    "@/lib/tauri": { listenTauriEvent: async (_, cb) => {
+      changed = cb;
+      listens++;
+      return () => stops++;
+    } },
+  });
+  const tokens = [];
+  const refresh = () => void ipc.activeContext().then(c => tokens.push(c.token));
+  const a = ipc.watchContext(refresh);
+  const b = ipc.watchContext(() => refresh());
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(tokens, ["1", "1"]);
+  a();
+  changed();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(tokens, ["1", "1", "2"]);
+  assert.equal(stops, 0);
+  b();
+  await Promise.resolve();
+  changed();
+  assert.deepEqual([listens, stops, requests], [1, 1, 2]);
 });

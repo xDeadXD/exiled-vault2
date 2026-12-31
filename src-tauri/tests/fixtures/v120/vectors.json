@@ -1,0 +1,182 @@
+{
+  "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<PathOfBuilding2>\n<Build className=\"Ranger\" ascendClassName=\"Deadeye\" level=\"85\" mainSocketGroup=\"1\">\n<PlayerStat stat=\"Life\" value=\"1200\"/>\n<PlayerStat stat=\"EnergyShield\" value=\"6400\"/>\n<PlayerStat stat=\"Spirit\" value=\"120\"/>\n<PlayerStat stat=\"SpiritUnreserved\" value=\"5\"/>\n<PlayerStat stat=\"FireResist\" value=\"75\"/>\n<PlayerStat stat=\"FireResistOverCap\" value=\"0\"/>\n<PlayerStat stat=\"ColdResist\" value=\"75\"/>\n<PlayerStat stat=\"ColdResistOverCap\" value=\"20\"/>\n<PlayerStat stat=\"LightningResist\" value=\"66\"/>\n<PlayerStat stat=\"ChaosResist\" value=\"23\"/>\n<PlayerStat stat=\"Str\" value=\"120\"/>\n<PlayerStat stat=\"Dex\" value=\"110\"/>\n<PlayerStat stat=\"Int\" value=\"130\"/>\n<PlayerStat stat=\"ReqStr\" value=\"110\"/>\n<PlayerStat stat=\"ReqDex\" value=\"90\"/>\n<PlayerStat stat=\"ReqInt\" value=\"105\"/>\n<PlayerStat stat=\"TotalDPS\" value=\"8000\"/>\n<PlayerStat stat=\"CombinedDPS\" value=\"10000\"/>\n<PlayerStat stat=\"FullDPS\" value=\"0\"/>\n</Build>\n<Skills activeSkillSet=\"3\"><SkillSet id=\"3\"><Skill enabled=\"true\" set1=\"true\" mainActiveSkill=\"1\"><Gem nameSpec=\"Lightning Arrow\" enabled=\"true\"/></Skill></SkillSet></Skills>\n<Items activeItemSet=\"2\">\n<Item id=\"1\">Rarity: RARE\nIron Knot\nRuby Ring\nImplicits: 1\n{tags:fire}{range:0.3}+(10-20)% to Fire Resistance\n+20 to Strength\n+15 to Spirit\n+75 to maximum Life</Item>\n<Item id=\"2\">Rarity: RARE\nSilver Loop\nSapphire Ring\nImplicits: 1\n+13% to Cold Resistance\n+50 to maximum Life</Item>\n<Item id=\"3\">Rarity: RARE\nSoul Shell\nSilk Robe\nEnergy Shield: 500\nQuality: 20\nImplicits: 0\n+35 to maximum Life</Item>\n<Item id=\"4\">Rarity: RARE\nCrown of Glass\nSilk Hood\nEnergy Shield: 2700\nQuality: 20\nImplicits: 0</Item>\n<Item id=\"5\">Rarity: RARE\nEmber Wing\nDualstring Bow\nPhysical Damage: 205-225\nAttacks per Second: 2.00\nQuality: 20\nImplicits: 0\n+10 to Dexterity</Item>\n<ItemSet id=\"1\"><Slot name=\"Ring 1\" itemId=\"2\"/></ItemSet>\n<ItemSet id=\"2\" weaponSet=\"1\"><Slot name=\"Ring 1\" itemId=\"1\"/><Slot name=\"Ring 2\" itemId=\"2\"/><Slot name=\"Body Armour\" itemId=\"3\"/><Slot name=\"Helmet\" itemId=\"4\"/><Slot name=\"Weapon 1\" itemId=\"5\"/></ItemSet>\n</Items></PathOfBuilding2>",
+  "items": {
+    "evasion": "Item Class: Body Armours\nRarity: Rare\nLeaf Guard\nShrouded Vest\n--------\nQuality: +20%\nEvasion Rating: 3000\n--------\nItem Level: 82\n--------\nGain Deflection Rating equal to 25% of Evasion Rating\n+20% to Cold Resistance\n+15% to Lightning Resistance\n+10% to Chaos Resistance",
+    "bow": "Item Class: Bows\nRarity: Rare\nTest Item\nDualstring Bow\n--------\nQuality: +20%\nPhysical Damage: 246-266\nCritical Hit Chance: 5.00%\nAttacks per Second: 2.00\n--------\nItem Level: 80\n--------\n+10 to Dexterity",
+    "q0": "Item Class: Bows\nRarity: Rare\nTest Item\nDualstring Bow\n--------\nQuality: +0%\nPhysical Damage: 190-210\nCritical Hit Chance: 5.00%\nAttacks per Second: 2.00\n--------\nItem Level: 80\n--------\n+10 to Dexterity",
+    "body": "Item Class: Body Armours\nRarity: Rare\nTest Item\nSilk Robe\n--------\nQuality: +20%\nEnergy Shield: 780\n--------\nItem Level: 80\n--------\n+35 to maximum Life",
+    "ring": "Item Class: Rings\nRarity: Rare\nTest Item\nRuby Ring\n--------\nItem Level: 80\n--------\n+90 to maximum Life",
+    "caster": "Item Class: Wands\nRarity: Rare\nTest Item\nAttuned Wand\n--------\nItem Level: 80\n--------\n+3 to Level of all Spell Skills\n45% increased Spell Damage\n10% increased Cast Speed",
+    "shield": "Item Class: Shields\nRarity: Rare\nTest Item\nTower Shield\n--------\nArmour: 300\n--------\nItem Level: 80\n--------\n+30 to maximum Life",
+    "pair": "Item Class: Rings\nRarity: Rare\nTest Item\nRuby Ring\n--------\nItem Level: 80\n--------\n+90 to maximum Life\n+16% to Fire and Cold Resistances\n+7 to all Attributes\n+2% to maximum Chaos Resistance",
+    "sword": "Rarity: RARE\nExample\nKalguuran Shortsword\nImplicits: 0\n+8 to Strength",
+    "newSword": "Item Class: One Hand Swords\nRarity: Rare\nTempest\nKalguuran Shortsword\n--------\nQuality: +20%\nPhysical Damage: 84-178\nElemental Damage: 14-704\nCritical Hit Chance: 9.60%\nAttacks per Second: 1.80\n--------\nItem Level: 80",
+    "plate": "Item Class: Body Armours\nRarity: Rare\nFurnace\nRusted Cuirass\n--------\nQuality: +20%\nArmour: 1500\n--------\nItem Level: 82"
+  },
+  "thresholds": [
+    [
+      -0.501,
+      "Downgrade"
+    ],
+    [
+      -0.5,
+      "Sidegrade"
+    ],
+    [
+      0,
+      "Sidegrade"
+    ],
+    [
+      0.499,
+      "Sidegrade"
+    ],
+    [
+      0.5,
+      "Minimal Gain"
+    ],
+    [
+      3.499,
+      "Minimal Gain"
+    ],
+    [
+      3.5,
+      "Moderate Gain"
+    ],
+    [
+      9.999,
+      "Moderate Gain"
+    ],
+    [
+      10,
+      "High Gain"
+    ]
+  ],
+  "expect": [
+    [
+      "bow",
+      "Weapon 1",
+      "High Gain",
+      15.255814
+    ],
+    [
+      "body",
+      "Body Armour",
+      "Moderate Gain",
+      8.75
+    ],
+    [
+      "ring",
+      "Ring 2",
+      null,
+      null
+    ]
+  ],
+  "badUrls": [
+    "http://pobb.in/id",
+    "https://pobb.in@evil.com/id",
+    "https://pobb.in:443/id",
+    "https://pobb.in/%2f",
+    "https://pobb.in/../id",
+    "https://pobb.in/id/",
+    "https://pobb.in/id?q",
+    "https://pobb.in/id#x",
+    "https://pobb.in.evil/id",
+    "https://pobb.in/pob/foo/bar",
+    "https://pobb.in/a\\b",
+    "https://pobb.ın/test",
+    "https://127.0.0.1/"
+  ],
+  "badXml": [
+    "<PathOfBuilding/>",
+    "<!DOCTYPE b [<!ENTITY e SYSTEM 'file:///bad'>]><PathOfBuilding2><Build/></PathOfBuilding2>",
+    "<PathOfBuilding2><Build a='1' a='2'/></PathOfBuilding2>",
+    "<PathOfBuilding2><Build/></PathOfBuilding2><B/>",
+    "<PathOfBuilding2><Build/><Items><Slot name='Ring 1' itemId='8'/></Items></PathOfBuilding2>",
+    "<PathOfBuilding2><Build/><Items><Item id='1'/><Item id='1'/></Items></PathOfBuilding2>",
+    "<PathOfBuilding2><Build>&evil;</Build></PathOfBuilding2>",
+    "<PathOfBuilding2><Build/><xi:include xmlns:xi=\"http://www.w3.org/2001/XInclude\" href=\"file:///test\"/></PathOfBuilding2>",
+    "<PathOfBuilding2><Build/><Build/></PathOfBuilding2>",
+    "<PathOfBuilding2><Build><PlayerStat stat=\"Life\" value=\"NaN\"/></Build></PathOfBuilding2>",
+    "<PathOfBuilding2><Build/><Items><ItemSet id=\"1\"/><ItemSet id=\"2\"/></Items></PathOfBuilding2>"
+  ],
+  "scales": [
+    [
+      "Armour",
+      1000,
+      2000,
+      1200,
+      2400
+    ],
+    [
+      "Evasion",
+      500,
+      1500,
+      650,
+      1950
+    ],
+    [
+      "Ward",
+      100,
+      150,
+      80,
+      120
+    ],
+    [
+      "EnergyShield",
+      500,
+      1000,
+      550,
+      1100
+    ],
+    [
+      "Life",
+      400,
+      800,
+      440,
+      880
+    ],
+    [
+      "Spirit",
+      40,
+      120,
+      55,
+      135
+    ]
+  ],
+  "weaponExport": "Rarity: RARE\nTempest\nKalguuran Shortsword\nQuality: 20\nSockets: S S\nLevelReq: 73\nImplicits: 2\n{enchant}{rune}Adds 1 to 30 Lightning Damage\n{enchant}{rune}Bonded: 25% increased Lightning Damage\n{prefix}Adds 1 to 77 Lightning Damage\n{prefix}Adds 4 to 147 Lightning Damage\n{suffix}{range:0}(20-22)% increased Attack Speed\n{suffix}{range:0.333333}(57-66)% increased Critical Hit Chance\n{prefix}{crafted}Adds 1 to 98 Lightning Damage",
+  "avoidance": {
+    "export": "Rarity: RARE\nLeaf Cloak\nShrouded Vest\nEvasion: 2000\nQuality: 20\nImplicits: 0\nGain Deflection Rating equal to 20% of Evasion Rating\n+10% to Fire Resistance",
+    "stats": {
+      "Evasion": 8000,
+      "EvadeChance": 60,
+      "MeleeEvadeChance": 60,
+      "ProjectileEvadeChance": 65,
+      "DeflectionRating": 1600,
+      "DeflectChance": 21
+    },
+    "expected": [
+      ["Evasion", 8000, 12000],
+      ["Chance to Evade", 60, 68],
+      ["Deflection Rating", 1600, 3000],
+      ["Deflect Chance", 21, 35],
+      ["Projectile Evade", 65, 73]
+    ]
+  },
+  "maxHit": {
+    "Life": 2000,
+    "LifeRecoverable": 2000,
+    "EnergyShield": 0,
+    "Armour": 4000,
+    "FireResist": 75,
+    "FireResistOverCap": 0,
+    "ColdResist": 75,
+    "ColdResistOverCap": 0,
+    "LightningResist": 75,
+    "LightningResistOverCap": 0,
+    "PhysicalMaximumHitTaken": 2400,
+    "FireMaximumHitTaken": 8000,
+    "ColdMaximumHitTaken": 8000,
+    "LightningMaximumHitTaken": 8000
+  },
+  "plateExport": "Rarity: RARE\nIron Core\nRusted Cuirass\nArmour: 1000\nQuality: 20\nImplicits: 0\n+10% to Fire Resistance"
+}

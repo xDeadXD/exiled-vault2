@@ -140,8 +140,10 @@ export function HudApp() {
         useEconomyStore.getState().refreshWarmedLeague(league);
       }),
       listenTauriEvent<AppSettings>("settings-updated", (s) => {
-        const prevLeague = useAppStore.getState().settings.league;
+        const previous = useAppStore.getState().settings;
+        const prevLeague = previous.league;
         setSettingsDirect(s);
+        if (previous.upgradeComparisonEnabled !== s.upgradeComparisonEnabled && prevLeague === s.league) return;
         usePriceCheckStore.getState().syncBroadPercent(s.priceCheckBroadPercent);
         void fetchStashOverlayPayload(s.league)
           .then(setStashOverlay)

@@ -257,3 +257,10 @@ fn desecrated_fractured_and_crafted_mods_default_to_any_explicit_in_trade_payloa
         .collect();
     assert_eq!(ids, vec!["explicit.stat_1", "explicit.stat_2", "explicit.stat_3"]);
 }
+
+#[test]
+fn v119_tooltip_fixtures_run_against_current_release() {
+    let app: Value = serde_json::from_str(include_str!("../../package.json")).unwrap();
+    assert_eq!(app["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(env!("CARGO_PKG_VERSION"), "1.2.0");
+}

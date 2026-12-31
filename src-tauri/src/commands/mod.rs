@@ -1,3 +1,4 @@
+pub mod build_advisor;
 pub mod slice2b;
 pub mod slice3;
 pub mod slice4;

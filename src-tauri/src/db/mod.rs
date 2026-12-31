@@ -1,3 +1,4 @@
+mod advisor;
 pub mod migrations;
 pub mod slice2b;
 pub mod slice3;
@@ -217,6 +218,8 @@ pub struct AppSettings {
     pub game_language: String,
     #[serde(default)]
     pub developer_mode: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none", skip_deserializing)]
+    pub upgrade_comparison_enabled: Option<bool>,
 }
 
 impl Default for AppSettings {
@@ -248,6 +251,7 @@ impl Default for AppSettings {
             minimize_to_tray_on_close: true,
             game_language: default_game_language(),
             developer_mode: false,
+            upgrade_comparison_enabled: None,
         }
     }
 }
@@ -411,10 +415,12 @@ impl Database {
     }
 
     pub fn get_settings(&self) -> AppResult<AppSettings> {
-        if let Ok(cache) = self.settings_cache.lock() {
-            if let Some(ref cached) = *cache {
-                return Ok(cached.clone());
-            }
+        let mut cache = self
+            .settings_cache
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+        if let Some(ref cached) = *cache {
+            return Ok(cached.clone());
         }
         let mut map = HashMap::new();
         {
@@ -425,6 +431,7 @@ impl Database {
             let mut stmt = conn.prepare(
                 "SELECT key, value FROM app_settings
                  WHERE key NOT LIKE 'waystone_regex_preset_extra:%'
+                   AND key NOT GLOB 'build_advisor:*'
                    AND key NOT IN (
                        'pinned_character_name',
                        'removed_character_names',
@@ -542,14 +549,20 @@ impl Database {
             settings.developer_mode = v == "true" || v == "1";
         }
 
-        if let Ok(mut cache) = self.settings_cache.lock() {
-            *cache = Some(settings.clone());
-        }
+        settings.upgrade_comparison_enabled = map
+            .get("build_comparison_enabled")
+            .filter(|v| *v == "1")
+            .map(|_| true);
+        *cache = Some(settings.clone());
 
         Ok(settings)
     }
 
     pub fn save_settings(&self, settings: &AppSettings) -> AppResult<AppSettings> {
+        let mut cache = self
+            .settings_cache
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
         let mut normalized = settings.clone();
         normalized.hud_opacity = normalized.hud_opacity.clamp(30, 100);
         normalized.price_check_broad_percent = normalized.price_check_broad_percent.clamp(1, 50);
@@ -661,6 +674,12 @@ impl Database {
             .lock()
             .map_err(|e| AppError::StateLock(e.to_string()))?;
         let tx = conn.transaction()?;
+        // Only the library transaction owns this marker. An older Settings draft
+        // must not be able to enable or reset comparisons.
+        normalized.upgrade_comparison_enabled = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM app_settings WHERE key='build_comparison_enabled' AND value='1')",
+            [], |row| row.get::<_, bool>(0)
+        )?.then_some(true);
         for (key, value) in entries {
             tx.execute(
                 "INSERT INTO app_settings (key, value, updated_at)
@@ -672,9 +691,7 @@ impl Database {
         tx.commit()?;
         drop(conn);
 
-        if let Ok(mut cache) = self.settings_cache.lock() {
-            *cache = Some(normalized.clone());
-        }
+        *cache = Some(normalized.clone());
 
         Ok(normalized)
     }

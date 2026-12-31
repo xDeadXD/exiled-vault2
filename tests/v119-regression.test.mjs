@@ -310,22 +310,22 @@ test("Regex renders seven independent property pairs including 0, with the dedic
   const nav = render(React.createElement(rail.LeftRail));
   assert.match(nav, /aria-label="Waystone Regex" aria-current="page".*?<\/button><button[^>]*aria-label="Trade &amp; Price Check Hub"/s);
   const icon = nav.match(/aria-label="Waystone Regex".*?<\/button>/s)[0];
-  assert.match(icon, /<svg [^>]*width="20" height="20"[^>]*stroke="currentColor"/);
-  const carving = icon.match(/<g [^>]*>.*?<\/g>/s)?.[0];
-  assert.ok(carving && controls.includes(carving), "The rail and Regex panel share the Waystone design");
+  assert.match(icon, /<svg [^>]*width="18" height="18"[^>]*stroke="currentColor"/);
+  assert.match(icon, /lucide-regex/);
+  assert.match(controls, /<g transform="rotate/);
   assert.doesNotMatch(icon, /<img|<filter|<polygon/);
   assert.doesNotMatch(nav, /◆|divider/i);
   assert.match(read("src/App.tsx"), /case "waystone":[\s\S]*?<WaystoneRegexPanel/);
   assert.match(read("src/screens/TradeHubScreen.tsx"), /<CheatSheetsPanel onOpenWaystoneBuilder=\{\(\) => setActiveRoute\("waystone"\)/);
 });
 
-test("v1.1.9 fallback counts, update surfaces, unchanged v11 schema and dedicated size keys", () => {
+test("v1.2.0 fallback counts, update surfaces, unchanged v11 schema and dedicated size keys", () => {
   for (const path of ["UpdateModal", "TopBar"]) assert.doesNotMatch(read("src/components/layout/"+path+".tsx"), /\b(?:Star|Sparkles)\b/);
   const settings = read("src/screens/SettingsScreen.tsx");
   assert.doesNotMatch(settings.slice(settings.indexOf("ExileVault II Updates") - 200), /<(?:Star|Sparkles)\b/);
-  assert.match(settings, />v1\.1\.9</);
-  assert.equal(read("src/lib/updater.ts").match(/1\.1\.9/g).length,3);
-  assert.equal(read("vite.config.ts").match(/1\.1\.9/g).length,2);
+  assert.match(settings, />v1\.2\.0</);
+  assert.equal(read("src/lib/updater.ts").match(/1\.2\.0/g).length,3);
+  assert.equal(read("vite.config.ts").match(/1\.2\.0/g).length,2);
   assert.equal([...read("src-tauri/src/db/migrations.rs").matchAll(/version: (\d+),/g)].at(-1)[1], "11");
   const popup = read("src/components/pricecheck/PriceCheckPopup.tsx");
   const hoverCard = read("src/components/pricecheck/ModHoverCard.tsx");

@@ -907,19 +907,19 @@ fn v118_s4_filters_price_option_discriminator_and_routing_matrix() {
 }
 
 // ===========================================================================
-// §5 — Version 1.1.9 Sync & SQLite v11 Guard
+// §5 — Version 1.2.0 Sync & SQLite v11 Guard
 // ===========================================================================
 
 #[test]
 fn v118_s5_version_sync_and_cache_version_constants() {
-    assert_eq!(env!("CARGO_PKG_VERSION"), "1.1.9");
-    assert_eq!(TRADE_STATIC_CACHE_VERSION, "v1.1.9-r2");
+    assert_eq!(env!("CARGO_PKG_VERSION"), "1.2.0");
+    assert_eq!(TRADE_STATIC_CACHE_VERSION, "v1.2.0-r2");
     assert_eq!(
         exile_vault_2_lib::trade::unique_icons::UNIQUE_ICON_CACHE_VERSION,
-        "1.1.9"
+        "1.2.0"
     );
     assert!(
-        exile_vault_2_lib::net::USER_AGENT.starts_with("ExileVaultII/1.1.9"),
+        exile_vault_2_lib::net::USER_AGENT.starts_with("ExileVaultII/1.2.0"),
         "UA={}",
         exile_vault_2_lib::net::USER_AGENT
     );

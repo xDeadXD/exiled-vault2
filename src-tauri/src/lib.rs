@@ -1,5 +1,6 @@
 #[doc(hidden)]
 pub mod assets;
+pub mod build_advisor;
 #[doc(hidden)]
 pub mod auth;
 #[doc(hidden)]
@@ -498,6 +499,15 @@ pub fn run() {
             commands::window_minimize,
             commands::window_toggle_maximize,
             commands::window_close,
+            commands::build_advisor::pob2_detect_local,
+            commands::build_advisor::build_discover,
+            commands::build_advisor::build_import_cancel,
+            commands::build_advisor::build_import_preview,
+            commands::build_advisor::build_list,
+            commands::build_advisor::build_get,
+            commands::build_advisor::build_change,
+            commands::build_advisor::build_context,
+            commands::build_advisor::build_compare_batch,
             commands::get_settings,
             commands::save_settings,
             commands::get_hud_layouts,

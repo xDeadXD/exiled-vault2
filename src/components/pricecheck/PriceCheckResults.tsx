@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { Fragment, lazy, Suspense, useMemo, useState } from "react";
 import { ArrowUp, Check, Coins, Eye, HelpCircle, Loader2, MessageSquare } from "lucide-react";
 import { PoeButton } from "@/components/poe2";
 import { PoEItemTooltip } from "@/components/items/PoEItemTooltip";
@@ -59,6 +59,7 @@ function computeReliability(
 }
 
 interface ResultsProps {
+  compare?: boolean;
   league: string;
   parsedItem: ParsedPoe2Item;
   filters: PriceCheckFilterState;
@@ -71,7 +72,9 @@ interface ResultsProps {
   onExchange?: () => void;
 }
 
-export function PriceCheckResults({ league, parsedItem, filters, currencyIconBySlug, canToggleBaseVsCat,
+const UpgradeComparison = lazy(() => import("@/components/build/ComparisonHost"));
+
+export function PriceCheckResults({ compare, league, parsedItem, filters, currencyIconBySlug, canToggleBaseVsCat,
   enabledModFilterCount, handleDropWeakestMod, handleOpenCurrentTradeUrl, showCancelButton, onExchange }: ResultsProps) {
   const { runSearch, cancelSearch, updateFiltersAndSearch, relaxAllFilters } = usePriceCheckStore.getState();
   const searching = usePriceCheckStore(s => s.searching);
@@ -283,8 +286,8 @@ export function PriceCheckResults({ league, parsedItem, filters, currencyIconByS
               : null;
 
             return (
+              <Fragment key={row.id}>
               <div
-                key={row.id}
                 className="poe-listing-grid group"
               >
                 <div className="flex items-center justify-center">
@@ -389,6 +392,10 @@ export function PriceCheckResults({ league, parsedItem, filters, currencyIconByS
                   {formatListedAgeShort(row.indexedAt)}
                 </span>
               </div>
+              {compare && !stale && <Suspense fallback={null}>
+                <UpgradeComparison key={row.itemJson} listing={row} />
+              </Suspense>}
+              </Fragment>
             );
           })
         )}

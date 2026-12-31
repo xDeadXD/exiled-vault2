@@ -1,0 +1,251 @@
+.advisor {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+  padding: 16px 20px 24px;
+  color: #ede5d5;
+  font:
+    13px/1.5 Inter,
+    sans-serif;
+}
+.advisor .poe-panel {
+  flex-shrink: 0;
+  min-width: 0;
+}
+.advisor-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.advisor-summary {
+  padding: 12px 16px;
+}
+.advisor-body {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.advisor-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(280px, 1fr);
+  gap: 14px;
+  align-items: start;
+  container-type: inline-size;
+}
+.advisor small,
+.advisor-muted,
+.advisor-diff small {
+  color: #b8aa96;
+  font-size: 11.5px;
+}
+.advisor textarea {
+  resize: vertical;
+  min-height: 54px;
+  max-height: 170px;
+  background: #0d0c0a;
+  border: 1px solid #6e5d42;
+  box-shadow: inset 0 2px 8px #000a;
+  padding: 10px;
+  color: #ede5d5;
+}
+.advisor label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.advisor label:has([aria-haspopup]) {
+  justify-content: space-between;
+}
+.advisor input[type="checkbox"] {
+  accent-color: #b3935b;
+}
+.advisor h3,
+.advisor strong,
+.advisor-diff strong {
+  font:
+    600 15px "Crimson Pro",
+    serif;
+  color: #e3c98d;
+}
+.advisor-slots,
+.advisor-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+.advisor-stats {
+  grid-template-columns: repeat(auto-fit, minmax(106px, 1fr));
+  font-variant-numeric: tabular-nums;
+}
+.advisor-stats > div {
+  justify-content: space-between;
+}
+.advisor-slots button,
+.advisor-stats > div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  text-align: left;
+  padding: 6px 9px;
+  background: #100f0d;
+  border: 1px solid #392f22;
+}
+.advisor-slots button:not(:disabled):hover {
+  border-color: #ab8754;
+  background: #241c14;
+}
+.advisor-slots span {
+  width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.advisor-error,
+.advisor-warning {
+  color: #f3ad80;
+}
+.advisor-shell {
+  min-width: 0;
+  flex-shrink: 0;
+  background: #100e0b;
+  border-block: 1px solid #3c3021;
+}
+.advisor-trigger {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  color: #d9c5a2;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+.advisor-trigger:hover,
+.advisor-trigger:focus-visible {
+  background: #241d14;
+}
+.advisor-trigger small {
+  color: #baaa92;
+  margin-left: auto;
+}
+.advisor-trigger .poe-plate {
+  font-size: 11px;
+}
+.advisor-listing .advisor-trigger {
+  padding-block: 1px;
+  font-size: 11px;
+}
+.advisor-diff {
+  padding: 8px 12px;
+  color: #ede5d5;
+  font-size: 12px;
+  overflow: auto;
+  max-height: min(36vh, 260px);
+  background: #161412;
+}
+.advisor-diff > small {
+  display: block;
+  margin-top: 4px;
+}
+.advisor-diff p {
+  overflow-wrap: anywhere;
+  margin: 3px 0;
+}
+.advisor-diff button {
+  font-size: 11px;
+  padding: 2px 6px;
+  border: 1px solid #594630;
+  background: #110f0c;
+}
+.advisor-diff button[aria-pressed="true"] {
+  border-color: #bc9a60;
+  color: #ffe3a4;
+}
+.advisor-diff .advisor-line {
+  gap: 5px;
+}
+.advisor-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) repeat(2, minmax(0, 1fr)) minmax(
+      0,
+      1.55fr
+    );
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 0;
+  border-bottom: 1px solid #352919;
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.advisor-row > :first-child,
+.advisor-stat-name {
+  text-align: left;
+}
+.advisor-good {
+  color: #a8cd97;
+}
+@media (max-width: 1080px) {
+  .advisor-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.advisor-row.advisor-key-stat {
+  font-size: 12.5px;
+  line-height: 18px;
+  color: #f1e8d7;
+}
+.advisor-key-stat .advisor-stat-name,
+.advisor-impact-title strong {
+  color: #e3c98d;
+}
+.advisor-slot-heading {
+  grid-column: 1 / -1;
+  padding: 5px 0 3px;
+  color: #c9aa79;
+}
+.advisor-impact-title {
+  line-height: 18px;
+}
+
+/* Tint stat identities independently of the signed change column. */
+[data-advisor-tone="fire"] {
+  --advisor-tone: #d63d0d;
+}
+[data-advisor-tone="cold"] {
+  --advisor-tone: #326292;
+}
+[data-advisor-tone="lightning"] {
+  --advisor-tone: #fed700;
+}
+[data-advisor-tone="chaos"] {
+  --advisor-tone: #d41696;
+}
+/* Pair each defence with its PoB2 attribute colour. */
+[data-advisor-tone="armour"] {
+  --advisor-tone: #e05030;
+}
+[data-advisor-tone="evasion"] {
+  --advisor-tone: #70ff70;
+}
+[data-advisor-tone="es"] {
+  --advisor-tone: #7070ff;
+}
+[data-advisor-tone="physical"] {
+  --advisor-tone: #c79e3e;
+}
+.advisor-shell [data-advisor-tone],
+.advisor-stats [data-advisor-tone] small {
+  color: var(--advisor-tone);
+}

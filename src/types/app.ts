@@ -44,6 +44,7 @@ export interface HotkeyConfig {
 }
 
 export interface AppSettings {
+  upgradeComparisonEnabled?: true;
   clientTxtPath: string;
   league: string;
   hotkeys: HotkeyConfig;

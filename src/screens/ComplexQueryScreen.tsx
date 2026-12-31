@@ -113,8 +113,7 @@ function statusDotClass(status?: LiveSearchStatusCode): string {
 }
 
 export function ComplexQueryScreen() {
-  const developerMode = useAppStore((s) => s.settings.developerMode);
-  const league = useAppStore((s) => s.settings.league);
+  const { developerMode, league, upgradeComparisonEnabled } = useAppStore((s) => s.settings);
   const setActiveRoute = useAppStore((s) => s.setActiveRoute);
   const toggleRightDock = useAppStore((s) => s.toggleRightDock);
   const rightDockOpen = useAppStore((s) => s.rightDockOpen);
@@ -1134,6 +1133,7 @@ export function ComplexQueryScreen() {
         <div ref={resultsRef} className="shrink-0">
           {searchResult && !searchResult.requiresAuthHint ? (
             <QueryResultsTable
+              compare={upgradeComparisonEnabled}
               result={searchResult}
               autoRelaxPct={autoRelaxPct}
               onTriggerAutoRelax={() => void applyAutoRelax(league, true)}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
@@ -118,6 +118,8 @@ function extractRequiresLevel(item: ParsedPoe2Item): number | null {
   return null;
 }
 
+const UpgradeComparison = lazy(() => import("@/components/build/ComparisonHost"));
+
 export function PriceCheckPopup({
   x,
   y,
@@ -131,7 +133,7 @@ export function PriceCheckPopup({
   onClose,
 }: PriceCheckPopupProps) {
   const editing = usePriceCheckStore(s => s.pendingDrafts.size > 0);
-  const developerMode = useAppStore((s) => s.settings.developerMode);
+  const { developerMode, upgradeComparisonEnabled } = useAppStore((s) => s.settings);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const parsedItem = usePriceCheckStore((s) => s.parsedItem);
   const sourceLocale = usePriceCheckStore((s) => s.sourceLocale);
@@ -1554,6 +1556,12 @@ export function PriceCheckPopup({
                   </div>
                 )}
 
+                {upgradeComparisonEnabled && !isCurrency && !isGem && !isWaystone &&
+                  !parsedItem.unidentified && !localeWarning && !parsing && (
+                  <Suspense fallback={null}>
+                    <UpgradeComparison key={parsedItem.rawText} text={parsedItem.rawText} />
+                  </Suspense>
+                )}
                 {!isCurrency && (
                   <PriceCheckTooltipBody item={parsedItem} filters={filters} properties={propertyRows}
                     league={league} score={scoreDetailByModIndex} danger={dangerByModIndex} onHover={setHoverAnchor}
@@ -1726,7 +1734,7 @@ export function PriceCheckPopup({
                 )}
 
                 {hasListingsPane && (
-                  <PriceCheckResults league={league} parsedItem={parsedItem} filters={filters}
+                  <PriceCheckResults compare={upgradeComparisonEnabled} league={league} parsedItem={parsedItem} filters={filters}
                     currencyIconBySlug={currencyIconBySlug} canToggleBaseVsCat={canToggleBaseVsCat}
                     enabledModFilterCount={enabledModFilterCount} handleDropWeakestMod={handleDropWeakestMod}
                     handleOpenCurrentTradeUrl={handleOpenCurrentTradeUrl} showCancelButton={showCancelButton}

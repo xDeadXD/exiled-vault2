@@ -1,5 +1,5 @@
-import { PoeButton, PoeHeaderBanner, PoePanel, PoePlate, PoeInputWell } from "@/components/poe2";
-import { useEffect, useState } from "react";
+import { PoeTabBar, PoeButton, PoeHeaderBanner, PoePanel, PoePlate, PoeInputWell } from "@/components/poe2";
+import { lazy, Suspense, useEffect, useState } from "react";
 import {
   Activity,
   CheckCircle2,
@@ -87,7 +87,25 @@ const WIDGET_META: Record<string, { label: string; desc: string }> = {
   },
 };
 
+const Builds = lazy(() => import("./BuildAdvisorScreen"));
+const Addons = lazy(() => import("@/components/build/BuildEnginePanel"));
+type SettingsTab = "general" | "builds" | "addons";
+
 export function SettingsScreen() {
+  const [tab, setTab] = useState<SettingsTab>("general");
+  return <div className="flex h-full min-h-0 flex-col">
+    <PoeTabBar<SettingsTab> aria-label="Settings" value={tab} onValueChange={setTab}
+      className="mx-5 mt-3 shrink-0"
+      tabs={[{value:"general",label:"General"},{value:"builds",label:"Builds"},{value:"addons",label:"Add-ons"}]} />
+    <div className="min-h-0 flex-1" hidden={tab !== "general"}><GeneralSettings /></div>
+    <Suspense fallback={null}>
+      {tab === "builds" && <Builds />}
+      {tab === "addons" && <Addons />}
+    </Suspense>
+  </div>;
+}
+
+function GeneralSettings() {
   const settings = useAppStore((s) => s.settings);
   const hudLayouts = useAppStore((s) => s.hudLayouts);
   const overlayStatus = useAppStore((s) => s.overlayStatus);
@@ -1946,7 +1964,7 @@ export function SettingsScreen() {
                 ) : updateInfo ? (
                   <GainBadge variant="gain">Up to Date (v{updateInfo.currentVersion})</GainBadge>
                 ) : (
-                  <GainBadge variant="neutral">v1.1.9</GainBadge>
+                  <GainBadge variant="neutral">v1.2.0</GainBadge>
                 )}
               </div>
               <div className="mt-0.5 text-[11px] text-[#857C6E]">

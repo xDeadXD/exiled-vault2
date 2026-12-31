@@ -1263,7 +1263,13 @@ mod tests {
                 .get_or_fetch(&first_icon.icon_url)
                 .await
                 .expect("fetch poecdn currency icon");
-            assert_eq!(icon.content_type, "image/png");
+            // The CDN serves both PNG and WebP. Check the decoded asset against its MIME.
+            let format = image::guess_format(&icon.bytes).expect("recognized currency icon");
+            assert!(matches!(format, image::ImageFormat::Png | image::ImageFormat::WebP));
+            assert_eq!(icon.content_type, format.to_mime_type());
+            let decoded = image::load_from_memory_with_format(&icon.bytes, format)
+                .expect("decode live currency icon");
+            assert!(decoded.width() > 0 && decoded.height() > 0);
             println!(
                 "Verified live cached icon '{}' ({} bytes)",
                 first_icon.name,
