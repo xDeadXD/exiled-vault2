@@ -32,10 +32,10 @@ export async function checkForAppUpdates(): Promise<UpdateCheckResult> {
     return tauriInvoke<UpdateCheckResult>("updater_check_for_updates");
   }
   return {
-    currentVersion: "1.2.0",
-    latestVersion: "1.2.0",
+    currentVersion: "1.2.1",
+    latestVersion: "1.2.1",
     updateAvailable: false,
-    releaseName: "ExileVault II v1.2.0",
+    releaseName: "ExileVault II v1.2.1",
     releaseNotes: "",
     releaseUrl: "https://github.com/xDeadXD/exiled-vault2/releases",
     publishedAt: "",

@@ -690,6 +690,7 @@ impl TradeService {
             .unwrap_or_default();
 
         let auto_select_enabled = settings.price_check_auto_select;
+        let select_scored_mods = auto_select_enabled && !is_normal_base(&parsed);
         let relax_pct = f64::from(settings.price_check_broad_percent.clamp(1, 50)) / 100.0;
 
         let mut suggested_filters = build_suggested_filters_with_relax(&parsed, relax_pct);
@@ -708,13 +709,13 @@ impl TradeService {
             .iter()
             .map(|c| {
                 let mut copy = c.clone();
-                if !auto_select_enabled {
+                if !select_scored_mods {
                     copy.enabled = false;
                 }
                 copy
             })
             .collect();
-        if auto_select_enabled {
+        if select_scored_mods {
             apply_could_value_to_filters(&parsed, &could_value, &mut suggested_filters, relax_pct);
         }
 
@@ -1890,6 +1891,11 @@ pub fn relaxed_bounds_for_mod(
     }
 }
 
+fn is_normal_base(item: &ParsedPoe2Item) -> bool {
+    item.rarity.eq_ignore_ascii_case("Normal")
+        && !matches!(item.trade_category.as_deref(), Some("map.waystone" | "map.tablet"))
+}
+
 /// Builds clean initial filter suggestions so the user gets meaningful matches on open
 /// without over-constraining the initial search to 0 results.
 pub fn build_suggested_filters(item: &ParsedPoe2Item) -> PriceCheckFilterState {
@@ -1905,21 +1911,12 @@ pub fn build_suggested_filters_with_relax(
     let is_unique = item.rarity.eq_ignore_ascii_case("Unique");
     let is_waystone = item.trade_category.as_deref() == Some("map.waystone");
     let is_gem = item.rarity.eq_ignore_ascii_case("Gem");
-    let is_exceptional = is_exceptional_crafting_base(item);
+    let rarity = item.rarity.to_ascii_lowercase();
 
     let mut f = PriceCheckFilterState {
         match_base_type: is_value_bearing_base_type(item),
-        rarity_filter: if is_unique && item.unidentified && item.name.trim().is_empty() {
-            Some("unique".to_string())
-        } else if is_exceptional {
-            Some("nonunique".to_string())
-        } else if item.rarity.eq_ignore_ascii_case("Rare") && !is_waystone {
-            Some("rare".to_string())
-        } else if item.rarity.eq_ignore_ascii_case("Magic") && item.unidentified && !is_waystone {
-            Some("magic".to_string())
-        } else {
-            None
-        },
+        rarity_filter: (!is_waystone && matches!(rarity.as_str(), "normal" | "magic" | "rare" | "unique"))
+            .then_some(rarity),
         corrupted: if item.twice_corrupted {
             "yes".to_string()
         } else if item.corrupted {
@@ -1946,7 +1943,11 @@ pub fn build_suggested_filters_with_relax(
         ..Default::default()
     };
 
-    if is_exceptional {
+    if is_normal_base(item) {
+        f.min_quality = item.quality;
+        f.min_sockets = item.sockets;
+        f.min_item_level = item.item_level.filter(|&level| level > 0);
+    } else if is_exceptional_crafting_base(item) {
         f.min_quality = item.quality.filter(|&q| q > 20);
         if has_extra_augment_sockets_for_base(item) {
             f.min_sockets = item.sockets;

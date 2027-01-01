@@ -173,6 +173,25 @@ function buildResolverFromItemsAppendix() {
 // §1 — Query Weights, Total Rarity, Overlap Analysis & Listing Scorer (TS Parity)
 // ===========================================================================
 
+test("only elemental resistance gets a single modifier summary", () => {
+  const ring = clipboardParser.parseFullPoe2ClipboardText(
+    vectors.mixedRarityGoldRingClipboard, buildResolverFromItemsAppendix(),
+  );
+  priceCheck.annotateDevMods(ring, priceCheck.compileDevStatsIndex(statsAppendix), "en");
+  ring.mods = ring.mods.filter(m => m.group === "explicit");
+  const filters = priceCheck.buildDevSuggestedFilters(ring);
+  assert.ok(filters.mods.some(m => m.statId === "explicit.stat_3917489142"));
+  const { combinedMods } = modScorer.scoreItemDev(ring, null);
+  assert.equal(combinedMods.length, 1);
+  assert.equal(combinedMods[0].family, "ele_res");
+  assert.equal(combinedMods[0].memberModIndices.length, 1);
+  assert.equal(combinedMods[0].totalValue, 38);
+
+  ring.mods = ring.mods.filter(m => m.statId === "explicit.stat_3917489142");
+  assert.equal(ring.mods.length, 1);
+  assert.deepEqual(modScorer.synthesizeSameStatMergesTs(ring, 0.1, modScorer.classifyPoe2Slot(ring)), []);
+});
+
 test("v1.1.8 §1: mixed-source Total Item Rarity, suppressor withholding, weight2, overlap & scorer", () => {
   const statsIndex = priceCheck.compileDevStatsIndex(statsAppendix);
   const resolver = buildResolverFromItemsAppendix();

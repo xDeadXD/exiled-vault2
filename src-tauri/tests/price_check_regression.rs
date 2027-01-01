@@ -361,7 +361,7 @@ fn smart_default_filters_and_payloads_cover_all_6_gameplay_buckets() {
         assert!(origin_ids.contains(&"crafted.stat_2886964002"));
     }
 
-    // 8. Exceptional Crafting Base (Q23 Brigand Mask): Base-locked, nonunique, Q>=23, iLvl>=82
+    // 8. Exceptional Crafting Base (Q23 Brigand Mask): Base-locked, Normal, Q>=23, iLvl>=82
     {
         let (_parsed, filters, payload) = parse_and_prepare(
             &by_id["craft_03_exceptional_base"].clipboard,
@@ -369,7 +369,7 @@ fn smart_default_filters_and_payloads_cover_all_6_gameplay_buckets() {
             &items_index,
         );
         assert!(filters.match_base_type);
-        assert_eq!(filters.rarity_filter.as_deref(), Some("nonunique"));
+        assert_eq!(filters.rarity_filter.as_deref(), Some("normal"));
         assert_eq!(filters.min_quality, Some(23));
         assert_eq!(filters.min_item_level, Some(82));
         assert_eq!(payload["query"]["type"], "Brigand Mask");
@@ -512,6 +512,37 @@ fn smart_default_filters_and_payloads_cover_all_6_gameplay_buckets() {
             );
         }
     }
+}
+
+#[test]
+fn ordinary_bases_include_available_properties_and_each_equipment_rarity_is_explicit() {
+    let (fixtures, matcher, items) = load_corpus();
+    for sockets in ["Sockets: S", "Augment Sockets: 1", "Rune Sockets: 1"] {
+        let clip = format!(
+            "Item Class: Helmets\nRarity: Normal\nSuperior Brigand Mask\n--------\nQuality: +12%\n--------\n{sockets}\n--------\nItem Level: 64"
+        );
+        let (_, filters, payload) = parse_and_prepare(&clip, &matcher, &items);
+        let query = &payload["query"];
+        assert_eq!(query["type"], "Brigand Mask");
+        assert!(query.get("name").is_none());
+        assert!(filters.match_base_type);
+        let types = &query["filters"]["type_filters"]["filters"];
+        assert_eq!(types["rarity"]["option"], "normal");
+        assert_eq!(types["ilvl"]["min"], 64);
+        assert_eq!(types["quality"]["min"], 12);
+        assert_eq!(query["filters"]["equipment_filters"]["filters"]["rune_sockets"]["min"], 1);
+    }
+    for (id, rarity) in [("arm_02_helmet", "rare"), ("uniq_01_ingenuity", "unique")] {
+        let clip = &fixtures.iter().find(|fx| fx.id == id).unwrap().clipboard;
+        let (_, _, payload) = parse_and_prepare(clip, &matcher, &items);
+        assert_eq!(payload["query"]["filters"]["type_filters"]["filters"]["rarity"]["option"], rarity);
+    }
+    let (_, _, magic) = parse_and_prepare(
+        "Item Class: Helmets\nRarity: Magic\nBrigand Mask of the Bear\n--------\nItem Level: 64",
+        &matcher,
+        &items,
+    );
+    assert_eq!(magic["query"]["filters"]["type_filters"]["filters"]["rarity"]["option"], "magic");
 }
 
 #[test]

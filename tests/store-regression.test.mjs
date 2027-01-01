@@ -117,6 +117,83 @@ test("Exact and Broad isolate support sockets and retain exceptional crafting bo
   }
 });
 
+test("white equipment uses Crafting Base for the first search, including ordinary quality, sockets and level", async () => {
+  const result = quick("craft_03_exceptional_base");
+  result.parsedItem = parser.parseFullPoe2ClipboardText(
+    "Item Class: Helmets\nRarity: Normal\nSuperior Brigand Mask\n--------\nQuality: +12%\n--------\nSockets: S\n--------\nItem Level: 64",
+  );
+  Object.assign(result.suggestedFilters, {
+    minEvasion: 200, minEnergyShield: 62, rarityFilter: "nonunique", listedAge: "1day",
+  });
+  const { state, searches } = priceStore(() => result);
+  for (const autoSelectEnabled of [true, false]) {
+    result.autoSelectEnabled = autoSelectEnabled;
+    const count = searches.length;
+    await state().parseAndCheck("A", result.parsedItem.rawText);
+    assert.equal(searches.length, count + 1);
+    assert.equal(state().activePreset, "crafting_base");
+    const { filters } = searches.at(-1);
+    assert.equal(filters.matchBaseType, true);
+    assert.equal(filters.rarityFilter, "normal");
+    assert.equal(filters.minItemLevel, 64);
+    assert.equal(filters.minQuality, 12);
+    assert.equal(filters.minSockets, 1);
+    assert.equal(filters.minEvasion, null);
+    assert.equal(filters.minEnergyShield, null);
+    assert.equal(filters.fractured, "any");
+    await state().applyPreset("A", "crafting_base");
+    assert.deepEqual(searches.at(-1).filters, filters);
+  }
+});
+
+test("Crafting Base matches actual rarity, original fractured rolls and available base properties", async () => {
+  const result = quick("craft_01_fractured");
+  const idx = result.parsedItem.mods.findIndex(m => m.group === "fractured");
+  const row = { sourceModIndex:idx, statId:"fractured.stat_3278136794", explicitStatId:"explicit.stat_3278136794",
+    useExplicitStat:true, enabled:false, valueCapability:"numeric", min:49, max:null };
+  result.suggestedFilters.mods = [row, { sourceModIndex:idx + 1, statId:"explicit.stat_2", enabled:true }];
+  result.suggestedFilters.combinedMods = [{ id:"merge", statEntries:[{ id:"a" }], enabled:true,
+    memberModIndices:[idx,idx + 1], mode:"weight", isSameStatMerge:true, singleStatId:"explicit.stat_1" }];
+  result.suggestedFilters.minDps = 150;
+  result.autoSelectEnabled = true;
+  result.supportedMiscFilters = ["fractured_item"];
+  const { state, searches } = priceStore(() => result);
+  await state().parseAndCheck("A", "staff", false);
+  assert.equal(state().activePreset, "broad_10");
+  await state().applyPreset("A", "crafting_base");
+  const { filters } = searches.at(-1);
+  assert.equal(filters.rarityFilter, "rare");
+  assert.equal(filters.minItemLevel, 80);
+  assert.equal(filters.minSockets, 2);
+  assert.equal(filters.minQuality, null);
+  assert.equal(filters.minDps, null);
+  assert.equal(filters.fractured, "yes");
+  assert.deepEqual(filters.mods.filter(m => m.enabled), [{ ...row, useExplicitStat:false, enabled:true, min:58 }]);
+  assert.equal(filters.combinedMods[0].enabled, false);
+  assert.equal(state().initialSuggestedFilters.mods[0].useExplicitStat, true);
+
+  result.supportedMiscFilters = [];
+  result.parsedItem.mods[idx].negated = true;
+  result.parsedItem.mods[idx].primaryValue = -12;
+  await state().parseAndCheck("A", "staff", false);
+  await state().applyPreset("A", "crafting_base");
+  assert.equal(state().filters.fractured, "any");
+  assert.equal(state().filters.mods[0].max, -12);
+  assert.equal(state().filters.mods[0].min, null);
+
+  for (const rarity of ["Magic", "Unique"]) {
+    const item = quick("uniq_01_ingenuity");
+    Object.assign(item.parsedItem, { rarity, quality:15, itemLevel:null, sockets:null });
+    const store = priceStore(() => item);
+    await store.state().parseAndCheck("A", rarity, false);
+    await store.state().applyPreset("A", "crafting_base");
+    assert.equal(store.state().filters.rarityFilter, rarity.toLowerCase());
+    assert.equal(store.state().filters.minQuality, 15);
+    assert.equal(store.state().filters.minItemLevel, null);
+    assert.equal(store.state().filters.minSockets, null);
+  }
+});
+
 test("unsigned weighted rows preserve intent & bounds without destructive coercion; opt-in Count relaxes cleanly", async () => {
   const result = quick("acc_01_breach_ring");
   const row = {
@@ -208,7 +285,9 @@ function loadPriceCheckPopup(usePriceCheckStore, renderElement) {
 function mountPriceCheckPopup(t, usePriceCheckStore) {
   let pasteVisible = false;
   let advisorMounts = 0;
-  const PriceCheckPopup = loadPriceCheckPopup(usePriceCheckStore, (type) => {
+  let toggleScope;
+  const PriceCheckPopup = loadPriceCheckPopup(usePriceCheckStore, (type, props) => {
+    if (props?.className === "poe-match-mode") toggleScope = props.onClick;
     if (type?.$typeof === Symbol.for("react.lazy")) advisorMounts++;
     if (type === "textarea") pasteVisible = true;
     return null;
@@ -251,8 +330,28 @@ function mountPriceCheckPopup(t, usePriceCheckStore) {
     root.render(React.createElement(React.StrictMode, null, popup));
   });
   const dismiss = () => React.act(async () => root.render(null));
-  return { render, dismiss, lifecycle, advisorMounts: () => advisorMounts, sawPasteDrawer: () => pasteVisible };
+  return { render, dismiss, lifecycle, advisorMounts: () => advisorMounts, sawPasteDrawer: () => pasteVisible,
+    toggleScope: () => React.act(async () => toggleScope()) };
 }
+
+test("switching from Class to Base in the popup uses the same filters as the Crafting Base tab", async t => {
+  const item = quick("wep_02_spear_runed_q20");
+  Object.assign(item.suggestedFilters, { matchBaseType: false, minDps: 300 });
+  const { state, searches, usePriceCheckStore } = priceStore(() => item);
+  const popup = mountPriceCheckPopup(t, usePriceCheckStore);
+  await popup.render(item.parsedItem.rawText);
+  await popup.toggleScope();
+  assert.equal(state().activePreset, "crafting_base");
+  assert.equal(searches.length, 2);
+  const { filters } = searches.at(-1);
+  assert.equal(filters.matchBaseType, true);
+  assert.equal(filters.minDps, null);
+  assert.equal(filters.rarityFilter, "rare");
+  assert.equal(filters.minQuality, 20);
+  assert.equal(filters.minItemLevel, 78);
+  assert.equal(filters.minSockets, 2);
+  assert.equal(filters.corrupted, "yes");
+});
 
 test("StrictMode replays the Price Check mount without losing the initial item", async (t) => {
   const item = quick("acc_01_breach_ring");

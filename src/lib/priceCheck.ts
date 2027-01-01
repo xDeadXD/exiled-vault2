@@ -11,15 +11,16 @@ import {
   type ClientLocale,
 } from "@/lib/clipboardLocales";
 import {
-  computeRollPercentileTs,
   extractNumbers,
   finalizeUniqueFlavourAfterMatching,
   hasExtraAugmentSockets,
+  isNormalBase,
   isTabletUsageMod,
   isVaalUniqueName,
   isValueBearingBaseType,
   parseFullPoe2ClipboardText,
   pickMoreSpecificTradeCategory,
+  priceCheckRarity,
   rebuildRichMeta,
   relaxedBoundsForMod,
   type TsBaseInfo,
@@ -1673,7 +1674,7 @@ async function devQuickParseAndValue(
   const relaxPct = Math.min(50, Math.max(1, Math.round(appSettings.priceCheckBroadPercent ?? 5))) / 100;
   const baseFilters = buildDevSuggestedFilters(parsed, relaxPct);
   const couldValue = scoreItemDev(parsed, quickValuation, relaxPct);
-  const suggestedFilters = autoSelectEnabled
+  const suggestedFilters = autoSelectEnabled && !isNormalBase(parsed)
     ? applyCouldValueToFiltersTs(parsed, couldValue, baseFilters, relaxPct)
     : baseFilters;
   const waystoneDanger = detectDangerousWaystoneModsLocal(parsed);
@@ -1972,6 +1973,7 @@ export function annotateDevMods(
           text: comb,
           rawText: slice.map((x) => x.rawText).join("\n"),
           unscalable: slice.some((x) => Boolean(x.unscalable)),
+          sanctified: slice.some((x) => x.sanctified),
           rollRanges: mergedRanges,
           tags: mergedTags,
           affixKind: slice.find((x) => x.affixKind)?.affixKind ?? null,
@@ -1996,7 +1998,6 @@ export function annotateDevMods(
             capturedText: hit.capturedText,
             statOptions: hit.statOptions,
             ambiguousMatches: [],
-            rollPercentile: computeRollPercentileTs(hit.values, mergedRanges),
           });
         } else {
           merged.push({
@@ -2059,7 +2060,6 @@ export function annotateDevMods(
       m.capturedText = hit.capturedText;
       m.statOptions = hit.statOptions;
       m.ambiguousMatches = [];
-      m.rollPercentile = computeRollPercentileTs(m.values, m.rollRanges);
     } else if (outcome.kind === "ambiguous") {
       m.statId = null;
       m.matchedGroup = null;
@@ -2937,6 +2937,7 @@ export function buildDevSuggestedFilters(
   const isUnique = item.rarity === "Unique";
   const isWaystone = item.tradeCategory === "map.waystone";
   const isGem = item.rarity === "Gem";
+  const normalBase = isNormalBase(item);
   const extraSockets = hasExtraAugmentSockets(item);
   const exceptional = ["Normal", "Magic"].includes(item.rarity) && !item.corrupted && !item.twiceCorrupted &&
     (extraSockets || (item.quality ?? 0) > 20 || item.name.toLowerCase().startsWith("exceptional "));
@@ -2999,16 +3000,10 @@ export function buildDevSuggestedFilters(
 
   return {
     matchBaseType: exceptional || isValueBearingBaseType(item),
-    rarityFilter: exceptional ? "nonunique" :
-      isUnique && item.unidentified && !item.name.trim()
-        ? "unique"
-        : item.rarity === "Rare" && !isWaystone
-          ? "rare"
-          : item.rarity === "Magic" && item.unidentified && !isWaystone
-            ? "magic"
-            : null,
-    minItemLevel: exceptional && (item.itemLevel ?? 0) >= 81 ? item.itemLevel : null,
-    minQuality: (exceptional && (item.quality ?? 0) > 20) || (isGem && (item.quality ?? 0) >= 15)
+    rarityFilter: priceCheckRarity(item),
+    minItemLevel: (normalBase && (item.itemLevel ?? 0) > 0) || (exceptional && (item.itemLevel ?? 0) >= 81)
+      ? item.itemLevel : null,
+    minQuality: normalBase || (exceptional && (item.quality ?? 0) > 20) || (isGem && (item.quality ?? 0) >= 15)
       ? item.quality : null,
     minDps: null,
     minPdps: null,
@@ -3019,7 +3014,7 @@ export function buildDevSuggestedFilters(
     minRunicWard: null,
     minBlock: null,
     minSpirit: null,
-    minSockets: exceptional && extraSockets ? item.sockets : null,
+    minSockets: normalBase || (exceptional && extraSockets) ? item.sockets : null,
     minWaystoneTier: isWaystone ? item.waystoneStats?.tier ?? null : null,
     maxWaystoneTier: null,
     minWaystoneRevives: null,

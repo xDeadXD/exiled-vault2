@@ -1,7 +1,9 @@
 import { create } from "zustand";
 import {
   hasExtraAugmentSockets,
+  isNormalBase,
   isTabletUsageMod,
+  priceCheckRarity,
   rebuildRichMeta,
   isValueBearingBaseType,
   relaxFilterMax,
@@ -333,6 +335,46 @@ function clearNumericProperties(f: PriceCheckFilterState): PriceCheckFilterState
   };
 }
 
+function craftingBaseFilters(
+  item: ParsedPoe2Item,
+  template: PriceCheckFilterState,
+  supportedMisc?: string[],
+): PriceCheckFilterState {
+  const next = clearNumericProperties(template);
+  next.matchBaseType = true;
+  next.rarityFilter = priceCheckRarity(item);
+  next.minItemLevel = item.itemLevel != null && item.itemLevel > 0 ? item.itemLevel : null;
+  next.minQuality = item.quality;
+  next.minSockets = item.rarity === "Gem" ? null : item.sockets;
+  next.corrupted = item.corrupted || item.twiceCorrupted ? "yes" : "no";
+  next.twiceCorrupted = item.twiceCorrupted ? "yes" : "any";
+  next.identified = item.unidentified ? "no" : "any";
+
+  const hasFracture = item.fractured || item.mods.some(m => m.group === "fractured");
+  if (hasFracture && (!supportedMisc || supportedMisc.includes("fractured_item") || supportedMisc.includes("fractured"))) {
+    next.fractured = "yes";
+  }
+
+  // Keep the original fractured stat and roll, independent of Broad tolerance or merged totals.
+  const { modIdxToFilterIdx } = buildModIndexMaps(item, next.mods);
+  item.mods.forEach((mod, index) => {
+    if (mod.group !== "fractured") return;
+    const rowIndex = modIdxToFilterIdx.get(index);
+    if (rowIndex == null) return;
+    const row = next.mods[rowIndex];
+    if (!row?.statId.startsWith("fractured.")) return;
+    const capability = row.valueCapability ?? mod.valueCapability;
+    const value = capability === "presenceOnly" || capability === "optionOnly" ? null : mod.primaryValue;
+    next.mods[rowIndex] = {
+      ...row,
+      enabled: true,
+      useExplicitStat: false,
+      ...relaxedBoundsForMod(value, mod.negated, true, 0),
+    };
+  });
+  return next;
+}
+
 function applyScoredSelections(
   item: ParsedPoe2Item,
   signal: CouldValueSignal,
@@ -649,6 +691,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
       const savedMode = get().preferredSaleMode;
       const suggested = cloneFilters(quick.suggestedFilters);
       suggested.saleMode = savedMode;
+      const normalBase = isNormalBase(quick.parsedItem);
       if (
         (!suggested.combinedMods || suggested.combinedMods.length === 0) &&
         quick.couldValue.combinedMods?.length
@@ -700,8 +743,8 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
         selectedUnidentifiedUnique: null,
         unidentifiedSearchAny: false,
         initialSuggestedFilters: cloneFilters(suggested),
-        filters: suggested,
-        activePreset: quick.autoSelectEnabled ? "broad_10" : null,
+        filters: normalBase ? craftingBaseFilters(quick.parsedItem, suggested, quick.supportedMiscFilters) : suggested,
+        activePreset: normalBase ? "crafting_base" : quick.autoSelectEnabled ? "broad_10" : null,
         dirtyFilters: false,
         parsing: false,
         error: resolvedLocaleWarning,
@@ -761,6 +804,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
       activeLeague: league,
       ...(patch.saleMode ? { preferredSaleMode: patch.saleMode } : {}),
       filters: { ...cur, ...patch },
+      ...(patch.matchBaseType === false ? { activePreset: null } : {}),
       dirtyFilters: true,
     });
     await get().runSearch(league);
@@ -1230,80 +1274,10 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
     }
 
     if (preset === "crafting_base") {
-      const clean = clearNumericProperties(baseTemplate);
-      const { modIdxToFilterIdx } = buildModIndexMaps(
-        parsedItem,
-        clean.mods,
-      );
-
-      // Enable the single Fractured filter (`F`, fractured.stat_...) for every fractured mod
-      const fracturedFilterIndices = new Set<number>();
-      const beltExtraSlotIndices = new Set<number>();
-      parsedItem.mods.forEach((m, modIdx) => {
-        if (m.group === "fractured") {
-          const primaryIdx = modIdxToFilterIdx.get(modIdx);
-          if (primaryIdx !== undefined) fracturedFilterIndices.add(primaryIdx);
-        } else if (
-          parsedItem.tradeCategory === "accessory.belt" &&
-          m.group === "implicit" &&
-          m.text.toLowerCase().includes("charm slot") &&
-          (m.primaryValue ?? 0) >= 2
-        ) {
-          const fIdx = modIdxToFilterIdx.get(modIdx);
-          if (fIdx !== undefined) beltExtraSlotIndices.add(fIdx);
-        }
-      });
-
-      const hasFractured =
-        fracturedFilterIndices.size > 0 ||
-        parsedItem.mods.some((m) => m.group === "fractured");
-
-      const exceptionalQuality =
-        parsedItem.quality !== null && parsedItem.quality > 20 ? parsedItem.quality : null;
-      const exceptionalSockets = hasExtraAugmentSockets(parsedItem) ? parsedItem.sockets : null;
-
-      const nextMods = clean.mods.map((m, idx) => {
-        if (hasFractured && fracturedFilterIndices.has(idx)) {
-          return {
-            ...m,
-            enabled: true,
-            useExplicitStat: false,
-            max: null,
-          };
-        }
-        if (beltExtraSlotIndices.has(idx)) {
-          const modIdx = [...modIdxToFilterIdx.entries()].find(([, f]) => f === idx)?.[0];
-          const exactSlots = modIdx !== undefined ? parsedItem.mods[modIdx]?.primaryValue ?? m.min : m.min;
-          return {
-            ...m,
-            enabled: true,
-            min: exactSlots,
-            max: null,
-          };
-        }
-        return { ...m, enabled: false };
-      });
-
       set({
         activePreset: "crafting_base",
         dirtyFilters: true,
-        filters: {
-          ...clean,
-          matchBaseType: true,
-          rarityFilter: "nonunique",
-          minItemLevel: parsedItem.itemLevel,
-          minQuality: exceptionalQuality,
-          maxQuality: null,
-          minSockets: exceptionalSockets,
-          maxSockets: null,
-          corrupted: "no",
-          twiceCorrupted: "any",
-          fractured: hasFractured ? "yes" : "no",
-          identified: "any",
-          minUnidentifiedTier: null,
-          maxUnidentifiedTier: null,
-          mods: nextMods,
-        },
+        filters: craftingBaseFilters(parsedItem, baseTemplate, get().capabilities.supportedMiscFilters),
       });
       await get().runSearch(league);
     }
@@ -1330,7 +1304,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
     const nextFilters: PriceCheckFilterState = {
       ...cloneFilters(filters),
       matchBaseType: true,
-      rarityFilter: null,
+      rarityFilter: "unique",
       minItemLevel: null,
       maxItemLevel: null,
       identified: "no",

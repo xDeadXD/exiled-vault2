@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 
 use serde::Deserialize;
 
-use crate::clipboard::parser::ModRollRange;
+use crate::clipboard::parser::{compute_roll_percentile, ModRollRange};
 use crate::clipboard::{ParsedItemMod, ParsedPoe2Item};
 
 const POE2_MOD_LEVELS_JSON: &str = include_str!("../../../data/poe2_mod_levels.json");
@@ -210,6 +210,15 @@ impl ModLevelIndex {
         class_key: &str,
         mod_entry: &ParsedItemMod,
     ) -> Option<ResolvedModTier> {
+        self.resolve_mod_for_item(class_key, mod_entry, mod_entry.sanctified)
+    }
+
+    fn resolve_mod_for_item(
+        &self,
+        class_key: &str,
+        mod_entry: &ParsedItemMod,
+        sanctified: bool,
+    ) -> Option<ResolvedModTier> {
         // Never fabricate explicit affix tiers for replaceable runes, skills, or enchants
         if matches!(mod_entry.group.as_str(), "rune" | "enchant" | "skill" | "implicit") {
             return None;
@@ -233,14 +242,14 @@ impl ModLevelIndex {
             return None;
         }
 
-        // 1. Exact affix name match (from Ctrl+Alt+C) if available
-        let chosen = if let Some(ref name) = mod_entry.mod_name {
-            rows.iter()
-                .find(|r| r.n.eq_ignore_ascii_case(name.trim()))
-                .or_else(|| find_best_tier_by_values(rows, &mod_entry.values, mod_entry.tier))
-        } else {
-            find_best_tier_by_values(rows, &mod_entry.values, mod_entry.tier)
-        }?;
+        // A Sanctified value can cross into another tier. Prefer the copied affix and tier.
+        let named = mod_entry.mod_name.as_ref().and_then(|name| {
+            rows.iter().find(|r| r.n.eq_ignore_ascii_case(name.trim()))
+        });
+        let copied_tier = mod_entry.tier.filter(|_| sanctified);
+        let chosen = named
+            .or_else(|| copied_tier.and_then(|tier| rows.iter().find(|r| r.t == tier)))
+            .or_else(|| find_best_tier_by_values(rows, &mod_entry.values, mod_entry.tier))?;
 
         let roll_ranges: Vec<ModRollRange> = chosen
             .r
@@ -250,7 +259,7 @@ impl ModLevelIndex {
                 max: pair[1],
             })
             .collect();
-        let roll_percentile = compute_tier_roll_percentile(&mod_entry.values, &roll_ranges);
+        let roll_percentile = compute_roll_percentile(&mod_entry.values, &roll_ranges, sanctified);
         let affix_kind = if chosen.k == "P" {
             "Prefix".to_string()
         } else {
@@ -343,23 +352,7 @@ fn tier_distance(row: &ModLevelTierRow, values: &[f64]) -> f64 {
 }
 
 pub fn compute_tier_roll_percentile(values: &[f64], ranges: &[ModRollRange]) -> Option<f64> {
-    if values.is_empty() || ranges.is_empty() {
-        return None;
-    }
-    let count = values.len().min(ranges.len());
-    let mut sum = 0.0;
-    for i in 0..count {
-        let lo = ranges[i].min;
-        let hi = ranges[i].max;
-        let v = values[i].abs();
-        let pct = if (hi - lo).abs() < 1e-6 {
-            100.0
-        } else {
-            ((v - lo) / (hi - lo) * 100.0).clamp(0.0, 100.0)
-        };
-        sum += pct;
-    }
-    Some(((sum / count as f64) * 10.0).round() / 10.0)
+    compute_roll_percentile(values, ranges, false)
 }
 
 /// Annotates every eligible modifier on a parsed PoE 2 item with verified PoE 2 Tier,
@@ -377,7 +370,8 @@ pub fn annotate_item_mod_levels(item: &mut ParsedPoe2Item) {
     let idx = get_mod_level_index();
 
     for m in &mut item.mods {
-        let Some(resolved) = idx.resolve_mod(class_key, m) else {
+        let sanctified = item.tooltip_state.sanctified || m.sanctified;
+        let Some(resolved) = idx.resolve_mod_for_item(class_key, m, sanctified) else {
             continue;
         };
         if m.tier.is_none() {
@@ -393,12 +387,11 @@ pub fn annotate_item_mod_levels(item: &mut ParsedPoe2Item) {
         if m.affix_kind.is_none() {
             m.affix_kind = Some(resolved.affix_kind);
         }
-        if m.roll_ranges.is_empty() && !resolved.roll_ranges.is_empty() {
+        if m.roll_ranges.is_empty() {
             m.roll_ranges = resolved.roll_ranges;
-        }
-        if m.roll_percentile.is_none() {
-            m.roll_percentile = compute_tier_roll_percentile(&m.values, &m.roll_ranges)
-                .or(resolved.roll_percentile);
+            m.roll_percentile = resolved.roll_percentile;
+        } else if m.roll_percentile.is_none() {
+            m.roll_percentile = compute_roll_percentile(&m.values, &m.roll_ranges, sanctified);
         }
     }
 }

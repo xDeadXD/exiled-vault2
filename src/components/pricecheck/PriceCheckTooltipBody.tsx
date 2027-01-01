@@ -199,8 +199,28 @@ export function PriceCheckTooltipBody({ item, filters, properties, league, score
   const folded = new Set(merges.flatMap(c => c.memberModIndices));
   const cross = new Set(merges.filter(c => !c.isSameStatMerge).flatMap(c => c.memberModIndices));
   let hidden = 0;
+  const combined: ReactNode[] = [];
+  const mergedAffixes = new Map<number, ReactNode>();
+  for (const c of merges) {
+    const covered = c.isSameStatMerge && c.memberModIndices.length > 0 && c.memberModIndices.every(i => cross.has(i));
+    if (!c.enabled && (crafting || covered)) {
+      hidden++;
+      if (!showHidden) continue;
+    }
+    // Repeated rolls of one stat share an editable line at the explicit modifier's position.
+    // Named totals such as Total Elemental Resistance stay below More Filters.
+    if (c.family === "same_stat_merge") {
+      const anchor = c.memberModIndices.find(i => item.mods[i]?.group === "explicit") ?? c.memberModIndices[0];
+      const sources = [anchor, ...c.memberModIndices.filter(i => i !== anchor)].map(i => item.mods[i]).filter(Boolean);
+      mergedAffixes.set(anchor, total(c, sources));
+    } else {
+      combined.push(total(c));
+    }
+  }
 
-  for (const { mod, index, color, tag, section } of orderedModifiers(item.mods)) {
+  for (const { mod, index, section } of orderedModifiers(item.mods)) {
+    const merged = mergedAffixes.get(index);
+    if (merged) groups.affixes.push(merged);
     const i = indices.get(index) ?? -1;
     const filter = filters.mods[i];
     const detail = score.get(index);
@@ -231,7 +251,7 @@ export function PriceCheckTooltipBody({ item, filters, properties, league, score
     }) : alternatives.length > 1 && !choices ? () => state.toggleAmbiguousMatchEither(index, alternatives) : undefined;
     const severity = danger.get(index)?.severity;
     groups[grant ? "skills" : section].push(<Fragment key={index}>
-      <Line active={enabled} tag={tag} label={mod.text} color={color} toggle={toggle}
+      <Line active={enabled} modifiers={[mod]} label={mod.text} toggle={toggle}
         title={!toggle && !choices ? "No matching Trade filter" : undefined}
         danger={severity === "Deadly" || severity === "Caution" ? severity : undefined}
         hover={{ mod, scoreDetail: detail, autoSelected: detail?.autoSelected }} onHover={onHover}>
@@ -270,18 +290,19 @@ export function PriceCheckTooltipBody({ item, filters, properties, league, score
   }
   skills.forEach(skill => requirements.push(<div key={skill} className="text-[#8888FF]">{skill}</div>));
 
-  function total(c: CombinedModFilter) {
+  function total(c: CombinedModFilter, sources?: ParsedPoe2Item["mods"]) {
     const count = c.mode === "count";
     const direct = c.pseudoStatId || (c.isSameStatMerge && c.singleStatId);
     const modeChoice = !direct && c.statEntries.length > 0;
-    const member = item.mods[c.memberModIndices[0]];
+    const member = sources?.[0] ?? item.mods[c.memberModIndices[0]];
     const merged = c.isSameStatMerge ? rollSpan(c.label, member?.rollTarget) : null;
     const embeddedTotal = c.isSameStatMerge && /\d/.test(c.label);
     const unit = c.family === "ele_res" || c.label === "Total Item Rarity" ? "%" : "";
     const entries = Math.max(1, new Set(c.statEntries.map(s => s.id.trim()).filter(Boolean)).size);
     const update = (patch: Partial<CombinedModFilter>, delay?: number | null) => state.updateCombinedMod(c.id, patch, delay);
     return <Fragment key={c.id}>
-      <Line label={c.label} color="#D5C4A1" active={c.enabled} onHover={onHover} hover={{ combined: c }}
+      <Line label={c.label} modifiers={sources} color="#D5C4A1"
+        active={c.enabled} onHover={onHover} hover={{ combined: c }}
         toggle={() => update({ enabled: !c.enabled, ...(!c.enabled && !count && c.min == null && c.max == null ? { min: c.totalValue } : {}) })}>
         {c.enabled && !count ? <>{merged ? merged.before : c.label + ": "}
           <InlineRollBox id={`total:${c.id}:sum`} label={c.label} bounds={c} league={league}
@@ -304,14 +325,6 @@ export function PriceCheckTooltipBody({ item, filters, properties, league, score
           commit={({ min }, delay) => update({ perStatMin: min }, delay)} />
       </div>}
     </Fragment>;
-  }
-  const combined: ReactNode[] = [];
-  for (const c of merges) {
-    if (!c.enabled && (crafting || (c.isSameStatMerge && c.memberModIndices.length && c.memberModIndices.every(i => cross.has(i))))) {
-      hidden++;
-      if (!showHidden) continue;
-    }
-    combined.push(total(c));
   }
   for (const line of item.veiledLines ?? []) {
     groups.affixes.push(<div key={line} className="text-[#60C060]">{line}</div>);

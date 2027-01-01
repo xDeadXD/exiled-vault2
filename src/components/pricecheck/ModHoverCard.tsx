@@ -1,5 +1,6 @@
 import { PoePlate, type PoePlateTone } from "@/components/poe2";
 import { createPortal } from "react-dom";
+import { modifierAppearance, rollColor } from "@/lib/priceCheckTooltip";
 import type { CombinedModFilter, ModScoreDetail, ParsedItemMod } from "@/types/app";
 
 export interface ModHoverAnchor {
@@ -181,10 +182,7 @@ export function ModHoverCard({ anchor }: ModHoverCardProps) {
         (() => {
           const grp = groupLabel(mod);
           const rangeText = formatRangeText(mod);
-          const pct =
-            typeof mod.rollPercentile === "number" && Number.isFinite(mod.rollPercentile)
-              ? Math.round(mod.rollPercentile)
-              : null;
+          const { affixColor, color, rollPercent: pct } = modifierAppearance(mod);
           const isTopTier = mod.tier !== null && mod.tier !== undefined && mod.tier <= 2;
           const reason =
             anchor.scoreDetail?.reason ||
@@ -197,7 +195,7 @@ export function ModHoverCard({ anchor }: ModHoverCardProps) {
               {/* Affix and tier */}
               <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <div className="flex items-center gap-1.5">
-                  <PoePlate tone={grp.tone}>{grp.text}</PoePlate>
+                  <PoePlate tone={grp.tone} style={{ color: affixColor }}>{grp.text}</PoePlate>
                   {mod.modName && (
                     <span className="font-poe truncate text-[12px] text-[#EDE5D5]">
                       "{mod.modName}"
@@ -206,7 +204,7 @@ export function ModHoverCard({ anchor }: ModHoverCardProps) {
                 </div>
 
                 {mod.tier !== null && mod.tier !== undefined && (
-                  <PoePlate tone={mod.tier === 1 ? "rare" : isTopTier ? "gold" : "iron"}>
+                  <PoePlate tone={mod.tier === 1 ? "rare" : isTopTier ? "gold" : "iron"} style={{ color: affixColor }}>
                     Tier {mod.tier}
                     {mod.maxTier ? ` / ${mod.maxTier}` : ""}
                   </PoePlate>
@@ -214,10 +212,10 @@ export function ModHoverCard({ anchor }: ModHoverCardProps) {
               </div>
 
               {/* Mod text */}
-              <div className="font-poe text-[12.5px] leading-snug text-[#EDE5D5]">{mod.text}</div>
+              <div className="font-poe text-[12.5px] leading-snug" style={{ color }}>{mod.text}</div>
 
               {/* Mod Level & Roll Range Grid */}
-              {(mod.modLevel || rangeText) && (
+              {(mod.modLevel || rangeText || pct !== null) && (
                 <div className="flex flex-col gap-1.5 poe-inset border border-[#28231D] bg-[#191612] px-2 py-1.5 text-[11px]">
                   {mod.modLevel && (
                     <div className="flex items-center justify-between">
@@ -234,32 +232,13 @@ export function ModHoverCard({ anchor }: ModHoverCardProps) {
                     </div>
                   )}
                   {pct !== null && (
-                    <div className="mt-0.5 flex flex-col gap-1">
+                    <div className="mt-0.5 flex flex-col gap-1" style={{ color: rollColor }}>
                       <div className="flex items-center justify-between text-[10px]">
                         <span className="text-[#857C6E]">Roll Quality</span>
-                        <span
-                          className={`font-semibold tabular-nums ${
-                            pct >= 80
-                              ? "text-[#74DF84]"
-                              : pct >= 45
-                                ? "text-[#DFC38E]"
-                                : "text-[#C5BCB0]"
-                          }`}
-                        >
-                          {pct}%
-                        </span>
+                        <span className="font-semibold tabular-nums">{pct}%</span>
                       </div>
                       <div className="h-1.5 w-full overflow-hidden bg-[#2A251F]">
-                        <div
-                          style={{ width: `${Math.max(4, Math.min(100, pct))}%` }}
-                          className={`h-full ${
-                            pct >= 80
-                              ? "bg-gradient-to-r from-[#45A857] to-[#74DF84]"
-                              : pct >= 45
-                                ? "bg-gradient-to-r from-[#8C703E] to-[#DFC38E]"
-                                : "bg-[#6E6356]"
-                          }`}
-                        />
+                        <div className="h-full bg-current" style={{ width: `${Math.min(pct, 100)}%` }} />
                       </div>
                     </div>
                   )}

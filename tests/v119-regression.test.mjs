@@ -37,14 +37,16 @@ const assets = load("lib/assets", {
   "@/lib/classArt": { POE2_ACT_MAP_BACKGROUNDS: {} },
   "@/lib/tauri": tauri,
 });
+const families = load("lib/tradeStatFamilies", {
+  "../../data/trade_stat_families.json": { default: json("data/trade_stat_families.json") },
+});
+const scorer = load("lib/modScorer", { "@/lib/clipboardParser": parser, "@/lib/tradeStatFamilies": families });
 const price = load("lib/priceCheck", {
   "../../data/unique_icon_urls_poe2.json": { default: json("data/unique_icon_urls_poe2.json") },
   "@/lib/assets": assets, "@/lib/clipboardLocales": locales, "@/lib/clipboardParser": parser,
-  "@/lib/modScorer": {}, "@/lib/slice6": {}, "@/lib/tauri": tauri,
+  "@/lib/modScorer": scorer, "@/lib/slice6": {}, "@/lib/tauri": tauri,
   "@/lib/tradePrefs": { loadSavedSaleMode: () => "available" },
-  "@/lib/tradeStatFamilies": load("lib/tradeStatFamilies", {
-    "../../data/trade_stat_families.json": { default: json("data/trade_stat_families.json") },
-  }), "@/store/useAppStore": {}, "@/store/useEconomyStore": {},
+  "@/lib/tradeStatFamilies": families, "@/store/useAppStore": {}, "@/store/useEconomyStore": {},
 });
 const frames = load("components/items/PoEItemNameplate.tsx", { "@/lib/assets": assets });
 
@@ -161,6 +163,32 @@ test("catalog target ordinals retain fixed numbers, midpoint damage and non-edit
   assert.equal(bonded[0].color, "#C7C0A5");
 });
 
+test("white base searches include ordinary augment sockets, level and quality, and all gear filters its own rarity", () => {
+  const queryFor = text => {
+    const item = parser.parseFullPoe2ClipboardText(text);
+    const filters = price.buildDevSuggestedFilters(item);
+    return JSON.parse(price.buildPriceCheckTradeJson(item, filters)).query;
+  };
+  for (const sockets of ["Sockets: S", "Augment Sockets: 1", "Rune Sockets: 1"]) {
+    const query = queryFor(`Item Class: Helmets\nRarity: Normal\nSuperior Brigand Mask\n--------\nQuality: +12%\n--------\n${sockets}\n--------\nItem Level: 64`);
+    assert.equal(query.type, "Brigand Mask");
+    assert.equal(query.name, undefined);
+    assert.deepEqual(query.filters.type_filters.filters, {
+      rarity:{ option:"normal" }, ilvl:{ min:64 }, quality:{ min:12 },
+    });
+    assert.deepEqual(query.filters.equipment_filters.filters, { rune_sockets:{ min:1 } });
+  }
+  const plain = queryFor("Item Class: Helmets\nRarity: Normal\nBrigand Mask\n--------\nItem Level: 41");
+  assert.deepEqual(plain.filters.type_filters.filters, { rarity:{ option:"normal" }, ilvl:{ min:41 } });
+  assert.equal(plain.filters.equipment_filters, undefined);
+  const magic = queryFor("Item Class: Helmets\nRarity: Magic\nBrigand Mask of the Bear\n--------\nItem Level: 64");
+  assert.equal(magic.filters.type_filters.filters.rarity.option, "magic");
+  for (const [name, rarity] of [["Gale Flight","rare"], ["Soul Tether","unique"]]) {
+    const query = queryFor(data.cases.find(c => c.clipboard.includes(name)).clipboard);
+    assert.equal(query.filters.type_filters.filters.rarity.option, rarity);
+  }
+});
+
 test("zero, max-only, status schema, disabled export and typed options survive payload construction", () => {
   const item = parser.parseFullPoe2ClipboardText(data.cases.find(c => c.clipboard.includes("Fireball")).clipboard);
   const f = { ...price.buildDevSuggestedFilters(item), minGemLevel:null, maxGemLevel:19, minGemSockets:0, maxGemSockets:0,
@@ -237,13 +265,122 @@ const body = load("components/pricecheck/PriceCheckTooltipBody.tsx", {
   "@/components/ui/FlatSelect": { FlatSelect:({ariaLabel}) => React.createElement("button", null, ariaLabel) },
   "@/lib/clipboardParser": parser, "@/lib/clipboardLocales": locales, "@/lib/priceCheckTooltip": view,
   "./InlineRollBox":load("components/pricecheck/InlineRollBox.tsx", { ...uiDeps, "@/lib/inlineRoll":roll }),
-  "./TooltipFilterLine":load("components/pricecheck/TooltipFilterLine.tsx",uiDeps),
+  "./TooltipFilterLine":load("components/pricecheck/TooltipFilterLine.tsx", { ...uiDeps, "@/lib/priceCheckTooltip": view }),
 });
 function tooltip(item, filters, properties = [], showHidden = false) {
   return render(React.createElement(body.PriceCheckTooltipBody, {
     item, filters, properties, league:"Standard", showHidden, score:new Map(), danger:new Map(),
   }));
 }
+
+test("price check keeps affix tiers and original roll percentages visible independently of filters", () => {
+  const parse = name => parser.parseFullPoe2ClipboardText(data.cases.find(c => c.clipboard.includes(name)).clipboard);
+  const bow = parse("Gale Flight");
+  const prefix = bow.mods.find(m => m.affixKind === "Prefix");
+  const sourceModIndex = bow.mods.indexOf(prefix);
+  const filter = { sourceModIndex, statId:"explicit.stat_1", enabled:false, min:10, max:null };
+  const label = /<span class="poe-roll-tag" style="color:#C17BE9">58%<\/span><span class="poe-line-text">Adds 18 to 29 Fire Damage<\/span><span class="poe-line-end"><span class="poe-tier-tag" style="color:#E8787C">P2<\/span>/;
+  const unfiltered = tooltip(bow, { mods:[] });
+  assert.match(unfiltered, label);
+  assert.match(unfiltered, /data-modifier="rune" style="color:#B4B4FF"/);
+  assert.match(unfiltered, /data-modifier="rune" style="color:#B8DAF1"/);
+  assert.match(tooltip(bow, { mods:[filter] }), label);
+  assert.match(tooltip(bow, { mods:[{ ...filter, enabled:true }] }), label);
+
+  const spear = tooltip(parse("Golem Edge"), { mods:[] });
+  assert.equal((spear.match(/<span class="poe-tier-tag" style="color:#7CAFF4">S1<\/span>/g) ?? []).length, 3);
+  assert.doesNotMatch(spear, /#C17BE9/);
+  const belt = tooltip(parse("Soul Tether"), { mods:[] });
+  assert.match(belt, /<span class="poe-roll-tag" style="color:#C17BE9">90%<\/span>/);
+  assert.doesNotMatch(belt, /#E8787C|#7CAFF4/);
+});
+
+test("merged armour lines stay with explicit modifiers while elemental resistance stays below More Filters", () => {
+  const item = parser.parseFullPoe2ClipboardText([
+    "Item Class: Body Armours", "Rarity: Rare", "Doom Carapace", "Iron Cuirass", "--------",
+    "Item Level: 82", "--------", "+16% of Armour also applies to Elemental Damage (rune)", "--------",
+    "81% increased Armour", "50% increased Armour", "+50% of Armour also applies to Elemental Damage",
+    "+249 to Armour", "+100 to Armour", "+31 to Strength", "+35% to Fire Resistance", "--------", "Corrupted",
+  ].join("\n"));
+  const ids = [1,2,2,1,3,3,4,5];
+  item.mods.forEach((m,i) => Object.assign(m, {
+    statId:m.group + ".stat_" + ids[i], valueCapability:"numeric",
+    rollTarget:{ kind:"single", firstToken:0, lastToken:0 },
+  }));
+  Object.assign(item.mods[1], { affixKind:"Prefix", tier:1, rollPercentile:75 });
+  Object.assign(item.mods[2], { affixKind:"Prefix", tier:3, rollPercentile:40 });
+  const { combinedMods } = scorer.scoreItemDev(item, null);
+  const filters = { mods:[], combinedMods };
+  for (const row of combinedMods) {
+    row.enabled = row.totalValue !== 66;
+    row.min = row.totalValue;
+  }
+  const html = tooltip(item, filters);
+  const blocks = html.split("<hr/>");
+  const affixes = blocks.find(b => b.includes("+31 to Strength"));
+  assert.ok(affixes);
+  for (const label of ["131% increased Armour", "+66% of Armour also applies to Elemental Damage", "+349 to Armour"]) {
+    assert.ok(affixes.includes('aria-label="' + label + '"'), label);
+  }
+  assert.match(affixes, /data-modifier="explicit" style="color:#8888FF"/);
+  assert.match(affixes, /75%.*40%.*value="131".*P1.*P3/);
+  assert.match(affixes, />Sum<\/button>/);
+  assert.match(affixes, /value="349"/);
+  assert.equal((affixes.match(/<input /g) ?? []).length, 2);
+  assert.ok(html.indexOf(affixes) < html.indexOf("Corrupted"));
+  const summary = html.split("</details>")[1];
+  assert.doesNotMatch(summary, /Armour/);
+  assert.match(summary, /Total Elemental Resistance/);
+  assert.match(summary, /Show 7 Hidden Mods/);
+  const expanded = tooltip(item, filters, [], true);
+  assert.match(expanded, /81% increased Armour/);
+  assert.doesNotMatch(expanded.split("</details>")[1], /Armour/);
+});
+
+test("Sanctified roll quality survives matching and renders above 100% on the item and hover card", () => {
+  const { ModHoverCard } = load("components/pricecheck/ModHoverCard.tsx", {
+    "@/components/poe2": { PoePlate: "span" }, "@/lib/priceCheckTooltip": view,
+    "react-dom": { createPortal: child => child },
+  });
+  const previous = { window:globalThis.window, document:globalThis.document };
+  try {
+    globalThis.window = { innerWidth:1200, innerHeight:800 };
+    globalThis.document = { body:{} };
+    for (const { clipboard, template, percent } of data.rollQuality) {
+      const item = parser.parseFullPoe2ClipboardText(clipboard);
+      assert.equal(item.mods[0].rollPercentile, percent, clipboard);
+      const stats = price.compileDevStatsIndex({ result:[{ id:"explicit", entries:[{ id:"explicit.stat_1", text:template }] }] });
+      price.annotateDevMods(item, stats, "en");
+      const mod = item.mods[0];
+      assert.ok(mod.statId);
+      assert.equal(mod.rollPercentile, percent);
+      assert.ok(tooltip(item, { mods:[] }).includes('class="poe-roll-tag" style="color:#C17BE9">' + percent + '%</span>'));
+      const anchor = { mod, rect:{ left:350, right:600, top:200 } };
+      const card = render(React.createElement(ModHoverCard, { anchor }));
+      assert.match(card, /Roll Quality/);
+      assert.ok(card.includes(">" + percent + "%</span>"));
+      assert.match(card, /style="width:100%"/);
+    }
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    }
+  }
+});
+
+test("roll labels preserve real zero and perfect rolls and omit fixed or unknown ones", () => {
+  const mod = { group:"explicit", text:"+3 to Level of all Melee Skills", affixKind:"Suffix", tier:2 };
+  const range = [{ min:1, max:3 }];
+  for (const [rollPercentile, expected] of [[0,0], [99.8,100], [100,100], [null,null], [NaN,null], [Infinity,null], [-1,null]]) {
+    const row = view.modifierAppearance({ ...mod, rollRanges:range, rollPercentile });
+    assert.equal(row.tag, "S2");
+    assert.equal(row.rollPercent, expected);
+  }
+  const fixed = view.modifierAppearance({ ...mod, rollRanges:[{ min:3, max:3 }], rollPercentile:100 });
+  assert.equal(fixed.rollPercent, null);
+  assert.equal(fixed.tag, "S2");
+});
 
 test("one editable value per selected source row and none on literals, hidden rows or inactive lines", () => {
   const item = parser.parseFullPoe2ClipboardText(data.cases[0].clipboard);
@@ -310,9 +447,12 @@ test("Regex renders seven independent property pairs including 0, with the dedic
   const nav = render(React.createElement(rail.LeftRail));
   assert.match(nav, /aria-label="Waystone Regex" aria-current="page".*?<\/button><button[^>]*aria-label="Trade &amp; Price Check Hub"/s);
   const icon = nav.match(/aria-label="Waystone Regex".*?<\/button>/s)[0];
-  assert.match(icon, /<svg [^>]*width="18" height="18"[^>]*stroke="currentColor"/);
-  assert.match(icon, /lucide-regex/);
-  assert.match(controls, /<g transform="rotate/);
+  assert.match(icon, /<svg [^>]*width="20" height="20"[^>]*stroke="currentColor"/);
+  const carving = icon.match(/<g [^>]*>.*?<\/g>/s)?.[0];
+  assert.ok(carving && controls.includes(carving), "The rail and Regex panel share the Waystone design");
+  for (const [svg] of nav.replace(icon, "").matchAll(/<svg [^>]*>/g)) {
+    assert.match(svg, /width="18" height="18"/);
+  }
   assert.doesNotMatch(icon, /<img|<filter|<polygon/);
   assert.doesNotMatch(nav, /◆|divider/i);
   assert.match(read("src/App.tsx"), /case "waystone":[\s\S]*?<WaystoneRegexPanel/);

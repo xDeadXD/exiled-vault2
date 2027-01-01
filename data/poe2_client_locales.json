@@ -64,7 +64,9 @@
           "Stack Size"
         ],
         "socketsLabels": [
-          "Sockets"
+          "Sockets",
+          "Augment Sockets",
+          "Rune Sockets"
         ],
         "levelLabels": [
           "Level"

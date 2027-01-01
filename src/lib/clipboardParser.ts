@@ -174,6 +174,15 @@ export function hasExtraAugmentSockets(item: ParsedPoe2Item): boolean {
   return isThreeSocketMaxBase ? s >= 3 : s >= 2;
 }
 
+export function isNormalBase(item: ParsedPoe2Item): boolean {
+  return item.rarity === "Normal" && item.tradeCategory !== "map.waystone" && item.tradeCategory !== "map.tablet";
+}
+
+export function priceCheckRarity(item: ParsedPoe2Item): string | null {
+  return item.tradeCategory !== "map.waystone" && ["Normal", "Magic", "Rare", "Unique"].includes(item.rarity)
+    ? item.rarity.toLowerCase() : null;
+}
+
 /** Keep the base locked when it carries distinct market value. */
 export function isValueBearingBaseType(item: ParsedPoe2Item): boolean {
   const tc = (item.tradeCategory ?? "").toLowerCase();
@@ -1285,6 +1294,8 @@ function buildRichMeta(item: ParsedPoe2Item): RichItemMetadata {
   const desecratedMods: string[] = [];
 
   for (const m of item.mods) {
+    // Resolve the footer and any changes from stat matching before measuring the rolls.
+    m.rollPercentile = computeRollPercentileTs(m.values, m.rollRanges, tooltipState.sanctified);
     switch (m.group) {
       case "enchant":
         enchantMods.push(m.text);
@@ -1809,8 +1820,6 @@ function buildParsedModFromLine(
     values.length >= 2 && canonical.toLowerCase().includes(" to ")
       ? Math.round(((values[0] + values[1]) / 2) * 100) / 100
       : (values[0] ?? null);
-  const rollPercentile = computeRollPercentileTs(values, ranges);
-
   return {
     key: "",
     text: canonical,
@@ -1829,7 +1838,7 @@ function buildParsedModFromLine(
     values,
     primaryValue,
     rollRanges: ranges,
-    rollPercentile,
+    rollPercentile: null,
     statId: null,
     matchedGroup: null,
     matchProvenance: "unresolved",
@@ -1842,7 +1851,7 @@ function buildParsedModFromLine(
   };
 }
 
-export function computeRollPercentileTs(values: number[], ranges: ModRollRange[]): number | null {
+export function computeRollPercentileTs(values: number[], ranges: ModRollRange[], sanctified = false): number | null {
   if (values.length === 0 || ranges.length === 0) return null;
   const count = Math.min(values.length, ranges.length);
   let sum = 0;
@@ -1850,9 +1859,8 @@ export function computeRollPercentileTs(values: number[], ranges: ModRollRange[]
     const lo = Math.min(ranges[i].min, ranges[i].max);
     const hi = Math.max(ranges[i].min, ranges[i].max);
     const v = lo >= 0 && hi >= 0 ? Math.abs(values[i]) : values[i];
-    const pct =
-      Math.abs(hi - lo) < 1e-6 ? 100 : Math.max(0, Math.min(100, ((v - lo) / (hi - lo)) * 100));
-    sum += pct;
+    const pct = Math.abs(hi - lo) < 1e-6 ? 100 : Math.max(0, ((v - lo) / (hi - lo)) * 100);
+    sum += sanctified ? pct : Math.min(100, pct);
   }
   return Math.round((sum / count) * 10) / 10;
 }
@@ -2476,6 +2484,8 @@ function parseIntLeading(rest: string): number | null {
 }
 
 function countSockets(rest: string): number {
+  const value = rest.trim();
+  if (/^\+?\d+$/.test(value) && Number(value) <= 4294967295) return Number(value);
   return rest
     .trim()
     .split(/\s+/)

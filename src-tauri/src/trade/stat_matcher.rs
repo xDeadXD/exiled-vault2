@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use serde::Deserialize;
 
 use crate::clipboard::locales::{get_locale_profile, normalize_numeric_token, ClientLocale};
-use crate::clipboard::parser::{compute_roll_percentile, RollKind, RollTarget};
+use crate::clipboard::parser::{RollKind, RollTarget};
 use crate::clipboard::{
     ParsedItemMod, ParsedPoe2Item, StatAlternativeMatch, StatMatchProvenance, StatOptionEntry,
     StatValueCapability,
@@ -582,6 +582,7 @@ impl StatMatcher {
                 m.raw_text = combined_raw;
                 m.text = combined_text;
                 m.unscalable = slice.iter().any(|x| x.unscalable);
+                m.sanctified = slice.iter().any(|x| x.sanctified);
                 m.roll_ranges = slice
                     .iter()
                     .flat_map(|x| x.roll_ranges.iter().cloned())
@@ -1111,7 +1112,6 @@ fn apply_match_outcome_to_mod(m: &mut ParsedItemMod, outcome: StatMatchOutcome) 
             m.roll_target = hit.roll_target;
             m.values = hit.values;
             m.primary_value = hit.primary_value;
-            m.roll_percentile = compute_roll_percentile(&m.values, &m.roll_ranges);
             m.stat_id = Some(hit.stat_id);
             m.matched_group = Some(hit.matched_group);
             m.match_provenance = hit.match_provenance;

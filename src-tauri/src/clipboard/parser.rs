@@ -266,7 +266,7 @@ pub struct ParsedItemMod {
     /// Optional `Ctrl+Alt+C` or `poe2_mod_levels.json` roll ranges `(min, max)`.
     #[serde(default)]
     pub roll_ranges: Vec<ModRollRange>,
-    /// Optional roll percentile (`0.0..=100.0`) within the resolved tier range.
+    /// Roll quality relative to the tier range. Sanctified rolls can exceed 100%.
     #[serde(default)]
     pub roll_percentile: Option<f64>,
     /// Matched official PoE 2 `trade2/data/stats` ID (populated by `StatMatcher`).
@@ -383,6 +383,14 @@ impl ParsedPoe2Item {
     /// Rebuilds `rich_meta` cleanly from the item's finalized `mods`, `properties`, and `flavour_text`.
     pub fn rebuild_rich_metadata(&mut self) {
         self.refresh_tooltip();
+        // The Sanctified footer follows the modifiers. Matching can also change their numeric values.
+        for m in &mut self.mods {
+            m.roll_percentile = compute_roll_percentile(
+                &m.values,
+                &m.roll_ranges,
+                self.tooltip_state.sanctified,
+            );
+        }
         self.rich_meta = build_rich_metadata(self);
     }
 
@@ -2243,8 +2251,6 @@ fn build_parsed_mod_from_line(
         (None, None, None, None, Vec::new())
     };
 
-    let roll_percentile = compute_roll_percentile(&values, &roll_ranges);
-
     ParsedItemMod {
         key: String::new(),
         cultivated: decoration.cultivated || pending_header.is_some_and(|h| h.decoration.cultivated),
@@ -2265,7 +2271,7 @@ fn build_parsed_mod_from_line(
         values,
         primary_value,
         roll_ranges,
-        roll_percentile,
+        roll_percentile: None,
         stat_id: None,
         matched_group: None,
         match_provenance: StatMatchProvenance::Unresolved,
@@ -3051,7 +3057,11 @@ fn strip_augmented_tokens(val: &str, pack: &ClipboardLocalePack) -> String {
     out.trim().to_string()
 }
 
-pub(crate) fn compute_roll_percentile(values: &[f64], ranges: &[ModRollRange]) -> Option<f64> {
+pub(crate) fn compute_roll_percentile(
+    values: &[f64],
+    ranges: &[ModRollRange],
+    sanctified: bool,
+) -> Option<f64> {
     if values.is_empty() || ranges.is_empty() {
         return None;
     }
@@ -3068,9 +3078,9 @@ pub(crate) fn compute_roll_percentile(values: &[f64], ranges: &[ModRollRange]) -
         let pct = if (hi - lo).abs() < 1e-6 {
             100.0
         } else {
-            ((v - lo) / (hi - lo) * 100.0).clamp(0.0, 100.0)
+            ((v - lo) / (hi - lo) * 100.0).max(0.0)
         };
-        sum += pct;
+        sum += if sanctified { pct } else { pct.min(100.0) };
     }
     Some(((sum / count as f64) * 10.0).round() / 10.0)
 }
@@ -3372,6 +3382,9 @@ fn parse_stack_size(raw: &str) -> (i64, Option<i64>) {
 }
 
 fn count_poe2_sockets(rest: &str) -> u32 {
+    if let Ok(count) = rest.trim().parse::<u32>() {
+        return count;
+    }
     rest.split_whitespace()
         .filter(|tok| !tok.is_empty() && tok.chars().all(|c| c.is_ascii_alphabetic()))
         .count() as u32

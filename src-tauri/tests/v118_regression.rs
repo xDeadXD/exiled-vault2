@@ -87,6 +87,31 @@ fn load_v118_fixtures() -> (StatMatcher, TradeItemsIndex, serde_json::Value, Vec
 // ===========================================================================
 
 #[test]
+fn only_elemental_resistance_gets_a_single_modifier_summary() {
+    let (matcher, items_index, vectors, _) = load_v118_fixtures();
+    let mut ring = parse_full_poe2_item(
+        vectors["mixedRarityGoldRingClipboard"].as_str().unwrap(),
+        Some(&items_index as &dyn ItemBaseResolver),
+    )
+    .unwrap();
+    matcher.annotate_item(&mut ring);
+    // Keep one rarity roll alongside unrelated life and fire resistance rolls.
+    ring.mods.retain(|m| m.group == "explicit");
+    let filters = build_suggested_filters(&ring);
+    assert!(filters.mods.iter().any(|m| m.stat_id == "explicit.stat_3917489142"));
+    let signal = score_and_select_item_with_known_stats(&ring, None, Some(matcher.known_stat_ids()));
+    assert_eq!(signal.combined_mods.len(), 1);
+    let total = &signal.combined_mods[0];
+    assert_eq!(total.family, "ele_res");
+    assert_eq!(total.member_mod_indices.len(), 1);
+    assert_eq!(total.total_value, 38.0);
+
+    ring.mods.retain(|m| m.stat_id.as_deref() == Some("explicit.stat_3917489142"));
+    assert_eq!(ring.mods.len(), 1);
+    assert!(synthesize_same_stat_merges(&ring, 0.10).is_empty());
+}
+
+#[test]
 fn v118_s1_rarity_family_total_mixed_sources_suppressors_and_weight_overlap() {
     let (matcher, items_index, vectors, _) = load_v118_fixtures();
     let manifest = get_stat_family_manifest();

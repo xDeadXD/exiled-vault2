@@ -1,6 +1,7 @@
 //! Shared offline syntax probes for the tooltip and Trade2 query builders.
 use exile_vault_2_lib::clipboard::{is_tablet_usage_mod, parse_full_poe2_item, ClientLocale};
 use exile_vault_2_lib::db::{AppSettings, Database, DEFAULT_PRICE_CHECK_BROAD_PERCENT};
+use exile_vault_2_lib::trade::mod_levels::annotate_item_mod_levels;
 use exile_vault_2_lib::trade::mod_scorer::{
     apply_could_value_to_filters, score_and_select_item_with_known_stats_and_relax,
 };
@@ -68,6 +69,33 @@ fn final_flags_use_the_current_mod_list_and_preserve_footers() {
     let state = item.tooltip_state;
     assert!(state.sanctified);
     assert!(!state.fractured && !state.crafted && !state.desecrated);
+}
+
+#[test]
+fn sanctified_roll_quality_survives_matching_and_tier_lookup() {
+    for case in vectors()["rollQuality"].as_array().unwrap() {
+        let mut item = parse_full_poe2_item(case["clipboard"].as_str().unwrap(), None).unwrap();
+        let expected = case["percent"].as_f64();
+        assert_eq!(item.mods[0].roll_percentile, expected, "{case}");
+        let stats = json!({"result":[{"id":"explicit","entries":[{"id":"explicit.stat_1","text":case["template"]}]}]});
+        StatMatcher::from_json(&stats.to_string()).unwrap().annotate_item(&mut item);
+        assert!(item.mods[0].stat_id.is_some(), "{case}");
+        annotate_item_mod_levels(&mut item);
+        assert_eq!(item.mods[0].roll_percentile, expected, "{case}");
+    }
+
+    let raw = "Item Class: Rings\nRarity: Rare\nStorm Band\nBreach Ring\n--------\nItem Level: 82\n--------\n+34 to Strength\n--------\nSanctified";
+    let mut item = parse_full_poe2_item(raw, None).unwrap();
+    annotate_item_mod_levels(&mut item);
+    assert_eq!(item.mods[0].tier, Some(1));
+    assert_eq!(item.mods[0].roll_percentile, Some(150.0));
+
+    let tier_two = raw.replace("+34", "{ Suffix Modifier (Tier: 2) }\n+31");
+    let mut item = parse_full_poe2_item(&tier_two, None).unwrap();
+    annotate_item_mod_levels(&mut item);
+    assert_eq!(item.mods[0].tier, Some(2));
+    assert_eq!(item.mods[0].roll_ranges[0].max, 30.0);
+    assert_eq!(item.mods[0].roll_percentile, Some(150.0));
 }
 
 #[test]

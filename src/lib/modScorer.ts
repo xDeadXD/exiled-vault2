@@ -527,10 +527,10 @@ export function synthesizeSameStatMergesTs(
       for (const idx of touched) claimed.add(idx);
       continue;
     }
-    if (eligible.length === 0) continue;
+    // Count contributing item lines, not the number of possible Trade filters.
+    if (eligible.length < 2) continue;
 
     const totalValue = Math.round(eligible.reduce((acc, e) => acc + e.val, 0) * 100) / 100;
-    if (eligible.length === 1 && totalValue <= 0) continue;
 
     for (const e of eligible) claimed.add(e.idx);
 

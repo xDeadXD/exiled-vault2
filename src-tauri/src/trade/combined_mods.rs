@@ -974,7 +974,7 @@ fn synthesize_same_stat_merges_with_known_stats(
     let mut claimed_mod_indices: HashSet<usize> = HashSet::new();
 
     // 1. Verified multi-domain additive families from `data/trade_stat_families.json`
-    //    (e.g. `item_rarity`: `stat_3917489142`). Even a single eligible roll offers Total search.
+    //    Count contributing item lines, not the number of possible Trade filters.
     for fam in &get_stat_family_manifest().families {
         let mut has_suppressor = false;
         let mut has_unresolved_conflict = false;
@@ -1040,14 +1040,11 @@ fn synthesize_same_stat_merges_with_known_stats(
             }
             continue;
         }
-        if eligible.is_empty() {
+        if eligible.len() < 2 {
             continue;
         }
 
         let total_value = round2(eligible.iter().map(|(_, _, v)| *v).sum::<f64>());
-        if eligible.len() == 1 && total_value <= 0.0 {
-            continue;
-        }
 
         for &(idx, _, _) in &eligible {
             claimed_mod_indices.insert(idx);

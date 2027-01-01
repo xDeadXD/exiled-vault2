@@ -14,13 +14,32 @@ const styles: Record<string, [number, string, string]> = {
 };
 
 type DisplayMod = Pick<ParsedItemMod, "group" | "text"> & Partial<ParsedItemMod>;
+const affixColors = { Prefix: "#E8787C", Suffix: "#7CAFF4" };
+export const rollColor = "#C17BE9";
+
+function classifyModifier(mod: DisplayMod) {
+  const group = mod.cultivated ? "cultivated" : mod.mutated ? "mutated" : mod.group;
+  const [order, baseColor, badge] = styles[group] ?? styles.explicit;
+  const affix = mod.affixKind === "Prefix" || mod.affixKind === "Suffix" ? mod.affixKind : null;
+  const tag = affix ? affix[0] + (mod.tier ?? "") : mod.isBonded ? "B" : badge;
+  return { group, order, baseColor, tag, affix } as const;
+}
+
+export function modifierAppearance(mod: DisplayMod) {
+  const { group, baseColor, tag, affix } = classifyModifier(mod);
+  const color = group === "rune" && !mod.isBonded ? "#B4B4FF" : baseColor;
+  const affixColor = affix ? affixColors[affix] : undefined;
+  // The parser scores fixed ranges as 100%, but they have no variable roll to show.
+  const fixed = mod.rollRanges?.length && mod.rollRanges.every(r => r.min === r.max);
+  const pct = mod.rollPercentile;
+  const rollPercent = !fixed && typeof pct === "number" && Number.isFinite(pct) && pct >= 0 ? Math.round(pct) : null;
+  return { group, color, tag, affix, affixColor, rollPercent };
+}
+
 export function orderedModifiers<T extends DisplayMod>(mods: T[]) {
   return mods.map((mod, index) => {
-    const group = mod.cultivated ? "cultivated" : mod.mutated ? "mutated" : mod.group;
-    const [order, baseColor, badge] = styles[group] ?? styles.explicit;
+    const { order, baseColor, tag } = classifyModifier(mod);
     const color = mod.group === "rune" && mod.isBonded ? "#C7C0A5" : baseColor;
-    const affix = mod.affixKind === "Prefix" ? "P" : mod.affixKind === "Suffix" ? "S" : "";
-    const tag = mod.isBonded ? "B" : badge || (affix ? affix + (mod.tier ?? "") : "");
     const section =
       mod.group === "implicit"
         ? "implicit"

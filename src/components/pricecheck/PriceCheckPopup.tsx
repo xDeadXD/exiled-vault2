@@ -627,7 +627,7 @@ export function PriceCheckPopup({
     if (!isGem && parsedItem.sockets != null) {
       rows.push({
         key: "sockets",
-        label: "Sockets",
+        label: "Augment Sockets",
         displayValue: String(parsedItem.sockets),
         minKey: "minSockets",
         maxKey: "maxSockets",
@@ -1098,6 +1098,7 @@ export function PriceCheckPopup({
   const canToggleBaseVsCat = Boolean(
     parsedItem && !isUnique && !isCurrency && !isGem && parsedItem.tradeCategory,
   );
+  const canPriceBase = !isGem && !isCurrency && !isWaystone && parsedItem?.tradeCategory !== "map.tablet";
 
   const dangerousSummaryMatches = useMemo(() => {
     if (!waystoneDanger?.isWaystone) return [];
@@ -1627,28 +1628,35 @@ export function PriceCheckPopup({
                         </div>
                       </div>
 
-                      <button
+                      {canPriceBase && <button
                         type="button"
                         role="tab"
                         aria-selected={activePreset === "crafting_base"}
                         onClick={() => void applyPreset(league, "crafting_base")}
+                        title="Match this base and rarity, including item level, quality, augment sockets and fractured modifiers when present."
                         className="poe-tab font-poe"
                       >
                         ◇ Crafting Base
-                      </button>
+                      </button>}
                     </div>
 
                     {canToggleBaseVsCat && (
                       <PoeButton
                         size="xs"
                         variant={filters.matchBaseType ? "bronze" : "iron"}
-                        onClick={() =>
-                          updateFilters({ matchBaseType: !filters.matchBaseType })
-                        }
+                        onClick={() => {
+                          if (!filters.matchBaseType && canPriceBase) {
+                            void applyPreset(league, "crafting_base");
+                          } else {
+                            updateFilters({ matchBaseType: !filters.matchBaseType });
+                          }
+                        }}
                         title={
                           filters.matchBaseType
                             ? `Searching exact base "${parsedItem.baseType}". Click to broaden to all ${parsedItem.itemClass || "items in this class"}.`
-                            : `Searching all ${parsedItem.itemClass || "items in this class"}. Click to lock exact base "${parsedItem.baseType}".`
+                            : canPriceBase
+                              ? `Switch to Crafting Base for "${parsedItem.baseType}" and reset other modifiers.`
+                              : `Searching all ${parsedItem.itemClass || "items in this class"}. Click to lock exact base "${parsedItem.baseType}".`
                         }
                         className="poe-match-mode"
                       >

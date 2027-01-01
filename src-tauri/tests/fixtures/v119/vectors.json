@@ -143,6 +143,23 @@
       }
     }
   ],
+  "rollQuality": [
+    {
+      "clipboard": "Item Class: Belts\nRarity: Unique\nSoul Tether\nLong Belt\n--------\nItem Level: 81\n--------\n{ Unique Modifier — Attribute }\n+32(20-30) to Intelligence\n--------\nSanctified",
+      "template": "+# to Intelligence",
+      "percent": 120
+    },
+    {
+      "clipboard": "Item Class: Bows\nRarity: Rare\nGale Flight\nDualstring Bow\n--------\nItem Level: 82\n--------\nAdds 22(10-20) to 40(30-40) Fire Damage (sanctified)",
+      "template": "Adds # to # Fire Damage",
+      "percent": 110
+    },
+    {
+      "clipboard": "Item Class: Rings\nRarity: Rare\nStorm Band\nBreach Ring\n--------\nItem Level: 82\n--------\n+34(31-33) to Strength",
+      "template": "+# to Strength",
+      "percent": 100
+    }
+  ],
   "rolls": [
     {
       "template": "+#% to Fire Resistance",

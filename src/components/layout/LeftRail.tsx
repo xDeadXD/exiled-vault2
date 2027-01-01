@@ -5,12 +5,12 @@ import {
   Gavel,
   Home,
   Map,
-  Regex,
   Scale,
   Settings,
   User,
 } from "lucide-react";
 import "@/components/poe2/navigation.css";
+import { WaystoneTier15Icon } from "@/components/ui/WaystoneTier15Icon";
 import { useAppStore } from "@/store/useAppStore";
 import type { RouteId } from "@/types/app";
 
@@ -19,6 +19,7 @@ interface RailItem {
   label: string;
   caption?: string;
   icon: ComponentType<{ size: number }>;
+  iconSize?: number;
 }
 
 const TOP_ROUTES: RailItem[] = [
@@ -31,7 +32,7 @@ const TOP_ROUTES: RailItem[] = [
 ];
 
 const BOTTOM_ROUTES: RailItem[] = [
-  { id: "waystone", label: "Waystone Regex", caption: "Regex", icon: Regex },
+  { id: "waystone", label: "Waystone Regex", caption: "Regex", icon: WaystoneTier15Icon, iconSize: 20 },
   { id: "trade", label: "Trade & Price Check Hub", caption: "Trade", icon: Gavel },
   { id: "settings", label: "Settings", icon: Settings },
 ];
@@ -54,7 +55,7 @@ export function LeftRail() {
         onClick={() => setActiveRoute(item.id)}
         className="poe-rail-tab font-poe"
       >
-        <Icon aria-hidden="true" size={18} />
+        <Icon aria-hidden="true" size={item.iconSize ?? 18} />
         <span>{item.caption ?? item.label}</span>
       </button>
     );

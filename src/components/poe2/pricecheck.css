@@ -188,23 +188,44 @@
   box-shadow: inset 2px 0 #8e7446;
   background: linear-gradient(90deg, rgba(162, 134, 84, 0.13), rgba(162, 134, 84, 0.06), rgba(162, 134, 84, 0.13));
 }
+.poe-filter-line[data-modifier][data-active=true] {
+  box-shadow: none;
+  background: transparent;
+}
+.poe-filter-line[data-modifier][data-active=true] .poe-line-text {
+  justify-self: center;
+  background: #373735;
+  box-shadow: 3px 0 #373735, -3px 0 #373735;
+}
 .poe-evaluate :is(.poe-filter-toggle,.poe-scope,.poe-disclosure,.poe-market-select):focus-visible {
   outline: 1px solid #c7a974;
   outline-offset: -1px;
 }
 .poe-line-text { position: relative; pointer-events: none; }
 .poe-line-text :is(input,button) { pointer-events: auto; }
-.poe-roll-tag, .poe-line-danger {
-  position: absolute;
-  top: 0;
-  left: 2px;
-  width: 22px;
-  pointer-events: none;
-  font: 11px/20px "Fontin SmallCaps", "Fontin", "Cinzel", serif;
-  color: inherit;
-  opacity: 0.78;
+/* Keep the first line aligned even when only the roll or only the tier is known. */
+.poe-evaluate .poe-filter-line:has(.poe-roll-tag, .poe-line-end) {
+  display: grid;
+  grid-template-columns: minmax(max-content, 2.4em) minmax(0, 1fr) minmax(max-content, 2.4em);
+  align-items: start;
+  column-gap: 5px;
+  padding-inline: 7px;
+  text-wrap: balance;
 }
-.poe-line-danger { left: auto; right: 2px; color: #ffc85e; opacity: 1; }
+.poe-line-text { grid-column: 2; }
+.poe-roll-tag, .poe-line-end {
+  white-space: nowrap;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.poe-roll-tag { grid-column: 1; text-align: left; }
+.poe-line-end { grid-column: 3; display: flex; justify-content: flex-end; gap: 4px; }
+.poe-filter-line[data-stacked] .poe-line-text { align-self: center; }
+.poe-filter-line[data-stacked] :is(.poe-roll-tag, .poe-line-end) { line-height: 15px; }
+.poe-line-danger {
+  color: #ffc85e;
+}
 .poe-line-danger[data-severity="Deadly"] { color: #f05d51; }
 .poe-evaluate .poe-roll {
   display: inline-block;

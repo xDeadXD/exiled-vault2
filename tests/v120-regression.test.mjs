@@ -297,11 +297,7 @@ test("release exposes detection, no worker, downloader, engine asset or hotkey",
     /lua51|pob2|\.zip|externalBin/,
   );
   assert.doesNotMatch(read("src-tauri/src/hotkeys/mod.rs"), /build_advisor/);
-  assert.doesNotMatch(
-    read("src/components/layout/LeftRail.tsx"),
-    /feMorphology|WaystoneTier15Icon/,
-  );
-  assert.match(read("src/components/layout/LeftRail.tsx"), /size=\{18\}/);
+  assert.doesNotMatch(read("src/components/layout/LeftRail.tsx"), /feMorphology/);
   assert.doesNotMatch(
     read("src/screens/BuildAdvisorScreen.tsx"),
     /<select|rounded-full/,
