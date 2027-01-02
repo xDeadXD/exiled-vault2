@@ -255,7 +255,7 @@ pub fn score_and_select_item_with_known_stats_and_relax(
     }
 
     // 3B. Calibrate Same-Stat Merged (`⟑`) rows & transparent `3.8 + 5.0` score breakdowns
-    let ele_res_covered: HashSet<usize> = combined_mods
+    let mut ele_res_covered: HashSet<usize> = combined_mods
         .iter()
         .find(|cf| cf.id == "combined_ele_res")
         .map(|cf| cf.member_mod_indices.iter().copied().collect())
@@ -340,6 +340,22 @@ pub fn score_and_select_item_with_known_stats_and_relax(
         _ => MAX_AUTO_SELECTED_FILTERS.saturating_sub(prop_budget_used),
     };
 
+    // A total can be met by a different stat. Reserve individual Vaal rolls before
+    // choosing totals so the search actually requires the exceptional modifier.
+    let mut selected_mod_indices = Vec::new();
+    for d in mod_scores
+        .iter_mut()
+        .filter(|d| d.filter_index.is_some() && item.is_vaal_overroll(&item.mods[d.mod_index]))
+        .take(max_constraints_left)
+    {
+        d.auto_selected = true;
+        d.reason = Some("Vaal roll above the normal range".to_string());
+        selected_mod_indices.push(d.mod_index);
+    }
+    // If the total cannot be used, the other resistances can compete for their own slots.
+    if selected_mod_indices.iter().any(|i| ele_res_covered.contains(i)) {
+        ele_res_covered.clear();
+    }
     let mut covered_by_combined: HashSet<usize> = HashSet::new();
     let mut selected_combined_count = 0usize;
 
@@ -364,10 +380,13 @@ pub fn score_and_select_item_with_known_stats_and_relax(
     });
 
     for c_idx in combined_order {
-        if selected_combined_count >= max_constraints_left {
+        if selected_combined_count + selected_mod_indices.len() >= max_constraints_left {
             break;
         }
         let cf = &combined_mods[c_idx];
+        if cf.member_mod_indices.iter().any(|i| selected_mod_indices.contains(i)) {
+            continue;
+        }
         // Tuck single-element resistance same-stat merges (e.g. Ruby Ring Imp+Exp Fire Res) under
         // Hidden Mods whenever `Total Elemental Resistance` covers them.
         if cf.is_same_stat_merge
@@ -411,7 +430,8 @@ pub fn score_and_select_item_with_known_stats_and_relax(
         .iter()
         .enumerate()
         .filter(|(_, d)| {
-            !d.is_dead_mod
+            !d.auto_selected
+                && !d.is_dead_mod
                 && !d.is_redundant_with_aggregate
                 && !covered_by_combined.contains(&d.mod_index)
                 && !ele_res_covered.contains(&d.mod_index)
@@ -427,7 +447,6 @@ pub fn score_and_select_item_with_known_stats_and_relax(
             .then_with(|| a.0.cmp(&b.0))
     });
 
-    let mut selected_mod_indices: Vec<usize> = Vec::new();
     for (idx, weight) in ranked_candidates {
         if selected_mod_indices.len() >= remaining_mod_slots {
             break;
@@ -648,7 +667,9 @@ pub fn apply_could_value_to_filters(
             let (min_b, max_b) = relaxed_bounds_for_mod(
                 src_mod.primary_value,
                 src_mod.negated,
-                detail.discrete_exact_min || is_tablet_usage_mod(item, src_mod),
+                detail.discrete_exact_min
+                    || is_tablet_usage_mod(item, src_mod)
+                    || item.is_vaal_overroll(src_mod),
                 relax_pct,
             );
             mf.min = min_b;
@@ -827,7 +848,11 @@ fn score_unique_item(
         let mut auto_sel = false;
         let mut discrete_exact = is_tablet_usage_mod(item, m);
         let mut reason = None;
-        let weight = if is_pipe_variant {
+        let weight = if m.stat_id.is_some() && item.is_vaal_overroll(m) {
+            auto_sel = true;
+            reason = Some("Vaal roll above the normal range".to_string());
+            92.0
+        } else if is_pipe_variant {
             auto_sel = true;
             reason = Some("Variant-defining Unique mod".to_string());
             92.0

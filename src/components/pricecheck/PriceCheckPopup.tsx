@@ -32,6 +32,7 @@ import { AssetImage } from "@/components/ui/AssetImage";
 import { rarityTextClass } from "@/components/items/PoEItemTooltip";
 import { FlatSelect } from "@/components/ui/FlatSelect";
 import { globalTrade2SearchOriginForLocale } from "@/lib/clipboardLocales";
+import { isVaalOverroll } from "@/lib/clipboardParser";
 import { openComplexQueryWithJson } from "@/lib/complexQuery";
 import { formatCompactNumber } from "@/lib/formatPrice";
 import {
@@ -362,6 +363,9 @@ export function PriceCheckPopup({
         : null;
     if (ro && dialogRef.current) {
       ro.observe(dialogRef.current);
+      // The details can expand while the outer dialog is already at its height limit.
+      const estimate = dialogRef.current.querySelector(".poe-estimate");
+      if (estimate) ro.observe(estimate);
     }
     return () => {
       window.removeEventListener("resize", clampAndMeasureLayout);
@@ -1029,7 +1033,9 @@ export function PriceCheckPopup({
 
   const unmatchedModCount = useMemo(() => {
     if (!parsedItem) return 0;
-    return parsedItem.mods.filter((m) => !m.statId && m.group !== "skill").length;
+    return parsedItem.mods.filter(
+      (m) => !m.statId && !(m.ambiguousMatches && m.ambiguousMatches.length > 0) && m.group !== "skill",
+    ).length;
   }, [parsedItem]);
 
 
@@ -1154,6 +1160,11 @@ export function PriceCheckPopup({
 
   const pickerVisible = showUnidentifiedPicker && !parsing && Boolean(filters);
   const hasListingsPane = Boolean(result || searching);
+  const holdingVaalRolls = activePreset === "broad_10" && parsedItem && filters?.mods.some(filter => {
+    const mod = filter.sourceModIndex != null && parsedItem.mods[filter.sourceModIndex];
+    return filter.enabled && mod && isVaalOverroll(parsedItem, mod) &&
+      (filter.min === mod.primaryValue || filter.max === mod.primaryValue);
+  });
 
   return (
     <>
@@ -1586,7 +1597,7 @@ export function PriceCheckPopup({
                         onClick={() => void applyPreset(league, "exact_match")}
                         className="poe-tab font-poe"
                       >
-                        ◇ Exact Match
+                        Exact Match
                       </button>
 
                       <div
@@ -1597,10 +1608,11 @@ export function PriceCheckPopup({
                           type="button"
                           role="tab"
                           aria-selected={activePreset === "broad_10"}
+                          title={holdingVaalRolls ? "Click again to apply your Broad percentage to Vaal rolls too" : undefined}
                           onClick={() => void applyPreset(league, "broad_10")}
                           className="poe-tab poe-broad-trigger font-poe"
                         >
-                          ◇ Broad
+                          Broad
                         </button>
                         <div className="poe-broad-select-wrap">
                           <FlatSelect
@@ -1633,10 +1645,10 @@ export function PriceCheckPopup({
                         role="tab"
                         aria-selected={activePreset === "crafting_base"}
                         onClick={() => void applyPreset(league, "crafting_base")}
-                        title="Match this base and rarity, including item level, quality, augment sockets and fractured modifiers when present."
+                        title="Find modifiable items of this base and rarity. Keep item level, quality, augment sockets and fractured modifiers when present."
                         className="poe-tab font-poe"
                       >
-                        ◇ Crafting Base
+                        Crafting Base
                       </button>}
                     </div>
 
@@ -1655,7 +1667,7 @@ export function PriceCheckPopup({
                           filters.matchBaseType
                             ? `Searching exact base "${parsedItem.baseType}". Click to broaden to all ${parsedItem.itemClass || "items in this class"}.`
                             : canPriceBase
-                              ? `Switch to Crafting Base for "${parsedItem.baseType}" and reset other modifiers.`
+                              ? `Find modifiable copies of "${parsedItem.baseType}" using Crafting Base.`
                               : `Searching all ${parsedItem.itemClass || "items in this class"}. Click to lock exact base "${parsedItem.baseType}".`
                         }
                         className="poe-match-mode"
@@ -1664,6 +1676,11 @@ export function PriceCheckPopup({
                           {filters.matchBaseType ? "Base" : "Class"}
                         </span>
                       </PoeButton>
+                    )}
+                    {holdingVaalRolls && (
+                      <span className="poe-vaal-hint" role="status">
+                        Vaal overrolls held at Exact · Click Broad again to relax
+                      </span>
                     )}
                   </div>
                 )}
@@ -1741,13 +1758,11 @@ export function PriceCheckPopup({
                   </>
                 )}
 
-                {hasListingsPane && (
-                  <PriceCheckResults compare={upgradeComparisonEnabled} league={league} parsedItem={parsedItem} filters={filters}
-                    currencyIconBySlug={currencyIconBySlug} canToggleBaseVsCat={canToggleBaseVsCat}
-                    enabledModFilterCount={enabledModFilterCount} handleDropWeakestMod={handleDropWeakestMod}
-                    handleOpenCurrentTradeUrl={handleOpenCurrentTradeUrl} showCancelButton={showCancelButton}
-                    onExchange={quickValuation?.isExchangeFastPath ? () => setForceTradeOnExchange(false) : undefined} />
-                )}
+                <PriceCheckResults compare={upgradeComparisonEnabled} league={league} parsedItem={parsedItem} filters={filters}
+                  currencyIconBySlug={currencyIconBySlug} canToggleBaseVsCat={canToggleBaseVsCat}
+                  enabledModFilterCount={enabledModFilterCount} handleDropWeakestMod={handleDropWeakestMod}
+                  handleOpenCurrentTradeUrl={handleOpenCurrentTradeUrl} showCancelButton={showCancelButton}
+                  onExchange={quickValuation?.isExchangeFastPath ? () => setForceTradeOnExchange(false) : undefined} />
               </>
             )}
               </>

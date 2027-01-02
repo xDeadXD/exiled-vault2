@@ -716,6 +716,7 @@ async fn anti_price_fixer_stats_and_sliding_window_limiter_regression() {
         whisper: None,
         item_level: Some(82),
         item_quality: None,
+        socket_count: None,
         corrupted: false,
         twice_corrupted: false,
         icon_url: String::new(),
@@ -769,4 +770,314 @@ async fn anti_price_fixer_stats_and_sliding_window_limiter_regression() {
         .try_acquire_scoped("trade2:search", Duration::from_secs(4))
         .await
         .is_ok());
+}
+
+#[test]
+fn tablet_relic_and_cross_item_singular_article_polarity_and_sanctum_regression() {
+    use exile_vault_2_lib::clipboard::parser::{RollKind, RollTarget};
+    use exile_vault_2_lib::clipboard::StatValueCapability;
+    use exile_vault_2_lib::trade::is_equipment_item;
+    use exile_vault_2_lib::trade::stat_matcher::{StatMatchOutcome, TradeStatsResponse};
+    use serde_json::json;
+
+    let catalog_json = json!({
+        "result": [
+            {
+                "id": "implicit",
+                "entries": [
+                    {
+                        "id": "implicit.stat_3166002380",
+                        "text": "Adds Ritual Altars to a Map\n# uses remaining"
+                    },
+                    {
+                        "id": "implicit.stat_958696139",
+                        "text": "Grants 1 additional Skill Slot"
+                    }
+                ]
+            },
+            {
+                "id": "explicit",
+                "entries": [
+                    { "id": "explicit.stat_2306002879", "text": "#% increased Rarity of Items found in Map" },
+                    { "id": "explicit.stat_231864447", "text": "Area contains an additional Rare Chest" },
+                    { "id": "explicit.stat_231864447", "text": "Map contains an additional Rare Chest" },
+                    { "id": "explicit.stat_120737942", "text": "Ritual Altars in Area allow rerolling Favours an additional time" },
+                    { "id": "explicit.stat_120737942", "text": "Ritual Altars in Map allow rerolling Favours an additional time" },
+                    { "id": "explicit.stat_2282052746", "text": "Rerolling Favours at Ritual Altars in Map costs #% increased Tribute" },
+                    { "id": "explicit.stat_1070816711", "text": "Area contains an additional Abyss" },
+                    { "id": "explicit.stat_3240183538", "text": "Map contains # additional Strongboxes" },
+                    { "id": "explicit.stat_4066941283", "text": "Delirium Fog in Area dissipates #% faster" },
+                    { "id": "explicit.stat_3868118796", "text": "Attacks Chain an additional time" },
+                    { "id": "explicit.stat_1967051901", "text": "Loads an additional bolt" },
+                    { "id": "explicit.stat_664024640", "text": "You can Socket an additional copy of each Lineage Support Gem, in different Skills" },
+                    { "id": "explicit.stat_280890192", "text": "Grants a Frenzy Charge on use" },
+                    { "id": "explicit.stat_3885405204", "text": "Bow Attacks fire # additional Arrows" },
+                    { "id": "explicit.stat_358129101", "text": "Map contains # additional Azmeri Spirit" },
+                    { "id": "explicit.stat_775597083", "text": "Map contains an additional Azmeri Spirit" },
+                    { "id": "explicit.stat_2250533757", "text": "#% increased Movement Speed" },
+                    { "id": "explicit.stat_2879778895", "text": "Every 10 seconds, gain a random non-damaging Shrine buff for 20 seconds" },
+                    { "id": "explicit.stat_1468737867", "text": "Map contains an additional Shrine" },
+                    { "id": "explicit.stat_3042527515", "text": "Map contains an additional Shrine" },
+                    { "id": "explicit.stat_2852112245", "text": "Expeditions contain 1 Vaal Relic in Map" },
+                    { "id": "explicit.stat_181823691", "text": "Expeditions contain 1 buried Strongbox in Map" },
+                    { "id": "explicit.stat_1109460697", "text": "Expeditions contain 1 Additional Verisium Sentry in Map" },
+                    { "id": "explicit.stat_1183698646", "text": "Expeditions contain 1 Additional Boss encased in ice in Map" },
+                    { "id": "explicit.stat_2323782229", "text": "Slaying Rare Monsters in Area pauses the Delirium Mirror Timer for 1 second" },
+                    { "id": "explicit.stat_3987691524", "text": "Inherent Rage loss starts 1 second later" }
+                ]
+            },
+            {
+                "id": "desecrated",
+                "entries": [
+                    { "id": "desecrated.stat_3868118796", "text": "Attacks Chain an additional time" },
+                    { "id": "desecrated.stat_3987691524", "text": "Inherent Rage loss starts 1 second later" }
+                ]
+            },
+            {
+                "id": "sanctum",
+                "entries": [
+                    { "id": "sanctum.stat_408585189", "text": "Rare Monsters take #% increased Damage" },
+                    { "id": "sanctum.stat_2492340460", "text": "Restore # Honour on venerating a Maraketh Shrine" },
+                    { "id": "sanctum.stat_1416455556", "text": "#% increased Movement Speed" },
+                    { "id": "sanctum.stat_386901949", "text": "An additional Room is revealed on the Trial Map" },
+                    { "id": "sanctum.stat_290775436", "text": "The Merchant has an additional Choice" },
+                    { "id": "sanctum.stat_2878762585", "text": "#% chance to Avoid Resolve loss from Enemy Hits" },
+                    { "id": "sanctum.stat_4191312223", "text": "Maximum Honour is 1" }
+                ]
+            }
+        ]
+    });
+
+    let fwd_resp: TradeStatsResponse = serde_json::from_value(catalog_json.clone()).unwrap();
+    let mut rev_resp: TradeStatsResponse = serde_json::from_value(catalog_json).unwrap();
+    rev_resp.result.reverse();
+    for g in &mut rev_resp.result {
+        g.entries.reverse();
+    }
+    let matcher = StatMatcher::from_response(fwd_resp);
+    let rev_matcher = StatMatcher::from_response(rev_resp);
+
+    // 1. Exact Ritual Tablet (Planar Directive)
+    let ritual_tablet_clip = "\
+Item Class: Tablet
+Rarity: Rare
+Planar Directive
+Ritual Tablet
+
+--------
+Item Level: 80
+
+--------
+{ Implicit Modifier }
+Adds Ritual Altars to a Map
+10 uses remaining
+
+--------
+{ Prefix Modifier \"Collector's\" (Tier: 1) }
+10(8-12)% increased Rarity of Items found in Map
+{ Prefix Modifier \"Treasurer's\" (Tier: 1) }
+Map contains 3(2-3) additional Rare Chests
+{ Suffix Modifier \"of Prayers\" (Tier: 1) }
+Ritual Altars in Map allow rerolling Favours 3(1-3) additional times
+{ Suffix Modifier \"of the Dogma\" (Tier: 1) }
+Rerolling Favours at Ritual Altars in Map costs 22(30-20)% reduced Tribute
+
+--------
+Can be used in a personal Map Device to add modifiers to a Map.
+
+--------
+Note: ~b/o 19 divine";
+
+    let mut tablet = parse_full_poe2_item(ritual_tablet_clip, None).expect("parse ritual tablet");
+    assert_eq!(tablet.trade_category.as_deref(), Some("map.tablet"));
+    matcher.annotate_item(&mut tablet);
+    assert_eq!(tablet.mods.len(), 5, "all 5 tablet mods parsed");
+    assert!(
+        tablet.mods.iter().all(|m| m.stat_id.is_some()),
+        "every Ritual Tablet mod must resolve: {:?}",
+        tablet.mods
+    );
+
+    let chests = tablet
+        .mods
+        .iter()
+        .find(|m| m.text == "Map contains 3 additional Rare Chests")
+        .expect("rare chests mod");
+    assert_eq!(chests.stat_id.as_deref(), Some("explicit.stat_231864447"));
+    assert_eq!(chests.value_capability, StatValueCapability::Numeric);
+    assert_eq!(chests.values, vec![3.0]);
+    assert_eq!(chests.primary_value, Some(3.0));
+    assert_eq!(
+        chests.roll_target,
+        Some(RollTarget {
+            kind: RollKind::Single,
+            first_token: 0,
+            last_token: 0
+        })
+    );
+
+    let rerolls = tablet
+        .mods
+        .iter()
+        .find(|m| m.text == "Ritual Altars in Map allow rerolling Favours 3 additional times")
+        .expect("ritual rerolls mod");
+    assert_eq!(rerolls.stat_id.as_deref(), Some("explicit.stat_120737942"));
+    assert_eq!(rerolls.value_capability, StatValueCapability::Numeric);
+    assert_eq!(rerolls.values, vec![3.0]);
+    assert_eq!(rerolls.primary_value, Some(3.0));
+    assert_eq!(
+        rerolls.roll_target,
+        Some(RollTarget {
+            kind: RollKind::Single,
+            first_token: 0,
+            last_token: 0
+        })
+    );
+
+    let mut tablet_filters = build_suggested_filters(&tablet);
+    for f in &mut tablet_filters.mods {
+        f.enabled = true;
+    }
+    let tablet_req = PriceCheckSearchRequest {
+        league: "Conquerors of Wraeclast".to_string(),
+        parsed_item: tablet.clone(),
+        filters: tablet_filters,
+        save_history: false,
+        source_locale: exile_vault_2_lib::clipboard::ClientLocale::En,
+    };
+    let tablet_payload = build_trade2_search_payload_with_schema(
+        &tablet_req,
+        false,
+        MiscFilterSchemaKeys::default(),
+    );
+    let emitted = tablet_payload["query"]["stats"][0]["filters"]
+        .as_array()
+        .expect("emitted stat filters");
+    assert_eq!(emitted.len(), 5);
+    let reroll_wire = emitted
+        .iter()
+        .find(|f| f["id"] == "explicit.stat_120737942")
+        .expect("reroll wire filter");
+    assert!(reroll_wire["value"]["min"].as_f64().is_some());
+
+    // 2. Exact Tapestry Relic (no ItemBaseResolver)
+    let relic_clip = "\
+Item Class: Relics
+Rarity: Magic
+Transgressor's Tapestry Relic of Refreshment
+
+--------
+Item Level: 22
+
+--------
+{ Prefix Modifier \"Transgressor's\" (Tier: 3) }
+Rare Monsters take 12(11-15)% increased Damage
+{ Suffix Modifier \"of Refreshment\" (Tier: 5) }
+Restore 29(25-35) Honour on venerating a Maraketh Shrine
+
+--------
+Place this item on the Relic Altar at the start of the Trial of the Sekhemas";
+
+    let mut relic = parse_full_poe2_item(relic_clip, None).expect("parse tapestry relic");
+    assert_eq!(relic.trade_category.as_deref(), Some("sanctum.relic"));
+    assert!(is_equipment_item(&relic));
+    assert_eq!(
+        relic.tooltip_state.instructions,
+        vec!["Place this item on the Relic Altar at the start of the Trial of the Sekhemas"]
+    );
+    assert_eq!(relic.mods.len(), 2, "relic instruction line must not leak into mods");
+    matcher.annotate_item(&mut relic);
+    assert_eq!(relic.mods[0].stat_id.as_deref(), Some("sanctum.stat_408585189"));
+    assert_eq!(relic.mods[0].primary_value, Some(12.0));
+    assert_eq!(relic.mods[1].stat_id.as_deref(), Some("sanctum.stat_2492340460"));
+    assert_eq!(relic.mods[1].primary_value, Some(29.0));
+    assert_eq!(relic.mods[1].value_capability, StatValueCapability::Numeric);
+
+    // 3. Cross-item & edge-case matrix (plus order-independence check)
+    type MatchCase<'a> = (&'a str, &'a str, &'a str, &'a str, f64, bool, Option<RollTarget>);
+    let cases: &[MatchCase<'_>] = &[
+        // Relic: sanctum group priority, verb agreement (`are` -> `is`), Honour -> Resolve
+        ("6% increased Movement Speed", "explicit", "sanctum.relic", "sanctum.stat_1416455556", 6.0, false, Some(RollTarget { kind: RollKind::Single, first_token: 0, last_token: 0 })),
+        ("2 additional Rooms are revealed on the Trial Map", "explicit", "sanctum.relic", "sanctum.stat_386901949", 2.0, false, Some(RollTarget { kind: RollKind::Single, first_token: 0, last_token: 0 })),
+        ("The Merchant has 2 additional Choices", "explicit", "sanctum.relic", "sanctum.stat_290775436", 2.0, false, Some(RollTarget { kind: RollKind::Single, first_token: 0, last_token: 0 })),
+        ("8% chance to Avoid Honour loss from Enemy Hits", "explicit", "sanctum.relic", "sanctum.stat_2878762585", 8.0, false, Some(RollTarget { kind: RollKind::Single, first_token: 0, last_token: 0 })),
+        // Tablet: Map -> Area + slower -> faster + -es plurals + reverse an-additional
+        ("Delirium Fog in Map dissipates 25% slower", "explicit", "map.tablet", "explicit.stat_4066941283", -25.0, true, Some(RollTarget { kind: RollKind::Single, first_token: 0, last_token: 0 })),
+        ("Map contains 2 additional Abysses", "explicit", "map.tablet", "explicit.stat_1070816711", 2.0, false, Some(RollTarget { kind: RollKind::Single, first_token: 0, last_token: 0 })),
+        ("Map contains an additional Strongbox", "explicit", "map.tablet", "explicit.stat_3240183538", 1.0, false, None),
+        // Collision safety: direct `#` Azmeri Spirit template wins over singular-article twin
+        ("Map contains 2 additional Azmeri Spirits", "explicit", "map.tablet", "explicit.stat_358129101", 2.0, false, Some(RollTarget { kind: RollKind::Single, first_token: 0, last_token: 0 })),
+        // Equipment / Weapons / Charms / Desecrated
+        ("Bow Attacks fire an additional Arrow", "explicit", "weapon.bow", "explicit.stat_3885405204", 1.0, false, None),
+        ("Loads 2 additional bolts", "explicit", "weapon.crossbow", "explicit.stat_1967051901", 2.0, false, Some(RollTarget { kind: RollKind::Single, first_token: 0, last_token: 0 })),
+        ("You can Socket 2 additional copies of each Lineage Support Gem, in different Skills", "explicit", "armour.chest", "explicit.stat_664024640", 2.0, false, Some(RollTarget { kind: RollKind::Single, first_token: 0, last_token: 0 })),
+        ("Grants 2 Frenzy Charges on use", "explicit", "flask.charm", "explicit.stat_280890192", 2.0, false, Some(RollTarget { kind: RollKind::Single, first_token: 0, last_token: 0 })),
+        // Singular literal `1` templates rolled >= 2 (Expedition Tablets, Delirium Tablets, Rage, Skill Slots)
+        ("Expeditions contain 2 Vaal Relics in Map", "explicit", "map.tablet", "explicit.stat_2852112245", 2.0, false, Some(RollTarget { kind: RollKind::Single, first_token: 0, last_token: 0 })),
+        ("Expeditions contain 2 buried Strongboxes in Map", "explicit", "map.tablet", "explicit.stat_181823691", 2.0, false, Some(RollTarget { kind: RollKind::Single, first_token: 0, last_token: 0 })),
+        ("Expeditions contain 2 Additional Verisium Sentries in Map", "explicit", "map.tablet", "explicit.stat_1109460697", 2.0, false, Some(RollTarget { kind: RollKind::Single, first_token: 0, last_token: 0 })),
+        ("Expeditions contain 2 Additional Bosses encased in ice in Map", "explicit", "map.tablet", "explicit.stat_1183698646", 2.0, false, Some(RollTarget { kind: RollKind::Single, first_token: 0, last_token: 0 })),
+        ("Slaying Rare Monsters in Map pauses the Delirium Mirror Timer for 2 seconds", "explicit", "map.tablet", "explicit.stat_2323782229", 2.0, false, Some(RollTarget { kind: RollKind::Single, first_token: 0, last_token: 0 })),
+        ("Inherent Rage loss starts 2 seconds later", "explicit", "weapon.axe", "explicit.stat_3987691524", 2.0, false, Some(RollTarget { kind: RollKind::Single, first_token: 0, last_token: 0 })),
+        ("Grants 2 additional Skill Slots", "implicit", "accessory.ring", "implicit.stat_958696139", 2.0, false, Some(RollTarget { kind: RollKind::Single, first_token: 0, last_token: 0 })),
+    ];
+
+    for &(text, grp, tc, exp_id, exp_val, exp_neg, ref exp_rt) in cases {
+        let hit = matcher
+            .match_mod_text(text, grp, tc)
+            .unwrap_or_else(|| panic!("expected match for '{text}'"));
+        let rev_hit = rev_matcher
+            .match_mod_text(text, grp, tc)
+            .unwrap_or_else(|| panic!("expected rev match for '{text}'"));
+        assert_eq!(hit.stat_id, exp_id, "{text}");
+        assert_eq!(hit.value_capability, StatValueCapability::Numeric, "{text}");
+        assert_eq!(hit.primary_value, Some(exp_val), "{text}");
+        assert_eq!(hit.negated, exp_neg, "{text}");
+        assert_eq!(&hit.roll_target, exp_rt, "{text}");
+        assert_eq!(hit.stat_id, rev_hit.stat_id, "order invariance: {text}");
+        assert_eq!(hit.value_capability, rev_hit.value_capability, "order invariance: {text}");
+        assert_eq!(hit.primary_value, rev_hit.primary_value, "order invariance: {text}");
+    }
+
+    // Desecrated singular-article count resolves inclusive explicit equivalent
+    let desec = matcher
+        .match_mod_text("Attacks Chain 2 additional times", "desecrated", "weapon.bow")
+        .expect("desecrated singular-article count");
+    assert_eq!(desec.stat_id, "desecrated.stat_3868118796");
+    assert_eq!(desec.explicit_stat_id.as_deref(), Some("explicit.stat_3868118796"));
+    assert_eq!(desec.value_capability, StatValueCapability::Numeric);
+    assert_eq!(desec.primary_value, Some(2.0));
+
+    // Ambiguous singular-article count upgrades every alternative to Numeric with RollTarget
+    match matcher.match_mod_text_detailed("Map contains 2 additional Shrines", "explicit", "map.tablet", false) {
+        StatMatchOutcome::Ambiguous(alts) => {
+            assert_eq!(alts.len(), 2);
+            assert!(alts.iter().all(|a| a.value_capability == StatValueCapability::Numeric));
+            assert!(alts.iter().all(|a| a.roll_target == Some(RollTarget { kind: RollKind::Single, first_token: 0, last_token: 0 })));
+        }
+        other => panic!("expected ambiguous singular-article Shrines match, got {other:?}"),
+    }
+
+    // Desecrated singular literal-1 count resolves inclusive explicit equivalent
+    let desec_rage = matcher
+        .match_mod_text("Inherent Rage loss starts 2 seconds later", "desecrated", "weapon.axe")
+        .expect("desecrated singular literal-1");
+    assert_eq!(desec_rage.stat_id, "desecrated.stat_3987691524");
+    assert_eq!(desec_rage.explicit_stat_id.as_deref(), Some("explicit.stat_3987691524"));
+    assert_eq!(desec_rage.value_capability, StatValueCapability::Numeric);
+    assert_eq!(desec_rage.primary_value, Some(2.0));
+
+    // Strict literal-digit guard remains intact (including non-countable `is 1`)
+    assert!(
+        matcher
+            .match_mod_text("Every 20 seconds, gain a random non-damaging Shrine buff for 60 seconds", "explicit", "armour.chest")
+            .is_none(),
+        "mismatched literal numbers must never match"
+    );
+    assert!(
+        matcher
+            .match_mod_text("Maximum Honour is 2", "explicit", "sanctum.relic")
+            .is_none(),
+        "non-countable `is 1` literal must never relax to `is 2`"
+    );
 }

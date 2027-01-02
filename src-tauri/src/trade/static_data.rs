@@ -22,7 +22,7 @@ pub const TRADE_STATIC_TTL_SECS: i64 = 24 * 60 * 60;
 
 /// Version stamp persisted in `trade_static_cache.league` so upgrading ExileVault II
 /// or static payload format revision automatically refreshes stale GGG Trade2 definitions.
-pub const TRADE_STATIC_CACHE_VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"), "-r2");
+pub const TRADE_STATIC_CACHE_VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"), "-r3");
 
 /// Canonical SQLite `trade_static_cache.endpoint_key` keyed by product, market, approved origin
 /// host, concrete locale, and endpoint (never `"auto"`).

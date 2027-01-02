@@ -346,6 +346,11 @@ export interface TooltipState {
 }
 
 export interface RichItemMetadata {
+  socketCount?: number;
+  twiceCorrupted?: boolean;
+  mirrored?: boolean;
+  sanctified?: boolean;
+  identified?: boolean;
   tooltipState?: TooltipState;
   itemClass: string;
   rarity: string;
@@ -667,6 +672,14 @@ export interface ProjectedSlotRect {
   top: number;
   width: number;
   height: number;
+}
+
+export interface StashHoverMask {
+  tabKey: string;
+  subTabKey: string;
+  slotId: string;
+  /** Bounds in the same normalized pane coordinates as the slot badges. */
+  description: ProjectedSlotRect;
 }
 
 export interface StashOverlaySubTabOption {
@@ -1256,7 +1269,17 @@ export interface PriceCheckCandidatesUpdatedPayload {
   candidates: UnidentifiedUniqueCandidate[];
 }
 
+export interface AppraisalSale {
+  related?: boolean;
+  tradedAt: number;
+  amount: number;
+  currency: "divine" | "exalt";
+  itemJson: string;
+}
+
 export interface QuickPriceCheckResult {
+  appraisalSales?: AppraisalSale[];
+  appraisalExaltPerDivine?: number | null;
   supportedMiscFilters?: string[];
   supportedMapFilters?: string[];
   requestId?: string;
@@ -1331,6 +1354,7 @@ export interface TradeListingRow {
   whisper: string | null;
   itemLevel: number | null;
   itemQuality: number | null;
+  socketCount?: number | null;
   corrupted: boolean;
   twiceCorrupted: boolean;
   iconUrl: string;

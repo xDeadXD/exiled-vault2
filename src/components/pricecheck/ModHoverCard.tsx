@@ -8,6 +8,7 @@ export interface ModHoverAnchor {
   mod?: ParsedItemMod;
   scoreDetail?: ModScoreDetail | null;
   combined?: CombinedModFilter;
+  mergedLevels?: string;
   autoSelected?: boolean;
 }
 
@@ -126,6 +127,7 @@ export function ModHoverCard({ anchor }: ModHoverCardProps) {
   }
 
   const combined = anchor.combined;
+  const mergedLabel = anchor.mergedLevels ?? combined?.mergedTierLabel;
   const mod = anchor.mod;
 
   return createPortal(
@@ -169,9 +171,9 @@ export function ModHoverCard({ anchor }: ModHoverCardProps) {
             </div>
           </div>
 
-          {(combined.mergedTierLabel || combined.mergedScoreBreakdown) && (
+          {(mergedLabel || combined.mergedScoreBreakdown) && (
             <div className="text-[11px] text-[#D7BC86] tabular-nums">
-              {[combined.mergedTierLabel, combined.mergedScoreBreakdown].filter(Boolean).join(" · ")}
+              {[mergedLabel, combined.mergedScoreBreakdown].filter(Boolean).join(" · ")}
             </div>
           )}
           <p className="text-[10.5px] leading-relaxed text-[#A89E8E]">
@@ -182,8 +184,10 @@ export function ModHoverCard({ anchor }: ModHoverCardProps) {
         (() => {
           const grp = groupLabel(mod);
           const rangeText = formatRangeText(mod);
-          const { affixColor, color, rollPercent: pct } = modifierAppearance(mod);
+          const { affixColor, color, modLevel, rollPercent: pct } = modifierAppearance(mod);
           const isTopTier = mod.tier !== null && mod.tier !== undefined && mod.tier <= 2;
+          const tier = mod.tier != null ? `Tier ${mod.tier}${mod.maxTier ? ` / ${mod.maxTier}` : ""}` : null;
+          const badge = modLevel != null ? `Mod Level ${modLevel}` : tier;
           const reason =
             anchor.scoreDetail?.reason ||
             (anchor.autoSelected
@@ -192,7 +196,7 @@ export function ModHoverCard({ anchor }: ModHoverCardProps) {
 
           return (
             <div className="flex flex-col gap-2">
-              {/* Affix and tier */}
+              {/* Match the level shown on the hovered row. */}
               <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <div className="flex items-center gap-1.5">
                   <PoePlate tone={grp.tone} style={{ color: affixColor }}>{grp.text}</PoePlate>
@@ -203,10 +207,9 @@ export function ModHoverCard({ anchor }: ModHoverCardProps) {
                   )}
                 </div>
 
-                {mod.tier !== null && mod.tier !== undefined && (
+                {badge && (
                   <PoePlate tone={mod.tier === 1 ? "rare" : isTopTier ? "gold" : "iron"} style={{ color: affixColor }}>
-                    Tier {mod.tier}
-                    {mod.maxTier ? ` / ${mod.maxTier}` : ""}
+                    {badge}
                   </PoePlate>
                 )}
               </div>
@@ -214,20 +217,11 @@ export function ModHoverCard({ anchor }: ModHoverCardProps) {
               {/* Mod text */}
               <div className="font-poe text-[12.5px] leading-snug" style={{ color }}>{mod.text}</div>
 
-              {/* Mod Level & Roll Range Grid */}
-              {(mod.modLevel || rangeText || pct !== null) && (
+              {(rangeText || pct !== null) && (
                 <div className="flex flex-col gap-1.5 poe-inset border border-[#28231D] bg-[#191612] px-2 py-1.5 text-[11px]">
-                  {mod.modLevel && (
-                    <div className="flex items-center justify-between">
-                      <span className="text-[#857C6E]">Mod Level (Req. iLvl)</span>
-                      <span className="font-semibold text-[#DFC38E] tabular-nums">
-                        {mod.modLevel}
-                      </span>
-                    </div>
-                  )}
                   {rangeText && (
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[#857C6E]">Tier Roll Range</span>
+                      <span className="text-[#857C6E]">{modLevel != null && tier ? `${tier} Range` : "Tier Roll Range"}</span>
                       <span className="font-medium text-[#EDE5D5] tabular-nums">{rangeText}</span>
                     </div>
                   )}

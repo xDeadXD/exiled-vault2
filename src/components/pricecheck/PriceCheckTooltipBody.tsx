@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from "react";
+import { ChevronsDownUp, ChevronsUpDown } from "lucide-react";
 import { PoEItemSeparator } from "@/components/items/PoEItemSeparator";
 import { FlatSelect } from "@/components/ui/FlatSelect";
 import { extractRequiresLevelToken, relaxedBoundsForMod } from "@/lib/clipboardParser";
@@ -75,6 +76,8 @@ function formatCapitalized(raw: string): string {
   return raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : raw;
 }
 
+const modifiableStatuses: Status[] = ["corrupted", "twiceCorrupted", "mirrored", "sanctified"];
+
 function StatusFilters({ item, filters, tier }: Pick<BodyProps, "item" | "filters"> & { tier?: ReactNode }) {
   const update = usePriceCheckStore(s => s.updateFilters);
   const misc = usePriceCheckStore(s => s.capabilities.supportedMiscFilters);
@@ -87,7 +90,9 @@ function StatusFilters({ item, filters, tier }: Pick<BodyProps, "item" | "filter
   };
   const facts = statuses.filter(k => k === "identified" ? item.unidentified :
     k === "corrupted" ? item.corrupted && !item.twiceCorrupted : item[k]);
-  const constraints = statuses.filter(k => filters[k] && filters[k] !== "any" &&
+  const modifiable = modifiableStatuses.every(k => filters[k] === "no");
+  const constraints = statuses.filter(k => !(modifiable && modifiableStatuses.includes(k)) &&
+    filters[k] && filters[k] !== "any" &&
     !(facts.includes(k) && filters[k] === (k === "identified" ? "no" : "yes")));
   return <>
     {facts.map(key => {
@@ -104,6 +109,7 @@ function StatusFilters({ item, filters, tier }: Pick<BodyProps, "item" | "filter
     })}
     <details className="poe-extra font-poe">
       <summary>More Filters{filters.rarityFilter && ` · ${RARITY_LABELS[filters.rarityFilter] ?? formatCapitalized(filters.rarityFilter)}`}
+        {modifiable && " · Modifiable"}
         {constraints.map(k => ` · ${statusNames[k]} ${TRI_LABELS[filters[k] ?? ""] ?? formatCapitalized(filters[k] ?? "")}`)}</summary>
       <div className="grid grid-cols-2 gap-1 p-1">
         <label>Rarity<FlatSelect ariaLabel="Filter rarity" compact value={filters.rarityFilter ?? ""}
@@ -196,8 +202,10 @@ export function PriceCheckTooltipBody({ item, filters, properties, league, score
   }
   const totals = filters.combinedMods ?? [];
   const merges = totals.filter(c => c.family !== "ambiguous_either");
-  const folded = new Set(merges.flatMap(c => c.memberModIndices));
-  const cross = new Set(merges.filter(c => !c.isSameStatMerge).flatMap(c => c.memberModIndices));
+  // Players can switch between a specific attribute and the total in one click.
+  const foldingTotals = merges.filter(c => c.family !== "attributes");
+  const folded = new Set(foldingTotals.flatMap(c => c.memberModIndices));
+  const cross = new Set(foldingTotals.filter(c => !c.isSameStatMerge).flatMap(c => c.memberModIndices));
   let hidden = 0;
   const combined: ReactNode[] = [];
   const mergedAffixes = new Map<number, ReactNode>();
@@ -339,7 +347,8 @@ export function PriceCheckTooltipBody({ item, filters, properties, league, score
     {Object.entries(blocks).filter(([,lines]) => lines.length).map(([key, lines], i) =>
       <Fragment key={key}>{i > 0 && <PoEItemSeparator item={frame} />}{lines}</Fragment>)}
     {hidden > 0 && <button type="button" className="poe-disclosure" aria-expanded={showHidden} onClick={toggleHidden}>
-      {showHidden ? "Hide" : "Show"} {hidden} Hidden Mods
+      {showHidden ? <ChevronsDownUp aria-hidden size={13} /> : <ChevronsUpDown aria-hidden size={13} />}
+      {showHidden ? "Hide" : "Show"} {hidden} Hidden {hidden === 1 ? "Mod" : "Mods"}
     </button>}
     {refresh}
   </div>;

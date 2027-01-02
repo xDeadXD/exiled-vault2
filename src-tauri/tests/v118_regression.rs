@@ -642,11 +642,12 @@ fn v118_s2_mandatory_positive_ownership_and_class_freshness_across_all_paths() {
 #[test]
 fn v118_s3_currency_layout_v320_slots_patches_and_monotonicity() {
     let reg = get_bundled_layout_registry();
-    assert_eq!(reg.version, "3.2.0");
+    assert_eq!(reg.version, "3.2.1");
     assert!(validate_layout_registry(&reg).is_ok());
     assert_eq!(reg.tabs.len(), 10);
 
-    assert!(is_strictly_newer_layout_version("3.2.1", &reg.version));
+    assert!(is_strictly_newer_layout_version("3.2.2", &reg.version));
+    assert!(!is_strictly_newer_layout_version("3.2.1", &reg.version));
     assert!(!is_strictly_newer_layout_version("3.2.0", &reg.version));
     assert!(!is_strictly_newer_layout_version("3.1.0", &reg.version));
 
@@ -932,19 +933,19 @@ fn v118_s4_filters_price_option_discriminator_and_routing_matrix() {
 }
 
 // ===========================================================================
-// §5 — Version 1.2.0 Sync & SQLite v11 Guard
+// §5 — Version 1.2.1 Sync & SQLite v11 Guard
 // ===========================================================================
 
 #[test]
 fn v118_s5_version_sync_and_cache_version_constants() {
-    assert_eq!(env!("CARGO_PKG_VERSION"), "1.2.0");
-    assert_eq!(TRADE_STATIC_CACHE_VERSION, "v1.2.0-r2");
+    assert_eq!(env!("CARGO_PKG_VERSION"), "1.2.1");
+    assert_eq!(TRADE_STATIC_CACHE_VERSION, "v1.2.1-r3");
     assert_eq!(
         exile_vault_2_lib::trade::unique_icons::UNIQUE_ICON_CACHE_VERSION,
-        "1.2.0"
+        "1.2.1"
     );
     assert!(
-        exile_vault_2_lib::net::USER_AGENT.starts_with("ExileVaultII/1.2.0"),
+        exile_vault_2_lib::net::USER_AGENT.starts_with("ExileVaultII/1.2.1"),
         "UA={}",
         exile_vault_2_lib::net::USER_AGENT
     );

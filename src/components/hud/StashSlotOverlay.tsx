@@ -27,12 +27,15 @@ import { CurrencyGlyph } from "@/components/ui/CurrencyPill";
 import { formatCompactNumber } from "@/lib/formatPrice";
 import { useAppStore } from "@/store/useAppStore";
 import {
+  activeStashHover,
   autoCalibrateStashPane,
   captureLiveTabFingerprint,
   setStashCalibrationDraft,
+  stashBadgeObscured,
 } from "@/lib/stash";
 import type {
   AutoCalibrationResult,
+  StashHoverMask,
   StashLayoutOverride,
   StashOverlayCalibration,
   StashOverlayCurrencyMode,
@@ -45,6 +48,7 @@ import type {
 
 interface StashSlotOverlayProps {
   payload: StashOverlayPayload;
+  hover?: StashHoverMask | null;
   league?: string;
   /** When rendered inside the main app (Browser QA / non-game preview), allow clicking tab switcher & calibration tools */
   isInAppPreview?: boolean;
@@ -76,6 +80,7 @@ interface StashSlotOverlayProps {
  */
 export function StashSlotOverlay({
   payload,
+  hover = null,
   league = "Forbidden Rites",
   isInAppPreview = false,
   onSaveCalibration,
@@ -230,6 +235,7 @@ export function StashSlotOverlay({
   }
 
   const interactive = payload.calibrationMode || isInAppPreview;
+  const mask = activeStashHover(activeTabObj, hover, interactive);
   const isSuppressedSubTab = Boolean(activeTabObj?.suppressOverlay);
   // Never show any overlay or badges in live gameplay on dynamic suppressed sub-tabs (Tablets/Trials/Wombgifts)
   if (!interactive && isSuppressedSubTab) {
@@ -484,6 +490,7 @@ export function StashSlotOverlay({
           left: `${pillLeft}px`,
           bottom: `${pillBottom}px`,
           width: `${pillWidth}px`,
+          visibility: mask && mask.description.top <= 0 ? "hidden" : undefined,
         }}
         className={`poe-frame poe-scroll absolute z-20 flex flex-col gap-1.5 border border-[#6E5D42] bg-[#141210]/96 px-2.5 py-1.5 text-[11px] shadow-[0_10px_28px_rgba(0,0,0,0.9)] backdrop-blur-[4px] ${
           interactive ? "pointer-events-auto" : "pointer-events-none"
@@ -804,6 +811,7 @@ export function StashSlotOverlay({
 
         {/* Specialty / Grid Per-Slot Bottom-Right Price Badges */}
         {slotsToRender.map((slot) => {
+          if (mask && stashBadgeObscured(slot, mask)) return null;
           const isBeingNudged =
             payload.calibrationMode && nudgePanelOpen && selectedSlotId === slot.slotId && slotDraft;
           const effSlot: StashOverlaySlotBadge = isBeingNudged

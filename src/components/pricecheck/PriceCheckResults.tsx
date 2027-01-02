@@ -1,13 +1,16 @@
 import { Fragment, lazy, Suspense, useMemo, useState } from "react";
-import { ArrowUp, Check, Coins, Eye, HelpCircle, Loader2, MessageSquare } from "lucide-react";
+import { ArrowUp, Check, Coins, Eye, HelpCircle, Loader2, MessageSquare, RefreshCw } from "lucide-react";
 import { PoeButton } from "@/components/poe2";
 import { PoEItemTooltip } from "@/components/items/PoEItemTooltip";
 import { PoEItemSeparator } from "@/components/items/PoEItemSeparator";
 import { AssetImage } from "@/components/ui/AssetImage";
 import { CurrencyGlyph, type CurrencyKind } from "@/components/ui/CurrencyPill";
 import { FlatSelect } from "@/components/ui/FlatSelect";
+import { globalTrade2SearchOriginForLocale } from "@/lib/clipboardLocales";
 import { formatCompactNumber } from "@/lib/formatPrice";
-import { copyTextToClipboard } from "@/lib/priceCheck";
+import { copyTextToClipboard, openTradeUrlExternal } from "@/lib/priceCheck";
+import { appraiseItem, type ItemAppraisal } from "@/lib/itemAppraisal";
+import { estimateFromItem, estimatePrice, type PriceEstimate } from "@/lib/priceEstimate";
 import { usePriceCheckStore } from "@/store/usePriceCheckStore";
 import type { ParsedPoe2Item, PriceCheckFilterState, PriceCheckListedAge, TradeListingRow } from "@/types/app";
 
@@ -38,24 +41,90 @@ function formatListedAgeShort(iso: string): string {
   return `${Math.floor(days / 30)}mo ago`;
 }
 
-function computeReliability(
-  pricedCount: number,
-  medianEx: number | null,
-  p25Ex: number | null,
-  p75Ex: number | null,
-): { label: "High" | "Moderate" | "Low" | "Insufficient"; colorClass: string } {
-  if (pricedCount <= 0 || !medianEx || medianEx <= 0) {
-    return { label: "Insufficient", colorClass: "text-[#857C6E]" };
+function EstimateStrip({ appraisal, estimate, rate, displayCurr, status, partial, baseOnly }: {
+  appraisal: ItemAppraisal | null;
+  estimate: PriceEstimate | null;
+  rate: number | null;
+  displayCurr: DisplayCurrencyPref;
+  status: string;
+  partial: boolean;
+  baseOnly: boolean;
+}) {
+  const quote = estimate?.kind === "estimate" ? estimate : null;
+  if (!quote && !appraisal) {
+    return estimate?.kind === "insufficient" ? <div className="poe-estimate poe-estimate-empty">
+      <span className="font-poe">{baseOnly ? "Base estimate" : "Estimated value"}{status}</span>
+      <span>{estimate.reason}</span>
+    </div> : null;
   }
-  const spreadRatio =
-    p25Ex !== null && p75Ex !== null ? Math.max(0, p75Ex - p25Ex) / medianEx : 1.0;
-  if (pricedCount >= 10 && spreadRatio <= 0.35) {
-    return { label: "High", colorClass: "text-[#74DF84]" };
-  }
-  if (pricedCount >= 5 && spreadRatio <= 0.85) {
-    return { label: "Moderate", colorClass: "text-[#DFC38E]" };
-  }
-  return { label: "Low", colorClass: "text-[#E08A64]" };
+
+  const canConvert = rate != null && Number.isFinite(rate) && rate > 0;
+  const convert = quote?.currency === "exalt" && canConvert &&
+    (displayCurr === "divine" || (displayCurr === "auto" && quote.value >= rate));
+  const unit = convert ? "divine" : quote?.currency ?? "exalt";
+  const format = (amount: number) => {
+    const value = convert ? amount / rate : amount;
+    return value < 0.001 ? "<0.001" : formatCompactNumber(value);
+  };
+  const low = quote && format(quote.low);
+  const high = quote && format(quote.high);
+  const range = low === high ? low : low + "–" + high;
+  const basis = quote?.source === "sales" ? quote.sales + " past sales"
+    : quote?.source === "unique" ? "Unique price index" : quote?.sellers + " sellers";
+  const label = quote ? baseOnly ? "Base estimate" : "Estimated value" : baseOnly ? "Base appraisal" : "Item appraisal";
+  return (
+    <details className="poe-estimate">
+      <summary title="Show the item properties and pricing evidence">
+        <span>
+          <span className="poe-estimate-label font-poe">
+            {label}{quote?.source === "listings" && status}<HelpCircle size={12} aria-hidden />
+          </span>
+          <span className="poe-estimate-evidence">
+            {quote ? <>{basis} · <span data-confidence={quote.confidence}>{quote.confidence} confidence</span></>
+              : estimate?.kind === "insufficient" ? estimate.reason : "Based on item properties"}
+          </span>
+        </span>
+        {quote && quote.source !== "unique" &&
+          <span className="poe-estimate-range">Typical {range} {unit === "divine" ? "div" : "ex"}</span>}
+        {quote ? <span className="poe-estimate-price">
+          <span aria-hidden>≈</span> {format(quote.value)}
+          <CurrencyGlyph kind={unit} size={18} />
+          <span className="sr-only">{unit === "divine" ? "Divine Orbs" : "Exalted Orbs"}</span>
+        </span> : <span className="poe-estimate-grade font-poe">{appraisal?.grade}</span>}
+      </summary>
+      <div className="poe-estimate-explanation">
+        {appraisal && <div className="poe-appraisal-factors">
+          <strong>{appraisal.grade} · {appraisal.score}/100</strong>
+          {appraisal.details.map(detail => <div key={detail}>{detail}</div>)}
+        </div>}
+        {!quote && <p>Item strength is rated from the gear itself. There isn’t enough reliable price data for a currency estimate.</p>}
+        {quote?.source === "sales" && <p>
+          Based on {quote.sales} of your sales in this league over the past 21 days.
+          {quote.relatedSales > 0 ? ` ${quote.relatedSales} used a different base in the same equipment slot.` : " All used the same base."}
+          {quote.learnedFromSales
+            ? " Your sale history also shows how much the differences in rolls and item properties affected price."
+            : " Prices are adjusted for differences in rolls and item properties."}
+        </p>}
+        {quote?.source === "unique" && <p>
+          The cached price for this unique and base is adjusted for its variable rolls, extra sockets, quality and crafting restrictions.
+        </p>}
+        {quote?.source === "listings" && <>
+          <p>
+            {quote.closeMatches} close {quote.closeMatches === 1 ? "match" : "matches"} among {quote.sellers} sellers.
+            {" "}This estimate uses asking prices{appraisal ? " adjusted for the differences in your gear" : ""}.
+            {quote.adjustedRoll && <> Prices varied consistently with your roll of <strong>{quote.adjustedRoll}</strong>.</>}
+          </p>
+          <p>
+            {partial && "Only the lowest-priced page was sampled. "}
+            {quote.duplicates > 0 && `${quote.duplicates} repeat ${quote.duplicates === 1 ? "listing" : "listings"} skipped. `}
+            {quote.outliers > 0 && `${quote.outliers} extreme ${quote.outliers === 1 ? "price" : "prices"} excluded. `}
+          </p>
+        </>}
+        {quote && quote.source !== "unique" && <p>The range covers the middle half of the weighted estimates.</p>}
+        {quote && canConvert && <p>1 Divine ≈ {formatCompactNumber(rate)} Exalted.</p>}
+      </div>
+    </details>
+  );
 }
 
 interface ResultsProps {
@@ -84,29 +153,33 @@ export function PriceCheckResults({ compare, league, parsedItem, filters, curren
   const stale = usePriceCheckStore(s => s.dirtyFilters || !!s.rateLimitUntilMs || !!s.error) || blocked;
   const [displayCurr, setDisplayCurr] = useState<DisplayCurrencyPref>("auto");
   const [copiedListingId, setCopiedListingId] = useState<string | null>(null);
-  const estimatedDisplay = useMemo(() => {
-    const st = result?.stats;
-    if (st && st.medianExalt !== null) {
-      const useDiv =
-        (displayCurr === "divine" && st.medianDivine !== null) ||
-        (displayCurr === "auto" && st.medianDivine !== null && st.medianDivine >= 1);
-      const med = useDiv ? st.medianDivine! : st.medianExalt;
-      const lo = useDiv ? (st.p25Divine ?? st.minDivine) : (st.p25Exalt ?? st.minExalt);
-      const hi = useDiv ? (st.p75Divine ?? st.maxDivine) : (st.p75Exalt ?? st.maxExalt);
-      const unitLabel = useDiv ? "div" : "ex";
-      const rel = computeReliability(st.pricedCount, st.medianExalt, st.p25Exalt, st.p75Exalt);
-      return {
-        valueText: formatCompactNumber(med),
-        kind: (useDiv ? "divine" : "exalt") as CurrencyKind,
-        rangeText:
-          lo !== null && hi !== null
-            ? `${formatCompactNumber(lo)}–${formatCompactNumber(hi)}${unitLabel}`
-            : "—",
-        reliability: rel,
-      };
-    }
-    return null;
-  }, [result, displayCurr]);
+  const signal = usePriceCheckStore(s => s.couldValue);
+  const context = usePriceCheckStore(s => s.appraisal?.league === league ? s.appraisal : null);
+  const quick = usePriceCheckStore(s => s.quickValuation);
+  const locale = usePriceCheckStore(s => s.resultLocale ?? s.sourceLocale ?? "en");
+  const craftingBase = usePriceCheckStore(s => s.activePreset === "crafting_base");
+  const sourceHost = globalTrade2SearchOriginForLocale(locale ?? "en")?.replace(/^https:\/\/(?:www\.)?/, "");
+  const appraisal = useMemo(() => appraiseItem(parsedItem, signal, craftingBase), [parsedItem, signal, craftingBase]);
+  const independent = useMemo(() => appraisal && context
+    ? estimateFromItem(parsedItem, appraisal, signal, locale, quick, context) : null,
+    [parsedItem, appraisal, context, signal, locale, quick]);
+  const estimate = useMemo(() => independent ?? (
+    result?.listings.length && (!result.league || result.league === league) && Boolean(result.craftingBase) === craftingBase
+      ? estimatePrice(parsedItem, result, signal, locale, appraisal) : null
+  ), [parsedItem, result, league, signal, locale, appraisal, independent, craftingBase]);
+  const strip = <EstimateStrip appraisal={appraisal} estimate={estimate} displayCurr={displayCurr}
+    baseOnly={appraisal?.baseOnly ?? craftingBase}
+    rate={(independent ? context?.rate : result?.stats.divineToExalt) ?? null}
+    partial={!!result && result.totalMatches > result.fetchedCount}
+    status={stale ? " · Previous" : searching ? " · Updating…" : ""} />;
+  if (!result && !searching) return strip;
+
+  const openResults = () => {
+    if (!result?.tradeUrl) return handleOpenCurrentTradeUrl();
+    void openTradeUrlExternal(result.tradeUrl).catch(() => {
+      usePriceCheckStore.setState({ error: "Could not open the trade results." });
+    });
+  };
 
   const handleCopyWhisper = (row: TradeListingRow) => {
     if (!row.whisper) return;
@@ -119,68 +192,22 @@ export function PriceCheckResults({ compare, league, parsedItem, filters, curren
   };
   return <>
     <PoEItemSeparator item={{ ...parsedItem, state: parsedItem }} />
-    {estimatedDisplay && (
-      <div className="poe-estimate">
-        <div className="flex flex-col">
-          <div className="flex items-center gap-1 text-[9.5px] tracking-wider text-[#857C6E] uppercase">
-            <span>Estimated Value{stale ? " · Previous" : searching ? " · Updating…" : ""}</span>
-            <span
-              title={[
-                result?.stats.divineToExalt
-                  ? `Computed from live Path of Exile 2 trade listings normalized via poe.ninja (1 Divine = ${formatCompactNumber(result.stats.divineToExalt)} Exalt).`
-                  : "Computed from live Path of Exile 2 trade listings.",
-                (result?.stats.excludedOutlierCount ?? 0) > 0
-                  ? `Excluded ${result?.stats.excludedOutlierCount} extreme low-tail outlier ${result?.stats.excludedOutlierCount === 1 ? "listing" : "listings"} from the headline estimate (all listings remain shown below).`
-                  : null,
-              ]
-                .filter(Boolean)
-                .join(" ")}
-              className="inline-flex cursor-help items-center text-[#6E665A] hover:text-[#C5BCB0]"
-            >
-              <HelpCircle className="h-2.5 w-2.5" />
-            </span>
-          </div>
-          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[10px] text-[#857C6E] tabular-nums">
-            <span>
-              Range:{" "}
-              <strong className="font-medium text-[#C5BCB0]">
-                {estimatedDisplay.rangeText}
-              </strong>
-            </span>
-            <span>·</span>
-            <span>
-              Confidence:{" "}
-              <strong className={`font-medium ${estimatedDisplay.reliability.colorClass}`}>
-                {estimatedDisplay.reliability.label}
-              </strong>
-            </span>
-            {(result?.stats.excludedOutlierCount ?? 0) > 0 && (
-              <>
-                <span>·</span>
-                <span
-                  title="Extreme low-tail bait listings were excluded from Estimated Value while staying visible in the list below"
-                  className="text-[#9E8B6C]"
-                >
-                  {result?.stats.excludedOutlierCount}{" "}
-                  {result?.stats.excludedOutlierCount === 1
-                    ? "outlier"
-                    : "outliers"}{" "}
-                  excluded
-                </span>
-              </>
-            )}
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1.5 text-[17px] font-bold leading-none text-[#EDE5D5] tabular-nums">
-          <span className="text-[13px] font-normal text-[#9E9588]">≈</span>
-          <span>{estimatedDisplay.valueText}</span>
-          <CurrencyGlyph kind={estimatedDisplay.kind} size={17} />
-        </div>
-      </div>
-    )}
+    {strip}
+    <div className="poe-results-source">
+      <span title="Listings fetched / total matches">
+        {result ? result.fetchedCount + " / " + result.totalMatches.toLocaleString("en-US") : "Searching…"}
+      </span>
+      <button type="button" disabled={blocked || !result} onClick={openResults}
+        title="Open these results on the official trade site">
+        Results from <span>{sourceHost ? sourceHost + "/trade2" : "Trade"}</span>
+      </button>
+      <button type="button" className="poe-refresh-results" aria-label="Refresh trade results"
+        title="Refresh trade results" disabled={blocked || searching || limited}
+        onClick={() => void runSearch(league)}>
+        <RefreshCw size={14} className={searching ? "animate-spin" : ""} aria-hidden />
+      </button>
+    </div>
     <div className="poe-results-tools">
-      <span>{result ? result.fetchedCount + " / " + result.totalMatches.toLocaleString("en-US") : "Searching…"}</span>
       <FlatSelect compact
         ariaLabel="Display currency"
         value={displayCurr}

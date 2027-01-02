@@ -72,7 +72,7 @@ fn final_flags_use_the_current_mod_list_and_preserve_footers() {
 }
 
 #[test]
-fn sanctified_roll_quality_survives_matching_and_tier_lookup() {
+fn vaal_and_sanctified_roll_quality_survives_matching_and_tier_lookup() {
     for case in vectors()["rollQuality"].as_array().unwrap() {
         let mut item = parse_full_poe2_item(case["clipboard"].as_str().unwrap(), None).unwrap();
         let expected = case["percent"].as_f64();
@@ -82,20 +82,54 @@ fn sanctified_roll_quality_survives_matching_and_tier_lookup() {
         assert!(item.mods[0].stat_id.is_some(), "{case}");
         annotate_item_mod_levels(&mut item);
         assert_eq!(item.mods[0].roll_percentile, expected, "{case}");
+        let mut filters = build_suggested_filters_with_relax(&item, 0.20);
+        let signal = score_and_select_item_with_known_stats_and_relax(&item, None, None, 0.20);
+        let value = item.mods[0].primary_value.unwrap();
+        let protected = item.corrupted || item.twice_corrupted || item.tooltip_state.vaal_unique;
+        let floor = if protected { value } else { (value * 0.8).floor() };
+        assert_eq!(filters.mods[0].min, Some(floor), "{case}");
+        apply_could_value_to_filters(&item, &signal, &mut filters, 0.20);
+        assert_eq!(filters.mods[0].min, Some(floor), "{case}");
+        assert!(!protected || filters.mods[0].enabled, "{case}");
     }
 
-    let raw = "Item Class: Rings\nRarity: Rare\nStorm Band\nBreach Ring\n--------\nItem Level: 82\n--------\n+34 to Strength\n--------\nSanctified";
-    let mut item = parse_full_poe2_item(raw, None).unwrap();
-    annotate_item_mod_levels(&mut item);
-    assert_eq!(item.mods[0].tier, Some(1));
-    assert_eq!(item.mods[0].roll_percentile, Some(150.0));
+    // +31 fits tier 1, but a copied tier or range can prove that it overrolled tier 2.
+    for footer in ["Sanctified", "Corrupted", "Twice Corrupted"] {
+        for (line, tier, level, max) in [
+            ("+34 to Strength", 1, 74, 33.0),
+            ("{ Suffix Modifier (Tier: 2) }\n+31 to Strength", 2, 66, 30.0),
+            ("+31(28-30) to Strength", 2, 66, 30.0),
+        ] {
+            let raw = format!("Item Class: Rings\nRarity: Rare\nStorm Band\nBreach Ring\n--------\nItem Level: 82\n--------\n{line}\n--------\n{footer}");
+            let mut item = parse_full_poe2_item(&raw, None).unwrap();
+            annotate_item_mod_levels(&mut item);
+            let m = &item.mods[0];
+            assert_eq!(m.tier, Some(tier), "{raw}");
+            assert_eq!(m.mod_level, Some(level), "{raw}");
+            assert_eq!(m.roll_ranges[0].max, max, "{raw}");
+            assert_eq!(m.roll_percentile, Some(150.0), "{raw}");
+        }
+    }
+}
 
-    let tier_two = raw.replace("+34", "{ Suffix Modifier (Tier: 2) }\n+31");
-    let mut item = parse_full_poe2_item(&tier_two, None).unwrap();
-    annotate_item_mod_levels(&mut item);
-    assert_eq!(item.mods[0].tier, Some(2));
-    assert_eq!(item.mods[0].roll_ranges[0].max, 30.0);
-    assert_eq!(item.mods[0].roll_percentile, Some(150.0));
+#[test]
+fn broad_keeps_the_vaal_resistance_instead_of_matching_an_unrelated_total() {
+    let raw = "Item Class: Rings\nRarity: Rare\nStorm Band\nBreach Ring\n--------\nItem Level: 82\n--------\n+42(35-40)% to Fire Resistance\n+40(35-40)% to Cold Resistance\n--------\nCorrupted";
+    let mut item = parse_full_poe2_item(raw, None).unwrap();
+    let stats = json!({"result":[{"id":"explicit","entries":[
+        {"id":"explicit.stat_3372524247","text":"+#% to Fire Resistance"},
+        {"id":"explicit.stat_4220027924","text":"+#% to Cold Resistance"}
+    ]}]});
+    StatMatcher::from_json(&stats.to_string()).unwrap().annotate_item(&mut item);
+    let signal = score_and_select_item_with_known_stats_and_relax(&item, None, None, 0.10);
+    let mut filters = build_suggested_filters_with_relax(&item, 0.10);
+    apply_could_value_to_filters(&item, &signal, &mut filters, 0.10);
+    assert!(filters.mods[0].enabled);
+    assert_eq!(filters.mods[0].min, Some(42.0));
+    assert!(filters.mods[1].enabled);
+    assert_eq!(filters.mods[1].min, Some(36.0));
+    assert!(filters.combined_mods.iter().any(|c| c.member_mod_indices.contains(&0)));
+    assert!(!filters.combined_mods.iter().any(|c| c.enabled && c.member_mod_indices.contains(&0)));
 }
 
 #[test]
@@ -158,6 +192,44 @@ fn zero_maximum_and_schema_locked_status_survive_export() {
         for (key, expected) in data["misc"].as_object().unwrap() {
             assert_eq!(&filters["misc_filters"]["filters"][key], expected, "{key}");
         }
+    }
+}
+
+#[test]
+fn modifiable_base_exclusions_survive_trade_search_and_export() {
+    let item = parse_full_poe2_item(
+        "Item Class: Helmets\nRarity: Normal\nBrigand Mask\n--------\nItem Level: 41\n--------\nCorrupted",
+        None,
+    )
+    .unwrap();
+    let req = PriceCheckSearchRequest {
+        league: "Standard".into(),
+        filters: PriceCheckFilterState {
+            corrupted: "no".into(),
+            twice_corrupted: "no".into(),
+            mirrored: "no".into(),
+            sanctified: "no".into(),
+            ..build_suggested_filters_with_relax(&item, 0.1)
+        },
+        parsed_item: item,
+        save_history: false,
+        source_locale: ClientLocale::En,
+    };
+    let names = ["corrupted", "twice_corrupted", "mirrored", "sanctified"].map(String::from).into();
+    let keys = MiscFilterSchemaKeys {
+        supported_misc_filters: Some(&names),
+        ..Default::default()
+    };
+    keys.validate(&req.filters).unwrap();
+    for export in [false, true] {
+        let payload = build_trade2_search_payload_with_options(&req, false, keys, export);
+        let query = &payload["query"];
+        assert_eq!(query["type"], "Brigand Mask");
+        let misc = &query["filters"]["misc_filters"]["filters"];
+        for name in &names {
+            assert_eq!(misc[name], json!({"option": "false"}), "{name}");
+        }
+        assert!(misc.get("modifiable").is_none());
     }
 }
 
@@ -290,5 +362,5 @@ fn desecrated_fractured_and_crafted_mods_default_to_any_explicit_in_trade_payloa
 fn v119_tooltip_fixtures_run_against_current_release() {
     let app: Value = serde_json::from_str(include_str!("../../package.json")).unwrap();
     assert_eq!(app["version"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(env!("CARGO_PKG_VERSION"), "1.2.0");
+    assert_eq!(env!("CARGO_PKG_VERSION"), "1.2.1");
 }

@@ -9,6 +9,7 @@ import type {
   StashAvailableTabMeta,
   StashCategoryBreakdown,
   StashClipboardItemRecord,
+  StashHoverMask,
   StashLayoutOverride,
   StashOverlayCalibration,
   StashOverlayCurrencyMode,
@@ -40,6 +41,25 @@ export const CANONICAL_NORM_X_BY_H = 35 / 2160;
 export const CANONICAL_NORM_Y_BY_H = 254 / 2160;
 export const CANONICAL_NORM_W_BY_H = 1260 / 2160;
 export const CANONICAL_NORM_H_BY_H = 1260 / 2160;
+
+/** Ignore a late hover event from a different tab, including a sibling sub-tab. */
+export function activeStashHover(
+  tab: StashOverlayTabSummary | null,
+  hover: StashHoverMask | null,
+  interactive: boolean,
+): StashHoverMask | null {
+  return !interactive && tab && hover &&
+    tab.tabKey === hover.tabKey && tab.activeSubTab === hover.subTabKey
+    ? hover
+    : null;
+}
+
+export function stashBadgeObscured(slot: StashOverlaySlotBadge, hover: StashHoverMask): boolean {
+  if (slot.slotId === hover.slotId) return true;
+  const d = hover.description;
+  return slot.nx < d.left + d.width && slot.nx + slot.nw > d.left &&
+    slot.ny < d.top + d.height && slot.ny + slot.nh > d.top;
+}
 
 interface RawLayoutSlot {
   slotId: string;
@@ -540,7 +560,7 @@ export async function fetchTabDetectorDiagnostics(
     frameWarning:
       "Desktop app required for live Path of Exile 2 stash detection.",
     thumbnailDataUrl: null,
-    activeThreshold: 0.58,
+    activeThreshold: 0.70,
     frameClassification: "non_stash",
     regularEmptyScore: 0,
     regularGridScore: 0,

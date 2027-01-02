@@ -266,7 +266,7 @@ pub struct ParsedItemMod {
     /// Optional `Ctrl+Alt+C` or `poe2_mod_levels.json` roll ranges `(min, max)`.
     #[serde(default)]
     pub roll_ranges: Vec<ModRollRange>,
-    /// Roll quality relative to the tier range. Sanctified rolls can exceed 100%.
+    /// Roll quality relative to the tier range. Vaal and Sanctified rolls can exceed 100%.
     #[serde(default)]
     pub roll_percentile: Option<f64>,
     /// Matched official PoE 2 `trade2/data/stats` ID (populated by `StatMatcher`).
@@ -380,16 +380,43 @@ pub struct ParsedPoe2Item {
 }
 
 impl ParsedPoe2Item {
+    /// Only a proven above-tier Vaal roll gets a protected Broad bound.
+    /// Sanctification on its own can also produce a percentile above 100.
+    pub(crate) fn is_vaal_overroll(&self, m: &ParsedItemMod) -> bool {
+        let state = &self.tooltip_state;
+        m.roll_percentile.is_some_and(|p| p > 100.0)
+            && m.primary_value.is_some_and(f64::is_finite)
+            && matches!(
+                m.value_capability,
+                StatValueCapability::Numeric | StatValueCapability::NumericAndOption
+            )
+            && !matches!(m.group.as_str(), "rune" | "skill")
+            && (self.corrupted
+                || self.twice_corrupted
+                || state.vaal_unique
+                || state.cultivated
+                || state.mutated
+                || m.cultivated
+                || m.mutated)
+    }
+
+    pub(crate) fn allows_overroll(&self) -> bool {
+        let state = &self.tooltip_state;
+        self.corrupted
+            || self.twice_corrupted
+            || state.sanctified
+            || state.vaal_unique
+            || state.cultivated
+            || state.mutated
+    }
+
     /// Rebuilds `rich_meta` cleanly from the item's finalized `mods`, `properties`, and `flavour_text`.
     pub fn rebuild_rich_metadata(&mut self) {
         self.refresh_tooltip();
-        // The Sanctified footer follows the modifiers. Matching can also change their numeric values.
+        // Footer flags follow the modifiers. Matching can also change their numeric values.
+        let allow_overroll = self.allows_overroll();
         for m in &mut self.mods {
-            m.roll_percentile = compute_roll_percentile(
-                &m.values,
-                &m.roll_ranges,
-                self.tooltip_state.sanctified,
-            );
+            m.roll_percentile = compute_roll_percentile(&m.values, &m.roll_ranges, allow_overroll);
         }
         self.rich_meta = build_rich_metadata(self);
     }
@@ -2386,6 +2413,7 @@ fn is_instructional_line(line: &str) -> bool {
         || lower.starts_with("right click")
         || lower.starts_with("shift click")
         || lower.starts_with("place into")
+        || lower.starts_with("place this item ")
         || lower.starts_with("can be used in")
         || lower.starts_with("can only be equipped")
         || lower.starts_with("travel to ")
@@ -3060,7 +3088,7 @@ fn strip_augmented_tokens(val: &str, pack: &ClipboardLocalePack) -> String {
 pub(crate) fn compute_roll_percentile(
     values: &[f64],
     ranges: &[ModRollRange],
-    sanctified: bool,
+    allow_overroll: bool,
 ) -> Option<f64> {
     if values.is_empty() || ranges.is_empty() {
         return None;
@@ -3080,7 +3108,7 @@ pub(crate) fn compute_roll_percentile(
         } else {
             ((v - lo) / (hi - lo) * 100.0).max(0.0)
         };
-        sum += if sanctified { pct } else { pct.min(100.0) };
+        sum += if allow_overroll { pct } else { pct.min(100.0) };
     }
     Some(((sum / count as f64) * 10.0).round() / 10.0)
 }
@@ -3631,6 +3659,9 @@ pub fn infer_trade_category(
     if is_waystone_text(base_type, item_class, None) {
         return Some("map.waystone".to_string());
     }
+    if cls.contains("relic") || cls.contains("sanctum") || base.ends_with(" relic") {
+        return Some("sanctum.relic".to_string());
+    }
     if cls.contains("quiver") || base.contains("quiver") {
         return Some("armour.quiver".to_string());
     }
@@ -3775,6 +3806,7 @@ pub fn item_class_from_trade_category(tc: &str) -> &'static str {
         "jewel" => "Jewels",
         "map.waystone" => "Waystones",
         "map.tablet" => "Tablets",
+        "sanctum.relic" => "Relics",
         "map.fragment" | "map.bosskey" | "map.breachstone" => "Map Fragments",
         "gem" | "gem.activegem" | "gem.supportgem" | "gem.metagem" => "Gems",
         "currency" | "currency.omen" | "currency.rune" | "currency.soulcore" | "currency.idol" => {

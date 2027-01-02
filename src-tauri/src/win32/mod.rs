@@ -990,6 +990,7 @@ fn spawn_hud_hittest_tracker(app: AppHandle) {
     thread::Builder::new()
         .name("poe2-hud-hittest".to_string())
         .spawn(move || {
+            let mut last_hover = None;
             loop {
                 let Some(st) = app.try_state::<OverlayRuntimeState>() else {
                     thread::sleep(Duration::from_millis(200));
@@ -1005,6 +1006,9 @@ fn spawn_hud_hittest_tracker(app: AppHandle) {
                 let is_visible = hud.is_visible().unwrap_or(false);
 
                 if !is_visible {
+                    if last_hover.take().is_some() {
+                        let _ = app.emit_to("hud", "stash-overlay-hover", ());
+                    }
                     st.hud_cursor_over_widget.store(false, Ordering::SeqCst);
                     st.hud_pointer_dragging.store(false, Ordering::SeqCst);
                     if let Ok(mut applied) = st.hud_ignore_cursor_lock.lock() {
@@ -1018,6 +1022,31 @@ fn spawn_hud_hittest_tracker(app: AppHandle) {
                 let modal_interactive = st.hud_edit_mode.lock().map(|g| *g).unwrap_or(false)
                     || st.stash_calibration_mode.lock().map(|g| *g).unwrap_or(false)
                     || st.purchase_capture_open.lock().map(|g| *g).unwrap_or(false);
+
+                // The game owns the mouse. Share only the obscured slot/description
+                // with the HUD, independently of its clickable widget rectangles.
+                let track_stash = !modal_interactive && !price_check_open
+                    && st.stash_overlay_visible.lock().is_ok_and(|v| *v);
+                let hover = if track_stash {
+                    let game = st.game_window.lock().ok().and_then(|gw| {
+                        Some((gw.foreground_binding()?, gw.bounds?))
+                    });
+                    game.and_then(|(binding, bounds)| {
+                        if !verify_foreground_game_binding(binding) {
+                            return None;
+                        }
+                        let cursor = get_cursor_physical_pos()?;
+                        let stash = app.try_state::<crate::stash::StashService>()?;
+                        let mut tracker = stash.hover.lock().ok()?;
+                        tracker.pointer(bounds, cursor)
+                    })
+                } else {
+                    None
+                };
+                if hover != last_hover {
+                    let _ = app.emit_to("hud", "stash-overlay-hover", &hover);
+                    last_hover = hover;
+                }
 
                 if modal_interactive {
                     let _ = crate::state::sync_hud_interactivity_if_changed(&app);
@@ -1072,7 +1101,7 @@ fn spawn_hud_hittest_tracker(app: AppHandle) {
                 st.hud_cursor_over_widget.store(hit, Ordering::SeqCst);
                 let _ = crate::state::sync_hud_interactivity_if_changed(&app);
 
-                let sleep_ms = if price_check_open {
+                let sleep_ms = if price_check_open || track_stash {
                     20
                 } else if !dragging && rects.is_empty() {
                     200

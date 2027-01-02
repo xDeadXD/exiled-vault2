@@ -118,6 +118,10 @@ pub struct QuickPriceCheckResult {
     pub waystone_danger: Option<WaystoneDangerReport>,
     pub auto_select_enabled: bool,
     pub quick_valuation: Option<QuickValuation>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub appraisal_sales: Vec<crate::db::AppraisalSale>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appraisal_exalt_per_divine: Option<f64>,
     pub exchange_unavailable: bool,
     pub can_use_weighted_sum: bool,
     pub should_auto_search: bool,
@@ -748,6 +752,31 @@ impl TradeService {
                 .unwrap_or(false);
 
         let capabilities = FilterCapabilities::from_catalog(static_data.as_deref());
+        let appraisal_sales = if !parsed.unidentified
+            && parsed.disc.is_none()
+            && matches!(parsed.rarity.as_str(), "Normal" | "Magic" | "Rare" | "Unique")
+            && parsed.trade_category.as_deref().is_some_and(|c| {
+                c.starts_with("weapon.") || c.starts_with("armour.")
+                    || c.starts_with("accessory.") || c.starts_with("jewel")
+            })
+        {
+            let related: Vec<&str> = static_data.as_ref()
+                .filter(|_| parsed.rarity == "Rare")
+                .into_iter()
+                .flat_map(|data| data.items_index.catalog_items())
+                .filter(|e| !e.is_unique && e.disc.is_none()
+                    && Some(e.trade_category.as_str()) == parsed.trade_category.as_deref()
+                    && e.trade_category.contains('.') && e.base_type != parsed.base_type)
+                .map(|e| e.base_type.as_str())
+                .collect();
+            db.appraisal_sales(league, &parsed.base_type, &parsed.rarity, &parsed.name, &related)
+                .unwrap_or_else(|err| {
+                    warn!("Could not read recent sales for price check: {err}");
+                    Vec::new()
+                })
+        } else {
+            Vec::new()
+        };
         Ok(QuickPriceCheckResult {
             supported_misc_filters: capabilities.misc,
             supported_map_filters: capabilities.maps,
@@ -758,6 +787,8 @@ impl TradeService {
             waystone_danger,
             auto_select_enabled,
             quick_valuation: quick_val,
+            appraisal_sales,
+            appraisal_exalt_per_divine: price_index.has_live_rates().then_some(price_index.divine_to_exalt),
             exchange_unavailable,
             can_use_weighted_sum: auth.load_decrypted_session(db).is_ok(),
             should_auto_search,
@@ -1456,6 +1487,7 @@ pub fn is_equipment_item(item: &ParsedPoe2Item) -> bool {
         || (low_cls.contains("trap") && !low_cls.contains("gem"))
         || low_cls.contains("waystone")
         || low_cls.contains("tablet")
+        || low_cls.contains("relic")
     {
         return true;
     }
@@ -2005,7 +2037,7 @@ pub fn build_suggested_filters_with_relax(
             relaxed_bounds_for_mod(
                 m.primary_value,
                 m.negated,
-                is_tablet_usage_mod(item, m),
+                is_tablet_usage_mod(item, m) || item.is_vaal_overroll(m),
                 relax_pct,
             )
         } else {

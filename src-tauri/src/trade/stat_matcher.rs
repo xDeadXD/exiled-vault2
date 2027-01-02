@@ -792,9 +792,14 @@ impl StatMatcher {
     /// inclusive-explicit subtypes (`fractured`, `crafted`, `desecrated`). Requires a live
     /// catalog entry with the exact full suffix (preserving any pipe variant), compatible scope,
     /// value capability, options, and scalar semantics. Never falls back to loose text lookup.
-    fn resolve_explicit_equivalent(&self, stat: &CompiledStat) -> Option<String> {
+    fn resolve_explicit_equivalent(
+        &self,
+        stat: &CompiledStat,
+        allow_presence_count: bool,
+    ) -> Option<String> {
         if stat.is_text_capture
-            || stat.value_capability == StatValueCapability::PresenceOnly
+            || (!allow_presence_count
+                && stat.value_capability == StatValueCapability::PresenceOnly)
             || !crate::trade::stat_families::is_inclusive_explicit_domain(&stat.group)
         {
             return None;
@@ -872,17 +877,55 @@ impl StatMatcher {
         let candidate_groups = candidate_group_order(&group, trade_category);
         for grp in &candidate_groups {
             match self.lookup_with_variants_detailed(grp, &skeleton, &mod_numbers, trade_category) {
-                VariantLookup::Unique(stat, negated) => {
+                VariantLookup::Unique(stat, negated, match_kind) => {
                     if stat.is_text_capture {
                         continue;
                     }
-                    let placeholder_values =
-                        extract_placeholder_values(&stat.placeholder_slots, &mod_numbers);
-                    let (values, primary) = finalize_matched_values_strict(
-                        &placeholder_values,
-                        stat.is_single_numeric_range,
-                        negated,
-                    );
+                    let (values, primary, resolved_roll_target, resolved_capability, allow_presence_eq) =
+                        match match_kind {
+                            VariantMatchKind::Direct => {
+                                let placeholder_values = extract_placeholder_values(
+                                    &stat.placeholder_slots,
+                                    &mod_numbers,
+                                );
+                                let (vals, prim) = finalize_matched_values_strict(
+                                    &placeholder_values,
+                                    stat.is_single_numeric_range,
+                                    negated,
+                                );
+                                (vals, prim, roll_target(stat), stat.value_capability, false)
+                            }
+                            VariantMatchKind::SingularArticleCount { token_idx, value } => {
+                                let val = if negated { -value } else { value };
+                                let rt = u16::try_from(token_idx).ok().map(|idx| RollTarget {
+                                    kind: RollKind::Single,
+                                    first_token: idx,
+                                    last_token: idx,
+                                });
+                                (
+                                    vec![val],
+                                    Some(val),
+                                    rt,
+                                    StatValueCapability::Numeric,
+                                    true,
+                                )
+                            }
+                            VariantMatchKind::SynthesizedOne { insert_idx } => {
+                                let mut synth = Vec::with_capacity(mod_numbers.len() + 1);
+                                let pos = insert_idx.min(mod_numbers.len());
+                                synth.extend_from_slice(&mod_numbers[..pos]);
+                                synth.push(1.0);
+                                synth.extend_from_slice(&mod_numbers[pos..]);
+                                let placeholder_values =
+                                    extract_placeholder_values(&stat.placeholder_slots, &synth);
+                                let (vals, prim) = finalize_matched_values_strict(
+                                    &placeholder_values,
+                                    stat.is_single_numeric_range,
+                                    negated,
+                                );
+                                (vals, prim, None, stat.value_capability, false)
+                            }
+                        };
 
                     let provenance = if *grp == group.as_str() {
                         StatMatchProvenance::SameGroup
@@ -892,7 +935,7 @@ impl StatMatcher {
                     let explicit_eq = if provenance == StatMatchProvenance::SameGroup
                         && crate::trade::stat_families::is_inclusive_explicit_domain(&group)
                     {
-                        self.resolve_explicit_equivalent(stat)
+                        self.resolve_explicit_equivalent(stat, allow_presence_eq)
                     } else {
                         None
                     };
@@ -905,10 +948,10 @@ impl StatMatcher {
                         explicit_stat_id: explicit_eq,
                         stat_text: stat.text.clone(),
                         values,
-                        roll_target: roll_target(stat),
+                        roll_target: resolved_roll_target,
                         primary_value: primary,
                         negated,
-                        value_capability: stat.value_capability,
+                        value_capability: resolved_capability,
                         captured_text: None,
                         stat_options: stat.options.clone(),
                     });
@@ -930,15 +973,72 @@ impl StatMatcher {
         mod_numbers: &[f64],
         trade_category: &str,
     ) -> VariantLookup<'_> {
+        let primary = self.lookup_core_with_variants_detailed(
+            group,
+            skeleton,
+            mod_numbers,
+            trade_category,
+        );
+        if !matches!(primary, VariantLookup::None) {
+            return primary;
+        }
+
+        // Map <-> Area fallback strictly for map.* items (Tablets & Waystones) when GGG's
+        // static stats catalog only publishes one wording (`in Area` vs `in Map`).
+        let tc = trade_category.trim().to_ascii_lowercase();
+        if tc.starts_with("map") {
+            for mapped in map_area_variants(skeleton) {
+                let hit = self.lookup_core_with_variants_detailed(
+                    group,
+                    &mapped,
+                    mod_numbers,
+                    trade_category,
+                );
+                if !matches!(hit, VariantLookup::None) {
+                    return hit;
+                }
+            }
+        }
+
+        // Legacy Sanctum wording fallback (`Honour` -> `Resolve`) strictly in the `sanctum` group.
+        if group == "sanctum" && skeleton.contains("honour") {
+            let resolve_skel = skeleton.replace("honour", "resolve");
+            if resolve_skel != skeleton {
+                let hit = self.lookup_core_with_variants_detailed(
+                    group,
+                    &resolve_skel,
+                    mod_numbers,
+                    trade_category,
+                );
+                if !matches!(hit, VariantLookup::None) {
+                    return hit;
+                }
+            }
+        }
+
+        VariantLookup::None
+    }
+
+    fn lookup_core_with_variants_detailed(
+        &self,
+        group: &str,
+        skeleton: &str,
+        mod_numbers: &[f64],
+        trade_category: &str,
+    ) -> VariantLookup<'_> {
         match self.lookup_direct_detailed(group, skeleton, mod_numbers, trade_category) {
-            CandidateSelection::Unique(stat) => return VariantLookup::Unique(stat, false),
+            CandidateSelection::Unique(stat) => {
+                return VariantLookup::Unique(stat, false, VariantMatchKind::Direct);
+            }
             CandidateSelection::Ambiguous(alts) => return VariantLookup::Ambiguous(alts),
             CandidateSelection::None => {}
         }
 
         for variant in singular_plural_variants(skeleton) {
             match self.lookup_direct_detailed(group, &variant, mod_numbers, trade_category) {
-                CandidateSelection::Unique(stat) => return VariantLookup::Unique(stat, false),
+                CandidateSelection::Unique(stat) => {
+                    return VariantLookup::Unique(stat, false, VariantMatchKind::Direct);
+                }
                 CandidateSelection::Ambiguous(alts) => return VariantLookup::Ambiguous(alts),
                 CandidateSelection::None => {}
             }
@@ -946,13 +1046,17 @@ impl StatMatcher {
 
         if let Some(flipped) = flip_polarity_skeleton(skeleton) {
             match self.lookup_direct_detailed(group, &flipped, mod_numbers, trade_category) {
-                CandidateSelection::Unique(stat) => return VariantLookup::Unique(stat, true),
+                CandidateSelection::Unique(stat) => {
+                    return VariantLookup::Unique(stat, true, VariantMatchKind::Direct);
+                }
                 CandidateSelection::Ambiguous(alts) => return VariantLookup::Ambiguous(alts),
                 CandidateSelection::None => {}
             }
             for variant in singular_plural_variants(&flipped) {
                 match self.lookup_direct_detailed(group, &variant, mod_numbers, trade_category) {
-                    CandidateSelection::Unique(stat) => return VariantLookup::Unique(stat, true),
+                    CandidateSelection::Unique(stat) => {
+                        return VariantLookup::Unique(stat, true, VariantMatchKind::Direct);
+                    }
                     CandidateSelection::Ambiguous(alts) => return VariantLookup::Ambiguous(alts),
                     CandidateSelection::None => {}
                 }
@@ -962,8 +1066,244 @@ impl StatMatcher {
         if group == "rune" {
             if let Some(stripped) = skeleton.strip_prefix("bonded: ") {
                 match self.lookup_direct_detailed(group, stripped, mod_numbers, trade_category) {
-                    CandidateSelection::Unique(stat) => return VariantLookup::Unique(stat, false),
+                    CandidateSelection::Unique(stat) => {
+                        return VariantLookup::Unique(stat, false, VariantMatchKind::Direct);
+                    }
                     CandidateSelection::Ambiguous(alts) => return VariantLookup::Ambiguous(alts),
+                    CandidateSelection::None => {}
+                }
+            }
+        }
+
+        let singular_hit =
+            self.lookup_singular_article_fallbacks(group, skeleton, mod_numbers, trade_category);
+        if !matches!(singular_hit, VariantLookup::None) {
+            return singular_hit;
+        }
+
+        let lit_one_hit =
+            self.lookup_singular_literal_one_fallbacks(group, skeleton, mod_numbers, trade_category);
+        if !matches!(lit_one_hit, VariantLookup::None) {
+            return lit_one_hit;
+        }
+
+        VariantLookup::None
+    }
+
+    /// Fallback matching between numeric counts (`3 additional times`, `3 additional Rare Chests`,
+    /// `2 additional Rooms are ...`) and GGG's singular-article templates (`an additional time`,
+    /// `an additional Rare Chest`, `An additional Room is ...`), plus the reverse (`an additional
+    /// Arrow` -> `# additional Arrows`). Runs strictly after direct/plural/polarity lookups fail.
+    fn lookup_singular_article_fallbacks(
+        &self,
+        group: &str,
+        skeleton: &str,
+        mod_numbers: &[f64],
+        trade_category: &str,
+    ) -> VariantLookup<'_> {
+        // Subcase A: item has numeric `#` count -> catalog template has singular `an additional` /
+        // `an extra` (priority 1) or `a` / `an` (priority 2) with 0 template `#` placeholders.
+        if !mod_numbers.is_empty() {
+            let mut priority1: Vec<(usize, f64, String, usize)> = Vec::new();
+            let mut priority2: Vec<(usize, f64, String, usize)> = Vec::new();
+            let bytes = skeleton.as_bytes();
+            let mut slot_idx = 0usize;
+
+            for (pos, ch) in skeleton.char_indices() {
+                if ch != '#' {
+                    continue;
+                }
+                let cur_slot = slot_idx;
+                slot_idx += 1;
+                let Some(&val) = mod_numbers.get(cur_slot) else {
+                    continue;
+                };
+                if pos > 0 && bytes[pos - 1].is_ascii_alphanumeric() {
+                    continue;
+                }
+                if bytes.get(pos + 1) != Some(&b' ') {
+                    continue;
+                }
+                let after = &skeleton[pos + 2..];
+                if after.starts_with("additional ") {
+                    let base = format!("{}an {after}", &skeleton[..pos]);
+                    let anchor = pos + "an additional ".len();
+                    priority1.push((cur_slot, val, base, anchor));
+                } else if after.starts_with("extra ") {
+                    let base = format!("{}an {after}", &skeleton[..pos]);
+                    let anchor = pos + "an extra ".len();
+                    priority1.push((cur_slot, val, base, anchor));
+                } else if let Some(word1) = leading_ascii_lower_word(after) {
+                    if is_countable_article_head(word1) {
+                        for art in ["a ", "an "] {
+                            let base = format!("{}{art}{after}", &skeleton[..pos]);
+                            let anchor = pos + art.len();
+                            priority2.push((cur_slot, val, base, anchor));
+                        }
+                    }
+                }
+            }
+
+            for list in [priority1, priority2] {
+                for (cur_slot, val, base, anchor) in list {
+                    let mut remaining = Vec::with_capacity(mod_numbers.len().saturating_sub(1));
+                    remaining.extend_from_slice(&mod_numbers[..cur_slot]);
+                    remaining.extend_from_slice(&mod_numbers[cur_slot + 1..]);
+
+                    let mut candidates = Vec::with_capacity(12);
+                    candidates.push(base.clone());
+                    candidates.extend(word_inflection_variants_from(&base, anchor));
+
+                    for cand in candidates {
+                        match self.lookup_direct_detailed_filtered(
+                            group,
+                            &cand,
+                            &remaining,
+                            trade_category,
+                            |s| {
+                                !s.is_text_capture
+                                    && s.options.is_empty()
+                                    && s.placeholder_slots.iter().all(|&p| !p)
+                            },
+                        ) {
+                            CandidateSelection::Unique(stat) => {
+                                return VariantLookup::Unique(
+                                    stat,
+                                    false,
+                                    VariantMatchKind::SingularArticleCount {
+                                        token_idx: cur_slot,
+                                        value: val,
+                                    },
+                                );
+                            }
+                            CandidateSelection::Ambiguous(mut alts) => {
+                                let rt = u16::try_from(cur_slot).ok().map(|idx| RollTarget {
+                                    kind: RollKind::Single,
+                                    first_token: idx,
+                                    last_token: idx,
+                                });
+                                for alt in &mut alts {
+                                    alt.value_capability = StatValueCapability::Numeric;
+                                    alt.roll_target = rt.clone();
+                                }
+                                return VariantLookup::Ambiguous(alts);
+                            }
+                            CandidateSelection::None => {}
+                        }
+                    }
+                }
+            }
+        }
+
+        // Subcase B (reverse): item has `an additional` / `an extra` (rolled 1) -> catalog
+        // template has `# additional` / `# extra` placeholder slot.
+        let bytes = skeleton.as_bytes();
+        for needle in ["an additional ", "an extra "] {
+            let mut search_from = 0usize;
+            while let Some(rel) = skeleton[search_from..].find(needle) {
+                let pos = search_from + rel;
+                search_from = pos + needle.len();
+                if pos > 0 && bytes[pos - 1].is_ascii_alphanumeric() {
+                    continue;
+                }
+                let insert_idx = skeleton[..pos].bytes().filter(|&b| b == b'#').count();
+                let base = format!("{}# {}", &skeleton[..pos], &skeleton[pos + 3..]);
+                let mut synth = Vec::with_capacity(mod_numbers.len() + 1);
+                let idx = insert_idx.min(mod_numbers.len());
+                synth.extend_from_slice(&mod_numbers[..idx]);
+                synth.push(1.0);
+                synth.extend_from_slice(&mod_numbers[idx..]);
+
+                let mut candidates = Vec::with_capacity(12);
+                candidates.push(base.clone());
+                candidates.extend(singular_plural_variants(&base));
+
+                for cand in candidates {
+                    match self.lookup_direct_detailed_filtered(
+                        group,
+                        &cand,
+                        &synth,
+                        trade_category,
+                        |s| {
+                            !s.is_text_capture
+                                && s.placeholder_slots.get(insert_idx) == Some(&true)
+                        },
+                    ) {
+                        CandidateSelection::Unique(stat) => {
+                            return VariantLookup::Unique(
+                                stat,
+                                false,
+                                VariantMatchKind::SynthesizedOne { insert_idx },
+                            );
+                        }
+                        CandidateSelection::Ambiguous(alts) => {
+                            return VariantLookup::Ambiguous(alts);
+                        }
+                        CandidateSelection::None => {}
+                    }
+                }
+            }
+        }
+
+        VariantLookup::None
+    }
+
+    /// Fallback matching when GGG's static catalog exports a rollable singular `1` template with
+    /// zero `#` placeholders (e.g., `Expeditions contain 1 Vaal Relic in Map`, `Expeditions
+    /// contain 1 buried Strongbox in Map`, `Expeditions contain 1 Additional Verisium Sentry in
+    /// Map`, `Slaying Rare Monsters in Map pauses the Delirium Mirror Timer for 1 second`,
+    /// `Inherent Rage loss starts 1 second later`) while rolled items display `2 Vaal Relics`,
+    /// `2 buried Strongboxes`, `2 Additional Verisium Sentries`, `2 seconds`, etc.
+    /// Strictly relaxes ONLY a single countable literal `1.0` slot (never `20`, `60`, `per 1`,
+    /// `is 1`, or percentage literals) and runs strictly after direct/plural/polarity/article
+    /// lookups fail.
+    fn lookup_singular_literal_one_fallbacks(
+        &self,
+        group: &str,
+        skeleton: &str,
+        mod_numbers: &[f64],
+        trade_category: &str,
+    ) -> VariantLookup<'_> {
+        if mod_numbers.is_empty() {
+            return VariantLookup::None;
+        }
+        let mut candidates = Vec::with_capacity(12);
+        candidates.push(skeleton.to_string());
+        candidates.extend(singular_plural_variants(skeleton));
+
+        for cand in candidates {
+            for (target_slot, &val) in mod_numbers.iter().enumerate() {
+                if !val.is_finite() || val <= 0.0 || (val - 1.0).abs() <= 1e-6 {
+                    continue;
+                }
+                if !is_countable_literal_one_position(&cand, target_slot) {
+                    continue;
+                }
+                match self.lookup_direct_detailed_custom(group, &cand, trade_category, |s| {
+                    singular_literal_one_matches_slot(s, mod_numbers, target_slot)
+                }) {
+                    CandidateSelection::Unique(stat) => {
+                        return VariantLookup::Unique(
+                            stat,
+                            false,
+                            VariantMatchKind::SingularArticleCount {
+                                token_idx: target_slot,
+                                value: val,
+                            },
+                        );
+                    }
+                    CandidateSelection::Ambiguous(mut alts) => {
+                        let rt = u16::try_from(target_slot).ok().map(|idx| RollTarget {
+                            kind: RollKind::Single,
+                            first_token: idx,
+                            last_token: idx,
+                        });
+                        for alt in &mut alts {
+                            alt.value_capability = StatValueCapability::Numeric;
+                            alt.roll_target = rt.clone();
+                        }
+                        return VariantLookup::Ambiguous(alts);
+                    }
                     CandidateSelection::None => {}
                 }
             }
@@ -979,6 +1319,35 @@ impl StatMatcher {
         mod_numbers: &[f64],
         trade_category: &str,
     ) -> CandidateSelection<'_> {
+        self.lookup_direct_detailed_filtered(group, skeleton, mod_numbers, trade_category, |_| true)
+    }
+
+    fn lookup_direct_detailed_filtered<F>(
+        &self,
+        group: &str,
+        skeleton: &str,
+        mod_numbers: &[f64],
+        trade_category: &str,
+        predicate: F,
+    ) -> CandidateSelection<'_>
+    where
+        F: Fn(&CompiledStat) -> bool,
+    {
+        self.lookup_direct_detailed_custom(group, skeleton, trade_category, |s| {
+            predicate(s) && slot_arity_and_literals_match(s, mod_numbers)
+        })
+    }
+
+    fn lookup_direct_detailed_custom<F>(
+        &self,
+        group: &str,
+        skeleton: &str,
+        trade_category: &str,
+        matcher: F,
+    ) -> CandidateSelection<'_>
+    where
+        F: Fn(&CompiledStat) -> bool,
+    {
         let key = (group.to_string(), skeleton.to_string());
         let Some(indices) = self.by_group_skeleton.get(&key).or_else(|| {
             let collapsed = skeleton.replace('\n', " ");
@@ -987,19 +1356,22 @@ impl StatMatcher {
         }) else {
             return CandidateSelection::None;
         };
-        self.select_best_candidate(indices, skeleton, mod_numbers, trade_category)
+        self.select_best_candidate_custom(indices, skeleton, trade_category, matcher)
     }
 
-    fn select_best_candidate(
+    fn select_best_candidate_custom<F>(
         &self,
         indices: &[usize],
         skeleton: &str,
-        mod_numbers: &[f64],
         trade_category: &str,
-    ) -> CandidateSelection<'_> {
+        matcher: F,
+    ) -> CandidateSelection<'_>
+    where
+        F: Fn(&CompiledStat) -> bool,
+    {
         let mut dedup_by_id: HashMap<&str, usize> = HashMap::new();
         for &i in indices {
-            if !slot_arity_and_literals_match(&self.stats[i], mod_numbers) {
+            if !matcher(&self.stats[i]) {
                 continue;
             }
             dedup_by_id.entry(self.stats[i].id.as_str()).or_insert(i);
@@ -1063,8 +1435,14 @@ impl StatMatcher {
     }
 }
 
+enum VariantMatchKind {
+    Direct,
+    SingularArticleCount { token_idx: usize, value: f64 },
+    SynthesizedOne { insert_idx: usize },
+}
+
 enum VariantLookup<'a> {
-    Unique(&'a CompiledStat, bool),
+    Unique(&'a CompiledStat, bool, VariantMatchKind),
     Ambiguous(Vec<StatAlternativeMatch>),
     None,
 }
@@ -1250,6 +1628,66 @@ fn slot_arity_and_literals_match(stat: &CompiledStat, mod_numbers: &[f64]) -> bo
         }
     }
     true
+}
+
+fn is_countable_literal_one_position(skeleton: &str, target_slot: usize) -> bool {
+    let bytes = skeleton.as_bytes();
+    let mut slot = 0usize;
+    for (pos, ch) in skeleton.char_indices() {
+        if ch != '#' {
+            continue;
+        }
+        if slot == target_slot {
+            if bytes.get(pos + 1) != Some(&b' ') {
+                return false;
+            }
+            if leading_ascii_lower_word(&skeleton[pos + 2..]).is_none() {
+                return false;
+            }
+            let before = skeleton[..pos].trim_end();
+            if let Some(prev_word) = before.rsplit(|c: char| !c.is_ascii_alphanumeric()).next() {
+                if matches!(
+                    prev_word,
+                    "is" | "are" | "was" | "were" | "per" | "to" | "of" | "than"
+                ) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        slot += 1;
+    }
+    false
+}
+
+fn singular_literal_one_matches_slot(
+    stat: &CompiledStat,
+    mod_numbers: &[f64],
+    target_slot: usize,
+) -> bool {
+    if stat.is_text_capture
+        || !stat.options.is_empty()
+        || mod_numbers.len() != stat.placeholder_slots.len()
+        || stat.placeholder_slots.is_empty()
+        || !stat.placeholder_slots.iter().all(|&p| !p)
+    {
+        return false;
+    }
+    let mut matched_target = false;
+    for &(slot_idx, expected) in &stat.literal_numbers {
+        let Some(&actual) = mod_numbers.get(slot_idx) else {
+            return false;
+        };
+        if slot_idx == target_slot {
+            if (expected - 1.0).abs() > 1e-6 || !actual.is_finite() || actual <= 0.0 {
+                return false;
+            }
+            matched_target = true;
+        } else if (actual - expected).abs() > 1e-6 {
+            return false;
+        }
+    }
+    matched_target
 }
 
 fn extract_placeholder_values(placeholder_slots: &[bool], mod_numbers: &[f64]) -> Vec<f64> {
@@ -1769,18 +2207,239 @@ fn split_proven_inline_reminder(text: &str) -> Option<&str> {
     }
 }
 
+fn replace_word_once(text: &str, from: &str, to: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut search_from = 0usize;
+    while let Some(rel) = text[search_from..].find(from) {
+        let pos = search_from + rel;
+        let end = pos + from.len();
+        let left_ok = pos == 0 || !bytes[pos - 1].is_ascii_alphanumeric();
+        let right_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+        if left_ok && right_ok {
+            return Some(format!("{}{to}{}", &text[..pos], &text[end..]));
+        }
+        search_from = pos + 1;
+    }
+    None
+}
+
 fn flip_polarity_skeleton(skeleton: &str) -> Option<String> {
-    if skeleton.contains(" reduced ") {
-        Some(skeleton.replacen(" reduced ", " increased ", 1))
-    } else if skeleton.contains(" increased ") {
-        Some(skeleton.replacen(" increased ", " reduced ", 1))
-    } else if skeleton.contains(" less ") {
-        Some(skeleton.replacen(" less ", " more ", 1))
-    } else if skeleton.contains(" more ") {
-        Some(skeleton.replacen(" more ", " less ", 1))
+    const PAIRS: [(&str, &str); 10] = [
+        ("reduced", "increased"),
+        ("increased", "reduced"),
+        ("less", "more"),
+        ("more", "less"),
+        ("slower", "faster"),
+        ("faster", "slower"),
+        ("later", "sooner"),
+        ("sooner", "later"),
+        ("shorter", "longer"),
+        ("longer", "shorter"),
+    ];
+    for (from, to) in PAIRS {
+        if let Some(flipped) = replace_word_once(skeleton, from, to) {
+            return Some(flipped);
+        }
+    }
+    None
+}
+
+fn leading_ascii_lower_word(s: &str) -> Option<&str> {
+    let bytes = s.as_bytes();
+    let mut end = 0usize;
+    while end < bytes.len() && bytes[end].is_ascii_lowercase() {
+        end += 1;
+    }
+    if end >= 3 {
+        Some(&s[..end])
     } else {
         None
     }
+}
+
+fn is_countable_article_head(word: &str) -> bool {
+    !matches!(
+        word,
+        "additional"
+            | "extra"
+            | "to"
+            | "of"
+            | "or"
+            | "and"
+            | "per"
+            | "for"
+            | "in"
+            | "at"
+            | "on"
+            | "by"
+            | "with"
+            | "from"
+            | "over"
+            | "out"
+            | "into"
+            | "more"
+            | "less"
+            | "increased"
+            | "reduced"
+            | "faster"
+            | "slower"
+            | "sooner"
+            | "later"
+            | "shorter"
+            | "longer"
+            | "second"
+            | "seconds"
+            | "metre"
+            | "metres"
+            | "meter"
+            | "meters"
+            | "level"
+            | "levels"
+    )
+}
+
+fn push_word_inflections(
+    prefix: &str,
+    word: &str,
+    suffix: &str,
+    push: &mut dyn FnMut(String),
+) {
+    if word.len() < 3 {
+        return;
+    }
+    let mut emit_with_verb_agreement = |form: String, to_singular: bool| {
+        if to_singular {
+            if let Some(rest) = suffix.strip_prefix(" are ") {
+                push(format!("{prefix}{form} is {rest}"));
+            } else if let Some(rest) = suffix.strip_prefix(" were ") {
+                push(format!("{prefix}{form} was {rest}"));
+            }
+        } else if let Some(rest) = suffix.strip_prefix(" is ") {
+            push(format!("{prefix}{form} are {rest}"));
+        } else if let Some(rest) = suffix.strip_prefix(" was ") {
+            push(format!("{prefix}{form} were {rest}"));
+        }
+        push(format!("{prefix}{form}{suffix}"));
+    };
+
+    if word.ends_with("ies") && word.len() > 4 {
+        emit_with_verb_agreement(format!("{}y", &word[..word.len() - 3]), true);
+    } else if word.ends_with("shes")
+        || word.ends_with("ches")
+        || word.ends_with("sses")
+        || word.ends_with("xes")
+        || word.ends_with("zes")
+    {
+        emit_with_verb_agreement(word[..word.len() - 2].to_string(), true);
+        emit_with_verb_agreement(word[..word.len() - 1].to_string(), true);
+    } else if word.ends_with('s') && !word.ends_with("ss") {
+        emit_with_verb_agreement(word[..word.len() - 1].to_string(), true);
+    } else if word.ends_with("sh")
+        || word.ends_with("ch")
+        || word.ends_with("ss")
+        || word.ends_with('x')
+        || word.ends_with('z')
+    {
+        emit_with_verb_agreement(format!("{word}es"), false);
+    } else if word.ends_with('y')
+        && !matches!(
+            word.as_bytes()[word.len() - 2],
+            b'a' | b'e' | b'i' | b'o' | b'u'
+        )
+    {
+        emit_with_verb_agreement(format!("{}ies", &word[..word.len() - 1]), false);
+    } else {
+        emit_with_verb_agreement(format!("{word}s"), false);
+    }
+}
+
+fn word_inflection_variants_from(skeleton: &str, start_pos: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let mut push_unique = |cand: String| {
+        if cand != skeleton && seen.insert(cand.clone()) {
+            out.push(cand);
+        }
+    };
+    let bytes = skeleton.as_bytes();
+    let mut cur = start_pos;
+    for _ in 0..4 {
+        if cur >= bytes.len() {
+            break;
+        }
+        let mut end = cur;
+        while end < bytes.len() && bytes[end].is_ascii_lowercase() {
+            end += 1;
+        }
+        if end == cur {
+            break;
+        }
+        push_word_inflections(
+            &skeleton[..cur],
+            &skeleton[cur..end],
+            &skeleton[end..],
+            &mut push_unique,
+        );
+        if end < bytes.len() && bytes[end] == b' ' {
+            cur = end + 1;
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+fn map_area_variants(skeleton: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let mut push_unique = |cand: String| {
+        if cand != skeleton && seen.insert(cand.clone()) {
+            out.push(cand);
+        }
+    };
+
+    // Safely swap `Map` <-> `Area` in Tablet/Waystone templates without corrupting
+    // `Area of Effect`, `Area Damage`, `Area Penalties`, `Map Boss`, or `Trial Map`.
+    if let Some(rest) = skeleton.strip_prefix("map contains ") {
+        push_unique(format!("area contains {rest}"));
+    } else if let Some(rest) = skeleton.strip_prefix("map has ") {
+        push_unique(format!("area has {rest}"));
+    } else if let Some(rest) = skeleton.strip_prefix("map is ") {
+        push_unique(format!("area is {rest}"));
+    } else if let Some(rest) = skeleton.strip_prefix("area contains ") {
+        push_unique(format!("map contains {rest}"));
+    } else if let Some(rest) = skeleton.strip_prefix("area has ") {
+        push_unique(format!("map has {rest}"));
+    } else if let Some(rest) = skeleton.strip_prefix("area is ") {
+        push_unique(format!("map is {rest}"));
+    }
+
+    let bytes = skeleton.as_bytes();
+    for (from, replacements) in [
+        (" in map", &[" in area", " in this area"][..]),
+        (" in this area", &[" in map"][..]),
+        (" in area", &[" in map"][..]),
+    ] {
+        let mut search_from = 0usize;
+        while let Some(rel) = skeleton[search_from..].find(from) {
+            let pos = search_from + rel;
+            let end = pos + from.len();
+            let tail = &skeleton[end..];
+            let right_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+            let blocked_phrase = tail.starts_with(" of ")
+                || tail.starts_with(" damage")
+                || tail.starts_with(" boss")
+                || tail.starts_with(" device");
+            if right_ok && !blocked_phrase {
+                for rep in replacements {
+                    push_unique(format!("{}{rep}{tail}", &skeleton[..pos]));
+                }
+            }
+            search_from = pos + 1;
+        }
+    }
+
+    out
 }
 
 fn singular_plural_variants(skeleton: &str) -> Vec<String> {
@@ -1836,77 +2495,15 @@ fn singular_plural_variants(skeleton: &str) -> Vec<String> {
         }
     }
 
-    // Generic singular/plural flip on the 1st OR 2nd word following `# `
-    // (handles both `# arrow` <-> `# arrows` AND `# additional arrow` <-> `# additional arrows`)
-    let flip_word = |prefix: &str, word: &str, suffix: &str, push: &mut dyn FnMut(String)| {
-        if word.len() < 3 {
-            return;
-        }
-        if word.ends_with("ies") && word.len() > 4 {
-            push(format!("{prefix}{}y{suffix}", &word[..word.len() - 3]));
-        } else if word.ends_with('s') && !word.ends_with("ss") {
-            push(format!("{prefix}{}{suffix}", &word[..word.len() - 1]));
-        } else if word.ends_with('y')
-            && !matches!(
-                word.as_bytes()[word.len() - 2],
-                b'a' | b'e' | b'i' | b'o' | b'u'
-            )
-        {
-            push(format!("{prefix}{}ies{suffix}", &word[..word.len() - 1]));
-        } else {
-            push(format!("{prefix}{word}s{suffix}"));
-        }
-    };
-
-    let bytes = skeleton.as_bytes();
+    // Generic singular/plural flip on up to 4 words following `# ` (handles `-s`, `-es`, `-ies`,
+    // multi-word phrases like `# additional bloodbound rogue exiles`, and `is`/`are` agreement).
     let mut search_from = 0usize;
     while let Some(rel) = skeleton[search_from..].find("# ") {
         let w1_start = search_from + rel + 2;
-        let mut w1_end = w1_start;
-        while w1_end < bytes.len() && bytes[w1_end].is_ascii_lowercase() {
-            w1_end += 1;
+        for cand in word_inflection_variants_from(skeleton, w1_start) {
+            push_unique(cand);
         }
-        let word1 = &skeleton[w1_start..w1_end];
-        flip_word(
-            &skeleton[..w1_start],
-            word1,
-            &skeleton[w1_end..],
-            &mut push_unique,
-        );
-
-        // Also check 2nd and 3rd words after `# <adj> [<adj2>] <noun>`
-        // (e.g. `# additional arrow`, `# extra abyssal modifiers`)
-        if w1_end < bytes.len() && bytes[w1_end] == b' ' {
-            let w2_start = w1_end + 1;
-            let mut w2_end = w2_start;
-            while w2_end < bytes.len() && bytes[w2_end].is_ascii_lowercase() {
-                w2_end += 1;
-            }
-            let word2 = &skeleton[w2_start..w2_end];
-            flip_word(
-                &skeleton[..w2_start],
-                word2,
-                &skeleton[w2_end..],
-                &mut push_unique,
-            );
-
-            if w2_end < bytes.len() && bytes[w2_end] == b' ' {
-                let w3_start = w2_end + 1;
-                let mut w3_end = w3_start;
-                while w3_end < bytes.len() && bytes[w3_end].is_ascii_lowercase() {
-                    w3_end += 1;
-                }
-                let word3 = &skeleton[w3_start..w3_end];
-                flip_word(
-                    &skeleton[..w3_start],
-                    word3,
-                    &skeleton[w3_end..],
-                    &mut push_unique,
-                );
-            }
-        }
-
-        search_from = w1_end.max(w1_start);
+        search_from = w1_start;
     }
 
     out

@@ -748,6 +748,54 @@ impl Database {
             .ok_or_else(|| AppError::InvalidInput(format!("Trade #{} not found", patch.id)))
     }
 
+    /// Only completed sales from the active account. No buyer, account or ledger
+    /// notes are included. Prefer exact bases over other verified bases in the slot.
+    pub fn appraisal_sales(
+        &self,
+        league: &str,
+        base: &str,
+        rarity: &str,
+        name: &str,
+        related_bases: &[&str],
+    ) -> AppResult<Vec<AppraisalSale>> {
+        let Some(session) = self.get_ggg_session()? else {
+            return Ok(Vec::new());
+        };
+        let account = session.effective_account_name();
+        if account.trim().is_empty() || base.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let now = unix_timestamp();
+        let conn = self.conn.lock().map_err(|e| AppError::StateLock(e.to_string()))?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT traded_at, price_amount, price_currency, json_remove(item_json, '$.note'),
+                    item_base_type != ?5 COLLATE NOCASE AS related
+             FROM merchant_trades
+             WHERE account_name = ?1 AND league = ?2 AND direction = 'sell'
+               AND source = 'ggg_history' AND stack_size = 1 AND json_valid(item_json)
+               AND traded_at BETWEEN ?3 AND ?4 AND price_amount > 0
+               AND price_currency IN ('exalt', 'divine')
+               AND rarity = ?6 AND (item_base_type = ?5 COLLATE NOCASE OR
+                   (?6 = 'Rare' AND item_base_type IN (SELECT value FROM json_each(?8))))
+               AND (?6 != 'Unique' OR item_name = ?7 COLLATE NOCASE)
+             ORDER BY related, traded_at DESC, id DESC LIMIT 80",
+        )?;
+        let rows = stmt.query_map(
+            params![account, league, now - 21 * 86400, now, base, rarity, name,
+                    serde_json::to_string(related_bases)?],
+            |row| {
+                Ok(AppraisalSale {
+                    traded_at: row.get(0)?,
+                    amount: row.get(1)?,
+                    currency: row.get(2)?,
+                    item_json: row.get(3)?,
+                    related: row.get(4)?,
+                })
+            },
+        )?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     pub fn get_merchant_trade_by_id(&self, id: i64) -> AppResult<Option<MerchantTradeRecord>> {
         let conn = self
             .conn
@@ -875,6 +923,38 @@ impl Database {
     }
 
     // --- Stash Setup Config & Per-Tab Configs ---
+
+    /// The foreground detector only needs the opt-in flag on a capture tick.
+    pub fn stash_auto_detect_enabled(&self, league: &str) -> AppResult<bool> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM stash_setup_config WHERE league = ?1 AND stash_auto_detect != 0)",
+        )?;
+        Ok(stmt.query_row([league], |row| row.get(0))?)
+    }
+
+    /// Invalidate the overlay on writes through the shared connection or when
+    /// the oldest live price snapshot expires, even if no new prices arrive.
+    pub fn stash_overlay_revision(&self, league: &str, now: i64) -> AppResult<(u64, Option<i64>)> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT MIN(fetched_at) FROM economy_snapshots WHERE league = ?1 AND fetched_at > ?2",
+        )?;
+        let oldest = stmt.query_row(
+            params![
+                league,
+                now.saturating_sub(crate::economy::SNAPSHOT_TTL_SECS)
+            ],
+            |row| row.get(0),
+        )?;
+        Ok((conn.total_changes(), oldest))
+    }
 
     pub fn get_stash_setup_config(&self, league: &str) -> AppResult<StashSetupConfig> {
         let conn = self
@@ -1729,7 +1809,7 @@ impl Database {
             .map_err(|e| AppError::StateLock(e.to_string()))?;
 
         let query_one = |key: &str| -> AppResult<Option<StashOverlayCalibration>> {
-            let mut stmt = conn.prepare(
+            let mut stmt = conn.prepare_cached(
                 "SELECT resolution_key, norm_x, norm_y, norm_width, norm_height, default_grid_size, updated_at
                  FROM stash_overlay_calibrations WHERE resolution_key = ?1",
             )?;
@@ -2077,6 +2157,16 @@ impl Database {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppraisalSale {
+    pub related: bool,
+    pub traded_at: i64,
+    pub amount: f64,
+    pub currency: String,
+    pub item_json: String,
+}
+
 fn map_merchant_trade_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MerchantTradeRecord> {
     Ok(MerchantTradeRecord {
         id: row.get(0)?,
@@ -2156,6 +2246,57 @@ mod tests {
     use super::*;
 
     #[test]
+    fn appraisal_uses_only_recent_completed_sales_for_this_account_league_and_base() {
+        let db = Database::open_in_memory().unwrap();
+        let now = unix_timestamp();
+        let raw = serde_json::json!([{
+            "id": "1", "time": now, "price": {"amount": 3, "currency": "divine"},
+            "item": {"frameType": 2, "name": "Sun Crown", "baseType": "Iron Crown",
+                "sockets": [{}, {}], "sanctified": true,
+                "properties": [{"name":"Quality","values":[["+25%",1]]}],
+                "explicitMods": ["+104 to maximum Life"]}
+        }]);
+        let mut rows = crate::merchant::client::parse_merchant_history_json(
+            &raw.to_string(), "Hero", "League", now,
+        ).unwrap();
+        let sale = rows[0].clone();
+        for n in 2..=10 {
+            let mut row = sale.clone();
+            row.trade_id = n.to_string();
+            match n {
+                2 => row.account_name = "Other".into(),
+                3 => row.league = "Standard".into(),
+                4 => row.traded_at -= 22 * 86400,
+                5 => row.direction = "buy".into(),
+                6 => row.item_base_type = "Golden Crown".into(),
+                7 => row.source = "manual".into(),
+                8 => row.price_currency = "chaos".into(),
+                9 => row.rarity = "Magic".into(),
+                _ => row.stack_size = 2,
+            }
+            rows.push(row);
+        }
+        db.upsert_merchant_trades(&rows).unwrap();
+        let read = || db.appraisal_sales("League", "Iron Crown", "Rare", "Another Name", &[]).unwrap();
+        assert!(read().is_empty());
+        db.save_ggg_session(&StoredGggSession {
+            account_name: "Hero".into(), account_name_override: String::new(),
+            realm: "poe2".into(), encrypted_cookies_b64: String::new(),
+            has_cf_clearance: false, connected_at: now, last_verified_at: now,
+        }).unwrap();
+        let recent = read();
+        assert_eq!(recent.len(), 1);
+        let item: serde_json::Value = serde_json::from_str(&recent[0].item_json).unwrap();
+        assert_eq!(item["quality"], 25);
+        assert_eq!(item["socketCount"], 2);
+        assert_eq!(item["sanctified"], true);
+        assert_eq!(recent[0].currency, "divine");
+        let broader = db.appraisal_sales("League", "Iron Crown", "Rare", "", &["Golden Crown"]).unwrap();
+        assert_eq!(broader.len(), 2);
+        assert!(!broader[0].related && broader[1].related);
+    }
+
+    #[test]
     fn migration_v4_persists_per_tab_configs_overrides_and_filters_presets() {
         let db = Database::open_in_memory().expect("open in-memory db");
         let mut setup = db
@@ -2168,6 +2309,7 @@ mod tests {
         assert_eq!(setup.tab_configs[9].sentinel_tag, "~price 99 waystone-10");
         // Option A: new installs default safely to Manual Hotkey Only; opting in persists cleanly
         assert!(!setup.stash_auto_detect);
+        assert!(!db.stash_auto_detect_enabled("Forbidden Rites").unwrap());
 
         // Customize a tab, opt into Auto-detect in Hideout, and skip another
         setup.stash_auto_detect = true;
@@ -2182,7 +2324,12 @@ mod tests {
             .get_stash_setup_config("Forbidden Rites")
             .expect("reload setup");
         assert!(reloaded.stash_auto_detect);
-        assert_eq!(reloaded.tab_configs[0].sentinel_tag, "~price 99 waystone-11");
+        assert!(db.stash_auto_detect_enabled("Forbidden Rites").unwrap());
+        assert!(!db.stash_auto_detect_enabled("Standard").unwrap());
+        assert_eq!(
+            reloaded.tab_configs[0].sentinel_tag,
+            "~price 99 waystone-11"
+        );
         assert!(reloaded.tab_configs[6].skipped);
         assert!(!reloaded.tab_configs[6].enabled);
         assert_eq!(reloaded.excluded_tabs, vec!["Breach".to_string()]);

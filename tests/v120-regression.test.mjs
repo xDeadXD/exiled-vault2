@@ -100,21 +100,21 @@ test("all eight release sites agree and schema stays at 11", () => {
     lock.packages[""].version,
     json("src-tauri/tauri.conf.json").version,
   ])
-    assert.equal(value, "1.2.0");
+    assert.equal(value, "1.2.1");
   assert.match(
     read("src-tauri/Cargo.toml"),
-    /name = "exile-vault-2"\s+version = "1\.2\.0"/,
+    /name = "exile-vault-2"\s+version = "1\.2\.1"/,
   );
   assert.match(
     read("src-tauri/Cargo.lock"),
-    /name = "exile-vault-2"\s+version = "1\.2\.0"/,
+    /name = "exile-vault-2"\s+version = "1\.2\.1"/,
   );
-  assert.match(read("src/screens/SettingsScreen.tsx"), />v1\.2\.0</);
+  assert.match(read("src/screens/SettingsScreen.tsx"), />v1\.2\.1</);
   for (const [p, n] of [
     ["src/lib/updater.ts", 3],
     ["vite.config.ts", 2],
   ])
-    assert.equal(read(p).match(/1\.2\.0/g).length, n);
+    assert.equal(read(p).match(/1\.2\.1/g).length, n);
   assert.equal(
     [...read("src-tauri/src/db/migrations.rs").matchAll(/version: (\d+),/g)].at(
       -1,

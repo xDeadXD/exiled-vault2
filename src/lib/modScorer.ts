@@ -1,4 +1,4 @@
-import { isTabletUsageMod, relaxedBoundsForMod, relaxFilterMin } from "@/lib/clipboardParser";
+import { isTabletUsageMod, isVaalOverroll, relaxedBoundsForMod, relaxFilterMin } from "@/lib/clipboardParser";
 import {
   isFamilyExcludedStat,
   isFamilySuppressorStat,
@@ -710,10 +710,54 @@ const HEADHUNTER_STEALING_ENCHANT_ID_SET = new Set([
   "enchant.stat_3139889462",
 ]);
 
+const attributeStats = new Map([
+  ["# to strength", "stat_4080418644"],
+  ["# to dexterity", "stat_3261801346"],
+  ["# to intelligence", "stat_328541901"],
+  ["# to all attributes", "stat_1379411836"],
+]);
+const attributeIds = new Set([...attributeStats.values(), "stat_2897413282"]);
+
+// Keep in sync with total_attributes in trade/combined_mods.rs.
+function totalAttributes(item: ParsedPoe2Item, relaxPct: number, known?: Set<string>): CombinedModFilter | null {
+  const members: number[] = [];
+  const statEntries: CombinedStatEntry[] = [];
+  let total = 0;
+  item.mods.forEach((mod, index) => {
+    const roll = mod.primaryValue;
+    if (!roll || !Number.isFinite(roll) || mod.isBonded || ["skill", "rune", "enchant"].includes(mod.group)) return;
+    const suffix = mod.statId?.split(".")[1];
+    const attribute = suffix && attributeIds.has(suffix) ? suffix : attributeStats.get(canonicalSkeletonTs(mod.text));
+    if (!attribute) return;
+    const weight = attribute === "stat_1379411836" || attribute === "stat_2897413282" ? 3 : 1;
+    const id = (mod.group === "implicit" ? "implicit." : "explicit.") + (suffix || attribute);
+    total += roll * weight;
+    members.push(index);
+    const entry = statEntries.find(e => e.id === id);
+    if (entry) entry.memberValue = (entry.memberValue ?? 0) + roll;
+    else statEntries.push({ id, weight, label: mod.text, memberValue: roll });
+  });
+  if (total <= 0) return null;
+  const pseudo = "pseudo.pseudo_total_attributes";
+  const direct = !known || known.has(pseudo);
+  const weightScore = !direct || members.length === 1 ? 42 : total >= 75 ? 78 : total >= 55 ? 67 : 42;
+  return {
+    id: "combined_attributes", family: "attributes", label: "Total Attributes",
+    summaryText: `+${total} Total Attributes`, memberModIndices: members,
+    mode: direct ? "weight" : "count", countMin: statEntries.length, totalValue: total,
+    min: relaxFilterMin(total, relaxPct), max: null,
+    perStatMin: relaxFilterMin(Math.min(...statEntries.map(e => e.memberValue!)), relaxPct),
+    statEntries, enabled: false, weightScore, score5: Math.round(weightScore / 2) / 10,
+    valueReason: "Strength + Dexterity + Intelligence. All Attributes counts three times.",
+    isSameStatMerge: false, pseudoStatId: direct ? pseudo : null,
+  };
+}
+
 export function scoreItemDev(
   item: ParsedPoe2Item,
   quickVal: QuickValuation | null,
   relaxPct = 0.1,
+  knownStatIds?: Set<string>,
 ): CouldValueSignal {
   const slot = classifyPoe2Slot(item);
   const filterIdxByMod: (number | null)[] = [];
@@ -777,14 +821,15 @@ export function scoreItemDev(
       const isPipe = Boolean(m.statId?.includes("|"));
       const isHhSteal = Boolean(m.statId && HEADHUNTER_STEALING_ENCHANT_ID_SET.has(m.statId));
       const isDes = m.group === "desecrated";
-      const autoSel = isPipe || isHhSteal || (isDes && selectedModIndices.length < 2);
+      const overroll = !!m.statId && isVaalOverroll(item, m);
+      const autoSel = overroll || isPipe || isHhSteal || (isDes && selectedModIndices.length < 2);
       if (autoSel) selectedModIndices.push(idx);
       modScores.push({
         modIndex: idx,
         filterIndex: filterIdxByMod[idx],
-        weight: isPipe ? 92 : isHhSteal ? 90 : isDes ? 76 : 40,
+        weight: overroll || isPipe ? 92 : isHhSteal ? 90 : isDes ? 76 : 40,
         autoSelected: autoSel,
-        reason: isPipe
+        reason: overroll ? "Vaal roll above the normal range" : isPipe
           ? "Variant-defining Unique mod"
           : isHhSteal
             ? "Headhunter Corruption Enchant"
@@ -836,10 +881,14 @@ export function scoreItemDev(
           : finalScore >= 30 || !quickVal
             ? "Niche / Check"
             : "Likely Low Value";
-    const displayTotals = synthesizeSameStatMergesTs(item, 0.1, slot).map((c) => ({
+    const displayTotals = synthesizeSameStatMergesTs(item, relaxPct, slot).map((c) => ({
       ...c,
       enabled: false,
     }));
+    if (!["Waystone", "Tablet", "FlaskOrCharm"].includes(slot)) {
+      const attributes = totalAttributes(item, relaxPct, knownStatIds);
+      if (attributes) displayTotals.push(attributes);
+    }
     return {
       tier,
       score: finalScore,
@@ -1099,6 +1148,10 @@ export function scoreItemDev(
   }
 
   const combinedMods: CombinedModFilter[] = synthesizeSameStatMergesTs(item, relaxPct, slot);
+  if (!["Waystone", "Tablet", "FlaskOrCharm"].includes(slot)) {
+    const attributes = totalAttributes(item, relaxPct, knownStatIds);
+    if (attributes) combinedMods.push(attributes);
+  }
   const eleResCovered = new Set<number>();
   if (eleResMembers.length > 0) {
     const total = Math.round(eleResMembers.reduce((acc, [, v]) => acc + v, 0) * 10) / 10;
@@ -1193,9 +1246,32 @@ export function scoreItemDev(
     });
   }
 
+  // Reserve individual Vaal rolls before totals, as in the native scorer.
+  const budget = slot === "Waystone" ? 0 : slot === "Jewel" ? 3 : Math.max(0, MAX_AUTO_FILTERS - selectedProperties.length);
+  const selectedModIndices: number[] = [];
+  for (const detail of modScores) {
+    if (selectedModIndices.length >= budget) break;
+    if (detail.filterIndex == null || !isVaalOverroll(item, item.mods[detail.modIndex])) continue;
+    detail.autoSelected = true;
+    detail.reason = "Vaal roll above the normal range";
+    selectedModIndices.push(detail.modIndex);
+  }
+  if (selectedModIndices.some(i => eleResCovered.has(i))) eleResCovered.clear();
   // Calibrate same-stat merges & verified family totals against strongest member (never summing importance scores)
   const coveredByEnabledCombined = new Set<number>(eleResCovered);
   for (const cf of combinedMods) {
+    if (cf.memberModIndices.some(i => selectedModIndices.includes(i)) || selectedModIndices.length >= budget) {
+      cf.enabled = false;
+      continue;
+    }
+    if (cf.family === "attributes") {
+      if (cf.weightScore >= 66 && !cf.memberModIndices.some(i => coveredByEnabledCombined.has(i)) &&
+          selectedModIndices.length + combinedMods.filter(c => c.enabled).length < budget) {
+        cf.enabled = true;
+        for (const i of cf.memberModIndices) coveredByEnabledCombined.add(i);
+      }
+      continue;
+    }
     if (!cf.isSameStatMerge) continue;
     const members = cf.memberModIndices.map((idx) => modScores[idx]).filter(Boolean);
     const mergedText = (cf.mergedDisplayText ?? cf.summaryText).toLowerCase();
@@ -1215,7 +1291,7 @@ export function scoreItemDev(
       slot !== "Waystone" &&
       finalW >= 66 &&
       !cf.memberModIndices.some((mIdx) => coveredByEnabledCombined.has(mIdx)) &&
-      selectedProperties.length + combinedMods.filter((c) => c.enabled).length < MAX_AUTO_FILTERS
+      selectedModIndices.length + combinedMods.filter((c) => c.enabled).length < budget
     ) {
       cf.enabled = true;
       for (const mIdx of cf.memberModIndices) coveredByEnabledCombined.add(mIdx);
@@ -1228,6 +1304,7 @@ export function scoreItemDev(
   const candidates = modScores
     .filter(
       (d) =>
+        !d.autoSelected &&
         !d.isDeadMod &&
         !d.isRedundantWithAggregate &&
         !coveredByEnabledCombined.has(d.modIndex) &&
@@ -1236,7 +1313,6 @@ export function scoreItemDev(
     )
     .sort((a, b) => b.weight - a.weight || a.modIndex - b.modIndex);
 
-  const selectedModIndices: number[] = [];
   for (const c of candidates) {
     if (selectedModIndices.length >= maxMods) break;
     if (propUsed + selectedModIndices.length >= 3 && c.weight < 62) continue;
@@ -1405,7 +1481,7 @@ export function applyCouldValueToFiltersTs(
         const bounds = relaxedBoundsForMod(
           rawVal,
           Boolean(mod?.negated),
-          d.discreteExactMin || Boolean(mod && isTabletUsageMod(item, mod)),
+          d.discreteExactMin || Boolean(mod && (isTabletUsageMod(item, mod) || isVaalOverroll(item, mod))),
           relaxPct,
         );
         next.mods[d.filterIndex].min = bounds.min;

@@ -610,9 +610,9 @@ mod tests {
             serde_json::to_string(&registry).unwrap()
         };
         let active = RwLock::new(get_bundled_layout_registry());
-        let best = format!("{}\n", layout("3.2.1"));
+        let best = format!("{}\n", layout("3.2.2"));
         assert!(persist_layout_check(&db, &active, best.clone(), 1).unwrap());
-        for (i, version) in ["3.2.0", "3.1.1", "3.1.0", "3.2.1"].iter().enumerate() {
+        for (i, version) in ["3.2.1", "3.2.0", "3.1.0", "3.2.2"].iter().enumerate() {
             let restart = RwLock::new(get_bundled_layout_registry());
             let now = i as i64 + 2;
             assert!(persist_layout_check(&db, &restart, layout(version), now).unwrap());
@@ -622,14 +622,14 @@ mod tests {
                 .unwrap();
             assert_eq!(rec.fetched_at, now);
             assert_eq!(rec.payload_json, best);
-            assert_eq!(restart.read().unwrap().version, "3.2.1");
+            assert_eq!(restart.read().unwrap().version, "3.2.2");
         }
         let active = RwLock::new(Arc::new(
             parse_and_validate_remote_layout_json(&layout("3.3.0"))
                 .unwrap()
                 .unwrap(),
         ));
-        assert!(!persist_layout_check(&db, &active, layout("3.2.1"), 10).unwrap());
+        assert!(!persist_layout_check(&db, &active, layout("3.2.2"), 10).unwrap());
         let rec = db
             .get_trade_static_cache(REMOTE_STASH_LAYOUTS_CACHE_KEY)
             .unwrap()
@@ -646,7 +646,7 @@ mod tests {
     #[test]
     fn embedded_stash_layouts_validate_canonical_v2_bounds_ascii_ids_and_non_slot_fingerprints() {
         let reg = get_layout_registry();
-        assert_eq!(reg.version, "3.2.0");
+        assert_eq!(reg.version, "3.2.1");
         assert!(validate_layout_registry(&reg).is_ok());
         assert_eq!(reg.tabs.len(), 10, "expected 10 canonical PoE 2 specialty tabs");
 
@@ -833,7 +833,7 @@ mod tests {
         assert_eq!(sock.sub_tabs.len(), 5);
         assert_eq!(sock.sub_tab_buttons.len(), 5);
         let sock_counts: Vec<usize> = sock.sub_tabs.iter().map(|st| st.slots.len()).collect();
-        assert_eq!(sock_counts, vec![67, 61, 48, 31, 17]);
+        assert_eq!(sock_counts, vec![67, 61, 48, 32, 17]);
         for st in &sock.sub_tabs {
             assert!(
                 st.fingerprint_patches.len() >= 20,
@@ -899,9 +899,9 @@ mod tests {
         assert!(parse_semver_tuple("not-a-version").is_none());
 
         let bundled = get_bundled_layout_registry();
-        assert!(is_strictly_newer_layout_version("3.2.1", &bundled.version));
+        assert!(is_strictly_newer_layout_version("3.2.2", &bundled.version));
         assert!(is_strictly_newer_layout_version("3.3.0", &bundled.version));
-        for version in ["2.0", "2.9.9", "3.0.0", "3.1.0", "3.2.0"] {
+        for version in ["2.0", "2.9.9", "3.0.0", "3.1.0", "3.2.0", "3.2.1"] {
             assert!(!is_strictly_newer_layout_version(version, &bundled.version));
         }
 
@@ -919,7 +919,7 @@ mod tests {
 
         // Strictly newer valid JSON passes validation.
         let mut newer = (*bundled).clone();
-        newer.version = "3.2.1".to_string();
+        newer.version = "3.2.2".to_string();
         let newer_json = serde_json::to_string(&newer).unwrap();
         let accepted = parse_and_validate_remote_layout_json(&newer_json)
             .expect("valid newer json")

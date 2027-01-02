@@ -23,7 +23,7 @@ import type {
 type ClipboardPack = ClientLocaleProfile["clipboard"];
 
 function recordInstruction(item: ParsedPoe2Item, line: string) {
-  const lines = /^(right click|shift click|place into|can be used in|can only be equipped|travel to |take this item to the well of souls)/i.test(line)
+  const lines = /^(right click|shift click|place into|place this item |can be used in|can only be equipped|travel to |take this item to the well of souls)/i.test(line)
     ? (item.instructions ??= []) : (item.descriptions ??= []);
   if (!lines.includes(line)) lines.push(line);
 }
@@ -143,6 +143,15 @@ export function relaxedBoundsForMod(
   const bound =
     relaxPct <= 0 || discreteExact ? primaryValue : relaxFilterMin(primaryValue, relaxPct);
   return { min: bound, max: null };
+}
+
+/** Keep in sync with ParsedPoe2Item::is_vaal_overroll. Sanctification alone also allows >100%. */
+export function isVaalOverroll(item: ParsedPoe2Item, mod: ParsedItemMod): boolean {
+  return (mod.rollPercentile ?? 0) > 100 && Number.isFinite(mod.primaryValue) &&
+    mod.valueCapability !== "presenceOnly" && mod.valueCapability !== "optionOnly" &&
+    mod.group !== "rune" && mod.group !== "skill" &&
+    !!(item.corrupted || item.twiceCorrupted || item.vaalUnique || item.cultivated ||
+      item.mutated || mod.cultivated || mod.mutated);
 }
 
 export function hasExtraAugmentSockets(item: ParsedPoe2Item): boolean {
@@ -1293,9 +1302,11 @@ function buildRichMeta(item: ParsedPoe2Item): RichItemMetadata {
   const craftedMods: string[] = [];
   const desecratedMods: string[] = [];
 
+  // Resolve the footer and any changes from stat matching before measuring the rolls.
+  const allowOverroll = item.corrupted || item.twiceCorrupted || tooltipState.sanctified ||
+    tooltipState.vaalUnique || tooltipState.cultivated || tooltipState.mutated;
   for (const m of item.mods) {
-    // Resolve the footer and any changes from stat matching before measuring the rolls.
-    m.rollPercentile = computeRollPercentileTs(m.values, m.rollRanges, tooltipState.sanctified);
+    m.rollPercentile = computeRollPercentileTs(m.values, m.rollRanges, allowOverroll);
     switch (m.group) {
       case "enchant":
         enchantMods.push(m.text);
@@ -1851,7 +1862,7 @@ function buildParsedModFromLine(
   };
 }
 
-export function computeRollPercentileTs(values: number[], ranges: ModRollRange[], sanctified = false): number | null {
+export function computeRollPercentileTs(values: number[], ranges: ModRollRange[], allowOverroll = false): number | null {
   if (values.length === 0 || ranges.length === 0) return null;
   const count = Math.min(values.length, ranges.length);
   let sum = 0;
@@ -1860,7 +1871,7 @@ export function computeRollPercentileTs(values: number[], ranges: ModRollRange[]
     const hi = Math.max(ranges[i].min, ranges[i].max);
     const v = lo >= 0 && hi >= 0 ? Math.abs(values[i]) : values[i];
     const pct = Math.abs(hi - lo) < 1e-6 ? 100 : Math.max(0, ((v - lo) / (hi - lo)) * 100);
-    sum += sanctified ? pct : Math.min(100, pct);
+    sum += allowOverroll ? pct : Math.min(100, pct);
   }
   return Math.round((sum / count) * 10) / 10;
 }
@@ -1914,7 +1925,7 @@ function extractMagicBaseLocale(
 }
 
 function isInstructionalLine(line: string): boolean {
-  return /^(right click|shift click|place into|can be used in|can only be equipped|travel to |take this item to the well of souls|randomises the numeric|augments a |upgrades a |removes a random|corrupts an item|creates a mirrored)/i.test(
+  return /^(right click|shift click|place into|place this item |can be used in|can only be equipped|travel to |take this item to the well of souls|randomises the numeric|augments a |upgrades a |removes a random|corrupts an item|creates a mirrored)/i.test(
     line,
   );
 }
@@ -2677,6 +2688,7 @@ function inferTradeCategory(cls: string, rarity: string, name: string, base: str
   }
   if (isTabletText(base, cls, null)) return "map.tablet";
   if (isWaystoneText(base, cls, null)) return "map.waystone";
+  if (c.includes("relic") || c.includes("sanctum") || b.endsWith(" relic")) return "sanctum.relic";
   // Match shield/buckler/quiver/focus BEFORE helmet so "Deified Crest Shield" never resolves as helmet!
   if (c.includes("quiver") || b.includes("quiver")) return "armour.quiver";
   if (c.includes("buckler") || b.includes("buckler")) return "armour.buckler";
@@ -2803,6 +2815,7 @@ function itemClassFromTradeCategory(tc: string): string {
     jewel: "Jewels",
     "map.waystone": "Waystones",
     "map.tablet": "Tablets",
+    "sanctum.relic": "Relics",
     gem: "Gems",
     "gem.activegem": "Gems",
     "gem.supportgem": "Gems",
@@ -2930,6 +2943,11 @@ export function parseRichItemJson(rawJson: string): RichItemMetadata | null {
     if (!parsed || typeof parsed !== "object") return null;
     return {
       tooltipState: parsed.tooltipState,
+      socketCount: parsed.socketCount,
+      twiceCorrupted: parsed.twiceCorrupted,
+      mirrored: parsed.mirrored,
+      sanctified: parsed.sanctified,
+      identified: parsed.identified,
       itemClass: parsed.itemClass ?? "",
       rarity: parsed.rarity ?? "Normal",
       name: parsed.name ?? "",

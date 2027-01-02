@@ -530,8 +530,8 @@ test("v1.1.8 §2: mandatory positive ownership & class freshness in TS mappingId
 // §3 — Currency Layout v3.2.0 Verification (TS Side)
 // ===========================================================================
 
-test("v1.1.8 §3: stash_tab_layouts.json v3.2.0 Currency ref, 24 patches & 37 refined slots", () => {
-  assert.equal(layoutsJson.version, "3.2.0");
+test("v1.1.8 §3: Currency ref, 24 patches & 37 refined slots", () => {
+  assert.equal(layoutsJson.version, "3.2.1");
   assert.equal(layoutsJson.tabs.length, 10);
   const cur = layoutsJson.tabs.find((t) => t.tabKey === "currency");
   assert.equal(cur.devRefFile, "v1_0_1_currency.jpg");
@@ -543,6 +543,54 @@ test("v1.1.8 §3: stash_tab_layouts.json v3.2.0 Currency ref, 24 patches & 37 re
   const chance = cur.subTabs[0].slots.find((s) => s.slotId === "cur_chance");
   assert.equal(alch.nx, 0.348306);
   assert.equal(chance.nx, 0.348306);
+});
+
+test("stash hover clears the whole overlapping badge and leaves distant prices visible", () => {
+  const { activeStashHover, stashBadgeObscured } = loadTs("lib/stash", {
+    "../../data/stash_tab_layouts.json": { default: layoutsJson },
+    "@/lib/clipboardParser": clipboardParser,
+    "@/lib/economy": {},
+    "@/lib/tauri": { isTauriRuntime: () => false },
+  });
+  const currency = layoutsJson.tabs.find((tab) => tab.tabKey === "currency").subTabs[0];
+  const slot = (name) => currency.slots.find((s) => s.itemName === name);
+  const tab = { tabKey: "currency", activeSubTab: currency.subTabKey };
+  const hover = {
+    tabKey: tab.tabKey,
+    subTabKey: tab.activeSubTab,
+    slotId: slot("Exalted Orb").slotId,
+    description: { left: 0, top: 0.06, width: 0.24, height: 0.29 },
+  };
+  assert.equal(activeStashHover(tab, hover, false), hover);
+  assert.equal(stashBadgeObscured(slot("Exalted Orb"), hover), true);
+  assert.equal(stashBadgeObscured(slot("Orb of Augmentation"), hover), true);
+  assert.equal(stashBadgeObscured(slot("Perfect Regal Orb"), hover), true);
+  assert.equal(stashBadgeObscured(slot("Divine Orb"), hover), false);
+  assert.equal(stashBadgeObscured(slot("Chaos Orb"), hover), false);
+  assert.equal(activeStashHover(tab, hover, true), null);
+  assert.equal(activeStashHover(tab, null, false), null);
+  assert.equal(activeStashHover({ ...tab, tabKey: "abyss" }, hover, false), null);
+  assert.equal(activeStashHover({ ...tab, activeSubTab: "other" }, hover, false), null);
+});
+
+test("Idol overlay centres all five rows on the 2000×1125 stash pane", () => {
+  const socketables = layoutsJson.tabs.find((t) => t.tabKey === "socketables");
+  const { slots } = socketables.subTabs.find((s) => s.subTabKey === "idols");
+  assert.deepEqual(slots.slice(8, 15).map((s) => s.itemName), [
+    "Stag Idol", "Rabbit Idol", "Fox Idol", "Panther Idol", "Stoat Idol", "Hawk Idol", "Bat Idol",
+  ]);
+  const { normXByH, normYByH, normHByH } = layoutsJson.canonicalFrame;
+  let index = 0;
+  for (const [y, count] of [[261, 8], [346, 7], [466, 7], [586, 7], [705, 3]]) {
+    for (let col = 0; col < count; col++) {
+      const slot = slots[index++];
+      const x = 347 + (col - (count - 1) / 2) * 70.25;
+      const cx = (normXByH + (slot.nx + slot.nw / 2) * normHByH) * 1125;
+      const cy = (normYByH + (slot.ny + slot.nh / 2) * normHByH) * 1125;
+      assert.ok(Math.abs(cx - x) < 1 && Math.abs(cy - y) < 1, slot.itemName);
+    }
+  }
+  assert.equal(slots.length, index);
 });
 
 // ===========================================================================
@@ -648,16 +696,16 @@ test("v1.1.8 §4: all 164 incoming/changed 1.0.1 stats, 68 items, discriminator 
 });
 
 // ===========================================================================
-// §5 — Version 1.2.0 Sync Parity
+// §5 — Version 1.2.1 Sync Parity
 // ===========================================================================
 
-test("v1.2.0 §5: strict 1.2.0 version sync across manifests, locks, and fallbacks", async () => {
-  assert.equal(pkgJson.version, "1.2.0");
-  assert.equal(pkgLockJson.version, "1.2.0");
-  assert.equal(pkgLockJson.packages[""].version, "1.2.0");
-  assert.equal(tauriConfJson.version, "1.2.0");
-  assert.match(cargoTomlText, /^version\s*=\s*"1\.2\.0"/m);
+test("v1.2.1 §5: strict 1.2.1 version sync across manifests, locks, and fallbacks", async () => {
+  assert.equal(pkgJson.version, "1.2.1");
+  assert.equal(pkgLockJson.version, "1.2.1");
+  assert.equal(pkgLockJson.packages[""].version, "1.2.1");
+  assert.equal(tauriConfJson.version, "1.2.1");
+  assert.match(cargoTomlText, /^version\s*=\s*"1\.2\.1"/m);
   const upd = await updaterLib.checkForAppUpdates();
-  assert.equal(upd.currentVersion, "1.2.0");
-  assert.equal(upd.releaseName, "ExileVault II v1.2.0");
+  assert.equal(upd.currentVersion, "1.2.1");
+  assert.equal(upd.releaseName, "ExileVault II v1.2.1");
 });

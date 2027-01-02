@@ -149,6 +149,7 @@ impl TooltipState {
             "right click",
             "shift click",
             "place into",
+            "place this item ",
             "can be used in",
             "can only be equipped",
             "travel to ",

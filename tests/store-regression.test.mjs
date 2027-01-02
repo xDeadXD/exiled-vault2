@@ -117,8 +117,17 @@ test("Exact and Broad isolate support sockets and retain exceptional crafting bo
   }
 });
 
+const modifiableStatuses = ["corrupted", "twice_corrupted", "mirrored", "sanctified"];
+
+function assertModifiable(filters) {
+  for (const key of ["corrupted", "twiceCorrupted", "mirrored", "sanctified"]) {
+    assert.equal(filters[key], "no", key);
+  }
+}
+
 test("white equipment uses Crafting Base for the first search, including ordinary quality, sockets and level", async () => {
   const result = quick("craft_03_exceptional_base");
+  result.supportedMiscFilters = modifiableStatuses;
   result.parsedItem = parser.parseFullPoe2ClipboardText(
     "Item Class: Helmets\nRarity: Normal\nSuperior Brigand Mask\n--------\nQuality: +12%\n--------\nSockets: S\n--------\nItem Level: 64",
   );
@@ -133,6 +142,7 @@ test("white equipment uses Crafting Base for the first search, including ordinar
     assert.equal(searches.length, count + 1);
     assert.equal(state().activePreset, "crafting_base");
     const { filters } = searches.at(-1);
+    assertModifiable(filters);
     assert.equal(filters.matchBaseType, true);
     assert.equal(filters.rarityFilter, "normal");
     assert.equal(filters.minItemLevel, 64);
@@ -168,6 +178,8 @@ test("Crafting Base matches actual rarity, original fractured rolls and availabl
   assert.equal(filters.minQuality, null);
   assert.equal(filters.minDps, null);
   assert.equal(filters.fractured, "yes");
+  assert.equal(filters.mirrored, "any");
+  assert.equal(filters.sanctified, "any");
   assert.deepEqual(filters.mods.filter(m => m.enabled), [{ ...row, useExplicitStat:false, enabled:true, min:58 }]);
   assert.equal(filters.combinedMods[0].enabled, false);
   assert.equal(state().initialSuggestedFilters.mods[0].useExplicitStat, true);
@@ -258,6 +270,7 @@ function loadPriceCheckPopup(usePriceCheckStore, renderElement) {
     "@/components/ui/CurrencyPill": {},
     "@/components/ui/FlatSelect": {},
     "@/lib/clipboardLocales": clipboardLocales,
+    "@/lib/clipboardParser": parser,
     "@/lib/complexQuery": {},
     "@/lib/formatPrice": {},
     "@/lib/priceCheck": {},
@@ -284,10 +297,12 @@ function loadPriceCheckPopup(usePriceCheckStore, renderElement) {
 
 function mountPriceCheckPopup(t, usePriceCheckStore) {
   let pasteVisible = false;
+  const tabs = new Map();
   let advisorMounts = 0;
   let toggleScope;
   const PriceCheckPopup = loadPriceCheckPopup(usePriceCheckStore, (type, props) => {
     if (props?.className === "poe-match-mode") toggleScope = props.onClick;
+    if (props?.role === "tab") tabs.set(props.children, props);
     if (type?.$typeof === Symbol.for("react.lazy")) advisorMounts++;
     if (type === "textarea") pasteVisible = true;
     return null;
@@ -331,11 +346,14 @@ function mountPriceCheckPopup(t, usePriceCheckStore) {
   });
   const dismiss = () => React.act(async () => root.render(null));
   return { render, dismiss, lifecycle, advisorMounts: () => advisorMounts, sawPasteDrawer: () => pasteVisible,
+    tabs,
     toggleScope: () => React.act(async () => toggleScope()) };
 }
 
 test("switching from Class to Base in the popup uses the same filters as the Crafting Base tab", async t => {
   const item = quick("wep_02_spear_runed_q20");
+  assert.equal(item.parsedItem.corrupted, true);
+  item.supportedMiscFilters = modifiableStatuses;
   Object.assign(item.suggestedFilters, { matchBaseType: false, minDps: 300 });
   const { state, searches, usePriceCheckStore } = priceStore(() => item);
   const popup = mountPriceCheckPopup(t, usePriceCheckStore);
@@ -350,7 +368,26 @@ test("switching from Class to Base in the popup uses the same filters as the Cra
   assert.equal(filters.minQuality, 20);
   assert.equal(filters.minItemLevel, 78);
   assert.equal(filters.minSockets, 2);
-  assert.equal(filters.corrupted, "yes");
+  assertModifiable(filters);
+});
+
+test("Crafting Base excludes locked copies without changing Exact or Broad", async () => {
+  const item = quick("wep_02_spear_runed_q20");
+  item.supportedMiscFilters = modifiableStatuses;
+  Object.assign(item.parsedItem, { twiceCorrupted:true, mirrored:true, sanctified:true });
+  Object.assign(item.suggestedFilters, { corrupted:"yes", twiceCorrupted:"yes" });
+  const { state, searches } = priceStore(() => item);
+  await state().parseAndCheck("A", "spear", false);
+  for (const preset of ["exact_match", "broad_10"]) {
+    await state().applyPreset("A", "crafting_base");
+    assertModifiable(searches.at(-1).filters);
+    assert.equal(state().initialSuggestedFilters.twiceCorrupted, "yes");
+    await state().applyPreset("A", preset);
+    const { filters } = searches.at(-1);
+    assert.equal(filters.twiceCorrupted, "yes");
+    assert.equal(filters.sanctified, "any");
+    assert.equal(filters.mirrored, "any");
+  }
 });
 
 test("StrictMode replays the Price Check mount without losing the initial item", async (t) => {
@@ -760,6 +797,45 @@ test("a rate limit preserves the last page and blocks an early retry", async () 
   await state().runSearch("A");
   assert.equal(searches.length,1);
   state().resetSession();
+});
+
+test("the active preset follows the click and only a repeat Broad press relaxes Vaal overrolls", async t => {
+  const item = quick("acc_01_breach_ring");
+  item.parsedItem.corrupted = true;
+  item.autoSelectEnabled = true;
+  item.parsedItem.mods = [42, -55, 30].map((primaryValue, i) => ({
+    ...item.parsedItem.mods[0], primaryValue, negated: primaryValue < 0, group: "explicit",
+    valueCapability: "numeric", statId: "explicit.stat_" + i, rollPercentile: i === 2 ? 100 : 125,
+  }));
+  item.suggestedFilters.mods = item.parsedItem.mods.map((m, i) => ({
+    statId: m.statId, sourceModIndex: i, enabled: true, min: [42, null, 27][i], max: i === 1 ? -55 : null,
+  }));
+  item.couldValue.selectedModIndices = [0, 1, 2];
+  item.couldValue.modScores = item.parsedItem.mods.map((_, i) => ({ modIndex: i, filterIndex: i, autoSelected: true }));
+  const { state, searches, usePriceCheckStore } = priceStore(() => item);
+  const popup = mountPriceCheckPopup(t, usePriceCheckStore);
+  await popup.render("vaal");
+  const click = label => React.act(async () => popup.tabs.get(label).onClick());
+  const check = (tab, expected) => {
+    assert.deepEqual([...popup.tabs].filter(([, p]) => p["aria-selected"]).map(([label]) => label), [tab]);
+    assert.deepEqual(searches.at(-1).filters.mods.filter(m => m.enabled).map(m => m.min ?? m.max), expected);
+  };
+  check("Broad", [42, -55, 27]);
+  await click("Broad");
+  check("Broad", [37, -49, 27]);
+  await click("Broad");
+  check("Broad", [37, -49, 27]);
+  await click("Exact Match");
+  check("Exact Match", [42, -55, 30]);
+  await click("Broad");
+  check("Broad", [42, -55, 27]);
+  await React.act(async () => state().setBroadPercent("A", 20));
+  check("Broad", [42, -55, 24]);
+  await click("Broad");
+  check("Broad", [33, -44, 24]);
+  await popup.render("next", 2);
+  check("Broad", [42, -55, 27]);
+  assert.equal(searches.length, 8);
 });
 
 test("configurable broadPercent persists across sessions and never lowers tablet usage", async () => {

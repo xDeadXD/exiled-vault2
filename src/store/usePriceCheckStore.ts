@@ -3,6 +3,7 @@ import {
   hasExtraAugmentSockets,
   isNormalBase,
   isTabletUsageMod,
+  isVaalOverroll,
   priceCheckRarity,
   rebuildRichMeta,
   isValueBearingBaseType,
@@ -12,6 +13,7 @@ import {
 } from "@/lib/clipboardParser";
 import { unsupportedSearchMessage } from "@/lib/clipboardLocales";
 import { sanitizeUserError } from "@/lib/errors";
+import type { PricedSearch } from "@/lib/priceEstimate";
 import {
   cancelPriceCheckSearch,
   clearPriceCheckHistory,
@@ -29,6 +31,7 @@ import {
   saveSaleMode,
 } from "@/lib/tradePrefs";
 import type {
+  AppraisalSale,
   ClientLocale,
   CombinedModFilter,
   CouldValueSignal,
@@ -38,7 +41,6 @@ import type {
   PriceCheckHistoryRecord,
   PriceCheckModFilter,
   PriceCheckSaleMode,
-  PriceCheckSearchResponse,
   QuickValuation,
   StatAlternativeMatch,
   UnidentifiedUniqueCandidate,
@@ -77,6 +79,7 @@ interface PriceCheckStoreState {
   couldValue: CouldValueSignal | null;
   waystoneDanger: WaystoneDangerReport | null;
   quickValuation: QuickValuation | null;
+  appraisal: { league: string; sales: AppraisalSale[]; rate: number | null; atMs: number } | null;
   exchangeUnavailable: boolean;
   canUseWeightedSum: boolean;
   iconUrl: string;
@@ -93,7 +96,7 @@ interface PriceCheckStoreState {
   searching: boolean;
   searchStartedAtMs: number | null;
   rateLimitUntilMs: number | null;
-  result: PriceCheckSearchResponse | null;
+  result: PricedSearch | null;
   resultLocale: ClientLocale | null;
   lastAttemptedQueryJson: string | null;
   lastAttemptedTradeUrl: string | null;
@@ -144,7 +147,7 @@ interface PriceCheckStoreState {
   relaxSingleMod: (index: number, pct?: number) => void;
   relaxAllFilters: (pct?: number, autoSearchDelayMs?: number | null) => void;
   scheduleDebouncedSearch: (league?: string, delayMs?: number) => void;
-  applyPreset: (league: string, preset: PriceCheckPresetId) => Promise<void>;
+  applyPreset: (league: string, preset: PriceCheckPresetId, source?: "tab" | "tolerance") => Promise<void>;
   selectUnidentifiedUnique: (
     league: string,
     candidate: UnidentifiedUniqueCandidate,
@@ -346,8 +349,11 @@ function craftingBaseFilters(
   next.minItemLevel = item.itemLevel != null && item.itemLevel > 0 ? item.itemLevel : null;
   next.minQuality = item.quality;
   next.minSockets = item.rarity === "Gem" ? null : item.sockets;
-  next.corrupted = item.corrupted || item.twiceCorrupted ? "yes" : "no";
-  next.twiceCorrupted = item.twiceCorrupted ? "yes" : "any";
+  // Trade represents Modifiable as four exclusions, even for a corrupted source item.
+  next.corrupted = "no";
+  next.twiceCorrupted = "no";
+  if (supportedMisc?.includes("mirrored")) next.mirrored = "no";
+  if (supportedMisc?.includes("sanctified")) next.sanctified = "no";
   next.identified = item.unidentified ? "no" : "any";
 
   const hasFracture = item.fractured || item.mods.some(m => m.group === "fractured");
@@ -380,7 +386,6 @@ function applyScoredSelections(
   signal: CouldValueSignal,
   base: PriceCheckFilterState,
   relaxPct: number,
-  exactSockets: boolean,
 ): PriceCheckFilterState {
   const next = cloneFilters(base);
   const { modIdxToFilterIdx, modIdxToFracturedTwinIdx } = buildModIndexMaps(item, base.mods);
@@ -424,7 +429,6 @@ function applyScoredSelections(
       case "sockets":
         if (item.rarity === "Gem") break;
         next.minSockets = Math.max(1, Math.round(val));
-        if (exactSockets) next.maxSockets = Math.max(1, Math.round(val));
         break;
       case "waystone_tier":
         next.minWaystoneTier = Math.max(1, Math.round(val));
@@ -468,17 +472,17 @@ function applyScoredSelections(
     if (fIdx === null || fIdx === undefined || !next.mods[fIdx]) continue;
     if (detail.autoSelected && !coveredFilterIndices.has(fIdx)) {
       const mod = item.mods[detail.modIndex];
-      const bounds = relaxedBoundsForMod(
-        mod?.primaryValue ?? null,
-        Boolean(mod?.negated),
-        Boolean(detail.discreteExactMin) || Boolean(mod && isTabletUsageMod(item, mod)),
-        relaxPct,
-      );
+      // Broad has already seeded every bound from the original item, including
+      // protected Vaal rolls. Only Exact and discrete stats need an override.
+      const cap = mod?.valueCapability ?? next.mods[fIdx].valueCapability;
+      const exact = relaxPct === 0 || (detail.discreteExactMin && !isVaalOverroll(item, mod));
+      const bounds = exact && cap !== "presenceOnly" && cap !== "optionOnly"
+        ? relaxedBoundsForMod(mod?.primaryValue, !!mod?.negated, true, 0)
+        : {};
       next.mods[fIdx] = {
         ...next.mods[fIdx],
         enabled: true,
-        min: bounds.min,
-        max: bounds.max,
+        ...bounds,
       };
     } else if (coveredFilterIndices.has(fIdx)) {
       next.mods[fIdx] = { ...next.mods[fIdx], enabled: false };
@@ -500,6 +504,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
   couldValue: null,
   waystoneDanger: null,
   quickValuation: null,
+  appraisal: null,
   exchangeUnavailable: false,
   canUseWeightedSum: false,
   iconUrl: "",
@@ -561,6 +566,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
       couldValue: null,
       waystoneDanger: null,
       quickValuation: null,
+      appraisal: null,
       exchangeUnavailable: false,
       canUseWeightedSum: false,
       iconUrl: "",
@@ -668,7 +674,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
     saveBroadPercent(clean);
     set({ broadPercent: clean });
     if (get().parsedItem && get().filters) {
-      await get().applyPreset(league || get().activeLeague, "broad_10");
+      await get().applyPreset(league || get().activeLeague, "broad_10", "tolerance");
     }
   },
 
@@ -738,6 +744,10 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
         exchangeUnavailable: quick.exchangeUnavailable,
         waystoneDanger: quick.waystoneDanger,
         quickValuation: quick.quickValuation,
+        appraisal: {
+          league: quick.league, sales: quick.appraisalSales ?? [],
+          rate: quick.appraisalExaltPerDivine ?? quick.quickValuation?.exaltPerDivine ?? null, atMs: Date.now(),
+        },
         iconUrl: quick.iconUrl,
         unidentifiedCandidates: candidates,
         selectedUnidentifiedUnique: null,
@@ -1077,7 +1087,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
     }
   },
 
-  applyPreset: async (league, preset) => {
+  applyPreset: async (league, preset, source = "tab") => {
     set({ draftEpoch: get().draftEpoch + 1, pendingDrafts: new Set() });
     clearDebouncedSearchTimer();
     const { parsedItem, filters, initialSuggestedFilters, couldValue, preferredSaleMode } = get();
@@ -1153,7 +1163,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
         set({ activePreset: "exact_match", dirtyFilters: true, filters: clean });
       } else {
         const next = couldValue
-          ? applyScoredSelections(parsedItem, couldValue, clean, 0, false)
+          ? applyScoredSelections(parsedItem, couldValue, clean, 0)
           : clean;
         // Exact Match on Waystones sets BOTH min & max on every currently enabled Waystone field
         // (preserving explicit 0 such as Revives Available: 0!).
@@ -1206,6 +1216,9 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
 
     if (preset === "broad_10") {
       const broadPct = normalizeBroadPercent(get().broadPercent) / 100;
+      // Opening an item in Broad counts as the first selection. Only an explicit
+      // repeat press can release Vaal bounds. A tolerance change starts fresh.
+      const repeatBroad = source === "tab" && get().activePreset === "broad_10";
       const { filterIdxToModIdx: prevFilterToMod } = buildModIndexMaps(parsedItem, filters.mods);
       const activeTabletUsageModIndices = new Set<number>();
       filters.mods.forEach((mf, idx) => {
@@ -1245,7 +1258,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
         const bounds = relaxedBoundsForMod(
           srcMod.primaryValue,
           Boolean(srcMod.negated),
-          isTabletUsage,
+          isTabletUsage || (!repeatBroad && isVaalOverroll(parsedItem, srcMod)),
           broadPct,
         );
         return {
@@ -1256,19 +1269,10 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
         };
       });
       const next = couldValue
-        ? applyScoredSelections(parsedItem, couldValue, clean, broadPct, false)
+        ? applyScoredSelections(parsedItem, couldValue, clean, broadPct)
         : clean;
       preserveBaseBounds(next);
       set({ filters: next, activePreset: "broad_10", dirtyFilters: true });
-      const hasAnySelected =
-        couldValue &&
-        (couldValue.selectedModIndices.length > 0 ||
-          couldValue.selectedProperties.length > 0 ||
-          (couldValue.combinedMods ?? []).some((c) => c.enabled));
-      if (!hasAnySelected) {
-        get().relaxAllFilters(broadPct, null);
-        set({ activePreset: "broad_10" });
-      }
       await get().runSearch(league);
       return;
     }
@@ -1329,6 +1333,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
       parsedItem: nextItem,
       iconUrl: candidate.iconUrl || iconUrl,
       quickValuation: nextQuickVal,
+      appraisal: null,
       filters: nextFilters,
       initialSuggestedFilters: cloneFilters(nextFilters),
       selectedUnidentifiedUnique: `${candidate.name.trim().toLowerCase()}::${candidate.baseType.trim().toLowerCase()}::${(candidate.disc ?? "").trim().toLowerCase()}`,
@@ -1369,6 +1374,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
     set({
       parsedItem: nextItem,
       quickValuation: null,
+      appraisal: null,
       filters: nextFilters,
       initialSuggestedFilters: cloneFilters(nextFilters),
       selectedUnidentifiedUnique: null,
@@ -1399,6 +1405,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
           },
         },
         quickValuation: null,
+        appraisal: null,
         selectedUnidentifiedUnique: null,
         unidentifiedSearchAny: false,
         searching: false,
@@ -1509,11 +1516,19 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
       });
       if (seq !== activeSearchSeq) return;
 
+      // Keep the estimate tied to the search that produced these rows while
+      // another preset is pending or the last page survives a rate limit.
+      const result = {
+        ...resp,
+        filtersUsed: filters,
+        craftingBase: current.activePreset === "crafting_base",
+        receivedAtMs: Date.now(),
+      };
       if (resp.rateLimited) {
         const retrySecs = Math.max(1, Math.ceil(resp.retryAfterSecs ?? 10));
         set((s) => ({
           rateLimitUntilMs: Date.now() + retrySecs * 1000,
-          result: resp.listings.length > 0 ? resp : s.result,
+          result: resp.listings.length > 0 ? result : s.result,
           resultLocale: resp.listings.length > 0 ? sourceLocale : s.resultLocale,
           lastAttemptedQueryJson: resp.queryJson || s.lastAttemptedQueryJson,
           lastAttemptedTradeUrl: resp.tradeUrl || s.lastAttemptedTradeUrl,
@@ -1526,7 +1541,7 @@ export const usePriceCheckStore = create<PriceCheckStoreState>((set, get) => ({
       }
 
       set((s) => ({
-        result: resp,
+        result,
         resultLocale: sourceLocale,
         lastAttemptedQueryJson: resp.queryJson,
         lastAttemptedTradeUrl: resp.tradeUrl,

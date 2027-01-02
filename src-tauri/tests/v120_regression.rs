@@ -44,7 +44,7 @@ fn compress(data: &[u8]) -> Vec<u8> {
 }
 #[test]
 fn release_and_zero_weight() {
-    assert_eq!(env!("CARGO_PKG_VERSION"), "1.2.0");
+    assert_eq!(env!("CARGO_PKG_VERSION"), "1.2.1");
     let db = Database::open_in_memory().unwrap();
     assert_eq!(db.schema_version().unwrap(), 11);
     for k in [KEY, "build_comparison_enabled"] {

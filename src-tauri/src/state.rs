@@ -59,8 +59,8 @@ pub struct OverlayRuntimeState {
     pub active_stash_overlay_tab: Mutex<Option<String>>,
     pub active_stash_overlay_sub_tab: Mutex<Option<String>>,
     pub auto_detect_status: Mutex<AutoDetectStatus>,
-    /// Tracks whether the overlay was automatically shown by `tab_detector` so it only auto-hides
-    /// an auto-shown overlay (never auto-hides a manually toggled or manually cycled overlay!).
+    /// Only automatic overlays dismiss on a lost capture. In auto-detect mode a verified
+    /// absence of the stash also ends manual selection after the override pause.
     pub auto_detect_owns_visibility: Mutex<bool>,
     /// Tracks whether `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` succeeded on `"hud"`.
     pub hud_excluded_from_capture: Mutex<bool>,

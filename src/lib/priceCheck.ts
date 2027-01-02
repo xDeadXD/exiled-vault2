@@ -16,6 +16,7 @@ import {
   hasExtraAugmentSockets,
   isNormalBase,
   isTabletUsageMod,
+  isVaalOverroll,
   isVaalUniqueName,
   isValueBearingBaseType,
   parseFullPoe2ClipboardText,
@@ -44,6 +45,7 @@ import type {
   PriceCheckStats,
   QuickPriceCheckResult,
   QuickValuation,
+  RollTarget,
   StatAlternativeMatch,
   StatMatchProvenance,
   StatOptionEntry,
@@ -1673,7 +1675,8 @@ async function devQuickParseAndValue(
   const autoSelectEnabled = appSettings.priceCheckAutoSelect;
   const relaxPct = Math.min(50, Math.max(1, Math.round(appSettings.priceCheckBroadPercent ?? 5))) / 100;
   const baseFilters = buildDevSuggestedFilters(parsed, relaxPct);
-  const couldValue = scoreItemDev(parsed, quickValuation, relaxPct);
+  const couldValue = scoreItemDev(parsed, quickValuation, relaxPct, cache?.statsIndex.knownStatIds);
+  baseFilters.combinedMods = couldValue.combinedMods?.map(c => ({ ...c, enabled: false }));
   const suggestedFilters = autoSelectEnabled && !isNormalBase(parsed)
     ? applyCouldValueToFiltersTs(parsed, couldValue, baseFilters, relaxPct)
     : baseFilters;
@@ -2098,10 +2101,11 @@ function optionsEqualTs(a: StatOptionEntry[], b: StatOptionEntry[]): boolean {
 function resolveDevExplicitEquivalent(
   index: DevStatsIndex,
   picked: DevCompiledStat,
+  allowPresenceCount = false,
 ): string | null {
   if (
     picked.isTextCapture ||
-    picked.valueCapability === "presenceOnly" ||
+    (!allowPresenceCount && picked.valueCapability === "presenceOnly") ||
     !isInclusiveExplicitDomain(picked.group)
   ) {
     return null;
@@ -2173,6 +2177,544 @@ function lookupUniqueDevEnchantOption(
   };
 }
 
+type DevVariantMatchKind =
+  | { kind: "direct" }
+  | { kind: "singularArticleCount"; tokenIdx: number; value: number }
+  | { kind: "synthesizedOne"; insertIdx: number };
+
+type DevVariantLookup =
+  | { kind: "unique"; stat: DevCompiledStat; negated: boolean; matchKind: DevVariantMatchKind }
+  | { kind: "ambiguous"; alternatives: StatAlternativeMatch[] }
+  | { kind: "none" };
+
+const COUNTABLE_ARTICLE_STOPWORDS = new Set([
+  "additional",
+  "extra",
+  "to",
+  "of",
+  "or",
+  "and",
+  "per",
+  "for",
+  "in",
+  "at",
+  "on",
+  "by",
+  "with",
+  "from",
+  "over",
+  "out",
+  "into",
+  "more",
+  "less",
+  "increased",
+  "reduced",
+  "faster",
+  "slower",
+  "sooner",
+  "later",
+  "shorter",
+  "longer",
+  "second",
+  "seconds",
+  "metre",
+  "metres",
+  "meter",
+  "meters",
+  "level",
+  "levels",
+]);
+
+function isAsciiAlnumCode(ch: number): boolean {
+  return (ch >= 48 && ch <= 57) || (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122);
+}
+
+function isAsciiLowerCode(ch: number): boolean {
+  return ch >= 97 && ch <= 122;
+}
+
+function leadingAsciiLowerWordTs(s: string): string | null {
+  let end = 0;
+  while (end < s.length && isAsciiLowerCode(s.charCodeAt(end))) end += 1;
+  return end >= 3 ? s.slice(0, end) : null;
+}
+
+function pushWordInflectionsTs(
+  prefix: string,
+  word: string,
+  suffix: string,
+  push: (cand: string) => void,
+): void {
+  if (word.length < 3) return;
+  const emitWithVerb = (form: string, toSingular: boolean) => {
+    if (toSingular) {
+      if (suffix.startsWith(" are ")) push(`${prefix}${form} is ${suffix.slice(5)}`);
+      else if (suffix.startsWith(" were ")) push(`${prefix}${form} was ${suffix.slice(6)}`);
+    } else {
+      if (suffix.startsWith(" is ")) push(`${prefix}${form} are ${suffix.slice(4)}`);
+      else if (suffix.startsWith(" was ")) push(`${prefix}${form} were ${suffix.slice(5)}`);
+    }
+    push(`${prefix}${form}${suffix}`);
+  };
+  if (word.endsWith("ies") && word.length > 4) {
+    emitWithVerb(`${word.slice(0, -3)}y`, true);
+  } else if (
+    word.endsWith("shes") ||
+    word.endsWith("ches") ||
+    word.endsWith("sses") ||
+    word.endsWith("xes") ||
+    word.endsWith("zes")
+  ) {
+    emitWithVerb(word.slice(0, -2), true);
+    emitWithVerb(word.slice(0, -1), true);
+  } else if (word.endsWith("s") && !word.endsWith("ss")) {
+    emitWithVerb(word.slice(0, -1), true);
+  } else if (
+    word.endsWith("sh") ||
+    word.endsWith("ch") ||
+    word.endsWith("ss") ||
+    word.endsWith("x") ||
+    word.endsWith("z")
+  ) {
+    emitWithVerb(`${word}es`, false);
+  } else if (word.endsWith("y") && !/[aeiou]y$/.test(word)) {
+    emitWithVerb(`${word.slice(0, -1)}ies`, false);
+  } else {
+    emitWithVerb(`${word}s`, false);
+  }
+}
+
+function wordInflectionVariantsFromTs(skeleton: string, startPos: number): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>([skeleton]);
+  const push = (cand: string) => {
+    if (!seen.has(cand)) {
+      seen.add(cand);
+      out.push(cand);
+    }
+  };
+  let cur = startPos;
+  for (let w = 0; w < 4; w += 1) {
+    if (cur >= skeleton.length) break;
+    let end = cur;
+    while (end < skeleton.length && isAsciiLowerCode(skeleton.charCodeAt(end))) end += 1;
+    if (end === cur) break;
+    pushWordInflectionsTs(skeleton.slice(0, cur), skeleton.slice(cur, end), skeleton.slice(end), push);
+    if (end < skeleton.length && skeleton.charCodeAt(end) === 32) {
+      cur = end + 1;
+    } else {
+      break;
+    }
+  }
+  return out;
+}
+
+function mapAreaVariantsTs(skeleton: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>([skeleton]);
+  const push = (cand: string) => {
+    if (!seen.has(cand)) {
+      seen.add(cand);
+      out.push(cand);
+    }
+  };
+  if (skeleton.startsWith("map contains ")) push(`area contains ${skeleton.slice("map contains ".length)}`);
+  else if (skeleton.startsWith("map has ")) push(`area has ${skeleton.slice("map has ".length)}`);
+  else if (skeleton.startsWith("map is ")) push(`area is ${skeleton.slice("map is ".length)}`);
+  else if (skeleton.startsWith("area contains ")) push(`map contains ${skeleton.slice("area contains ".length)}`);
+  else if (skeleton.startsWith("area has ")) push(`map has ${skeleton.slice("area has ".length)}`);
+  else if (skeleton.startsWith("area is ")) push(`map is ${skeleton.slice("area is ".length)}`);
+
+  const rules: [string, string[]][] = [
+    [" in map", [" in area", " in this area"]],
+    [" in this area", [" in map"]],
+    [" in area", [" in map"]],
+  ];
+  for (const [from, reps] of rules) {
+    let fromIdx = 0;
+    while ((fromIdx = skeleton.indexOf(from, fromIdx)) >= 0) {
+      const end = fromIdx + from.length;
+      const tail = skeleton.slice(end);
+      const rightOk = end === skeleton.length || !isAsciiAlnumCode(skeleton.charCodeAt(end));
+      const blocked =
+        tail.startsWith(" of ") ||
+        tail.startsWith(" damage") ||
+        tail.startsWith(" boss") ||
+        tail.startsWith(" device");
+      if (rightOk && !blocked) {
+        for (const rep of reps) {
+          push(`${skeleton.slice(0, fromIdx)}${rep}${tail}`);
+        }
+      }
+      fromIdx += 1;
+    }
+  }
+  return out;
+}
+
+function lookupDevSingularArticleFallbacks(
+  index: DevStatsIndex,
+  grp: string,
+  skel: string,
+  rawVals: number[],
+  tc: string,
+): DevVariantLookup {
+  if (rawVals.length > 0) {
+    const priority1: { slot: number; val: number; base: string; anchor: number }[] = [];
+    const priority2: { slot: number; val: number; base: string; anchor: number }[] = [];
+    let slotIdx = 0;
+    for (let pos = 0; pos < skel.length; pos += 1) {
+      if (skel.charCodeAt(pos) !== 35) continue; // '#'
+      const curSlot = slotIdx;
+      slotIdx += 1;
+      if (curSlot >= rawVals.length) continue;
+      if (pos > 0 && isAsciiAlnumCode(skel.charCodeAt(pos - 1))) continue;
+      if (skel.charCodeAt(pos + 1) !== 32) continue; // ' '
+      const after = skel.slice(pos + 2);
+      if (after.startsWith("additional ")) {
+        priority1.push({
+          slot: curSlot,
+          val: rawVals[curSlot],
+          base: `${skel.slice(0, pos)}an ${after}`,
+          anchor: pos + "an additional ".length,
+        });
+      } else if (after.startsWith("extra ")) {
+        priority1.push({
+          slot: curSlot,
+          val: rawVals[curSlot],
+          base: `${skel.slice(0, pos)}an ${after}`,
+          anchor: pos + "an extra ".length,
+        });
+      } else {
+        const w1 = leadingAsciiLowerWordTs(after);
+        if (w1 && !COUNTABLE_ARTICLE_STOPWORDS.has(w1)) {
+          for (const art of ["a ", "an "]) {
+            priority2.push({
+              slot: curSlot,
+              val: rawVals[curSlot],
+              base: `${skel.slice(0, pos)}${art}${after}`,
+              anchor: pos + art.length,
+            });
+          }
+        }
+      }
+    }
+
+    for (const list of [priority1, priority2]) {
+      for (const item of list) {
+        const remaining = [...rawVals.slice(0, item.slot), ...rawVals.slice(item.slot + 1)];
+        const candidates = [item.base, ...wordInflectionVariantsFromTs(item.base, item.anchor)];
+        for (const cand of candidates) {
+          const sel = lookupDevCandidateDetailed(
+            index.statsByGroupSkel,
+            grp,
+            cand,
+            remaining,
+            tc,
+            index.statsByGroupCollapsed,
+            (s) =>
+              !s.isTextCapture &&
+              s.options.length === 0 &&
+              s.placeholderSlots.every((p) => !p),
+          );
+          if (sel.kind === "unique") {
+            return {
+              kind: "unique",
+              stat: sel.stat,
+              negated: false,
+              matchKind: { kind: "singularArticleCount", tokenIdx: item.slot, value: item.val },
+            };
+          }
+          if (sel.kind === "ambiguous") {
+            const rt: RollTarget | null =
+              item.slot <= 65535 ? { kind: "single", firstToken: item.slot, lastToken: item.slot } : null;
+            return {
+              kind: "ambiguous",
+              alternatives: sel.alternatives.map((a) => ({
+                ...a,
+                valueCapability: "numeric",
+                rollTarget: rt,
+              })),
+            };
+          }
+        }
+      }
+    }
+  }
+
+  for (const needle of ["an additional ", "an extra "]) {
+    let from = 0;
+    while ((from = skel.indexOf(needle, from)) >= 0) {
+      const pos = from;
+      from = pos + needle.length;
+      if (pos > 0 && isAsciiAlnumCode(skel.charCodeAt(pos - 1))) continue;
+      let insertIdx = 0;
+      for (let i = 0; i < pos; i += 1) {
+        if (skel.charCodeAt(i) === 35) insertIdx += 1;
+      }
+      const base = `${skel.slice(0, pos)}# ${skel.slice(pos + 3)}`;
+      const clampedIdx = Math.min(insertIdx, rawVals.length);
+      const synth = [...rawVals.slice(0, clampedIdx), 1, ...rawVals.slice(clampedIdx)];
+      const candidates = [base, ...singularPluralVariantsTs(base)];
+      for (const cand of candidates) {
+        const sel = lookupDevCandidateDetailed(
+          index.statsByGroupSkel,
+          grp,
+          cand,
+          synth,
+          tc,
+          index.statsByGroupCollapsed,
+          (s) => !s.isTextCapture && s.placeholderSlots[insertIdx] === true,
+        );
+        if (sel.kind === "unique") {
+          return {
+            kind: "unique",
+            stat: sel.stat,
+            negated: false,
+            matchKind: { kind: "synthesizedOne", insertIdx },
+          };
+        }
+        if (sel.kind === "ambiguous") {
+          return { kind: "ambiguous", alternatives: sel.alternatives };
+        }
+      }
+    }
+  }
+
+  return { kind: "none" };
+}
+
+const LITERAL_ONE_BLOCKED_PREPOSITIONS = new Set([
+  "is",
+  "are",
+  "was",
+  "were",
+  "per",
+  "to",
+  "of",
+  "than",
+]);
+
+function isCountableLiteralOnePositionTs(skeleton: string, targetSlot: number): boolean {
+  let slot = 0;
+  for (let pos = 0; pos < skeleton.length; pos += 1) {
+    if (skeleton.charCodeAt(pos) !== 35) continue;
+    if (slot === targetSlot) {
+      if (skeleton.charCodeAt(pos + 1) !== 32) return false;
+      if (!leadingAsciiLowerWordTs(skeleton.slice(pos + 2))) return false;
+      const before = skeleton.slice(0, pos).trimEnd();
+      const m = /[a-z0-9]+$/i.exec(before);
+      if (m && LITERAL_ONE_BLOCKED_PREPOSITIONS.has(m[0].toLowerCase())) return false;
+      return true;
+    }
+    slot += 1;
+  }
+  return false;
+}
+
+function singularLiteralOneMatchesSlotDev(
+  s: DevCompiledStat,
+  modNumbers: number[],
+  targetSlot: number,
+): boolean {
+  if (
+    s.isTextCapture ||
+    s.options.length > 0 ||
+    modNumbers.length !== s.placeholderSlots.length ||
+    s.placeholderSlots.length === 0 ||
+    !s.placeholderSlots.every((p) => !p)
+  ) {
+    return false;
+  }
+  let matchedTarget = false;
+  for (const [slotIdx, expected] of s.literalNumbers) {
+    if (slotIdx >= modNumbers.length) return false;
+    const actual = modNumbers[slotIdx];
+    if (slotIdx === targetSlot) {
+      if (Math.abs(expected - 1) > 1e-6 || !Number.isFinite(actual) || actual <= 0) {
+        return false;
+      }
+      matchedTarget = true;
+    } else if (Math.abs(actual - expected) > 1e-6) {
+      return false;
+    }
+  }
+  return matchedTarget;
+}
+
+function lookupDevSingularLiteralOneFallbacks(
+  index: DevStatsIndex,
+  grp: string,
+  skel: string,
+  rawVals: number[],
+  tc: string,
+): DevVariantLookup {
+  if (rawVals.length === 0) return { kind: "none" };
+  const candidates = [skel, ...singularPluralVariantsTs(skel)];
+  for (const cand of candidates) {
+    for (let targetSlot = 0; targetSlot < rawVals.length; targetSlot += 1) {
+      const val = rawVals[targetSlot];
+      if (!Number.isFinite(val) || val <= 0 || Math.abs(val - 1) <= 1e-6) continue;
+      if (!isCountableLiteralOnePositionTs(cand, targetSlot)) continue;
+      const sel = lookupDevCandidateDetailed(
+        index.statsByGroupSkel,
+        grp,
+        cand,
+        rawVals,
+        tc,
+        index.statsByGroupCollapsed,
+        (s) => singularLiteralOneMatchesSlotDev(s, rawVals, targetSlot),
+        true,
+      );
+      if (sel.kind === "unique") {
+        return {
+          kind: "unique",
+          stat: sel.stat,
+          negated: false,
+          matchKind: { kind: "singularArticleCount", tokenIdx: targetSlot, value: val },
+        };
+      }
+      if (sel.kind === "ambiguous") {
+        const rt: RollTarget | null =
+          targetSlot <= 65535 ? { kind: "single", firstToken: targetSlot, lastToken: targetSlot } : null;
+        return {
+          kind: "ambiguous",
+          alternatives: sel.alternatives.map((a) => ({
+            ...a,
+            valueCapability: "numeric",
+            rollTarget: rt,
+          })),
+        };
+      }
+    }
+  }
+  return { kind: "none" };
+}
+
+function lookupDevCoreWithVariantsDetailed(
+  index: DevStatsIndex,
+  grp: string,
+  skel: string,
+  rawVals: number[],
+  tc: string,
+): DevVariantLookup {
+  let sel = lookupDevCandidateDetailed(
+    index.statsByGroupSkel,
+    grp,
+    skel,
+    rawVals,
+    tc,
+    index.statsByGroupCollapsed,
+  );
+  if (sel.kind === "unique") {
+    return { kind: "unique", stat: sel.stat, negated: false, matchKind: { kind: "direct" } };
+  }
+  if (sel.kind === "ambiguous") {
+    return { kind: "ambiguous", alternatives: sel.alternatives };
+  }
+
+  for (const variant of singularPluralVariantsTs(skel)) {
+    sel = lookupDevCandidateDetailed(
+      index.statsByGroupSkel,
+      grp,
+      variant,
+      rawVals,
+      tc,
+      index.statsByGroupCollapsed,
+    );
+    if (sel.kind === "unique") {
+      return { kind: "unique", stat: sel.stat, negated: false, matchKind: { kind: "direct" } };
+    }
+    if (sel.kind === "ambiguous") {
+      return { kind: "ambiguous", alternatives: sel.alternatives };
+    }
+  }
+
+  const flipped = flipPolarity(skel);
+  if (flipped) {
+    sel = lookupDevCandidateDetailed(
+      index.statsByGroupSkel,
+      grp,
+      flipped,
+      rawVals,
+      tc,
+      index.statsByGroupCollapsed,
+    );
+    if (sel.kind === "unique") {
+      return { kind: "unique", stat: sel.stat, negated: true, matchKind: { kind: "direct" } };
+    }
+    if (sel.kind === "ambiguous") {
+      return { kind: "ambiguous", alternatives: sel.alternatives };
+    }
+    for (const variant of singularPluralVariantsTs(flipped)) {
+      sel = lookupDevCandidateDetailed(
+        index.statsByGroupSkel,
+        grp,
+        variant,
+        rawVals,
+        tc,
+        index.statsByGroupCollapsed,
+      );
+      if (sel.kind === "unique") {
+        return { kind: "unique", stat: sel.stat, negated: true, matchKind: { kind: "direct" } };
+      }
+      if (sel.kind === "ambiguous") {
+        return { kind: "ambiguous", alternatives: sel.alternatives };
+      }
+    }
+  }
+
+  if (grp === "rune" && skel.startsWith("bonded: ")) {
+    sel = lookupDevCandidateDetailed(
+      index.statsByGroupSkel,
+      grp,
+      skel.slice("bonded: ".length),
+      rawVals,
+      tc,
+      index.statsByGroupCollapsed,
+    );
+    if (sel.kind === "unique") {
+      return { kind: "unique", stat: sel.stat, negated: false, matchKind: { kind: "direct" } };
+    }
+    if (sel.kind === "ambiguous") {
+      return { kind: "ambiguous", alternatives: sel.alternatives };
+    }
+  }
+
+  const singularHit = lookupDevSingularArticleFallbacks(index, grp, skel, rawVals, tc);
+  if (singularHit.kind !== "none") return singularHit;
+
+  return lookupDevSingularLiteralOneFallbacks(index, grp, skel, rawVals, tc);
+}
+
+function lookupDevWithVariantsDetailed(
+  index: DevStatsIndex,
+  grp: string,
+  skel: string,
+  rawVals: number[],
+  tc: string,
+): DevVariantLookup {
+  const primary = lookupDevCoreWithVariantsDetailed(index, grp, skel, rawVals, tc);
+  if (primary.kind !== "none") return primary;
+
+  if (tc.trim().toLowerCase().startsWith("map")) {
+    for (const mapped of mapAreaVariantsTs(skel)) {
+      const hit = lookupDevCoreWithVariantsDetailed(index, grp, mapped, rawVals, tc);
+      if (hit.kind !== "none") return hit;
+    }
+  }
+
+  if (grp === "sanctum" && skel.includes("honour")) {
+    const resolveSkel = skel.split("honour").join("resolve");
+    if (resolveSkel !== skel) {
+      const hit = lookupDevCoreWithVariantsDetailed(index, grp, resolveSkel, rawVals, tc);
+      if (hit.kind !== "none") return hit;
+    }
+  }
+
+  return { kind: "none" };
+}
+
 export function matchDevStatDetailed(
   index: DevStatsIndex,
   modText: string,
@@ -2202,90 +2744,73 @@ export function matchDevStatDetailed(
   const rawVals = extractNumbers(cleanMod, decComma);
 
   for (const grp of groups) {
-    let sel = lookupDevCandidateDetailed(
-      index.statsByGroupSkel,
-      grp,
-      skel,
-      rawVals,
-      tc,
-      index.statsByGroupCollapsed,
-    );
-    let negated = false;
-
-    if (sel.kind === "none") {
-      for (const variant of singularPluralVariantsTs(skel)) {
-        sel = lookupDevCandidateDetailed(
-          index.statsByGroupSkel,
-          grp,
-          variant,
-          rawVals,
-          tc,
-          index.statsByGroupCollapsed,
-        );
-        if (sel.kind !== "none") break;
-      }
+    const outcome = lookupDevWithVariantsDetailed(index, grp, skel, rawVals, tc);
+    if (outcome.kind === "ambiguous") {
+      return { kind: "ambiguous", alternatives: outcome.alternatives };
     }
+    if (outcome.kind === "unique") {
+      const picked = outcome.stat;
+      const negated = outcome.negated;
+      let values: number[];
+      let primary: number | null;
+      let resolvedRollTarget: RollTarget | null;
+      let resolvedCapability: StatValueCapability;
+      let allowPresenceEq = false;
 
-    if (sel.kind === "none") {
-      const flipped = flipPolarity(skel);
-      if (flipped) {
-        sel = lookupDevCandidateDetailed(
-          index.statsByGroupSkel,
-          grp,
-          flipped,
-          rawVals,
-          tc,
-          index.statsByGroupCollapsed,
-        );
-        if (sel.kind === "none") {
-          for (const variant of singularPluralVariantsTs(flipped)) {
-            sel = lookupDevCandidateDetailed(
-              index.statsByGroupSkel,
-              grp,
-              variant,
-              rawVals,
-              tc,
-              index.statsByGroupCollapsed,
-            );
-            if (sel.kind !== "none") break;
+      if (outcome.matchKind.kind === "direct") {
+        const placeholderVals: number[] = [];
+        picked.placeholderSlots.forEach((isPlaceholder, idx) => {
+          if (isPlaceholder && idx < rawVals.length) {
+            placeholderVals.push(rawVals[idx]);
           }
-        }
-        if (sel.kind !== "none") negated = true;
+        });
+        const fin = finalizeMatchedValuesStrictTs(
+          placeholderVals,
+          picked.isSingleNumericRange,
+          negated,
+        );
+        values = fin.values;
+        primary = fin.primary;
+        resolvedRollTarget = rollTarget(picked) ?? null;
+        resolvedCapability = picked.valueCapability;
+      } else if (outcome.matchKind.kind === "singularArticleCount") {
+        const val = negated ? -outcome.matchKind.value : outcome.matchKind.value;
+        values = [val];
+        primary = val;
+        resolvedRollTarget =
+          outcome.matchKind.tokenIdx <= 65535
+            ? {
+                kind: "single",
+                firstToken: outcome.matchKind.tokenIdx,
+                lastToken: outcome.matchKind.tokenIdx,
+              }
+            : null;
+        resolvedCapability = "numeric";
+        allowPresenceEq = true;
+      } else {
+        const clampedIdx = Math.min(outcome.matchKind.insertIdx, rawVals.length);
+        const synth = [...rawVals.slice(0, clampedIdx), 1, ...rawVals.slice(clampedIdx)];
+        const placeholderVals: number[] = [];
+        picked.placeholderSlots.forEach((isPlaceholder, idx) => {
+          if (isPlaceholder && idx < synth.length) {
+            placeholderVals.push(synth[idx]);
+          }
+        });
+        const fin = finalizeMatchedValuesStrictTs(
+          placeholderVals,
+          picked.isSingleNumericRange,
+          negated,
+        );
+        values = fin.values;
+        primary = fin.primary;
+        resolvedRollTarget = null;
+        resolvedCapability = picked.valueCapability;
       }
-    }
 
-    if (sel.kind === "none" && grp === "rune" && skel.startsWith("bonded: ")) {
-      sel = lookupDevCandidateDetailed(
-        index.statsByGroupSkel,
-        grp,
-        skel.slice("bonded: ".length),
-        rawVals,
-        tc,
-        index.statsByGroupCollapsed,
-      );
-    }
-
-    if (sel.kind === "ambiguous") {
-      return { kind: "ambiguous", alternatives: sel.alternatives };
-    }
-
-    if (sel.kind === "unique") {
-      const picked = sel.stat;
-      const placeholderVals: number[] = [];
-      picked.placeholderSlots.forEach((isPlaceholder, idx) => {
-        if (isPlaceholder && idx < rawVals.length) {
-          placeholderVals.push(rawVals[idx]);
-        }
-      });
-      const { values, primary } = finalizeMatchedValuesStrictTs(
-        placeholderVals,
-        picked.isSingleNumericRange,
-        negated,
-      );
       const matchProvenance: StatMatchProvenance = grp === g ? "sameGroup" : "fallback";
       const explicitStatId =
         matchProvenance === "sameGroup" && isInclusiveExplicitDomain(g)
-          ? resolveDevExplicitEquivalent(index, picked)
+          ? resolveDevExplicitEquivalent(index, picked, allowPresenceEq)
           : null;
       return {
         kind: "matched",
@@ -2298,9 +2823,9 @@ export function matchDevStatDetailed(
           statText: picked.text,
           negated,
           values,
-          rollTarget: rollTarget(picked),
+          rollTarget: resolvedRollTarget,
           primaryValue: primary,
-          valueCapability: picked.valueCapability,
+          valueCapability: resolvedCapability,
           capturedText: null,
           statOptions: picked.options,
         },
@@ -2366,41 +2891,13 @@ function singularPluralVariantsTs(skeleton: string): string[] {
   for (const [from, to] of pairs) {
     if (skeleton.includes(from)) push(skeleton.split(from).join(to));
   }
-  const flipWord = (prefix: string, word: string, suffix: string) => {
-    if (word.length < 3) return;
-    if (word.endsWith("ies") && word.length > 4) {
-      push(`${prefix}${word.slice(0, -3)}y${suffix}`);
-    } else if (word.endsWith("s") && !word.endsWith("ss")) {
-      push(`${prefix}${word.slice(0, -1)}${suffix}`);
-    } else if (word.endsWith("y") && !/[aeiou]y$/.test(word)) {
-      push(`${prefix}${word.slice(0, -1)}ies${suffix}`);
-    } else {
-      push(`${prefix}${word}s${suffix}`);
-    }
-  };
   let pos = 0;
   while ((pos = skeleton.indexOf("# ", pos)) >= 0) {
     const w1Start = pos + 2;
-    const m1 = skeleton.slice(w1Start).match(/^([a-z]+)(?: ([a-z]+))?(?: ([a-z]+))?/);
-    if (m1) {
-      const w1 = m1[1];
-      const w1End = w1Start + w1.length;
-      flipWord(skeleton.slice(0, w1Start), w1, skeleton.slice(w1End));
-      if (m1[2]) {
-        const w2Start = w1End + 1;
-        const w2 = m1[2];
-        const w2End = w2Start + w2.length;
-        flipWord(skeleton.slice(0, w2Start), w2, skeleton.slice(w2End));
-        if (m1[3]) {
-          const w3Start = w2End + 1;
-          const w3 = m1[3];
-          flipWord(skeleton.slice(0, w3Start), w3, skeleton.slice(w3Start + w3.length));
-        }
-      }
-      pos = w1End;
-    } else {
-      pos += 2;
+    for (const cand of wordInflectionVariantsFromTs(skeleton, w1Start)) {
+      push(cand);
     }
+    pos = w1Start;
   }
   return out;
 }
@@ -2640,12 +3137,20 @@ function lookupDevCandidateDetailed(
   modNumbers: number[],
   tc: string,
   collapsedMap?: Map<string, DevCompiledStat[]>,
+  predicate?: (s: DevCompiledStat) => boolean,
+  skipDefaultLiteralCheck = false,
 ): DevCandidateSelection {
   const list =
     map.get(`${group}::${skel}`) ??
     collapsedMap?.get(`${group}::${skel.replace(/\n/g, " ")}`);
   if (!list || list.length === 0) return { kind: "none" };
-  const valid = dedupeByStatIdTs(list.filter((s) => literalNumbersMatchDev(s, modNumbers)));
+  const valid = dedupeByStatIdTs(
+    list.filter(
+      (s) =>
+        (!predicate || predicate(s)) &&
+        (skipDefaultLiteralCheck || literalNumbersMatchDev(s, modNumbers)),
+    ),
+  );
   if (valid.length === 0) return { kind: "none" };
   if (valid.length === 1) return { kind: "unique", stat: valid[0] };
   const maxLit = Math.max(...valid.map((s) => s.literalNumbers.length));
@@ -2721,7 +3226,8 @@ export function isEquipmentItemTs(item: ParsedPoe2Item): boolean {
     cls.includes("talisman") ||
     (cls.includes("trap") && !cls.includes("gem")) ||
     cls.includes("waystone") ||
-    cls.includes("tablet")
+    cls.includes("tablet") ||
+    cls.includes("relic")
   ) {
     return true;
   }
@@ -2970,7 +3476,7 @@ export function buildDevSuggestedFilters(
       (m.primaryValue !== null ? "numeric" : "presenceOnly");
     const numericAllowed = cap === "numeric" || cap === "numericAndOption";
     const bounds = numericAllowed
-      ? relaxedBoundsForMod(m.primaryValue, Boolean(m.negated), isTabletUsageMod(item, m), relaxPct)
+      ? relaxedBoundsForMod(m.primaryValue, Boolean(m.negated), isTabletUsageMod(item, m) || isVaalOverroll(item, m), relaxPct)
       : { min: null, max: null };
     const isVariant =
       m.statId.includes("|") || isHeadhunterStealingEnchantId(m.statId);
@@ -3629,7 +4135,7 @@ export function buildDevSearchPayload(
     if (!includeDisabledMods && !c.enabled) continue;
     if (c.statEntries.length === 0 && !c.pseudoStatId) continue;
     const directId =
-      c.pseudoStatId && (includeDisabledMods || !forceCountMode) && c.mode !== "count"
+      c.pseudoStatId && c.mode !== "count"
         ? c.pseudoStatId
         : c.isSameStatMerge && c.singleStatId
           ? c.singleStatId
@@ -3822,6 +4328,7 @@ function parseDevListing(
     whisper,
     itemLevel: typeof item.ilvl === "number" ? item.ilvl : null,
     itemQuality,
+    socketCount: Array.isArray(item.sockets) ? item.sockets.length : null,
     corrupted: Boolean(item.corrupted || item.twiceCorrupted),
     twiceCorrupted: Boolean(item.twiceCorrupted),
     iconUrl: typeof item.icon === "string" ? item.icon : "",
@@ -4217,11 +4724,37 @@ function canonicalModSkeleton(t: string, decimalComma = false): string {
     .toLowerCase();
 }
 
+function replaceWordOnceTs(text: string, from: string, to: string): string | null {
+  let pos = 0;
+  while ((pos = text.indexOf(from, pos)) >= 0) {
+    const end = pos + from.length;
+    const leftOk = pos === 0 || !isAsciiAlnumCode(text.charCodeAt(pos - 1));
+    const rightOk = end === text.length || !isAsciiAlnumCode(text.charCodeAt(end));
+    if (leftOk && rightOk) {
+      return `${text.slice(0, pos)}${to}${text.slice(end)}`;
+    }
+    pos += 1;
+  }
+  return null;
+}
+
 function flipPolarity(skel: string): string | null {
-  if (skel.includes(" reduced ")) return skel.replace(" reduced ", " increased ");
-  if (skel.includes(" increased ")) return skel.replace(" increased ", " reduced ");
-  if (skel.includes(" less ")) return skel.replace(" less ", " more ");
-  if (skel.includes(" more ")) return skel.replace(" more ", " less ");
+  const pairs: [string, string][] = [
+    ["reduced", "increased"],
+    ["increased", "reduced"],
+    ["less", "more"],
+    ["more", "less"],
+    ["slower", "faster"],
+    ["faster", "slower"],
+    ["later", "sooner"],
+    ["sooner", "later"],
+    ["shorter", "longer"],
+    ["longer", "shorter"],
+  ];
+  for (const [from, to] of pairs) {
+    const flipped = replaceWordOnceTs(skel, from, to);
+    if (flipped !== null) return flipped;
+  }
   return null;
 }
 

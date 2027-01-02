@@ -1,3 +1,4 @@
+pub(crate) mod hover;
 pub mod layouts;
 pub mod overlay;
 pub mod poe2scout;
@@ -6,7 +7,7 @@ pub mod tab_detector;
 pub mod valuation;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -96,9 +97,22 @@ pub struct StashSessionDelta {
 /// warming so transient network errors never trigger retry loops.
 const OVERLAY_WARM_RETRY_COOLDOWN_SECS: i64 = 60;
 
+/// Heavy inputs shared across tab switches. Selection, calibration, layout
+/// overrides and visibility are always read fresh for the outgoing payload.
+struct OverlayData {
+    setup: StashSetupConfig,
+    revision: (u64, Option<i64>),
+    prices: StashPriceIndex,
+    economy_updated_at: Option<i64>,
+    items: Vec<StashSnapshotItemRecord>,
+    snapshot_captured_at: Option<i64>,
+}
+
 pub struct StashService {
     scout_client: Poe2ScoutClient,
     overlay_warm_attempts: Mutex<HashMap<(String, String), i64>>,
+    overlay_data: Mutex<Option<Arc<OverlayData>>>,
+    pub(crate) hover: Mutex<hover::StashHover>,
 }
 
 impl StashService {
@@ -106,6 +120,8 @@ impl StashService {
         Ok(Self {
             scout_client: Poe2ScoutClient::new()?,
             overlay_warm_attempts: Mutex::new(HashMap::new()),
+            overlay_data: Mutex::new(None),
+            hover: Mutex::default(),
         })
     }
 
@@ -477,14 +493,57 @@ impl StashService {
         })
     }
 
-    /// Builds the unified Specialty + Grid Stash Overlay payload instantaneously from SQLite
-    /// (`economy_snapshots` + latest `stash_snapshot_items` + `stash_layout_overrides`).
+    fn overlay_data(&self, db: &Database, league: &str) -> AppResult<Arc<OverlayData>> {
+        let mut cached = self
+            .overlay_data
+            .lock()
+            .map_err(|e| AppError::StateLock(e.to_string()))?;
+        let revision = db.stash_overlay_revision(league, unix_timestamp())?;
+        if let Some(data) = cached
+            .as_ref()
+            .filter(|d| d.setup.league == league && d.revision == revision)
+        {
+            return Ok(Arc::clone(data));
+        }
+        let setup = db.get_stash_setup_config(league)?;
+        let (prices, economy_updated_at) = StashPriceIndex::build_from_cached_db(db, league);
+        let snaps = db.list_stash_snapshots(league, 1)?;
+        let (items, snapshot_captured_at) = if let Some(latest) = snaps.first() {
+            let excluded_lower: HashSet<String> = setup
+                .excluded_tabs
+                .iter()
+                .map(|t| t.trim().to_ascii_lowercase())
+                .collect();
+            let mut items = db.get_stash_snapshot_items(latest.id)?;
+            items.retain(|it| {
+                preset_allows_kind(&setup.preset_name, &it.stash_kind)
+                    && !excluded_lower.contains(&it.tab_name.trim().to_ascii_lowercase())
+            });
+            (items, Some(latest.captured_at))
+        } else {
+            (Vec::new(), None)
+        };
+        let data = Arc::new(OverlayData {
+            setup,
+            revision,
+            prices,
+            economy_updated_at,
+            items,
+            snapshot_captured_at,
+        });
+        *cached = Some(Arc::clone(&data));
+        Ok(data)
+    }
+
     pub fn build_overlay_payload(
         &self,
         app: &AppHandle,
         db: &Database,
         league: &str,
     ) -> AppResult<StashOverlayPayload> {
+        // Read selection after any slow price refresh so a late refresh can't
+        // resurrect the tab that was active when it began.
+        let data = self.overlay_data(db, league)?;
         let overlay_state = app.state::<OverlayRuntimeState>();
         let (
             visible,
@@ -532,34 +591,13 @@ impl StashService {
 
         let resolution_key = resolve_current_resolution_key(app, &game_window);
         let calibration = db.get_stash_overlay_calibration(&resolution_key)?;
-        let setup = db.get_stash_setup_config(league)?;
+        let setup = &data.setup;
         let overrides = db.list_stash_layout_overrides(None).unwrap_or_default();
-        let (price_index, economy_updated_at) = StashPriceIndex::build_from_cached_db(db, league);
-
-        let snaps = db.list_stash_snapshots(league, 1)?;
-        let (filtered_items, snapshot_captured_at) = if let Some(latest) = snaps.first() {
-            let all_items = db.get_stash_snapshot_items(latest.id)?;
-            let excluded_lower: HashSet<String> = setup
-                .excluded_tabs
-                .iter()
-                .map(|t| t.trim().to_ascii_lowercase())
-                .collect();
-            let items: Vec<StashSnapshotItemRecord> = all_items
-                .into_iter()
-                .filter(|it| {
-                    preset_allows_kind(&setup.preset_name, &it.stash_kind)
-                        && !excluded_lower.contains(&it.tab_name.trim().to_ascii_lowercase())
-                })
-                .collect();
-            (items, Some(latest.captured_at))
-        } else {
-            (Vec::new(), None)
-        };
 
         let tabs = build_unified_overlay_tabs(
-            &price_index,
-            &filtered_items,
-            &setup,
+            &data.prices,
+            &data.items,
+            setup,
             &overrides,
             calibration.default_grid_size,
             active_sub_opt.as_deref(),
@@ -609,17 +647,17 @@ impl StashService {
             tab_micro_offsets,
             active_tab,
             active_sub_tab,
-            currency_mode: setup.overlay_currency_mode,
-            price_basis: setup.overlay_price_basis,
-            divine_to_exalt: if price_index.has_live_rates() {
-                price_index.divine_to_exalt
+            currency_mode: setup.overlay_currency_mode.clone(),
+            price_basis: setup.overlay_price_basis.clone(),
+            divine_to_exalt: if data.prices.has_live_rates() {
+                data.prices.divine_to_exalt
             } else {
                 0.0
             },
-            economy_updated_at,
+            economy_updated_at: data.economy_updated_at,
             auto_detect,
             tabs,
-            snapshot_captured_at,
+            snapshot_captured_at: data.snapshot_captured_at,
         })
     }
 
@@ -728,14 +766,23 @@ impl StashService {
         league: &str,
     ) -> AppResult<StashOverlayPayload> {
         let payload = self.build_overlay_payload(app, db, league)?;
+        if let Ok(mut hover) = self.hover.lock() {
+            hover.set_layout(&payload);
+        }
         emit_to_main_and_hud(app, "stash-overlay-updated", &payload);
         if payload.visible || payload.calibration_mode {
-            self.ensure_tab_economy_warm_async(
-                app.clone(),
-                db,
-                league,
-                payload.active_tab.as_deref(),
-            );
+            // Even the freshness check parses exchange data. Keep that work
+            // off the capture thread so rapid tab changes remain responsive.
+            let app = app.clone();
+            let league = league.to_owned();
+            let tab = payload.active_tab.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                if let (Some(stash), Some(db)) =
+                    (app.try_state::<StashService>(), app.try_state::<Database>())
+                {
+                    stash.ensure_tab_economy_warm_async(app.clone(), &db, &league, tab.as_deref());
+                }
+            });
         }
         Ok(payload)
     }
@@ -1061,4 +1108,50 @@ pub fn spawn_stash_zone_subscriber(
             });
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overlay_reuses_data_until_a_write_price_expiry_or_league_change() {
+        let db = Database::open_in_memory().unwrap();
+        let stash = StashService::new().unwrap();
+        let one = stash.overlay_data(&db, "Standard").unwrap();
+        assert!(Arc::ptr_eq(
+            &one,
+            &stash.overlay_data(&db, "Standard").unwrap()
+        ));
+        let mut setup = one.setup.clone();
+        setup.overlay_price_basis = "stack".into();
+        db.save_stash_setup_config(&setup).unwrap();
+        let two = stash.overlay_data(&db, "Standard").unwrap();
+        assert!(!Arc::ptr_eq(&one, &two));
+        assert_eq!(two.setup.overlay_price_basis, "stack");
+        let other = stash.overlay_data(&db, "Hardcore").unwrap();
+        assert_eq!(other.setup.league, "Hardcore");
+
+        let now = unix_timestamp();
+        let snap = crate::db::CachedEconomySnapshot {
+            league: "Hardcore".into(),
+            category: "exchange:Currency".into(),
+            fetched_at: now,
+            primary_currency: "divine".into(),
+            secondary_currency: "chaos".into(),
+            divine_to_exalt: None,
+            divine_to_chaos: None,
+            divine_to_annul: None,
+            payload_json: "{}".into(),
+        };
+        db.upsert_economy_snapshot(&snap).unwrap();
+        let fresh = stash.overlay_data(&db, "Hardcore").unwrap();
+        assert!(!Arc::ptr_eq(&other, &fresh));
+        assert_eq!(fresh.revision.1, Some(now));
+        let expired = db
+            .stash_overlay_revision("Hardcore", now + SNAPSHOT_TTL_SECS)
+            .unwrap();
+        assert_eq!(expired.0, fresh.revision.0);
+        assert_eq!(expired.1, None);
+    }
 }

@@ -52,6 +52,7 @@ import type {
   PriceCheckToastPayload,
   PurchaseCaptureTriggerPayload,
   RichItemMetadata,
+  StashHoverMask,
   StashOverlayPayload,
   StashSessionDelta,
   TradeWhisperRecord,
@@ -96,6 +97,7 @@ export function HudApp() {
   const [liveAlertToast, setLiveAlertToast] = useState<LiveSearchAlertRecord | null>(null);
   const liveAlertTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [stashOverlay, setStashOverlay] = useState<StashOverlayPayload | null>(null);
+  const [stashHover, setStashHover] = useState<StashHoverMask | null>(null);
   const [sessionDelta, setSessionDelta] = useState<StashSessionDelta | null>(null);
   const [purchaseCapture, setPurchaseCapture] = useState<{
     item: RichItemMetadata | null;
@@ -199,6 +201,7 @@ export function HudApp() {
       listenTauriEvent<StashOverlayPayload>("stash-overlay-updated", (payload) => {
         setStashOverlay(payload);
       }),
+      listenTauriEvent<StashHoverMask | null>("stash-overlay-hover", setStashHover),
       listenTauriEvent<unknown>("stash-snapshot-updated", () => {
         const lg = useAppStore.getState().settings.league;
         void fetchStashSessionDelta(lg)
@@ -394,9 +397,13 @@ export function HudApp() {
         onRefocusGame={handleRefocusGame}
       />
 
-      {stashOverlay && (stashOverlay.visible || stashOverlay.calibrationMode) && (
+      {stashOverlay && (
+        (overlayStatus.stashOverlayVisible && stashOverlay.visible) ||
+        (overlayStatus.stashCalibrationMode && stashOverlay.calibrationMode)
+      ) && (
         <StashSlotOverlay
           payload={stashOverlay}
+          hover={stashHover}
           league={settings.league}
           onSaveCalibration={(cal) => {
             void saveStashOverlayCalibration(settings.league, cal).catch(() => {});

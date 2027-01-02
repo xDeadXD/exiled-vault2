@@ -29,11 +29,13 @@ export function modifierAppearance(mod: DisplayMod) {
   const { group, baseColor, tag, affix } = classifyModifier(mod);
   const color = group === "rune" && !mod.isBonded ? "#B4B4FF" : baseColor;
   const affixColor = affix ? affixColors[affix] : undefined;
+  const modLevel = mod.modLevel != null && Number.isInteger(mod.modLevel) && mod.modLevel > 0
+    ? mod.modLevel : null;
   // The parser scores fixed ranges as 100%, but they have no variable roll to show.
   const fixed = mod.rollRanges?.length && mod.rollRanges.every(r => r.min === r.max);
   const pct = mod.rollPercentile;
   const rollPercent = !fixed && typeof pct === "number" && Number.isFinite(pct) && pct >= 0 ? Math.round(pct) : null;
-  return { group, color, tag, affix, affixColor, rollPercent };
+  return { group, color, tag, affix, affixColor, modLevel, rollPercent };
 }
 
 export function orderedModifiers<T extends DisplayMod>(mods: T[]) {

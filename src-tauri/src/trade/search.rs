@@ -311,6 +311,8 @@ pub struct TradeListingRow {
     pub whisper: Option<String>,
     pub item_level: Option<i32>,
     pub item_quality: Option<i32>,
+    #[serde(default)]
+    pub socket_count: Option<usize>,
     pub corrupted: bool,
     pub twice_corrupted: bool,
     pub icon_url: String,
@@ -1716,6 +1718,7 @@ pub fn parse_trade2_listing_row(
         whisper,
         item_level,
         item_quality,
+        socket_count: item.get("sockets").and_then(Value::as_array).map(Vec::len),
         corrupted: corrupted || twice_corrupted,
         twice_corrupted,
         icon_url,
@@ -1726,7 +1729,7 @@ pub fn parse_trade2_listing_row(
     })
 }
 
-fn extract_item_quality_from_properties(props: Option<&Value>) -> Option<i32> {
+pub(crate) fn extract_item_quality_from_properties(props: Option<&Value>) -> Option<i32> {
     let arr = props?.as_array()?;
     for prop in arr {
         let raw_name = prop.get("name").and_then(Value::as_str).unwrap_or("");
@@ -2259,6 +2262,26 @@ fn round3(v: f64) -> f64 {
 mod tests {
     use super::*;
     use crate::clipboard::parse_full_poe2_item;
+
+    #[test]
+    fn comparison_rows_keep_socket_counts_and_real_roll_text() {
+        let mut entry = json!({
+            "id":"one",
+            "listing":{"price":{"amount":21,"currency":"exalted"},"account":{"name":"seller"}},
+            "item":{"frameType":2,"baseType":"Breach Ring","explicitMods":["+42% to Fire Resistance"]}
+        });
+        let parse = |e: &Value| {
+            parse_trade2_listing_row(e, &CurrencyRates::default(), &HashMap::new()).unwrap()
+        };
+        assert_eq!(parse(&entry).socket_count, None);
+        entry["item"]["sockets"] = json!([]);
+        assert_eq!(parse(&entry).socket_count, Some(0));
+        entry["item"]["sockets"] = json!([{"group":0},{"group":1}]);
+        let row = parse(&entry);
+        assert_eq!(json!(row)["socketCount"], 2);
+        let rich: Value = serde_json::from_str(&row.item_json).unwrap();
+        assert_eq!(rich["tooltipState"]["displayMods"][0]["text"], "+42% to Fire Resistance");
+    }
 
     #[test]
     fn builds_strict_poe2_payloads_for_unique_rare_magic_and_waystone() {
@@ -2904,6 +2927,7 @@ mod tests {
             whisper: None,
             item_level: Some(80),
             item_quality: None,
+            socket_count: None,
             corrupted: false,
             twice_corrupted: false,
             icon_url: String::new(),

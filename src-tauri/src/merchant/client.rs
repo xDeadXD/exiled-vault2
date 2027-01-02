@@ -126,7 +126,20 @@ pub fn parse_merchant_history_json(
                 )
             });
 
-        let item_json = serde_json::to_string(&rich_meta).unwrap_or_else(|_| "{}".to_string());
+        // Preserve the distinction between an empty socket array and missing
+        // evidence when appraising older sales from the same ledger.
+        let mut item_data = serde_json::to_value(&rich_meta).unwrap_or_default();
+        if let Some(item) = item_val {
+            if let Some(sockets) = item.get("sockets").and_then(Value::as_array) {
+                item_data["socketCount"] = sockets.len().into();
+            }
+            for field in ["twiceCorrupted", "mirrored", "sanctified", "identified"] {
+                if let Some(flag) = item.get(field).and_then(Value::as_bool) {
+                    item_data[field] = flag.into();
+                }
+            }
+        }
+        let item_json = item_data.to_string();
 
         trades.push(MerchantTradeRecord {
             id: 0,
@@ -320,7 +333,7 @@ fn extract_item_details(
         stack_size,
         max_stack_size,
         item_level,
-        quality: None,
+        quality: crate::trade::search::extract_item_quality_from_properties(item.get("properties")),
         corrupted,
         properties,
         requirements,

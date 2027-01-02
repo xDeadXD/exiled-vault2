@@ -7,7 +7,7 @@
 //! 1. **Combined Added Elemental Damage to Attacks** (2+ Fire/Cold/Lightning flat attack mods)
 //! 2. **Combined Flat Attack Damage (Physical + Elemental)** (Rings, Gloves, Quivers with 2+ flat attack mods incl. Phys)
 //! 3. **Combined Total Elemental Resistances** (Fire=1, Cold=1, Lightning=1, AllEle=3)
-//! 4. **Combined Total Attributes** (Str=1, Dex=1, Int=1, AllAttr=3)
+//! 4. **Total Attributes** (Str=1, Dex=1, Int=1, AllAttr=3)
 //! 5. **Combined "Gain % as Extra Elemental Damage"** (Extra Fire/Cold/Lightning)
 //!
 //! Supports inline `weight` (SUM) vs `count` (>=K) mode switching, mutual exclusion with member
@@ -199,6 +199,9 @@ pub fn synthesize_combined_mods_with_known_stats(
 
     let mut out: Vec<CombinedModFilter> =
         synthesize_same_stat_merges_with_known_stats(item, relax_pct, slot, known_stat_ids);
+    if let Some(attributes) = total_attributes(item, relax_pct, known_stat_ids) {
+        out.push(attributes);
+    }
     if item.rarity.eq_ignore_ascii_case("Unique") {
         return out;
     }
@@ -206,7 +209,6 @@ pub fn synthesize_combined_mods_with_known_stats(
     let mut ele_atk_members: Vec<(usize, f64)> = Vec::new();
     let mut phys_atk_members: Vec<(usize, f64)> = Vec::new();
     let mut ele_res_members: Vec<(usize, f64)> = Vec::new();
-    let mut attr_members: Vec<(usize, f64)> = Vec::new();
     let mut extra_ele_members: Vec<(usize, f64)> = Vec::new();
 
     for (idx, m) in item.mods.iter().enumerate() {
@@ -243,15 +245,6 @@ pub fn synthesize_combined_mods_with_known_stats(
             | "#% to cold resistance"
             | "#% to lightning resistance" => {
                 ele_res_members.push((idx, val));
-                continue;
-            }
-            // 3. Player Attributes ONLY (strict skeleton prevents Allies/Minions/Conditional leaks!)
-            "# to all attributes" => {
-                attr_members.push((idx, val * 3.0));
-                continue;
-            }
-            "# to strength" | "# to dexterity" | "# to intelligence" => {
-                attr_members.push((idx, val));
                 continue;
             }
             // 4. Gain % of Damage as Extra Fire/Cold/Lightning Damage
@@ -588,97 +581,6 @@ pub fn synthesize_combined_mods_with_known_stats(
         }
     }
 
-    // D. Combined Total Attributes (2+ attribute mods) -> backed by official pseudo_total_attributes
-    if attr_members.len() >= 2 {
-        let total: f64 = attr_members.iter().map(|(_, v)| *v).sum();
-        if total > 0.0 {
-        let min_member = attr_members
-            .iter()
-            .map(|(_, v)| *v)
-            .fold(f64::INFINITY, f64::min);
-        let score = if total >= 75.0 {
-            78.0
-        } else if total >= 55.0 {
-            67.0
-        } else {
-            42.0
-        };
-        let pseudo_attrs = if pseudo_id_available(PSEUDO_TOTAL_ATTRIBUTES, known_stat_ids) {
-            Some(PSEUDO_TOTAL_ATTRIBUTES.to_string())
-        } else {
-            None
-        };
-        let mut attr_entries = vec![
-            CombinedStatEntry {
-                id: STAT_STRENGTH.to_string(),
-                weight: 1.0,
-                label: "+# to Strength".to_string(),
-                member_value: None,
-            },
-            CombinedStatEntry {
-                id: STAT_DEXTERITY.to_string(),
-                weight: 1.0,
-                label: "+# to Dexterity".to_string(),
-                member_value: None,
-            },
-            CombinedStatEntry {
-                id: STAT_INTELLIGENCE.to_string(),
-                weight: 1.0,
-                label: "+# to Intelligence".to_string(),
-                member_value: None,
-            },
-            CombinedStatEntry {
-                id: STAT_ALL_ATTRIBUTES.to_string(),
-                weight: 3.0,
-                label: "+# to all Attributes".to_string(),
-                member_value: None,
-            },
-        ];
-        let active_predicates =
-            accumulate_cross_family_members(item, &attr_members, &mut attr_entries, |skel| {
-                match skel {
-                    "# to strength" => Some((STAT_STRENGTH, 1.0)),
-                    "# to dexterity" => Some((STAT_DEXTERITY, 1.0)),
-                    "# to intelligence" => Some((STAT_INTELLIGENCE, 1.0)),
-                    "# to all attributes" => Some((STAT_ALL_ATTRIBUTES, 3.0)),
-                    _ => None,
-                }
-            });
-        let count_min = active_predicates.clamp(1, attr_entries.len()) as u32;
-        out.push(CombinedModFilter {
-            id: "combined_attributes".to_string(),
-            family: "attributes".to_string(),
-            label: "Combined Total Attributes".to_string(),
-            summary_text: format!(
-                "Combined Total Attributes ({} mods · +{:.0})",
-                attr_members.len(),
-                total
-            ),
-            member_mod_indices: attr_members.iter().map(|(i, _)| *i).collect(),
-            mode: "weight".to_string(),
-            count_min,
-            total_value: round1(total),
-            min: Some(relax_filter_min(total, relax_pct)),
-            max: None,
-            per_stat_min: Some(relax_filter_min(min_member.min(35.0), 0.15)),
-            stat_entries: attr_entries,
-            enabled: false,
-            weight_score: score,
-            value_reason: if score >= 66.0 {
-                format!("High combined Attributes (+{total:.0}) across {} mods", attr_members.len())
-            } else {
-                format!("Combined Attributes (+{total:.0}) — below high-value threshold")
-            },
-            is_same_stat_merge: false,
-            merged_tier_label: None,
-            merged_score_breakdown: None,
-            score_5: weight_to_score_5(score),
-            merged_display_text: None,
-            single_stat_id: None,
-            pseudo_stat_id: pseudo_attrs,
-        });
-        }
-    }
 
     // E. Combined "Gain % as Extra Elemental Damage" (2+ extra ele mods)
     if extra_ele_members.len() >= 2 {
@@ -917,6 +819,89 @@ where
         }
     }
     active_ids.len().max(1)
+}
+
+// The official total is useful even with just one roll. The optional count
+// fallback must only contain predicates actually contributed by this item.
+fn total_attributes(
+    item: &ParsedPoe2Item,
+    relax_pct: f64,
+    known_ids: Option<&HashSet<String>>,
+) -> Option<CombinedModFilter> {
+    let mut members = Vec::new();
+    let mut entries: Vec<CombinedStatEntry> = Vec::new();
+    let mut total = 0.0;
+    for (index, m) in item.mods.iter().enumerate() {
+        if matches!(m.group.as_str(), "rune" | "enchant" | "skill") || m.is_bonded {
+            continue;
+        }
+        let Some(roll) = m.primary_value.filter(|v| v.is_finite() && *v != 0.0) else {
+            continue;
+        };
+        let suffix = m.stat_id.as_deref().and_then(|s| s.split_once('.')).map(|p| p.1);
+        let skel = canonical_mod_skeleton(&m.text);
+        let (id, weight) = match (suffix, skel.trim()) {
+            (Some("stat_4080418644"), _) | (_, "# to strength") => (STAT_STRENGTH, 1.0),
+            (Some("stat_3261801346"), _) | (_, "# to dexterity") => (STAT_DEXTERITY, 1.0),
+            (Some("stat_328541901"), _) | (_, "# to intelligence") => (STAT_INTELLIGENCE, 1.0),
+            (Some("stat_1379411836" | "stat_2897413282"), _) | (_, "# to all attributes") => (STAT_ALL_ATTRIBUTES, 3.0),
+            _ => continue,
+        };
+        let domain = if m.group == "implicit" { "implicit" } else { "explicit" };
+        let suffix = suffix.unwrap_or_else(|| id.trim_start_matches("explicit."));
+        let id = format!("{domain}.{suffix}");
+        members.push(index);
+        total += roll * weight;
+        if let Some(existing) = entries.iter_mut().find(|e| e.id == id) {
+            existing.member_value = Some(existing.member_value.unwrap_or_default() + roll);
+        } else {
+            entries.push(CombinedStatEntry {
+                id,
+                weight,
+                label: m.text.clone(),
+                member_value: Some(roll),
+            });
+        }
+    }
+    if total <= 0.0 {
+        return None;
+    }
+    let direct = pseudo_id_available(PSEUDO_TOTAL_ATTRIBUTES, known_ids);
+    let score = if !direct || members.len() == 1 {
+        42.0
+    } else if total >= 75.0 {
+        78.0
+    } else if total >= 55.0 {
+        67.0
+    } else {
+        42.0
+    };
+    let per_stat_min = entries.iter().filter_map(|e| e.member_value)
+        .reduce(f64::min).map(|v| relax_filter_min(v, relax_pct));
+    Some(CombinedModFilter {
+        id: "combined_attributes".into(),
+        family: "attributes".into(),
+        label: "Total Attributes".into(),
+        summary_text: format!("+{total:.0} Total Attributes"),
+        member_mod_indices: members,
+        mode: if direct { "weight" } else { "count" }.into(),
+        count_min: entries.len() as u32,
+        total_value: round1(total),
+        min: Some(relax_filter_min(total, relax_pct)),
+        max: None,
+        per_stat_min,
+        stat_entries: entries,
+        enabled: false,
+        weight_score: score,
+        value_reason: "Strength + Dexterity + Intelligence. All Attributes counts three times.".into(),
+        is_same_stat_merge: false,
+        merged_tier_label: None,
+        merged_score_breakdown: None,
+        score_5: weight_to_score_5(score),
+        merged_display_text: None,
+        single_stat_id: None,
+        pseudo_stat_id: direct.then(|| PSEUDO_TOTAL_ATTRIBUTES.to_string()),
+    })
 }
 
 fn format_source_label(group: &str) -> &'static str {
@@ -1457,6 +1442,41 @@ fn round2(v: f64) -> f64 {
 mod tests {
     use super::*;
     use crate::clipboard::parse_full_poe2_item;
+
+    #[test]
+    fn total_attributes_works_for_one_roll_and_counts_only_player_stats() {
+        let parse = |mods: &str| {
+            parse_full_poe2_item(
+                &format!("Item Class: Rings\nRarity: Rare\nSun Coil\nGold Ring\n--------\nItem Level: 80\n--------\n{mods}"),
+                None,
+            ).unwrap()
+        };
+        let single = parse("+28 to Strength");
+        let row = synthesize_combined_mods(&single, 0.1).into_iter()
+            .find(|c| c.family == "attributes").unwrap();
+        assert_eq!(row.label, "Total Attributes");
+        assert_eq!(row.total_value, 28.0);
+        assert_eq!(row.min, Some(25.0));
+        assert_eq!(row.pseudo_stat_id.as_deref(), Some(PSEUDO_TOTAL_ATTRIBUTES));
+        assert_eq!(row.stat_entries.len(), 1);
+        assert_eq!(row.stat_entries[0].id, STAT_STRENGTH);
+
+        let item = parse("+10 to all Attributes (implicit)\n--------\n+15 to Strength (rune)\n--------\n+30 to Dexterity\n+20 to Intelligence\nMinions gain +70 to Strength\n15% reduced Attribute Requirements");
+        let row = total_attributes(&item, 0.1, Some(&HashSet::new())).unwrap();
+        assert_eq!(row.total_value, 80.0);
+        assert_eq!(row.min, Some(72.0));
+        assert_eq!(row.stat_entries.len(), 3);
+        assert_eq!(row.count_min, 3);
+        assert_eq!(row.mode, "count");
+        assert_eq!(row.stat_entries[0].id, "implicit.stat_1379411836");
+        assert_eq!(row.stat_entries[0].weight, 3.0);
+        assert_eq!(row.per_stat_min, Some(9.0));
+        assert!(row.pseudo_stat_id.is_none());
+        let mut localized = single;
+        localized.mods[0].text = "+28 zu Stärke".into();
+        localized.mods[0].stat_id = Some(STAT_STRENGTH.into());
+        assert_eq!(total_attributes(&localized, 0.0, None).unwrap().min, Some(28.0));
+    }
 
     #[test]
     fn synthesizes_dual_ele_attack_ring_and_builds_real_weight_and_count_groups() {

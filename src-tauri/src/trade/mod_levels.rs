@@ -210,14 +210,14 @@ impl ModLevelIndex {
         class_key: &str,
         mod_entry: &ParsedItemMod,
     ) -> Option<ResolvedModTier> {
-        self.resolve_mod_for_item(class_key, mod_entry, mod_entry.sanctified)
+        self.resolve_mod_for_item(class_key, mod_entry, has_overroll_tag(mod_entry))
     }
 
     fn resolve_mod_for_item(
         &self,
         class_key: &str,
         mod_entry: &ParsedItemMod,
-        sanctified: bool,
+        allow_overroll: bool,
     ) -> Option<ResolvedModTier> {
         // Never fabricate explicit affix tiers for replaceable runes, skills, or enchants
         if matches!(mod_entry.group.as_str(), "rune" | "enchant" | "skill" | "implicit") {
@@ -242,13 +242,26 @@ impl ModLevelIndex {
             return None;
         }
 
-        // A Sanctified value can cross into another tier. Prefer the copied affix and tier.
+        // Vaal and Sanctified rolls can cross tier boundaries. Use the copied
+        // affix, tier or original range before inferring a level from the value.
         let named = mod_entry.mod_name.as_ref().and_then(|name| {
             rows.iter().find(|r| r.n.eq_ignore_ascii_case(name.trim()))
         });
-        let copied_tier = mod_entry.tier.filter(|_| sanctified);
+        let copied_tier = mod_entry.tier.filter(|_| allow_overroll);
         let chosen = named
             .or_else(|| copied_tier.and_then(|tier| rows.iter().find(|r| r.t == tier)))
+            .or_else(|| {
+                let ranges = &mod_entry.roll_ranges;
+                if !allow_overroll || ranges.is_empty() {
+                    return None;
+                }
+                rows.iter().find(|row| {
+                    row.r.len() == ranges.len()
+                        && row.r.iter().zip(ranges).all(|([lo, hi], range)| {
+                            (lo - range.min).abs() < 1e-6 && (hi - range.max).abs() < 1e-6
+                        })
+                })
+            })
             .or_else(|| find_best_tier_by_values(rows, &mod_entry.values, mod_entry.tier))?;
 
         let roll_ranges: Vec<ModRollRange> = chosen
@@ -259,7 +272,7 @@ impl ModLevelIndex {
                 max: pair[1],
             })
             .collect();
-        let roll_percentile = compute_roll_percentile(&mod_entry.values, &roll_ranges, sanctified);
+        let roll_percentile = compute_roll_percentile(&mod_entry.values, &roll_ranges, allow_overroll);
         let affix_kind = if chosen.k == "P" {
             "Prefix".to_string()
         } else {
@@ -276,6 +289,10 @@ impl ModLevelIndex {
             roll_percentile,
         })
     }
+}
+
+fn has_overroll_tag(m: &ParsedItemMod) -> bool {
+    m.sanctified || m.cultivated || m.mutated
 }
 
 fn find_best_tier_by_values<'a>(
@@ -369,9 +386,10 @@ pub fn annotate_item_mod_levels(item: &mut ParsedPoe2Item) {
     let class_key = normalize_item_class_for_mod_levels(item);
     let idx = get_mod_level_index();
 
+    let item_allows_overroll = item.allows_overroll();
     for m in &mut item.mods {
-        let sanctified = item.tooltip_state.sanctified || m.sanctified;
-        let Some(resolved) = idx.resolve_mod_for_item(class_key, m, sanctified) else {
+        let allow_overroll = item_allows_overroll || has_overroll_tag(m);
+        let Some(resolved) = idx.resolve_mod_for_item(class_key, m, allow_overroll) else {
             continue;
         };
         if m.tier.is_none() {
@@ -391,7 +409,7 @@ pub fn annotate_item_mod_levels(item: &mut ParsedPoe2Item) {
             m.roll_ranges = resolved.roll_ranges;
             m.roll_percentile = resolved.roll_percentile;
         } else if m.roll_percentile.is_none() {
-            m.roll_percentile = compute_roll_percentile(&m.values, &m.roll_ranges, sanctified);
+            m.roll_percentile = compute_roll_percentile(&m.values, &m.roll_ranges, allow_overroll);
         }
     }
 }

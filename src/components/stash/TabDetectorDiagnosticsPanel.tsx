@@ -170,7 +170,7 @@ export function TabDetectorDiagnosticsPanel({
     return () => window.clearTimeout(t);
   }, [actionMsg]);
 
-  const thresholdPct = Math.round((diag?.activeThreshold ?? 0.58) * 100);
+  const thresholdPct = Math.round((diag?.activeThreshold ?? 0.70) * 100);
   const hasCustomForActive = Boolean(
     activeTabKey &&
       diag?.customFingerprintTabs.some((k) => k.toLowerCase() === activeTabKey.toLowerCase()),
